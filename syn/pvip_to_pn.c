@@ -2172,7 +2172,12 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
     }
     return p6_call(P, node, "p6_chain");
   }
-  case PVIP_NODE_SEQUENCE: return p6_call(P, node, "p6_seq");
+  case PVIP_NODE_SEQUENCE: { /* SEEDS ... END: p6_seq(seeds, end, inf); `*` / Inf as the end is the inf flag */
+    PVIPNode *e = node->children.nodes[1];
+    int inf = e->type == PVIP_NODE_WHATEVER || (e->type == PVIP_NODE_IDENT && e->pv && e->pv->len == 3 && !memcmp(e->pv->buf, "Inf", 3));
+    return CALL(PN_STRN("p6_seq", 6), LIST(PN_PUSH(PN_PUSH(TUP2(CHILD(0), inf ? SRC(VALUE, PN_NIL) : CHILD(1)), SRC(VALUE, inf ? PN_TRUE : PN_FALSE)),
+                                                   SRC(VALUE, NC > 2 ? PN_TRUE : PN_FALSE))));
+  }
   case PVIP_NODE_MINMAX:   return p6_call(P, node, "p6_minmax");
   case PVIP_NODE_Z:        return p6_call(P, node, "p6_zip");
   case PVIP_NODE_X:        return p6_call(P, node, "p6_cross");

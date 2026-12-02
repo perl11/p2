@@ -674,9 +674,14 @@ PN p6_chain(Potion *P, PN cl, PN self, PN a, PN b) {
   return PN_TRUE;
 }
 
-PN p6_seq(Potion *P, PN cl, PN self, PN a, PN b) {
-  /* sequence operator: returns just the right-hand side */
-  return b;
+/* SEEDS ... END: the sequence operator, eager. One seed counts up or down by 1 (a string by its
+ * succ / pred character), two seeds give the step, three a constant ratio (a geometric sequence).
+ * END is a value (the sequence stops before passing it) or a closure (it stops after the first
+ * value the closure takes as true); an INF end (`*`, `Inf`) stops after 10000 values: there are
+ * no lazy lists here. */
+static PN p6_seq_cmp_end(Potion *P, PN v, PN end, int up) {
+  double x = p6c_dbl(v), e = p6c_dbl(end);
+  return PN_BOOL(up ? x > e : x < e);
 }
 
 PN p6_minmax(Potion *P, PN cl, PN self, PN a, PN b) {
@@ -790,6 +795,8 @@ PN p6_pair(Potion *P, PN cl, PN self, PN key, PN val) {
 
 /* OBJ[IDX]: a list of indexes (a range, 1,2) is a slice */
 PN p6_index(Potion *P, PN cl, PN self, PN obj, PN idx) {
+  if (PN_IS_CLOSURE(idx) && PN_IS_TUPLE(obj)) /* @a[*-2]: the code gets the number of elements */
+    idx = p6_invoke(P, idx, P->lobby, PN_TUP(PN_NUM(PN_TUPLE_LEN(obj))));
   if (PN_IS_TUPLE(idx)) {
     PN out = PN_TUP0();
     PN_SIZE i;
@@ -1234,6 +1241,30 @@ static PN p6_safecall(Potion *P, PN cl, PN self, PN obj, PN name, PN args) {
 /* a Pair is the tuple (key, value) (p6_pair) */
 static PN p6_pair_key(Potion *P, PN cl, PN self) { return PN_TUPLE_LEN(self) > 0 ? PN_TUPLE_AT(self, 0) : PN_NIL; }
 static PN p6_pair_value(Potion *P, PN cl, PN self) { return PN_TUPLE_LEN(self) > 1 ? PN_TUPLE_AT(self, 1) : PN_NIL; }
+/* @a.pick / .pick(N): one element or N distinct ones at random; .roll / .roll(N): with repetition */
+static PN p6_list_pickroll(Potion *P, PN self, PN cnt, int roll) {
+  long n = (long)PN_TUPLE_LEN(self), k = PN_IS_INT(cnt) ? PN_INT(cnt) : -1, i;
+  PN out = PN_TUP0();
+  if (!n) return k < 0 ? PN_NIL : out;
+  if (k < 0) return PN_TUPLE_AT(self, random() % n);
+  if (!roll) { /* a partial Fisher-Yates over the indices */
+    long *ix = malloc(n * sizeof(long));
+    if (!ix) potion_allocation_error();
+    for (i = 0; i < n; i++) ix[i] = i;
+    if (k > n) k = n;
+    for (i = 0; i < k; i++) {
+      long j = i + random() % (n - i), t = ix[i];
+      ix[i] = ix[j]; ix[j] = t;
+      out = PN_PUSH(out, PN_TUPLE_AT(self, ix[i]));
+    }
+    free(ix);
+    return out;
+  }
+  for (i = 0; i < k; i++) out = PN_PUSH(out, PN_TUPLE_AT(self, random() % n));
+  return out;
+}
+static PN p6_list_pick(Potion *P, PN cl, PN self, PN cnt) { return p6_list_pickroll(P, self, cnt, 0); }
+static PN p6_list_roll(Potion *P, PN cl, PN self, PN cnt) { return p6_list_pickroll(P, self, cnt, 1); }
 static PN p6_fh_say(Potion *P, PN cl, PN self, PN s) { return potion_send(self, PN_STR("p5say"), p6_strval(P, s)); }
 static PN p6_program(Potion *P, PN cl, PN self) { return p6_iopath_new(P, p6_program_name(P, cl, self)); }
 static PN p6_str_slurp(Potion *P, PN cl, PN self) { return p6_slurp(P, cl, self, self); }
@@ -2322,6 +2353,8 @@ void Potion_Init_libp6(Potion *P) {
   potion_method(PN_VTABLE(PN_TTUPLE), "unique", p6_list_unique, 0);
   potion_method(PN_VTABLE(PN_TTUPLE), "key", p6_pair_key, 0);
   potion_method(PN_VTABLE(PN_TTUPLE), "value", p6_pair_value, 0);
+  potion_method(PN_VTABLE(PN_TTUPLE), "pick", p6_list_pick, "n=o");
+  potion_method(PN_VTABLE(PN_TTUPLE), "roll", p6_list_roll, "n=o");
   potion_method(PN_VTABLE(PN_TTUPLE), "flat", p6_list_flat, 0);
   potion_method(PN_VTABLE(PN_TSTRING), "chars", p6_str_chars, 0);
   potion_method(PN_VTABLE(PN_TSTRING), "lines", p6_str_lines, 0);

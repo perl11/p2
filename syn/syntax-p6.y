@@ -440,7 +440,11 @@ list_infix_expr =
             a=$$;
         }
         # the sequence operator
-        | - '...' ![-._a-zA-Z0-9] - b:comma_operator_expr {
+        | - '...^' - b:comma_operator_expr {
+            $$ = PVIP_node_new_children3(&(G->data), PVIP_NODE_SEQUENCE, a, b, PVIP_node_new_children(&(G->data), PVIP_NODE_TRUE));
+            a=$$;
+        }
+        | - '...' ![-._a-zA-Z] - b:comma_operator_expr {
             $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_SEQUENCE, a, b);
             a=$$;
         }
