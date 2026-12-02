@@ -5447,6 +5447,7 @@ listitem = fatkey | mylassign | myassign | myopassign | rangeset
 callitem = fatkey | rangeset
 # a..b in list context: p5range(a, b) returns the tuple of integers
 dots = "..." { $$ = PN_NUM(3) } | ".." !'.' { $$ = PN_NUM(2) }
+empty-tuple = '' { $$ = PN_TUP0() }   # an accumulator variable for a rule
 range = a:eqs - d:dots - b:eqs
           { $$ = p5_range_note(P, PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5range"),
                     PN_AST(LIST, PN_PUSH(PN_TUP(a), b))))), d) }
@@ -5737,6 +5738,12 @@ assigndecl0 =
             PN_SRC(v)->a[2] = PN_SRC(t); PN_TOUCH(v);
             s1 = PN_PUSH(s1, PN_AST2(ASSIGN, v, potion_tuple_at(P,0,PN_S(r,0),PN_NUM(i))));
           }); $$ = PN_AST(EXPR, s1) }
+      | MY? l:list ls:empty-tuple assign MY? l2:list { ls = PN_PUSH(PN_PUSH(ls, l), l2) }
+          ( assign MY? l3:list &(- '=' !'~' !'=') { ls = PN_PUSH(ls, l3) } )+ assign r:listrhs   # my (%a) = my (%b) = my (%c) = LIST: right to left
+          { PN_SIZE k = PN_TUPLE_LEN(ls) - 1;
+            PN s1 = PN_TUP(p5_aasign(P, G->lineno, P->line, PN_TUPLE_AT(ls, k), r));
+            while (k > 0) { s1 = PN_PUSH(s1, p5_aasign(P, G->lineno, P->line, PN_TUPLE_AT(ls, k - 1), PN_TUPLE_AT(ls, k))); k--; }
+            $$ = PN_AST(EXPR, s1) }
       | MY? l:list assign MY? l2:list assign r:listrhs       # ($a, $b) = ($b, $a) = LIST: the inner assignment first
           { PN in = p5_aasign(P, G->lineno, P->line, l2, r);
             PN out = p5_aasign(P, G->lineno, P->line, l, l2);
