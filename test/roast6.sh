@@ -31,6 +31,7 @@ S17-promise/lock-async-stress2.t
 S24-testing/0-compile.t
 S28-named-variables/cwd.t
 S29-context/exit-in-if.t
+S32-array/bool.t
 S32-io/other.t
 S32-trig/pi.t
 S32-trig/simple.t

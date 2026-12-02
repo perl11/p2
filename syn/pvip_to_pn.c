@@ -290,6 +290,16 @@ static PN p6_wrap_matcher_args(Potion *P, const char *name, size_t nlen, PVIPNod
 }
 
 static PN pvip_send(Potion *P, PVIPNode *node, PN obj, PN method, PN args) {
+  /* @a.push(x, y) / @a.unshift(x, y): the tuple methods take one value, so a chain of single pushes
+   * (unshift in reverse order: x stays first) */
+  if (PN_IS_STR(method) && args != PN_NIL && PN_TUPLE_LEN(args) > 1
+      && (!strcmp(PN_STR_PTR(method), "push") || !strcmp(PN_STR_PTR(method), "unshift"))) {
+    int rev = PN_STR_PTR(method)[0] == 'u';
+    PN_SIZE k, n = PN_TUPLE_LEN(args);
+    for (k = 0; k < n; k++)
+      obj = pvip_send(P, node, obj, method, PN_TUP(PN_TUPLE_AT(args, rev ? n - 1 - k : k)));
+    return obj;
+  }
   if (PN_IS_STR(method)) args = p6_pad(P, PN_STR_PTR(method), PN_STR_LEN(method), args == PN_NIL ? PN_TUP0() : args, 1);
   PN msg = (args != PN_NIL && PN_TUPLE_LEN(args) > 0)
              ? potion_source(P, AST_MSG, method, LIST(args), PN_NIL, LN, PN_NIL)
@@ -301,6 +311,22 @@ static PN pvip_send(Potion *P, PVIPNode *node, PN obj, PN method, PN args) {
   }
   return SRC(EXPR, TUP2(obj, msg));
 }
+
+/* NODE in boolean context (if/while/unless/until/!/?? conditions): an array or hash is true when it has
+ * elements (a tuple or table value is always true for the VM), so `@a` becomes `@a.Bool`; `&&`, `||` and
+ * `!` pass the context on to their operands */
+static PN p6_cond(Potion *P, PVIPNode *node) {
+  if (node->type == PVIP_NODE_VARIABLE && node->pv && node->pv->len > 1 && (node->pv->buf[0] == '@' || node->pv->buf[0] == '%'))
+    return pvip_send(P, node, pvip_to_pn(P, node), PN_STR("Bool"), PN_NIL);
+  if (node->type == PVIP_NODE_LOGICAL_AND && NC == 2)
+    return SRC2(AND, p6_cond(P, node->children.nodes[0]), p6_cond(P, node->children.nodes[1]));
+  if (node->type == PVIP_NODE_LOGICAL_OR && NC == 2)
+    return SRC2(OR, p6_cond(P, node->children.nodes[0]), p6_cond(P, node->children.nodes[1]));
+  if (node->type == PVIP_NODE_NOT && NC == 1)
+    return SRC(NOT, p6_cond(P, node->children.nodes[0]));
+  return pvip_to_pn(P, node);
+}
+#define COND(i) p6_cond(P, node->children.nodes[i])
 
 /* target = target.subst(pat, repl, g) for s/pat/repl/flags */
 static PN p6_subst(Potion *P, PVIPNode *node, PVIPNode *target) {
@@ -1108,7 +1134,7 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
   /* --- logic --- */
   case PVIP_NODE_LOGICAL_AND: return SRC2(AND, CHILD(0), CHILD(1));
   case PVIP_NODE_LOGICAL_OR:  return SRC2(OR,  CHILD(0), CHILD(1));
-  case PVIP_NODE_NOT:         return SRC(NOT, CHILD(0));
+  case PVIP_NODE_NOT:         return SRC(NOT, COND(0));
 
   /* --- bitwise --- */
   case PVIP_NODE_BIN_AND:               return SRC2(AMP,    CHILD(0), CHILD(1));
@@ -1348,6 +1374,18 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
         if (strlen(math[i]) == fn->pv->len && !memcmp(math[i], fn->pv->buf, fn->pv->len))
           return pvip_send(P, node, pvip_to_pn(P, argn->children.nodes[0]), fname, PN_NIL);
     }
+    /* list builtins are messages on the array: push @a, x  =>  @a.push(x); shift @a  =>  @a.shift */
+    if (argc >= 1 && fn->pv->len <= 7) {
+      static const char *lst[] = { "push", "unshift", "pop", "shift", "elems", 0 };
+      for (i = 0; lst[i]; i++)
+        if (strlen(lst[i]) == fn->pv->len && !memcmp(lst[i], fn->pv->buf, fn->pv->len)) {
+          PN rest = PN_TUP0();
+          int k;
+          if (i >= 2 && argc != 1) break;
+          for (k = 1; k < argc; k++) rest = PN_PUSH(rest, pvip_to_pn(P, argn->children.nodes[k]));
+          return pvip_send(P, node, pvip_to_pn(P, argn->children.nodes[0]), fname, PN_TUPLE_LEN(rest) ? rest : PN_NIL);
+        }
+    }
     /* IO builtins are messages on the value, as in the p5 grammar:
      * say "x"  =>  expr ("x", msg("say")) */
     if ((fn->pv->len == 3 && !memcmp(fn->pv->buf, "say", 3)) ||
@@ -1526,24 +1564,24 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
 
   /* --- control flow --- */
   case PVIP_NODE_IF: {
-    PN result = SRC3(MSG, PN_if, LIST(PN_TUP(CHILD(0))), CHILD(1));
+    PN result = SRC3(MSG, PN_if, LIST(PN_TUP(COND(0))), CHILD(1));
     int i;
     for (i = 2; i < NC; i++)
       PN_PUSH(PN_TUPIF(result), CHILD(i));
     return result;
   }
   case PVIP_NODE_ELSIF:
-    return SRC3(MSG, PN_elsif, LIST(PN_TUP(CHILD(0))), CHILD(1));
+    return SRC3(MSG, PN_elsif, LIST(PN_TUP(COND(0))), CHILD(1));
   case PVIP_NODE_ELSE:
     return SRC3(MSG, PN_else, PN_NIL, CHILD(0));
   case PVIP_NODE_UNLESS: {
-    PN result = SRC3(MSG, PN_if, LIST(PN_TUP(SRC(NOT, CHILD(0)))), CHILD(1));
+    PN result = SRC3(MSG, PN_if, LIST(PN_TUP(SRC(NOT, COND(0)))), CHILD(1));
     return result;
   }
   case PVIP_NODE_LOOP: {
     /* loop (INIT; COND; STEP) BLOCK  =>  INIT; while (COND) { BLOCK; STEP } (`next` skips STEP) */
     PVIPNode *cn = node->children.nodes[1];
-    PN cond = cn->type == PVIP_NODE_NOP ? SRC(VALUE, PN_NUM(1)) : CHILD(1);
+    PN cond = cn->type == PVIP_NODE_NOP ? SRC(VALUE, PN_NUM(1)) : COND(1);
     PN body, st = PN_TUP0(), stmts = PN_TUP0();
     p6_loopd++;
     body = CHILD(3);
@@ -1557,13 +1595,13 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
   }
   case PVIP_NODE_WHILE: {
     p6_loopd++;
-    PN r = SRC3(MSG, PN_while, LIST(PN_TUP(CHILD(0))), CHILD(1));
+    PN r = SRC3(MSG, PN_while, LIST(PN_TUP(COND(0))), CHILD(1));
     p6_loopd--;
     return r;
   }
   case PVIP_NODE_UNTIL: {
     p6_loopd++;
-    PN r = SRC3(MSG, PN_while, LIST(PN_TUP(SRC(NOT, CHILD(0)))), CHILD(1));
+    PN r = SRC3(MSG, PN_while, LIST(PN_TUP(SRC(NOT, COND(0)))), CHILD(1));
     p6_loopd--;
     return r;
   }
@@ -1996,7 +2034,7 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
      * across the if/else pair). Wrapping the condition in EXPR forces the
      * dynamic path (condition loaded to reg+1, else re-tests it) — same
      * shape as the p5 ternary condition. */
-    PN cond = EXPR(CHILD(0));
+    PN cond = EXPR(COND(0));
     PN br_t = SRC(BLOCK, PN_TUP(EXPR(CHILD(1))));
     PN br_f = SRC(BLOCK, PN_TUP(EXPR(CHILD(2))));
     PN ift = SRC3(MSG, PN_if, cond, br_t);
@@ -2010,7 +2048,7 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
      * the ternary, with the else branch a Nil. The condition is wrapped in
      * EXPR (not a bare constant VALUE) to avoid the compiler's constant-if
      * folding (see PVIP_NODE_CONDITIONAL). */
-    PN cond = (node->type == PVIP_NODE_UNLESS_EXPR) ? SRC(NOT, CHILD(0)) : CHILD(0);
+    PN cond = (node->type == PVIP_NODE_UNLESS_EXPR) ? SRC(NOT, COND(0)) : COND(0);
     PN br_t = SRC(BLOCK, PN_TUP(EXPR(CHILD(1))));
     PN br_f = SRC(BLOCK, PN_TUP(EXPR(SRC(VALUE, PN_NIL))));
     PN ift = SRC3(MSG, PN_if, EXPR(cond), br_t);
@@ -2020,9 +2058,9 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
 
   case PVIP_NODE_STRING_CONCAT:    return p6_call(P, node, "p6_concat");
   case PVIP_NODE_STRINGIFY:        return p6_call(P, node, "p6_stringify");
-  case PVIP_NODE_INPLACE_CONCAT_S: return p6_call(P, node, "p6_inplace_concat");
+  case PVIP_NODE_INPLACE_CONCAT_S: return SRC2(ASSIGN, CHILD(0), p6_call(P, node, "p6_concat"));
   case PVIP_NODE_REPEAT_S:         return p6_call(P, node, "p6_repeat");
-  case PVIP_NODE_INPLACE_REPEAT_S: return p6_call(P, node, "p6_inplace_repeat");
+  case PVIP_NODE_INPLACE_REPEAT_S: return SRC2(ASSIGN, CHILD(0), p6_call(P, node, "p6_repeat"));
 
   case PVIP_NODE_STREQ: return p6_call(P, node, "p6_streq");
   case PVIP_NODE_STRNE: return p6_call(P, node, "p6_strne");

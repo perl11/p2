@@ -56,6 +56,8 @@ static PN p6c_str(Potion *P, PN v);
 static PN p6c_num(Potion *P, double d);
 static PN p6c_gcd_(Potion *P, PN cl, PN self, PN o);
 static PN p6c_lcm_(Potion *P, PN cl, PN self, PN o);
+static PN p6c_str_succ(Potion *P, PN cl, PN self);
+static PN p6_table_bool(Potion *P, PN cl, PN self);
 static const char *p6t_str(Potion *P, PN v, char *buf, size_t sz);
 
 /* ------------------------------------------------------------------ */
@@ -309,10 +311,6 @@ PN p6_stringify(Potion *P, PN cl, PN self, PN a) {
   return p6_strval(P, a);
 }
 
-PN p6_inplace_concat(Potion *P, PN cl, PN self, PN a, PN b) {
-  return p6_concat(P, cl, self, a, b);
-}
-
 PN p6_repeat(Potion *P, PN cl, PN self, PN a, PN b) {
   /* x operator: string repeat */
   if (!PN_IS_STR(a)) a = potion_send(a, PN_string);
@@ -329,10 +327,6 @@ PN p6_repeat(Potion *P, PN cl, PN self, PN a, PN b) {
   PN r = potion_str(P, buf);
   free(buf);
   return r;
-}
-
-PN p6_inplace_repeat(Potion *P, PN cl, PN self, PN a, PN b) {
-  return p6_repeat(P, cl, self, a, b);
 }
 
 /* ------------------------------------------------------------------ */
@@ -362,14 +356,15 @@ PN p6_andthen(Potion *P, PN cl, PN self, PN a, PN b) {
 /* True / False, not true / false */
 static PN p6_bool_str(Potion *P, PN cl, PN self) { return PN_STR(self == PN_TRUE ? "True" : "False"); }
 
+/* ? / so prefix: boolean coercion; an array or hash is true when it has elements */
 PN p6_bool(Potion *P, PN cl, PN self, PN a) {
-  /* ? prefix: boolean coercion */
+  if (PN_IS_TUPLE(a)) return PN_TUPLE_LEN(a) ? PN_TRUE : PN_FALSE;
+  if (PN_IS_TABLE(a)) return p6_table_bool(P, cl, a);
   return PN_TEST(a) ? PN_TRUE : PN_FALSE;
 }
 
 PN p6_so(Potion *P, PN cl, PN self, PN a) {
-  /* so prefix: boolean coercion (same as ?) */
-  return PN_TEST(a) ? PN_TRUE : PN_FALSE;
+  return p6_bool(P, cl, self, a);
 }
 
 /* ------------------------------------------------------------------ */
@@ -527,14 +522,86 @@ PN p6_bwxor(Potion *P, PN cl, PN self, PN a, PN b) {
 /* ------------------------------------------------------------------ */
 /* 12. List and range operations */
 
+/* UTF-8 <-> codepoints for the Str ranges: decode s into a malloc'ed array, *n characters */
+static unsigned long *p6_cps(PN s, long *n) {
+  const unsigned char *p = (const unsigned char *)PN_STR_PTR(s);
+  long len = (long)PN_STR_LEN(s), i = 0, k = 0;
+  unsigned long *cp = malloc((len + 1) * sizeof(unsigned long));
+  if (!cp) potion_allocation_error();
+  while (i < len) {
+    unsigned long c = p[i];
+    int extra = c >= 0xf0 ? 3 : c >= 0xe0 ? 2 : c >= 0xc0 ? 1 : 0, j;
+    if (extra) c &= 0x3f >> extra;
+    for (j = 1; j <= extra && i + j < len; j++) c = (c << 6) | (p[i + j] & 0x3f);
+    cp[k++] = c; i += 1 + extra;
+  }
+  *n = k;
+  return cp;
+}
+static int p6_cp_enc(unsigned long c, char *u) {
+  if (c < 0x80) { u[0] = (char)c; return 1; }
+  if (c < 0x800) { u[0] = (char)(0xc0 | (c >> 6)); u[1] = (char)(0x80 | (c & 0x3f)); return 2; }
+  if (c < 0x10000) { u[0] = (char)(0xe0 | (c >> 12)); u[1] = (char)(0x80 | ((c >> 6) & 0x3f)); u[2] = (char)(0x80 | (c & 0x3f)); return 3; }
+  u[0] = (char)(0xf0 | (c >> 18)); u[1] = (char)(0x80 | ((c >> 12) & 0x3f)); u[2] = (char)(0x80 | ((c >> 6) & 0x3f)); u[3] = (char)(0x80 | (c & 0x3f));
+  return 4;
+}
+
+/* Str .. Str, as rakudo: empty when a is after b; two single characters are a codepoint range; strings of the
+ * same length are the cross product of the per-position codepoint ranges (each one ascending or descending:
+ * "ay".."bb" is a,b X y..b); else a, a.succ, ... while the value is not after b */
+static PN p6_str_range(Potion *P, PN a, PN b) {
+  PN t = PN_TUP0();
+  long na, nb, i;
+  unsigned long *ca, *cb;
+  if (strcmp(PN_STR_PTR(a), PN_STR_PTR(b)) > 0) return t;
+  ca = p6_cps(a, &na); cb = p6_cps(b, &nb);
+  if (na == nb && na > 0) {
+    unsigned long *cur = malloc(na * sizeof(unsigned long));
+    char *buf = malloc(na * 4 + 1);
+    if (!cur || !buf) potion_allocation_error();
+    memcpy(cur, ca, na * sizeof(unsigned long));
+    for (;;) {
+      int len = 0;
+      for (i = 0; i < na; i++) len += p6_cp_enc(cur[i], buf + len);
+      PN_PUSH(t, potion_str2(P, buf, len));
+      for (i = na - 1; i >= 0; i--) { /* odometer: the last position moves fastest */
+        if (cur[i] != cb[i]) { cur[i] += ca[i] < cb[i] ? 1 : -1; break; }
+        cur[i] = ca[i];
+      }
+      if (i < 0) break;
+    }
+    free(cur); free(buf);
+  } else if (na > 0) {
+    PN s = a;
+    while (strcmp(PN_STR_PTR(s), PN_STR_PTR(b)) <= 0 && (long)PN_STR_LEN(s) <= (long)PN_STR_LEN(b)) {
+      PN_PUSH(t, s);
+      s = p6c_str_succ(P, PN_NIL, s);
+    }
+  }
+  free(ca); free(cb);
+  return t;
+}
+
 PN p6_range(Potion *P, PN cl, PN self, PN a, PN b) {
   /* a .. b range: create a Range object (lazy list for now: eager) */
-  long la = PN_IS_NUM(a) ? (long)PN_DBL(a) : 0;
-  long lb = PN_IS_NUM(b) ? (long)PN_DBL(b) : 0;
-  PN t = PN_TUP0();
-  long i;
-  for (i = la; i <= lb; i++) PN_PUSH(t, PN_NUM(i)); /* 5 .. 1 is empty */
+  PN t;
+  if (PN_IS_STR(a) && PN_IS_STR(b)) return p6_str_range(P, a, b);
+  t = PN_TUP0();
+  if (PN_IS_DBL(a) && PN_DBL(a) != floor(PN_DBL(a))) { /* 1.5 .. 3 is 1.5, 2.5 */
+    double x, hi = p6c_dbl(b);
+    for (x = PN_DBL(a); x <= hi; x += 1) PN_PUSH(t, p6c_num(P, x));
+    return t;
+  }
+  {
+    long la = (long)p6c_dbl(a), lb = (long)floor(p6c_dbl(b)), i;
+    for (i = la; i <= lb; i++) PN_PUSH(t, PN_NUM(i)); /* 5 .. 1 is empty */
+  }
   return t;
+}
+/* %h in boolean context (p6_cond): true when it has keys */
+static PN p6_table_bool(Potion *P, PN cl, PN self) {
+  PN n = potion_send(self, PN_STR("length"));
+  return PN_IS_INT(n) && PN_INT(n) ? PN_TRUE : PN_FALSE;
 }
 
 /* [op] LIST: the operands are folded with the operator named OP; comparison operators chain */
@@ -1859,9 +1926,7 @@ void Potion_Init_libp6(Potion *P) {
   P6_METHOD(p6_strge,     "a=o,b=o");
   P6_METHOD(p6_concat,    "a=o,b=o");
   P6_METHOD(p6_stringify, "a=o");
-  P6_METHOD(p6_inplace_concat, "a=o,b=o");
   P6_METHOD(p6_repeat,    "a=o,b=o");
-  P6_METHOD(p6_inplace_repeat, "a=o,b=o");
 
   /* 4. Logical / boolean */
   P6_METHOD(p6_dor,       "a=o,b=o");
@@ -1959,6 +2024,7 @@ void Potion_Init_libp6(Potion *P) {
   potion_method(PN_VTABLE(PN_TTABLE), "made", p6_made, 0);
   potion_method(PN_VTABLE(PN_TTABLE), "from", p6_from, 0);
   potion_method(PN_VTABLE(PN_TTABLE), "to", p6_to, 0);
+  potion_method(PN_VTABLE(PN_TTABLE), "Bool", p6_table_bool, 0);
   P6_METHOD(p6_putkey,  "a=o,b=o,c=o");
 
   /* 12. Control flow */
