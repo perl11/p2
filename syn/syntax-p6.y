@@ -968,7 +968,11 @@ is_does_list =
         | - 'does' ws+ b:ident { PVIP_node_push_child(a, PVIP_node_new_children1(&(G->data), PVIP_NODE_DOES, b)); }
     )* { $$=a; }
 
-it_method = (
+# .^name: the meta method of the topic
+it_method = '.^' i:ident {
+        $$ = PVIP_node_new_children3(&(G->data), PVIP_NODE_META_METHOD_CALL, PVIP_node_new_string(&(G->data), PVIP_NODE_VARIABLE, "$_", 2), i, NOP());
+    }
+    | (
         '.' i:ident { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_IT_METHODCALL, i); i=$$; }
         (
             a:paren_args { PVIP_node_push_child(i, a); }

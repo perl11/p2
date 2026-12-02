@@ -1697,8 +1697,32 @@ PN p6_bind_ro(Potion *P, PN cl, PN self, PN a, PN b) {
 /* ------------------------------------------------------------------ */
 /* 22. Metaprogramming / introspection */
 
+/* X.^name (the type name; the other meta methods are not done: Nil) */
 PN p6_meta(Potion *P, PN cl, PN self, PN a, PN b) {
-  P6_STUB("meta method call");
+  const char *m = PN_IS_STR(b) ? PN_STR_PTR(b) : "";
+  if (strcmp(m, "name")) return PN_NIL;
+  if (a == PN_NIL || a == PN_P5NOARG) return PN_STR("Any");
+  if (PN_IS_INT(a) || PN_TYPE(a) == PN_TBIGINT) return PN_STR("Int");
+  if (PN_IS_DBL(a)) return PN_STR("Num");
+  if (a == PN_TRUE || a == PN_FALSE) return PN_STR("Bool");
+  if (PN_IS_STR(a)) return PN_STR("Str");
+  if (PN_IS_TUPLE(a)) return PN_STR("List");
+  if (PN_IS_TABLE(a)) return PN_STR("Hash");
+  if (PN_IS_CLOSURE(a)) return PN_STR("Sub");
+  if (p6_is_iopath(P, a)) return PN_STR("IO::Path");
+  if (PN_IS_PTR(a)) {
+    struct PNVtable *vt = (struct PNVtable *)(PN_TYPE(a) == PN_TVTABLE ? a : PN_VTABLE(PN_TYPE(a)));
+    if (PN_IS_STR(vt->name)) return vt->name;
+  }
+  return PN_STR("Mu");
+}
+/* p6_classname(Class, "Name"): a class declaration names its vtable (X.^name) */
+static PN p6_classname(Potion *P, PN cl, PN self, PN cls, PN name) {
+  if (PN_IS_PTR(cls) && PN_TYPE(cls) == PN_TVTABLE && PN_IS_STR(name)) {
+    ((struct PNVtable *)cls)->name = name;
+    PN_TOUCH(cls);
+  }
+  return cls;
 }
 
 PN p6_attr(Potion *P, PN cl, PN self, PN a, PN b) {
@@ -2333,6 +2357,7 @@ void Potion_Init_libp6(Potion *P) {
 
   /* 18. Metaprogramming */
   P6_METHOD(p6_meta,     "a=o,b=o");
+  P6_METHOD(p6_classname, "cls=o,name=o");
   P6_METHOD(p6_attr,     "a=o,b=o");
   P6_METHOD(p6_funcref,  "a=o");
   P6_METHOD(p6_vargs,    "a=o");

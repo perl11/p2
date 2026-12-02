@@ -1952,6 +1952,8 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
     PN stmts = PN_TUP0();
     PN_PUSH(stmts, SRC2(ASSIGN, EXPR(MSG(name, PN_NIL)),
                         parent == PN_NIL ? EXPR(cls) : SRC(EXPR, TUP2(MSG(parent, PN_NIL), cls))));
+    /* the vtable knows its name: .^name */
+    PN_PUSH(stmts, CALL(PN_STRN("p6_classname", 12), LIST(TUP2(EXPR(MSG(name, PN_NIL)), SRC(VALUE, name)))));
     { int i; for (i = 0; i < (int)PN_TUPLE_LEN(meths); i++) PN_PUSH(stmts, PN_TUPLE_AT(meths, i)); }
     if (crec && crec->np >= 1) {
       /* the C3 order of the class, for callsame/SUPER:: of the objects of this class */
@@ -2222,7 +2224,8 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
   case PVIP_NODE_CONTEXTUALIZER_ARRAY: return p6_call(P, node, "p6_ctx_array");
   case PVIP_NODE_CONTEXTUALIZER_HASH:  return p6_call(P, node, "p6_ctx_hash");
 
-  case PVIP_NODE_META_METHOD_CALL:     return p6_call(P, node, "p6_meta");
+  case PVIP_NODE_META_METHOD_CALL: /* X.^name: p6_meta(X, "name") */
+    return CALL(PN_STRN("p6_meta", 7), LIST(PN_PUSH(PN_TUP(CHILD(0)), SRC(VALUE, strip_sigil(P, node->children.nodes[1])))));
   case PVIP_NODE_SAFE_METHODCALL: { /* p6_safecall(obj, "name", (args)) */
     PVIPNode *mn = node->children.nodes[1], *an = node->children.nodes[2];
     PN args = PN_TUP0();
