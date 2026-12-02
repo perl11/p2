@@ -2223,6 +2223,15 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
   case PVIP_NODE_CONTEXTUALIZER_HASH:  return p6_call(P, node, "p6_ctx_hash");
 
   case PVIP_NODE_META_METHOD_CALL:     return p6_call(P, node, "p6_meta");
+  case PVIP_NODE_SAFE_METHODCALL: { /* p6_safecall(obj, "name", (args)) */
+    PVIPNode *mn = node->children.nodes[1], *an = node->children.nodes[2];
+    PN args = PN_TUP0();
+    int i;
+    if (an->type != PVIP_NODE_NOP)
+      for (i = 0; i < (int)an->children.size; i++) args = PN_PUSH(args, pvip_to_pn(P, an->children.nodes[i]));
+    return CALL(PN_STRN("p6_safecall", 11), LIST(PN_PUSH(PN_PUSH(PN_TUP(CHILD(0)), SRC(VALUE, strip_sigil(P, mn))),
+                                                          EXPR(SRC(LIST, args)))));
+  }
   case PVIP_NODE_ATTRIBUTE_VARIABLE:
     return EXPR(SRC(PATH, ivar_name(P, node)));
   case PVIP_NODE_FUNCREF:              return p6_call(P, node, "p6_funcref");

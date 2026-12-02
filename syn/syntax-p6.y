@@ -747,6 +747,11 @@ method_postfix_expr =
                        PVIP_node_new_children1(&(G->data), PVIP_NODE_ARGS, lam));
                 f1=$$;
             }
+            | '.?' f2:ident { f3 = NULL; } f3:paren_args? {
+                /* $x.?m(args): the method if the invocant has one, else Nil */
+                $$ = PVIP_node_new_children3(&(G->data), PVIP_NODE_SAFE_METHODCALL, f1, f2, MAYBE(f3));
+                f1=$$;
+            }
             | '.^' f2:ident { f3 = NULL; } f3:paren_args? {
                 $$ = PVIP_node_new_children3(&(G->data), PVIP_NODE_META_METHOD_CALL, f1, f2, MAYBE(f3));
                 f1=$$;

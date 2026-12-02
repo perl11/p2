@@ -224,6 +224,7 @@ typedef enum {
     PVIP_NODE_LOOP, /* loop (INIT; COND; STEP) BLOCK / loop BLOCK: children INIT, COND, STEP (NOP if absent), BLOCK */
     PVIP_NODE_BIGINT, /* integer literal beyond int64, a decimal string */
     PVIP_NODE_CATCH, /* CATCH { handler }: children HANDLER block */
+    PVIP_NODE_SAFE_METHODCALL, /* $x.?m(args): children OBJ, NAME, ARGS (optional); Nil when there is no such method */
 } PVIP_node_type_t;
 
 typedef enum {

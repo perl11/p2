@@ -1215,6 +1215,17 @@ static PN p6_fh_close(Potion *P, PN cl, PN self) { return potion_send(self, PN_S
 static PN p6_fh_print(Potion *P, PN cl, PN self, PN s) { return potion_send(self, PN_STR("p5print"), p6_strval(P, s)); }
 static PN p6_m_defined(Potion *P, PN cl, PN self) { return PN_TRUE; }
 static PN p6_m_undefined(Potion *P, PN cl, PN self) { return PN_FALSE; }
+/* $x.?m(args): the method m of $x if there is one, else Nil */
+static PN p6_safecall(Potion *P, PN cl, PN self, PN obj, PN name, PN args) {
+  PN m = potion_bind(P, obj, PN_IS_STR(name) ? potion_str(P, PN_STR_PTR(name)) : name); /* the method tables key on the interned string */
+  PN argv[13];
+  PN_SIZE i, n = PN_IS_TUPLE(args) ? PN_TUPLE_LEN(args) : 0;
+  if (!PN_IS_CLOSURE(m)) return PN_NIL;
+  if (n > 12) n = 12;
+  argv[0] = obj;
+  for (i = 0; i < n; i++) argv[i + 1] = PN_TUPLE_AT(args, i);
+  return potion_call(P, m, n + 1, argv);
+}
 static PN p6_fh_say(Potion *P, PN cl, PN self, PN s) { return potion_send(self, PN_STR("p5say"), p6_strval(P, s)); }
 static PN p6_program(Potion *P, PN cl, PN self) { return p6_iopath_new(P, p6_program_name(P, cl, self)); }
 static PN p6_str_slurp(Potion *P, PN cl, PN self) { return p6_slurp(P, cl, self, self); }
@@ -2189,6 +2200,7 @@ void Potion_Init_libp6(Potion *P) {
   P6_METHOD(p6_hash,    "args=u");
   P6_METHOD(p6_tohash,  "list=o");
   potion_method(P->lobby, "p6_given", p6_given, "v=o");
+  potion_method(P->lobby, "p6_safecall", p6_safecall, "obj=o,name=o,args=o");
   potion_method(P->lobby, "p6_named", p6_named, "mode=o,a=o,b=o,c=o");
   potion_method(P->lobby, "p6_isa", p6_isa, "v=o,type=o");
   P6_METHOD(p6_matchstr, "a=o");
