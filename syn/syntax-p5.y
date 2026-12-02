@@ -17,8 +17,8 @@ static int p5_mop_mark(struct _GREG *G);
 static int p5_mop_step(struct _GREG *G, int kind);
 static int p5_mop_done(struct _GREG *G, int kind);
 static int p5_lb_not_hashref(struct _GREG *G);
-static int p5_bm_hit(struct _GREG *G);
-static int p5_bm_begin(struct _GREG *G);
+static int p5_bm_hit(struct _GREG *G, int id);
+static int p5_bm_begin(struct _GREG *G, int id);
 static int p5_bm_done(struct _GREG *G, int ok);
 static void p5_bm_reset(struct _GREG *G);
 static int p5_lb_bare_block_guard(struct _GREG *G);
@@ -5846,7 +5846,8 @@ eqterm = c:cmps
 # && binds tighter than || // xor
 andeqs = c:eqterm ( and !'=' x:eqterm { c = PN_OP(AST_AND, p5_unparen(P, c), p5_unparen(P, x)) } )*
       { $$ = c }
-eqs = c:andeqs
+eqs = &{ p5_bm_hit(G, 1) } | &{ p5_bm_begin(G, 1) } ( eqsraw &{ p5_bm_done(G, 1) } | &{ p5_bm_done(G, 0) } )
+eqsraw = c:andeqs
       ( or !'=' x:andeqs       { c = PN_OP(AST_OR, p5_unparen(P, c), p5_unparen(P, x)) }
       | "xor" !utfw - x:andeqs { c = p5_bitop(P, G->lineno, P->line, "p5lxor", c, x) }
       | "//" !'=' - x:andeqs   { c = p5_defor(P, G->lineno, P->line, c, x) })*
@@ -6600,7 +6601,7 @@ readline = '<>' - { $$ = PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5argvread"), 
 local-mark = '' { p5_local_blockstart(P); }
 repl-mark = '' { if (p5_repl) p5_local_blockstart(P); }   # the input of p2 -d is one scope: `local` is restored at its end
 # `{ ... }` bodies of if/while/sub/do/eval/...: a block, never an anonymous hash, so a list may end it without a semicolon
-block = &{ p5_bm_hit(G) } | &{ p5_bm_begin(G) } ( blockraw &{ p5_bm_done(G, 1) } | &{ p5_bm_done(G, 0) } )
+block = &{ p5_bm_hit(G, 0) } | &{ p5_bm_begin(G, 0) } ( blockraw &{ p5_bm_done(G, 1) } | &{ p5_bm_done(G, 0) } )
 blockraw = &{ p5_lb(1) } ( b:blockbody &{ p5_lb(-1) } { $$ = b } | &{ p5_lb_fail() } )
 lbblock = b:block { $$ = b }
 # the body alone: a bare `{` at the start of a statement is a block or an anonymous hash (perl guesses), so no flag
@@ -7902,18 +7903,19 @@ static int p5_qgd_at(struct _GREG *G) {
   return p5_qgdn && G->pos + p5_qgdn <= G->limit && !memcmp(G->buf + G->pos, p5_qgd, p5_qgdn);
 }
 
-/* Packrat memo of the `block` rule. greg backtracks without memoization and a `{ }` body is tried by many
- * alternatives at the same position (stmt `do BLOCK while`, the expression alternatives, ...): nested
- * `do { do { .. } }` / `sub { sub { .. } }` blocks were reparsed ~20 times per level (op/do.t took 18s to
- * parse). A block result only depends on the position and the parse-time depth counters (the actions are
- * deferred thunks), so a successful parse records its thunk segment and end position, and the next attempt
- * at the same position replays them; a failure is recorded too. The memo belongs to one GREG between commits.
- * A new parse-time state that a predicate inside a block reads must become part of the key (lb, qd). */
-typedef struct { int pos, lb, qd, ok, end, begin, tend, n; yythunk *th; } p5_bm_entry;
+/* Packrat memo of the `block` and `eqs` rules. greg backtracks without memoization and a `{ }` body or an
+ * expression is tried by many alternatives at the same position (stmt `do BLOCK while`, the expression
+ * alternatives, ...): nested `do { do { .. } }` / `sub { sub { .. } }` blocks were reparsed ~20 times per level
+ * (op/do.t took 18s to parse), nested `[[..]]` / `{a=>{..}}` / `((..))` ~5 times. A rule result only depends on
+ * the position and the parse-time depth counters (the actions are deferred thunks), so a successful parse
+ * records its thunk segment and end position, and the next attempt at the same position replays them; a
+ * failure is recorded too. The memo belongs to one GREG between commits.
+ * A new parse-time state that a predicate inside these rules reads must become part of the key (lb, qd). */
+typedef struct { int id, pos, lb, qd, ok, end, begin, tend, n; yythunk *th; } p5_bm_entry;
 static p5_bm_entry *p5_bm_tab;
 static int p5_bm_cap, p5_bm_cnt, p5_bm_off;
 static struct _GREG *p5_bm_owner;
-static struct { int pos, thunkpos, lb, qd; } p5_bm_stack[256];
+static struct { int id, pos, thunkpos, lb, qd; } p5_bm_stack[4096];
 static int p5_bm_sp;
 static void p5_bm_reset(struct _GREG *G) {
   int i;
@@ -7922,14 +7924,17 @@ static void p5_bm_reset(struct _GREG *G) {
   p5_bm_tab = NULL; p5_bm_cap = p5_bm_cnt = p5_bm_sp = 0;
   p5_bm_owner = G; p5_bm_off = G ? G->offset : 0;
 }
-static unsigned p5_bm_hash(int pos, int lb, int qd) { return (unsigned)pos * 2654435761u ^ (unsigned)lb * 40503u ^ (unsigned)qd * 977u; }
+static unsigned p5_bm_hash(int id, int pos, int lb, int qd) {
+  return ((unsigned)pos * 2654435761u) ^ (unsigned)id * 0x9e3779b9u ^ (unsigned)lb * 40503u ^ (unsigned)qd * 977u;
+}
 #define P5_BM_USED(e) ((e).th || (e).n < 0)
-static p5_bm_entry *p5_bm_find(struct _GREG *G, int pos, int lb, int qd) {
+static p5_bm_entry *p5_bm_find(struct _GREG *G, int id, int pos, int lb, int qd) {
   unsigned i;
   if (G != p5_bm_owner || G->offset != p5_bm_off) p5_bm_reset(G);
   if (!p5_bm_cap) return NULL;
-  for (i = p5_bm_hash(pos, lb, qd) & (p5_bm_cap - 1); P5_BM_USED(p5_bm_tab[i]); i = (i + 1) & (p5_bm_cap - 1))
-    if (p5_bm_tab[i].pos == pos && p5_bm_tab[i].lb == lb && p5_bm_tab[i].qd == qd) return &p5_bm_tab[i];
+  for (i = p5_bm_hash(id, pos, lb, qd) & (p5_bm_cap - 1); P5_BM_USED(p5_bm_tab[i]); i = (i + 1) & (p5_bm_cap - 1))
+    if (p5_bm_tab[i].pos == pos && p5_bm_tab[i].id == id && p5_bm_tab[i].lb == lb && p5_bm_tab[i].qd == qd)
+      return &p5_bm_tab[i];
   return NULL;
 }
 static void p5_bm_store(p5_bm_entry e) {
@@ -7943,13 +7948,13 @@ static void p5_bm_store(p5_bm_entry e) {
     for (j = 0; j < oc; j++) if (P5_BM_USED(old[j])) p5_bm_store(old[j]);
     free(old);
   }
-  for (i = p5_bm_hash(e.pos, e.lb, e.qd) & (p5_bm_cap - 1); P5_BM_USED(p5_bm_tab[i]); i = (i + 1) & (p5_bm_cap - 1)) ;
+  for (i = p5_bm_hash(e.id, e.pos, e.lb, e.qd) & (p5_bm_cap - 1); P5_BM_USED(p5_bm_tab[i]); i = (i + 1) & (p5_bm_cap - 1)) ;
   p5_bm_tab[i] = e; p5_bm_cnt++;
 }
 /* a recorded success at this position: replay its thunks */
-static int p5_bm_hit(struct _GREG *G) {
+static int p5_bm_hit(struct _GREG *G, int id) {
   int i;
-  p5_bm_entry *e = p5_bm_find(G, G->pos, p5_lb_depth, p5_quasi_depth);
+  p5_bm_entry *e = p5_bm_find(G, id, G->pos, p5_lb_depth, p5_quasi_depth);
   if (!e || !e->ok) return 0;
   for (i = 0; i < e->n; i++)
     yyDo(G, e->th[i].action, e->th[i].begin, e->th[i].end, e->th[i].name);
@@ -7957,10 +7962,10 @@ static int p5_bm_hit(struct _GREG *G) {
   return 1;
 }
 /* start a real parse, unless a result is recorded here (a success was taken by p5_bm_hit) */
-static int p5_bm_begin(struct _GREG *G) {
-  if (p5_bm_find(G, G->pos, p5_lb_depth, p5_quasi_depth)) return 0;
+static int p5_bm_begin(struct _GREG *G, int id) {
+  if (p5_bm_find(G, id, G->pos, p5_lb_depth, p5_quasi_depth)) return 0;
   if (p5_bm_sp >= (int)(sizeof(p5_bm_stack) / sizeof(p5_bm_stack[0]))) { p5_bm_sp++; return 1; } /* too deep: no record */
-  p5_bm_stack[p5_bm_sp].pos = G->pos; p5_bm_stack[p5_bm_sp].thunkpos = G->thunkpos;
+  p5_bm_stack[p5_bm_sp].id = id; p5_bm_stack[p5_bm_sp].pos = G->pos; p5_bm_stack[p5_bm_sp].thunkpos = G->thunkpos;
   p5_bm_stack[p5_bm_sp].lb = p5_lb_depth; p5_bm_stack[p5_bm_sp].qd = p5_quasi_depth;
   p5_bm_sp++;
   return 1;
@@ -7971,7 +7976,7 @@ static int p5_bm_done(struct _GREG *G, int ok) {
   if (G != p5_bm_owner || p5_bm_sp == 0) return ok;
   sp = --p5_bm_sp;
   if (sp >= (int)(sizeof(p5_bm_stack) / sizeof(p5_bm_stack[0]))) return ok;
-  e.pos = p5_bm_stack[sp].pos; e.lb = p5_bm_stack[sp].lb; e.qd = p5_bm_stack[sp].qd;
+  e.id = p5_bm_stack[sp].id; e.pos = p5_bm_stack[sp].pos; e.lb = p5_bm_stack[sp].lb; e.qd = p5_bm_stack[sp].qd;
   e.ok = ok; e.end = G->pos; e.begin = G->begin; e.tend = G->end; e.th = NULL;
   e.n = ok ? G->thunkpos - p5_bm_stack[sp].thunkpos : -1; /* n < 0 without th: a recorded failure or an empty success */
   if (e.n > 0) {
