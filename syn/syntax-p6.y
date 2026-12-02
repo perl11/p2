@@ -1244,7 +1244,11 @@ integer =
 integer_int =
     <[0-9]+> { $$ = PVIP_node_new_intf(&(G->data), PVIP_NODE_INT, yytext, yyleng, 10); }
 
-string = dq_string | sq_string
+string = dq_string | sq_string | cq_string
+
+# ｢...｣ (Q): a literal string, no escapes and no interpolation; nested ｢｣ pairs are part of it
+cq_string = '｢' < cq_body > '｣' { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, yytext, yyleng); }
+cq_body = ( '｢' cq_body '｣' | !'｣' . )*
 
 dq_string =
     (
