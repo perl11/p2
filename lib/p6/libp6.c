@@ -683,6 +683,95 @@ static PN p6_seq_cmp_end(Potion *P, PN v, PN end, int up) {
   double x = p6c_dbl(v), e = p6c_dbl(end);
   return PN_BOOL(up ? x > e : x < e);
 }
+/* the last K values of the tuple OUT as a tuple, nil when it has fewer */
+static PN p6_seq_last(Potion *P, PN out, long k) {
+  PN t = PN_TUP0();
+  long n = (long)PN_TUPLE_LEN(out), i;
+  if (n < k) return PN_NIL;
+  for (i = n - k; i < n; i++) t = PN_PUSH(t, PN_TUPLE_AT(out, i));
+  return t;
+}
+/* a terminator closure of arity K (a block without parameters takes the topic: 1) on the last K values */
+static int p6_seq_term(Potion *P, PN b, PN out) {
+  long k = PN_CLOSURE(b)->arity > 0 ? PN_CLOSURE(b)->arity : 1;
+  PN args = p6_seq_last(P, out, k);
+  return args != PN_NIL && PN_TEST(p6_invoke(P, b, P->lobby, args));
+}
+PN p6_seq(Potion *P, PN cl, PN self, PN a, PN b, PN inf, PN excl) {
+  PN out = PN_TUP0(), seeds = PN_IS_TUPLE(a) ? a : PN_TUP(a), v, gen = PN_NIL;
+  PN_SIZE n = PN_TUPLE_LEN(seeds), i;
+  long count = 0, limit = PN_TEST(inf) || !PN_IS_NUM(b) ? 10000 : 20000000; /* no end value: at most 10000 */
+  int hit = 0;
+  int is_cl = PN_IS_CLOSURE(b), geo = 0, up = 1;
+  double step = 1, ratio = 1;
+  if (n && PN_IS_CLOSURE(PN_TUPLE_AT(seeds, n - 1))) { gen = PN_TUPLE_AT(seeds, n - 1); n--; } /* 1, * + 2 ... : a generator */
+  for (i = 0; i < n; i++) {
+    out = PN_PUSH(out, PN_TUPLE_AT(seeds, i));
+    if (is_cl && p6_seq_term(P, b, out)) { hit = 1; goto done; } /* the terminator may hit a seed already */
+  }
+  if (gen != PN_NIL) { /* each next value is the generator on the last values (its arity) */
+    long k = PN_CLOSURE(gen)->arity;
+    if (limit > 10000) limit = 10000; /* a generator need not reach the end value */
+    while (count++ < limit) {
+      PN args = p6_seq_last(P, out, k), nv;
+      if (args == PN_NIL) break;
+      nv = p6_invoke(P, gen, P->lobby, args);
+      if (!is_cl && !PN_TEST(inf) && PN_IS_NUM(b) && PN_IS_NUM(nv) && n && PN_TEST(p6_seq_cmp_end(P, nv, b, p6c_dbl(b) >= p6c_dbl(PN_TUPLE_AT(out, 0))))) break;
+      out = PN_PUSH(out, nv);
+      if (is_cl && p6_seq_term(P, b, out)) { hit = 1; break; }
+      if (!is_cl && !PN_TEST(inf) && PN_IS_NUM(b) && PN_IS_NUM(nv) && p6c_dbl(nv) == p6c_dbl(b)) { hit = 1; break; }
+    }
+    goto done;
+  }
+  if (n == 0) return out;
+  v = PN_TUPLE_AT(seeds, n - 1);
+  if (PN_IS_STR(v) && !is_cl && PN_IS_STR(b)) { /* "a" ... "e", "e" ... "a": codepoints */
+    unsigned long c, e;
+    char u[8];
+    long k1, k2;
+    unsigned long *ca = p6_cps(v, &k1), *cb = p6_cps(b, &k2);
+    if (k1 != 1 || k2 != 1) { free(ca); free(cb); return out; }
+    c = ca[0]; e = cb[0]; free(ca); free(cb);
+    while (c != e && count++ < limit) {
+      c = c < e ? c + 1 : c - 1;
+      out = PN_PUSH(out, potion_str2(P, u, p6_cp_enc(c, u)));
+    }
+    hit = 1;
+    goto done;
+  }
+  if (!PN_IS_NUM(v)) return out;
+  if (n >= 3) {
+    double s1 = p6c_dbl(PN_TUPLE_AT(seeds, n - 3)), s2 = p6c_dbl(PN_TUPLE_AT(seeds, n - 2)), s3 = p6c_dbl(v);
+    if (s2 - s1 != s3 - s2 && s1 != 0 && s2 != 0 && s2 / s1 == s3 / s2) { geo = 1; ratio = s3 / s2; }
+    else step = s3 - s2;
+  } else if (n == 2) step = p6c_dbl(v) - p6c_dbl(PN_TUPLE_AT(seeds, 0));
+  else if (!is_cl && !PN_TEST(inf) && PN_IS_NUM(b)) step = p6c_dbl(b) >= p6c_dbl(v) ? 1 : -1;
+  up = geo ? (ratio >= 1) : step >= 0;
+  if (!is_cl && !PN_TEST(inf) && PN_IS_NUM(b)) { /* the seeds may already pass the end */
+    PN t = PN_TUP0();
+    for (i = 0; i < n; i++) {
+      PN s = PN_TUPLE_AT(seeds, i);
+      if (PN_TEST(p6_seq_cmp_end(P, s, b, up))) return t;
+      t = PN_PUSH(t, s);
+    }
+  }
+  while (count++ < limit) {
+    double x = geo ? p6c_dbl(v) * ratio : p6c_dbl(v) + step;
+    PN nv = p6c_num(P, x);
+    if (!is_cl && !PN_TEST(inf) && PN_IS_NUM(b) && PN_TEST(p6_seq_cmp_end(P, nv, b, up))) break;
+    out = PN_PUSH(out, nv);
+    v = nv;
+    if (is_cl && p6_seq_term(P, b, out)) { hit = 1; break; }
+    if (!is_cl && !PN_TEST(inf) && PN_IS_NUM(b) && x == p6c_dbl(b)) { hit = 1; break; }
+  }
+done:
+  if (PN_TEST(excl) && hit && PN_TUPLE_LEN(out) > 0) { /* ...^ : without the value that ends it */
+    PN t = PN_TUP0(); PN_SIZE j;
+    for (j = 0; j + 1 < PN_TUPLE_LEN(out); j++) t = PN_PUSH(t, PN_TUPLE_AT(out, j));
+    return t;
+  }
+  return out;
+}
 
 PN p6_minmax(Potion *P, PN cl, PN self, PN a, PN b) {
   /* minmax: min or max depending on context */
@@ -2261,7 +2350,7 @@ void Potion_Init_libp6(Potion *P) {
   P6_METHOD(p6_cross,     "a=o,b=o");
   P6_METHOD(p6_reduce,    "a=o,b=o");
   P6_METHOD(p6_chain,     "a=o,b=o");
-  P6_METHOD(p6_seq,       "a=o,b=o");
+  P6_METHOD(p6_seq,       "a=o,b=o|inf=o,excl=o");
   P6_METHOD(p6_minmax,    "a=o,b=o");
   P6_METHOD(p6_zip,       "a=o,b=o");
   P6_METHOD(p6_upto,      "a=o");
