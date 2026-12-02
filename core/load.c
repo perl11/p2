@@ -178,7 +178,9 @@ char *potion_find_file(Potion *P, char *str, PN_SIZE str_len) {
 /// dlopen the library found by potion_find_file, and release the malloc'ed path
 void *potion_dlopen_find(Potion *P, char *str) {
   char *path = potion_find_file(P, str, 0);
-  void *h = dlopen(path, RTLD_LAZY);
+  void *h = path ? dlopen(path, RTLD_LAZY) : NULL;
+  if (path && !h) /* found but not loadable (an unresolved symbol, ...): say so, else every native of it is silently missing */
+    fprintf(stderr, "** error loading %s: %s\n", path, dlerror());
   free(path);
   return h;
 }
