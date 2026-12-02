@@ -216,16 +216,20 @@ last_stmt = 'last' { $$ = PVIP_node_new_children(&(G->data), PVIP_NODE_LAST); }
 next_stmt = 'next' { $$ = PVIP_node_new_children(&(G->data), PVIP_NODE_NEXT); }
 
 has_stmt =
-    {default=NULL; } 'has' ws+ v:attr_vars ( -  '=' - default:expr )? eat_terminator {
+    {default=NULL; } 'has' ws+ ( attr_type ws+ )? v:attr_vars attr_traits ( -  '=' - default:expr )? eat_terminator {
         $$ = CHILDREN2(PVIP_NODE_HAS, v, MAYBE(default));
     }
+# has Int $.x / has Array[Str] $!a / has Foo::Bar:D $.b: the type is not checked
+attr_type = [A-Z] [A-Za-z0-9_]* ( '::' [A-Za-z_] [A-Za-z0-9_]* )* ( ':' [DU_] )? ( '[' [^\]]* ']' )?
+# has $.x is rw / is required / is default(5): the traits are accepted and ignored
+attr_traits = ( ws+ 'is' ws+ [a-z] [-a-z]* ( '(' [^)]* ')' )? )*
 
 # $.var
 # $!var
 # @!var
 # @.var
 attr_vars =
-    < [$@%] [.!]? [a-z]+> {
+    < [$@%] [.!]? [A-Za-z_] ( [A-Za-z0-9_] | [-'] [A-Za-z_] )* > {
         $$=PVIP_node_new_string(&(G->data), PVIP_NODE_ATTRIBUTE_VARIABLE, yytext, yyleng);
     }
     | scalar
