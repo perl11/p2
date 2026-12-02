@@ -3644,6 +3644,12 @@ static PN p5_flatten1(Potion *P, PN list_ast) {
   { PN all = p5_readline_all(P, PN_TUPLE_AT(items, 0)); /* @a = <FH>: all the records */
     if (all != PN_NIL) return all; }
   only = p5_listctx(P, PN_TUPLE_AT(items, 0));
+  { /* ((LIST)): the inner parentheses add nothing in list context */
+    PN in = only;
+    while (PN_IS_PTR(in) && PN_VTYPE(in) == PN_TSOURCE && PN_PART(in) == AST_EXPR && PN_IS_TUPLE(PN_S(in, 0)) && PN_TUPLE_LEN(PN_S(in, 0)) == 1) in = PN_TUPLE_AT(PN_S(in, 0), 0);
+    if (PN_IS_PTR(in) && PN_VTYPE(in) == PN_TSOURCE && PN_PART(in) == AST_LIST && PN_IS_TUPLE(PN_S(in, 0)) && PN_TUPLE_LEN(PN_S(in, 0)) > 0)
+      return PN_TUPLE_LEN(PN_S(in, 0)) == 1 ? p5_flatten1(P, in) : p5_flatten_multi(P, 0, PN_NIL, in);
+  }
   if (p5_arrayish(P, only)) return only;
   if (PN_PART(only) == AST_EXPR && PN_IS_TUPLE(PN_S(only, 0)) &&
       PN_TUPLE_LEN(PN_S(only, 0)) == 1) {
