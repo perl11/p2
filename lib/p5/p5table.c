@@ -2,6 +2,7 @@
   p5 list natives on top of the core PNTuple: @_ builder, a..b, map/grep/sort.
 
   (c) 2026 perl11.com */
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
@@ -181,6 +182,53 @@ static PN p5_range(Potion *P, PN cl, PN self, PN lo, PN hi) {
   for (i = 0; i < n; i++)
     PN_TUPLE_AT(t, i) = PN_NUM(PN_INT(lo) + i);
   return t;
+}
+
+/* A..B / A...B in scalar context: the flip-flop. p5flip(ID, THREE, A, B, KA, KB): ID is the source site
+ * (each one keeps its own state), A and B are closures, or constants when KA / KB (compared with $.).
+ * False ("") until A is true, then the sequence number 1, 2, .. up to the one where B is true, which
+ * gets "E0" appended; `..` tests B already on the round A became true, `...` on the next one. */
+static struct { char on; long n; } *p5_ff;
+static long p5_ff_cap;
+static int p5_ff_true(PN v) {
+  if (v == PN_NIL || v == PN_FALSE || v == PN_P5NOARG) return 0;
+  if (PN_IS_INT(v)) return PN_INT(v) != 0;
+  if (PN_IS_DBL(v)) return PN_DBL(v) != 0;
+  if (PN_IS_STR(v)) return PN_STR_LEN(v) && !(PN_STR_LEN(v) == 1 && PN_STR_PTR(v)[0] == '0');
+  return 1;
+}
+static int p5_ff_side(Potion *P, PN v, PN konst) {
+  if (PN_TEST(konst)) { /* a constant operand is compared with $., the line number of the last read */
+    PN ln = potion_send(P->lobby, PN_STR("$."));
+    double a = PN_IS_NUM(v) ? PN_DBL(v) : PN_IS_STR(v) ? strtod(PN_STR_PTR(v), NULL) : 0;
+    double b = PN_IS_NUM(ln) ? PN_DBL(ln) : PN_IS_STR(ln) ? strtod(PN_STR_PTR(ln), NULL) : 0;
+    return ln != PN_NIL && a == b;
+  }
+  return p5_ff_true(p5_call_method(P, v, P->lobby, PN_NIL));
+}
+static PN p5_flip(Potion *P, PN cl, PN self, PN id, PN three, PN a, PN b, PN ka, PN kb) {
+  long i = PN_INT(id);
+  if (i >= p5_ff_cap) {
+    long nc = i + 16;
+    p5_ff = realloc(p5_ff, nc * sizeof(*p5_ff));
+    if (!p5_ff) potion_allocation_error();
+    memset(p5_ff + p5_ff_cap, 0, (nc - p5_ff_cap) * sizeof(*p5_ff));
+    p5_ff_cap = nc;
+  }
+  if (!p5_ff[i].on) {
+    if (!p5_ff_side(P, a, ka)) return PN_STR("");
+    p5_ff[i].on = 1; p5_ff[i].n = 1;
+    if (!PN_TEST(three) && p5_ff_side(P, b, kb)) { p5_ff[i].on = 0; return PN_STR("1E0"); }
+    return PN_NUM(1);
+  }
+  p5_ff[i].n++;
+  if (p5_ff_side(P, b, kb)) {
+    char buf[32];
+    p5_ff[i].on = 0;
+    snprintf(buf, sizeof buf, "%ldE0", p5_ff[i].n);
+    return PN_STR(buf);
+  }
+  return PN_NUM(p5_ff[i].n);
 }
 
 /* ---- each / list helpers ---- */
@@ -651,6 +699,7 @@ void p5_table_init(Potion *P) {
   PN tpl_vt = PN_VTABLE(PN_TTUPLE);
   potion_method(P->lobby, "p5args", p5_args, "a0=o,a1=o,a2=o,a3=o,a4=o,a5=o,a6=o,a7=o,a8=o,a9=o,a10=o,a11=o");
   potion_method(P->lobby, "p5range", p5_range, "lo=o,hi=o");
+  potion_method(P->lobby, "p5flip", p5_flip, "id=N,three=o,a=o,b=o,ka=o,kb=o");
   potion_method(tpl_vt, "p5slice", p5_slice, "cont=o");
   potion_method(tpl_vt, "p5lsave", p5_lsave, "key=o");
   potion_method(PN_VTABLE(PN_TTABLE), "p5lsave", p5_lsave, "key=o");

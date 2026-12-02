@@ -3165,8 +3165,66 @@ static PN p5_each_scalar(Potion *P, long lineno, PN line, PN u) {
   return potion_source(P, AST_EXPR, PN_PUSH(PN_S(u, 0), potion_source(P, AST_MSG, PN_STR("p5eachk"), PN_NIL, PN_NIL, lineno, line)),
                        PN_NIL, PN_NIL, lineno, line);
 }
+/* the `...` range nodes (by identity): the flip-flop does not test the right side on the round the left one became true */
+static PN p5_range3;
+static PN p5_range_note(Potion *P, PN r, PN dots) {
+  if (dots == PN_NUM(3)) {
+    if (!p5_range3) { p5_range3 = PN_TUP0(); potion_gc_root(P, &p5_range3); }
+    p5_range3 = PN_PUSH(p5_range3, r);
+  }
+  return r;
+}
+/* EXPR[MSG p5range LIST(a, b)]: a..b */
+static int p5_is_range(PN u) {
+  PN m, l;
+  if (!(PN_IS_PTR(u) && PN_VTYPE(u) == PN_TSOURCE && PN_PART(u) == AST_EXPR && PN_IS_TUPLE(PN_S(u, 0)) && PN_TUPLE_LEN(PN_S(u, 0)) == 1)) return 0;
+  m = PN_TUPLE_AT(PN_S(u, 0), 0);
+  if (!(PN_IS_PTR(m) && PN_VTYPE(m) == PN_TSOURCE && PN_PART(m) == AST_MSG && PN_IS_STR(PN_S(m, 0)) && !strcmp(PN_STR_PTR(PN_S(m, 0)), "p5range"))) return 0;
+  l = PN_S(m, 1);
+  return PN_IS_PTR(l) && PN_VTYPE(l) == PN_TSOURCE && PN_PART(l) == AST_LIST && PN_IS_TUPLE(PN_S(l, 0)) && PN_TUPLE_LEN(PN_S(l, 0)) == 2;
+}
+/* a..b in scalar context is the flip-flop: p5flip(site, three, A, B, constA, constB), A and B closures, a numeric
+ * literal operand stays a value (the native compares it with $.) */
+static long p5_ff_sites;
+static PN p5_flipflop(Potion *P, long lineno, PN line, PN u) {
+  PN m = PN_TUPLE_AT(PN_S(u, 0), 0), ops = PN_S(PN_S(m, 1), 0), args, k[2];
+  int three = 0, i;
+  PN_SIZE j;
+  for (j = 0; p5_range3 && j < PN_TUPLE_LEN(p5_range3); j++) if (PN_TUPLE_AT(p5_range3, j) == u) three = 1;
+  args = PN_PUSH(PN_TUP(potion_source(P, AST_VALUE, PN_NUM(p5_ff_sites++), PN_NIL, PN_NIL, lineno, line)),
+                 potion_source(P, AST_VALUE, three ? PN_TRUE : PN_FALSE, PN_NIL, PN_NIL, lineno, line));
+  for (i = 0; i < 2; i++) {
+    PN x = PN_TUPLE_AT(ops, i), v = x;
+    while (PN_IS_PTR(v) && PN_VTYPE(v) == PN_TSOURCE && PN_PART(v) == AST_EXPR && PN_IS_TUPLE(PN_S(v, 0)) && PN_TUPLE_LEN(PN_S(v, 0)) == 1)
+      v = PN_TUPLE_AT(PN_S(v, 0), 0);
+    if (PN_IS_PTR(v) && PN_VTYPE(v) == PN_TSOURCE && PN_PART(v) == AST_VALUE && PN_IS_NUM(PN_S(v, 0))) {
+      args = PN_PUSH(args, v); k[i] = PN_TRUE;
+    } else {
+      PN proto = potion_source(P, AST_PROTO, potion_source(P, AST_LIST, PN_NIL, PN_NIL, PN_NIL, lineno, line),
+                               potion_source(P, AST_BLOCK, PN_TUP(x), PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line);
+      args = PN_PUSH(args, potion_source(P, AST_EXPR, PN_TUP(proto), PN_NIL, PN_NIL, lineno, line)); k[i] = PN_FALSE;
+    }
+  }
+  for (i = 0; i < 2; i++) args = PN_PUSH(args, potion_source(P, AST_VALUE, k[i], PN_NIL, PN_NIL, lineno, line));
+  return potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5flip"),
+           potion_source(P, AST_LIST, args, PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
+}
+/* an operand of && || in a condition: (a..b) is the flip-flop */
+static PN p5_ffop(Potion *P, long lineno, PN line, PN e) {
+  PN u = p5_unparen(P, e);
+  return p5_is_range(u) ? p5_flipflop(P, lineno, line, u) : u;
+}
+/* $x = a..b: the flip-flop for a scalar target */
+static PN p5_scalar_range(Potion *P, long lineno, PN line, PN l, PN e) {
+  int scalar;
+  while (PN_IS_PTR(l) && PN_VTYPE(l) == PN_TSOURCE && PN_PART(l) == AST_EXPR && PN_IS_TUPLE(PN_S(l, 0)) && PN_TUPLE_LEN(PN_S(l, 0)) == 1)
+    l = PN_TUPLE_AT(PN_S(l, 0), 0); /* the lhs of an expression assignment is EXPR[MSG $x] */
+  scalar = PN_IS_PTR(l) && PN_VTYPE(l) == PN_TSOURCE && PN_PART(l) == AST_MSG && PN_IS_STR(PN_S(l, 0)) && PN_STR_PTR(PN_S(l, 0))[0] == '$';
+  return scalar && p5_is_range(e) ? p5_flipflop(P, lineno, line, e) : e;
+}
 static PN p5_cond(Potion *P, long lineno, PN line, PN e) {
   PN caps[PN_AST_CAPS], u = p5_unparen(P, e);
+  if (p5_is_range(u)) return p5_flipflop(P, lineno, line, u);
   if (!p5_pat_cond) { /* EXPR[ ?0 ] and a plain array MSG "@*" without args */
     p5_pat_cond = potion_source(P, AST_EXPR, PN_TUP(potion_ast_wild(P, 0)), PN_NIL, PN_NIL, 0, PN_NIL); potion_gc_root(P, &p5_pat_cond);
     p5_pat_cond_arr = potion_source(P, AST_MSG, PN_STR("@*"), PN_NIL, potion_ast_wild(P, -1), 0, PN_NIL);
@@ -5388,15 +5446,16 @@ cond-rhs = r:listrhs &(- ')') &(!("or" | "and") !utfw) { $$ = r }
 listitem = fatkey | mylassign | myassign | myopassign | rangeset
 callitem = fatkey | rangeset
 # a..b in list context: p5range(a, b) returns the tuple of integers
-range = a:eqs - ( "..." | ".." !'.' ) - b:eqs
-          { $$ = PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5range"),
-                    PN_AST(LIST, PN_PUSH(PN_TUP(a), b))))) }
+dots = "..." { $$ = PN_NUM(3) } | ".." !'.' { $$ = PN_NUM(2) }
+range = a:eqs - d:dots - b:eqs
+          { $$ = p5_range_note(P, PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5range"),
+                    PN_AST(LIST, PN_PUSH(PN_TUP(a), b))))), d) }
 
 # a..b or any other term: parsed once (trying `range` and then `sets` parsed the term twice, exponential in the nesting of anonymous subs)
-rangeonly = a:sets - ( "..." | ".." !'.' ) - b:eqs
-          { $$ = PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5range"), PN_AST(LIST, PN_PUSH(PN_TUP(a), b))))) }
-rangeset = a:sets ( - ( "..." | ".." !'.' ) - b:eqs
-          { a = PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5range"), PN_AST(LIST, PN_PUSH(PN_TUP(a), b))))) } )? { $$ = a }
+rangeonly = a:sets - d:dots - b:eqs
+          { $$ = p5_range_note(P, PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5range"), PN_AST(LIST, PN_PUSH(PN_TUP(a), b))))), d) }
+rangeset = a:sets ( - d:dots - b:eqs
+          { a = p5_range_note(P, PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5range"), PN_AST(LIST, PN_PUSH(PN_TUP(a), b))))), d) } )? { $$ = a }
 
 listexprs = e1:listitem      { $$ = e1 = PN_IS_TUPLE(e1) ? e1 : PN_TUP(e1) }
         ( - (comma|fatcomma) ( - comma )* - e2:listitem   { $$ = e1 = PN_PUSH(e1, e2) } )*
@@ -5576,10 +5635,10 @@ ifstmt = UNLESS e:ifexpr s1:block ELSE s2:block
          (ELSIF e1:ifexpr f:block     { $$ = e = PN_PUSH(PN_TUPIF(e), PN_AST3(MSG, PN_elsif, PN_AST(LIST, PN_TUP(e1)), f)) } )*
          (ELSE s2:block               { $$ = PN_PUSH(PN_TUPIF(e), PN_AST3(MSG, PN_else, PN_NIL, s2)) } )?
 ifexpr = list-start e:ifexpr0 - list-end { $$ = p5_cond(P, G->lineno, P->line, e) }
-ifexpr0 = mylassign | myassign | sets
+ifexpr0 = mylassign | myassign | rangeset   # a..b in a condition: the flip-flop (p5_cond)
 # '(COND)' ends the condition only at the end of the statement: '(a || b) == 0' is one expression
 ifnexpr = ifexpr &(- (semi | '}' | !. | ("if" | "unless" | "for" | "foreach" | "while" | "until") !utfw))
-        | a:sets &(- (semi | '}' | !. | ("if" | "unless" | "for" | "foreach" | "while" | "until") !utfw)) { $$ = p5_cond(P, G->lineno, P->line, a) }
+        | a:rangeset &(- (semi | '}' | !. | ("if" | "unless" | "for" | "foreach" | "while" | "until") !utfw)) { $$ = p5_cond(P, G->lineno, P->line, a) }
         | e:eqs { $$ = p5_cond(P, G->lineno, P->line, e) }
 
 # the empty alternatives return NIL explicitly: an optional 'x:rule?' leaves
@@ -5651,6 +5710,8 @@ assigndecl0 =
           { $$ = PN_AST2(ASSIGN, l, x) }
       | MY? l:hashvar assign x:rangeonly -    # my %h = 1..4
           { $$ = PN_AST2(ASSIGN, l, PN_AST(EXPR, PN_PUSH(PN_TUP(x), PN_AST(MSG, PN_STR("table"))))) }
+      | MY? l:scalar d:declattrs assign x:rangeonly -    # my $r = /a/ .. /b/: the flip-flop
+          { $$ = PN_AST2(ASSIGN, l, p5_scalar_range(P, G->lineno, P->line, l, x)) }
       | MY? l:listvar assign r:list !(- '[') rep c:eqs   # my @a = (LIST) x N
           { $$ = PN_AST2(ASSIGN, l, PN_AST(EXPR, PN_PUSH(PN_TUP(p5_listlit_array(P, r)),
                    PN_AST2(MSG, PN_STR("p5lrepeat"), PN_AST(LIST, PN_TUP(c)))))) }
@@ -5789,7 +5850,8 @@ listrhs = list
 
 #TODO most of these stack-like assign-expr cases can probably go away
 sets = e:eqs
-       ( assign s:sets       { e = PN_AST2(ASSIGN, e, p5_copy_rhs(P, e, s)) }
+       ( assign s:sets ( - d:dots - b:eqs { s = p5_range_note(P, PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5range"), PN_AST(LIST, PN_PUSH(PN_TUP(s), b))))), d) } )?
+                             { e = PN_AST2(ASSIGN, e, p5_copy_rhs(P, e, p5_scalar_range(P, G->lineno, P->line, e, s))) }   # $x = a..b: the flip-flop
        | or assign s:sets    { e = PN_AST2(ASSIGN, e, PN_OP(AST_OR, e, s)) }
        | and assign s:sets   { e = PN_AST2(ASSIGN, e, PN_OP(AST_AND, e, s)) }
        | or RETURN !(("if" | "unless" | "for" | "foreach" | "while" | "until") !utfw) s:listexprs -
@@ -5811,7 +5873,7 @@ sets = e:eqs
        | div assign s:sets   { e = PN_AST2(ASSIGN, e, PN_OP(AST_DIV, e, s)) }
        | rem assign s:sets   { e = PN_AST2(ASSIGN, e, PN_OP(AST_REM, e, s)) }
        | pow assign s:sets   { e = PN_AST2(ASSIGN, e, PN_OP(AST_POW, e, s)) }
-       | dot assign s:sets   { e = PN_AST2(ASSIGN, e, p5_cat2(P, G->lineno, P->line, e, s)) }
+       | dot assign s:rangeset { e = PN_AST2(ASSIGN, e, p5_cat2(P, G->lineno, P->line, e, p5_is_range(s) ? p5_flipflop(P, G->lineno, P->line, s) : s)) }
        | repeq s:sets        { e = PN_AST2(ASSIGN, e, PN_AST(EXPR, PN_PUSH(PN_TUP(e), PN_AST2(MSG, PN_STR("repeat"), PN_AST(LIST, PN_TUP(s)))))) }
        | "//" assign s:sets  { e = PN_AST2(ASSIGN, e, p5_defor(P, G->lineno, P->line, e, s)) })?
        { p5_top_scalar(e); $$ = p5_fix_assign(P, G->lineno, P->line, e) }
@@ -5844,11 +5906,11 @@ eqterm = c:cmps
       { $$ = c }
 
 # && binds tighter than || // xor
-andeqs = c:eqterm ( and !'=' x:eqterm { c = PN_OP(AST_AND, p5_unparen(P, c), p5_unparen(P, x)) } )*
+andeqs = c:eqterm ( and !'=' x:eqterm { c = PN_OP(AST_AND, p5_ffop(P, G->lineno, P->line, c), p5_ffop(P, G->lineno, P->line, x)) } )*
       { $$ = c }
 eqs = &{ p5_bm_hit(G, 1) } | &{ p5_bm_begin(G, 1) } ( eqsraw &{ p5_bm_done(G, 1) } | &{ p5_bm_done(G, 0) } )
 eqsraw = c:andeqs
-      ( or !'=' x:andeqs       { c = PN_OP(AST_OR, p5_unparen(P, c), p5_unparen(P, x)) }
+      ( or !'=' x:andeqs       { c = PN_OP(AST_OR, p5_ffop(P, G->lineno, P->line, c), p5_ffop(P, G->lineno, P->line, x)) }
       | "xor" !utfw - x:andeqs { c = p5_bitop(P, G->lineno, P->line, "p5lxor", c, x) }
       | "//" !'=' - x:andeqs   { c = p5_defor(P, G->lineno, P->line, c, x) })*
       ( '?' - t:eqs - ':' - f:eqs -
