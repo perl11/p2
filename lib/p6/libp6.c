@@ -15,6 +15,8 @@
 #include <time.h>
 #include <unistd.h>
 #include <sys/time.h>
+#include <sys/stat.h>
+#include <errno.h>
 
 #include "potion.h"
 #ifdef _WIN32 /* msvcrt has no strndup */
@@ -58,6 +60,7 @@ static PN p6c_gcd_(Potion *P, PN cl, PN self, PN o);
 static PN p6c_lcm_(Potion *P, PN cl, PN self, PN o);
 static PN p6c_str_succ(Potion *P, PN cl, PN self);
 static PN p6_table_bool(Potion *P, PN cl, PN self);
+PN p6_die(Potion *P, PN cl, PN self, PN msg);
 static const char *p6t_str(Potion *P, PN v, char *buf, size_t sz);
 
 /* ------------------------------------------------------------------ */
@@ -799,6 +802,8 @@ PN p6_atpos(Potion *P, PN cl, PN self, PN obj, PN idx) {
     if (i < 0 || i >= (long)PN_TUPLE_LEN(obj)) return PN_NIL;
     return PN_TUPLE_AT(obj, i);
   }
+  if (PN_IS_STR(obj) || PN_IS_NUM(obj) || PN_IS_BOOL(obj)) /* an item is a list of itself: "a"[0], for "a" -> $x */
+    return (PN_IS_NUM(idx) ? (long)PN_DBL(idx) : 0) == 0 ? obj : PN_NIL;
   return potion_send(obj, PN_STRN("at", 2), idx);
 }
 
@@ -1016,7 +1021,202 @@ static PN p6_conv_int(Potion *P, PN cl, PN self) {
   PN n = p6_conv_num(P, cl, self);
   return PN_IS_INT(n) ? n : PN_NUM((long)PN_DBL(n));
 }
-static PN p6_str_io(Potion *P, PN cl, PN self) { return self; }
+/* ---- IO::Path: "f".IO, $*PROGRAM; an object with one ivar, the path string ---- */
+static PN p6_iopath_vt;
+#define P6_IOPATH(self) (((struct PNObject *)(self))->ivars[0])
+static PN p6_iopath_new(Potion *P, PN path) {
+  PN o;
+  if (!PN_IS_STR(path)) path = p6_strval(P, path);
+  o = potion_object_new(P, PN_NIL, p6_iopath_vt);
+  P6_IOPATH(o) = path;
+  PN_TOUCH(o);
+  return o;
+}
+static int p6_is_iopath(Potion *P, PN v) { return PN_IS_PTR(v) && PN_TYPE(v) == potion_class_type(P, p6_iopath_vt); }
+/* the path text of an IO::Path or any value, as a malloc'ed C string (no GC pointer kept over allocations) */
+static char *p6_pathdup(Potion *P, PN v) {
+  PN s = p6_is_iopath(P, v) ? P6_IOPATH(v) : p6_strval(P, v);
+  char *r = malloc(PN_STR_LEN(s) + 1);
+  if (!r) potion_allocation_error();
+  memcpy(r, PN_STR_PTR(s), PN_STR_LEN(s)); r[PN_STR_LEN(s)] = 0;
+  return r;
+}
+static PN p6_str_io(Potion *P, PN cl, PN self) { return p6_iopath_new(P, self); }
+static PN p6_io_string(Potion *P, PN cl, PN self) { return P6_IOPATH(self); }
+static PN p6_io_self(Potion *P, PN cl, PN self) { return self; }
+static size_t p6_path_trim(const char *s, size_t n) { while (n > 1 && s[n - 1] == '/') n--; return n; } /* trailing slashes, not the root */
+/* the parent directory, as IO::Spec::Unix: "a/b" -> "a", "b" -> ".", "." -> "..", "/a" -> "/" */
+static char *p6_path_parent(const char *s) {
+  size_t n = p6_path_trim(s, strlen(s));
+  char *r = malloc(n + 4);
+  long i;
+  if (!r) potion_allocation_error();
+  if (n == 1 && s[0] == '/') { strcpy(r, "/"); return r; }
+  if (n == 1 && s[0] == '.') { strcpy(r, ".."); return r; }
+  if (n >= 2 && s[n - 1] == '.' && s[n - 2] == '.' && (n == 2 || s[n - 3] == '/')) { memcpy(r, s, n); strcpy(r + n, "/.."); return r; }
+  for (i = (long)n - 1; i >= 0 && s[i] != '/'; i--) ;
+  if (i < 0) strcpy(r, ".");
+  else if (i == 0) strcpy(r, "/");
+  else { n = p6_path_trim(s, (size_t)i); memcpy(r, s, n); r[n] = 0; }
+  return r;
+}
+static PN p6_io_parent(Potion *P, PN cl, PN self, PN levels) {
+  long k = PN_IS_INT(levels) ? PN_INT(levels) : 1;
+  char *p = p6_pathdup(P, self);
+  PN r;
+  while (k-- > 0) { char *q = p6_path_parent(p); free(p); p = q; }
+  r = p6_iopath_new(P, PN_STR(p));
+  free(p);
+  return r;
+}
+static PN p6_path_join(Potion *P, const char *dir, PN name) {
+  char *nm = p6_pathdup(P, name), *buf = malloc(strlen(dir) + strlen(nm) + 2);
+  PN r;
+  if (!buf) potion_allocation_error();
+  sprintf(buf, "%s%s%s", dir, *dir && dir[strlen(dir) - 1] == '/' ? "" : "/", nm);
+  r = p6_iopath_new(P, PN_STR(buf));
+  free(buf); free(nm);
+  return r;
+}
+static PN p6_io_add(Potion *P, PN cl, PN self, PN name) {
+  char *p = p6_pathdup(P, self);
+  PN r = p6_path_join(P, p, name);
+  free(p);
+  return r;
+}
+static PN p6_io_sibling(Potion *P, PN cl, PN self, PN name) {
+  char *p = p6_pathdup(P, self), *d = p6_path_parent(p);
+  PN r = !strcmp(d, ".") ? p6_iopath_new(P, name) : p6_path_join(P, d, name);
+  free(p); free(d);
+  return r;
+}
+static PN p6_io_basename(Potion *P, PN cl, PN self) {
+  char *p = p6_pathdup(P, self);
+  size_t n = p6_path_trim(p, strlen(p));
+  long i;
+  PN r;
+  for (i = (long)n - 1; i >= 0 && p[i] != '/'; i--) ;
+  r = n == 1 && p[0] == '/' ? PN_STR("/") : potion_str2(P, p + i + 1, n - i - 1);
+  free(p);
+  return r;
+}
+static PN p6_io_extension(Potion *P, PN cl, PN self) {
+  PN b = p6_io_basename(P, cl, self);
+  const char *s = PN_STR_PTR(b), *dot = strrchr(s, '.');
+  return dot && dot > s ? PN_STR(dot + 1) : PN_STR("");
+}
+/* file tests: e f d s r w x l */
+static PN p6_io_test(Potion *P, PN self, char t) {
+  char *p = p6_pathdup(P, self);
+  struct stat st;
+  int ok = (t == 'l' ? lstat(p, &st) : stat(p, &st)) == 0;
+  PN r = PN_FALSE;
+  if (ok) switch (t) {
+    case 'e': r = PN_TRUE; break;
+    case 'f': r = PN_BOOL(S_ISREG(st.st_mode)); break;
+    case 'd': r = PN_BOOL(S_ISDIR(st.st_mode)); break;
+    case 'l': r = PN_BOOL(S_ISLNK(st.st_mode)); break;
+    case 's': r = PN_NUM(st.st_size); break;
+    case 'r': r = PN_BOOL(access(p, R_OK) == 0); break;
+    case 'w': r = PN_BOOL(access(p, W_OK) == 0); break;
+    case 'x': r = PN_BOOL(access(p, X_OK) == 0); break;
+  }
+  free(p);
+  return r;
+}
+static PN p6_io_e(Potion *P, PN cl, PN self) { return p6_io_test(P, self, 'e'); }
+static PN p6_io_f(Potion *P, PN cl, PN self) { return p6_io_test(P, self, 'f'); }
+static PN p6_io_d(Potion *P, PN cl, PN self) { return p6_io_test(P, self, 'd'); }
+static PN p6_io_l(Potion *P, PN cl, PN self) { return p6_io_test(P, self, 'l'); }
+static PN p6_io_s(Potion *P, PN cl, PN self) { return p6_io_test(P, self, 's'); }
+static PN p6_io_r(Potion *P, PN cl, PN self) { return p6_io_test(P, self, 'r'); }
+static PN p6_io_w(Potion *P, PN cl, PN self) { return p6_io_test(P, self, 'w'); }
+static PN p6_io_x(Potion *P, PN cl, PN self) { return p6_io_test(P, self, 'x'); }
+static PN p6_io_absolute(Potion *P, PN cl, PN self) {
+  char *p = p6_pathdup(P, self), cwd[4096];
+  PN r;
+  if (p[0] == '/' || !getcwd(cwd, sizeof cwd)) { r = PN_STR(p); free(p); return r; }
+  r = P6_IOPATH(p6_path_join(P, cwd, PN_STR(p)));
+  free(p);
+  return r;
+}
+static PN p6_io_slurp(Potion *P, PN cl, PN self) { return p6_slurp(P, cl, self, P6_IOPATH(self)); }
+static PN p6_io_spurt(Potion *P, PN cl, PN self, PN text) { return p6_spurt(P, cl, self, P6_IOPATH(self), text); }
+/* .lines / .lines(N): the lines without their newline (the call sites pad the optional limit) */
+static PN p6_io_lines(Potion *P, PN cl, PN self, PN limit) {
+  PN s = p6_slurp(P, cl, self, P6_IOPATH(self)), out;
+  if (s == PN_NIL) return PN_TUP0();
+  out = p6_str_lines(P, cl, s);
+  if (PN_IS_INT(limit) && PN_INT(limit) >= 0 && PN_INT(limit) < (long)PN_TUPLE_LEN(out)) {
+    PN t = PN_TUP0();
+    long i;
+    for (i = 0; i < PN_INT(limit); i++) t = PN_PUSH(t, PN_TUPLE_AT(out, i));
+    return t;
+  }
+  return out;
+}
+static PN p6_io_unlink(Potion *P, PN cl, PN self) { return p6_unlink(P, cl, self, P6_IOPATH(self)); }
+
+/* open(PATH, :r / :w / :a / :rw ...): a file handle (a PNFile, read and written through the p5 natives);
+ * the named arguments arrive as (key, value) pairs. Dies when the file cannot be opened. */
+static PN p6_open(Potion *P, PN cl, PN self, PN path, PN m1, PN m2, PN m3) {
+  PN ms[3] = { m1, m2, m3 }, fh;
+  const char *mode = "<";
+  char *p;
+  int i;
+  for (i = 0; i < 3; i++) {
+    PN m = ms[i];
+    if (PN_IS_TUPLE(m) && PN_TUPLE_LEN(m) == 2 && PN_IS_STR(PN_TUPLE_AT(m, 0)) && PN_TEST(PN_TUPLE_AT(m, 1))) {
+      const char *k = PN_STR_PTR(PN_TUPLE_AT(m, 0));
+      if (!strcmp(k, "w")) mode = ">";
+      else if (!strcmp(k, "a")) mode = ">>";
+      else if (!strcmp(k, "rw")) mode = "+<";
+    }
+  }
+  p = p6_pathdup(P, path);
+  fh = potion_send(P->lobby, PN_STR("p5open3"), PN_STR(mode), PN_STR(p));
+  if (fh == PN_NIL) {
+    char msg[4200];
+    snprintf(msg, sizeof msg, "Failed to open file %s: %s", p, strerror(errno));
+    free(p);
+    return p6_die(P, cl, self, PN_STR(msg));
+  }
+  free(p);
+  return fh;
+}
+static PN p6_io_open(Potion *P, PN cl, PN self, PN m1, PN m2, PN m3) { return p6_open(P, cl, self, self, m1, m2, m3); }
+/* the handle methods: lines without their newline */
+static PN p6_fh_get(Potion *P, PN cl, PN self) {
+  PN l = potion_send(self, PN_STR("p5readline"));
+  long n;
+  if (!PN_IS_STR(l)) return PN_NIL;
+  n = PN_STR_LEN(l);
+  if (n && PN_STR_PTR(l)[n - 1] == '\n') n--;
+  if (n && PN_STR_PTR(l)[n - 1] == '\r') n--;
+  return n == (long)PN_STR_LEN(l) ? l : potion_str2(P, PN_STR_PTR(l), n);
+}
+static PN p6_fh_lines(Potion *P, PN cl, PN self, PN limit) {
+  PN out = PN_TUP0(), l;
+  long n = PN_IS_INT(limit) ? PN_INT(limit) : -1;
+  while (n-- != 0 && (l = p6_fh_get(P, cl, self)) != PN_NIL) out = PN_PUSH(out, l);
+  return out;
+}
+static PN p6_fh_slurp(Potion *P, PN cl, PN self) {
+  PN all = potion_send(self, PN_STR("p5readall")), r = PN_STR("");
+  PN_SIZE i;
+  for (i = 0; PN_IS_TUPLE(all) && i < PN_TUPLE_LEN(all); i++) {
+    PN l = PN_TUPLE_AT(all, i);
+    r = potion_strcat(P, PN_STR_PTR(r), PN_STR_PTR(l));
+  }
+  return r;
+}
+static PN p6_fh_eof(Potion *P, PN cl, PN self) { return potion_send(self, PN_STR("p5eof")); }
+static PN p6_fh_close(Potion *P, PN cl, PN self) { return potion_send(self, PN_STR("p5close")); }
+static PN p6_fh_print(Potion *P, PN cl, PN self, PN s) { return potion_send(self, PN_STR("p5print"), p6_strval(P, s)); }
+static PN p6_m_defined(Potion *P, PN cl, PN self) { return PN_TRUE; }
+static PN p6_m_undefined(Potion *P, PN cl, PN self) { return PN_FALSE; }
+static PN p6_fh_say(Potion *P, PN cl, PN self, PN s) { return potion_send(self, PN_STR("p5say"), p6_strval(P, s)); }
+static PN p6_program(Potion *P, PN cl, PN self) { return p6_iopath_new(P, p6_program_name(P, cl, self)); }
 static PN p6_str_slurp(Potion *P, PN cl, PN self) { return p6_slurp(P, cl, self, self); }
 static PN p6_str_spurt(Potion *P, PN cl, PN self, PN text) { return p6_spurt(P, cl, self, self, text); }
 
@@ -1996,7 +2196,42 @@ void Potion_Init_libp6(Potion *P) {
   potion_method(P->lobby, "slurp", p6_slurp, "path=o");
   potion_method(P->lobby, "spurt", p6_spurt, "path=o,text=o");
   potion_method(P->lobby, "unlink", p6_unlink, "path=o");
+  p6_iopath_vt = potion_class(P, 0, 0, PN_TUP(PN_STR("path")));
+  potion_gc_root(P, &p6_iopath_vt); /* right after its creation: the next allocation may move it */
   potion_method(PN_VTABLE(PN_TSTRING), "IO", p6_str_io, 0);
+  potion_method(P->lobby, "open", p6_open, "path=o|m1=o,m2=o,m3=o");
+  potion_method(P->lobby, "p6_program", p6_program, 0);
+  { static struct { const char *n; PN_F f; char *sig; } io[] = {
+      { "string", (PN_F)p6_io_string, 0 }, { "Str", (PN_F)p6_io_string, 0 }, { "path", (PN_F)p6_io_string, 0 },
+      { "IO", (PN_F)p6_io_self, 0 }, { "parent", (PN_F)p6_io_parent, "|levels=o" }, { "add", (PN_F)p6_io_add, "name=o" },
+      { "child", (PN_F)p6_io_add, "name=o" }, { "sibling", (PN_F)p6_io_sibling, "name=o" },
+      { "basename", (PN_F)p6_io_basename, 0 }, { "extension", (PN_F)p6_io_extension, 0 },
+      { "e", (PN_F)p6_io_e, 0 }, { "f", (PN_F)p6_io_f, 0 }, { "d", (PN_F)p6_io_d, 0 }, { "l", (PN_F)p6_io_l, 0 },
+      { "s", (PN_F)p6_io_s, 0 }, { "r", (PN_F)p6_io_r, 0 }, { "w", (PN_F)p6_io_w, 0 }, { "x", (PN_F)p6_io_x, 0 },
+      { "absolute", (PN_F)p6_io_absolute, 0 }, { "slurp", (PN_F)p6_io_slurp, 0 }, { "spurt", (PN_F)p6_io_spurt, "text=o" },
+      { "lines", (PN_F)p6_io_lines, "|limit=o" }, { "unlink", (PN_F)p6_io_unlink, 0 },
+      { "open", (PN_F)p6_io_open, "|m1=o,m2=o,m3=o" } };
+    PN fvt = PN_VTABLE(PN_TFILE);
+    int i;
+    for (i = 0; i < (int)(sizeof io / sizeof io[0]); i++) potion_method(p6_iopath_vt, io[i].n, io[i].f, io[i].sig);
+    potion_method(fvt, "get", p6_fh_get, 0);
+    potion_method(fvt, "lines", p6_fh_lines, "|limit=o");
+    potion_method(fvt, "slurp", p6_fh_slurp, 0);
+    potion_method(fvt, "eof", p6_fh_eof, 0);
+    potion_method(fvt, "close", p6_fh_close, 0);
+    potion_method(fvt, "print", p6_fh_print, "s=o");
+    potion_method(fvt, "say", p6_fh_say, "s=o");
+    potion_method(fvt, "put", p6_fh_say, "s=o");
+  }
+  { /* $x.defined: the lobby function defined(x) would see no argument (false); undef (nil) is the only undefined value.
+     * Not on objects and closures: a bare call defined(x) inside a method or block is a message to that self */
+    static const PN_SIZE dt[] = { PN_TNUMBER, PN_TBOOLEAN, PN_TDOUBLE, PN_TINTEGER, PN_TSTRING, PN_TTUPLE,
+                                  PN_TFILE, PN_TTABLE, PN_TBIGINT };
+    int i;
+    for (i = 0; i < (int)(sizeof dt / sizeof dt[0]); i++) potion_method(PN_VTABLE(dt[i]), "defined", p6_m_defined, 0);
+    potion_method(PN_VTABLE(PN_TNIL), "defined", p6_m_undefined, 0);
+    potion_method(p6_iopath_vt, "defined", p6_m_defined, 0);
+  }
   potion_method(PN_VTABLE(PN_TTUPLE), "Str", p6_conv_str, 0);
   { PN vts[4] = { PN_VTABLE(PN_TSTRING), PN_VTABLE(PN_TNUMBER), PN_VTABLE(PN_TINTEGER), PN_VTABLE(PN_TDOUBLE) }; int i;
     for (i = 0; i < 4; i++) {
