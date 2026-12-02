@@ -136,7 +136,7 @@ static void p5pk_packnum(struct p5pk *o, char c, int bang, PN v) {
                for (int b = 1; b < nt; b++) tmp[b] |= 0x80; /* all but the last (LSB) byte carry the continue bit */
                for (int b = nt - 1; b >= 0; b--) p5pk_byte(o, tmp[b]);
                break; }
-    case 'U': case 'U0': p5pk_byte(o, (int)(x & 0xFF)); break;
+    case 'U': p5pk_byte(o, (int)(x & 0xFF)); break;
     default: break;
   }
 }
@@ -312,7 +312,7 @@ static PN p5unpack_parse(Potion *P, PN self, PN tpl) {
       if (cnt < 0) cnt = 0;
       for (long k = 0; k < cnt; k++) {
         switch (d.type) {
-          case 'C': case 'W': case 'o': case 'U': case 'U0': PUSHVAL(pos < blen ? PN_NUM((int)b[pos]) : PN_NUM(0)); pos++; break;
+          case 'C': case 'W': case 'o': case 'U': PUSHVAL(pos < blen ? PN_NUM((int)b[pos]) : PN_NUM(0)); pos++; break;
           case 'c': PUSHVAL(pos < blen ? PN_NUM((int)(signed char)b[pos]) : PN_NUM(0)); pos++; break;
           case 's': PUSHVAL(pos+2<=blen ? PN_NUM((int)p5pk_get_nat(b+pos,2)) : PN_NUM(0)); pos += 2; break;
           case 'S': PUSHVAL(pos+2<=blen ? PN_NUM((long)p5pk_get(b+pos,2,0)) : PN_NUM(0)); pos += 2; break;

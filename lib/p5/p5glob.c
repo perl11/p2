@@ -95,7 +95,7 @@ static PN p5_globset(Potion *P, PN cl, PN self, PN name, PN pkg, PN v) {
     const char *qn_s = PN_STR_PTR(qn);
     PN_SIZE qlen = PN_STR_LEN(qn);
     if (qlen >= 5 && !memcmp(qn_s + qlen - 5, "::ISA", 5)) {
-      PN pk = PN_STRN(qn_s, qlen - 5); /* package name without "::ISA" (copied before any allocation) */
+      PN pk = PN_STRN((char *)qn_s, qlen - 5); /* package name without "::ISA" (copied before any allocation) */
       potion_send(P->lobby, PN_STR("p5setisa"), pk, v);
     }
   }
