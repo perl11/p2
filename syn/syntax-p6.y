@@ -23,6 +23,18 @@ static int yy_uni(struct _GREG *G, int first);
 #include "pvip_private.h"
 #include <assert.h>
 #include <ctype.h>
+/* the key of a :$x / :@x / :$.x colon pair: the variable name without sigil and twigil (Raku's key);
+ * NULL for a variable node that is no named variable (it has children, no pv) */
+static const char *p6_varkey(PVIPNode *v, size_t *len) {
+  const char *kb;
+  size_t kl;
+  if (PVIP_node_category(v->type) != PVIP_CATEGORY_STRING || !v->pv) return NULL;
+  kb = v->pv->buf; kl = v->pv->len;
+  while (kl > 1 && (*kb == '$' || *kb == '@' || *kb == '%' || *kb == '&')) { kb++; kl--; }
+  while (kl > 1 && (*kb == '.' || *kb == '!' || *kb == '*' || *kb == '?' || *kb == '^')) { kb++; kl--; }
+  *len = kl;
+  return kb;
+}
 #include <string.h>
 
 #define YYSTYPE PVIPNode*
@@ -978,6 +990,7 @@ it_method = '.^' i:ident {
         '.' i:ident { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_IT_METHODCALL, i); i=$$; }
         (
             a:paren_args { PVIP_node_push_child(i, a); }
+            | ':' ![:] - a:bare_args { PVIP_node_push_child(i, a); }   # .grep: { ... }
         )?
     ) { $$=i; }
 
@@ -985,7 +998,11 @@ it_method = '.^' i:ident {
 subname = opname | ident
 opname = < ( 'infix' | 'prefix' | 'postfix' ) ':<' ( !'>' . )+ '>' > { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_IDENT, yytext, yyleng); }
 
+# Int:D / Foo::Bar:U / Any:_: a type with a definedness smiley (p6_isa checks it)
 ident =
+    < [A-Z] [A-Za-z0-9_]* ( '::' [A-Za-z_] [A-Za-z0-9_]* )* ':' [DU_] ![-A-Za-z0-9_:<] > { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_IDENT, yytext, yyleng); }
+    | ident0
+ident0 =
     < [a-zA-Z_] [a-zA-Z0-9_]* ':<' ( !'>' . )+ '>' > { p6_uni_warn(yytext, yyleng); $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_IDENT, yytext, yyleng); }
     | < '::'? uni1 ( [-A-Za-z0-9_] | uniw )* ( '::' uni1 ( [A-Za-z0-9_] | uniw )* )* > { p6_uni_warn(yytext, yyleng); $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_IDENT, yytext, yyleng); }
     | < uni1 ( [a-zA-Z0-9] | uniw )* ( [-_] ( [a-zA-Z0-9] | uniw )+ )* > {
@@ -1017,12 +1034,16 @@ pair =
     }
     | ':' < [a-z]+ > { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_PAIR, PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, yytext, yyleng), PVIP_node_new_children(&(G->data), PVIP_NODE_TRUE)); }
     | ':!' < [a-z]+ > { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_PAIR, PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, yytext, yyleng), PVIP_node_new_children(&(G->data), PVIP_NODE_FALSE)); }
+# :$<foo> is foo => $<foo>; :$x is x => $x (the key without sigil and twigil; only a named variable has a pv)
+    | ':$<' - k:atkey_key - '>' {
+        $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_PAIR, PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, k->pv->buf, k->pv->len),
+            PVIP_node_new_children2(&(G->data), PVIP_NODE_ATKEY, PVIP_node_new_children(&(G->data), PVIP_NODE_SPECIAL_VARIABLE_REGEXP_MATCH),
+                                    PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, k->pv->buf, k->pv->len)));
+    }
     | ':' v:variable {
-        $$ = PVIP_node_new_children2(&(G->data),
-            PVIP_NODE_PAIR,
-            PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, v->pv->buf, v->pv->len),
-            v
-        );
+        size_t kl = 0;
+        const char *kb = p6_varkey(v, &kl);
+        $$ = kb ? PVIP_node_new_children2(&(G->data), PVIP_NODE_PAIR, PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, kb, kl), v) : v;
     }
 
 hash_key =

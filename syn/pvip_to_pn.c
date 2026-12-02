@@ -364,11 +364,25 @@ static PN p6_numeq(Potion *P, PVIPNode *node, PN a, PN b) {
 static char p6_cur_class[64], p6_cur_meth[64];
 static PVIPNode *p6_cur_params;
 
+/* the parameter variable of a named parameter pair: `:$x` is the pair ("x" => $x), the variable is
+ * the value; any other pair (`:x($y)`) keeps its key node */
+static PVIPNode *p6_pair_var(PVIPNode *pair) {
+  PVIPNode *k = pair->children.nodes[0], *v = pair->children.size >= 2 ? pair->children.nodes[1] : NULL;
+  if (v && v->pv && PVIP_node_category(v->type) == PVIP_CATEGORY_STRING && k->pv) {
+    const char *b = v->pv->buf;
+    size_t n = v->pv->len;
+    while (n > 1 && (*b == '$' || *b == '@' || *b == '%' || *b == '&')) { b++; n--; }
+    while (n > 1 && (*b == '.' || *b == '!' || *b == '*' || *b == '?' || *b == '^')) { b++; n--; }
+    if (n == k->pv->len && !memcmp(b, k->pv->buf, n)) return v;
+  }
+  return k;
+}
+
 /* the variable node of a PARAM: `$x`, `:$x` (a pair), `*@x` */
 static PVIPNode *p6_param_var(PVIPNode *p) {
   PVIPNode *vt = (p->type == PVIP_NODE_PARAM && p->children.size >= 2) ? p->children.nodes[1] : NULL;
   if (vt && vt->type == PVIP_NODE_VARGS && vt->children.size >= 1) vt = vt->children.nodes[0];
-  if (vt && vt->type == PVIP_NODE_PAIR && vt->children.size >= 1) vt = vt->children.nodes[0];
+  if (vt && vt->type == PVIP_NODE_PAIR && vt->children.size >= 1) vt = p6_pair_var(vt);
   if (vt && vt->pv && (vt->type == PVIP_NODE_IDENT || vt->type == PVIP_NODE_VARIABLE
                        || vt->type == PVIP_NODE_ATTRIBUTE_VARIABLE || vt->type == PVIP_NODE_STRING))
     return vt;
@@ -476,7 +490,7 @@ static PVIPNode *p6_pvar(PVIPNode *pn, int *named) {
   if (named) *named = 0;
   if (vt && vt->type == PVIP_NODE_VARGS && vt->children.size >= 1) vt = vt->children.nodes[0];
   if (vt && vt->type == PVIP_NODE_PAIR && vt->children.size >= 1 && vt->children.nodes[0]->type == PVIP_NODE_STRING && vt->children.nodes[0]->pv) {
-    vt = vt->children.nodes[0];
+    vt = p6_pair_var(vt);
     if (named) *named = 1;
   }
   if (vt && PVIP_node_category(vt->type) == PVIP_CATEGORY_STRING && vt->pv) return vt;
@@ -1933,7 +1947,7 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
           PVIPNode *p = bp->children.nodes[j];
           PVIPNode *vt = (p->type == PVIP_NODE_PARAM && p->children.size >= 2) ? p->children.nodes[1] : NULL;
           PN arg = SRC(VALUE, PN_NIL);
-          if (vt && vt->type == PVIP_NODE_PAIR && vt->children.size >= 1) vt = vt->children.nodes[0]; /* :$y */
+          if (vt && vt->type == PVIP_NODE_PAIR && vt->children.size >= 1) vt = p6_pair_var(vt); /* :$y */
           if (vt && (vt->type == PVIP_NODE_IDENT || vt->type == PVIP_NODE_VARIABLE
                      || vt->type == PVIP_NODE_ATTRIBUTE_VARIABLE || vt->type == PVIP_NODE_STRING)
               && vt->pv && vt->pv->len > 1)
@@ -2262,7 +2276,7 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
     /* a named parameter `:$y` is the pair ("$y" => ...): bound by its name */
     if (vt && vt->type == PVIP_NODE_PAIR && vt->children.size >= 1 && vt->children.nodes[0]->pv
         && vt->children.nodes[0]->type == PVIP_NODE_STRING)
-      vt = vt->children.nodes[0];
+      vt = p6_pair_var(vt);
     if (vt && vt->pv && (vt->type == PVIP_NODE_IDENT || vt->type == PVIP_NODE_VARIABLE
                        || vt->type == PVIP_NODE_ATTRIBUTE_VARIABLE
                        || (vt->type == PVIP_NODE_STRING && vt->pv->len > 1 && vt->pv->buf[0] == '$')))

@@ -416,8 +416,15 @@ PN p6_not_divisible(Potion *P, PN cl, PN self, PN a, PN b) {
 /* 9. Value / reference identity and comparison */
 
 PN p6_val_eq(Potion *P, PN cl, PN self, PN a, PN b) {
-  /* =:= value identity */
-  return potion_send(a, PN_cmp, b) == PN_ZERO ? PN_TRUE : PN_FALSE;
+  /* === value identity: the same object, or the same type and value (5 === 5, "a" === "a") */
+  if (a == b) return PN_TRUE;
+  if (PN_IS_INT(a) && PN_IS_INT(b)) return PN_FALSE;
+  if (PN_IS_NUM(a) && PN_IS_NUM(b)) return PN_IS_INT(a) == PN_IS_INT(b) && PN_DBL(a) == PN_DBL(b) ? PN_TRUE : PN_FALSE;
+  if (PN_IS_STR(a) && PN_IS_STR(b))
+    return PN_STR_LEN(a) == PN_STR_LEN(b) && !memcmp(PN_STR_PTR(a), PN_STR_PTR(b), PN_STR_LEN(a)) ? PN_TRUE : PN_FALSE;
+  if (PN_IS_PTR(a) && PN_IS_PTR(b) && PN_TYPE(a) == PN_TBIGINT && PN_TYPE(b) == PN_TBIGINT)
+    return potion_send(a, PN_cmp, b) == PN_ZERO ? PN_TRUE : PN_FALSE;
+  return PN_FALSE;
 }
 
 PN p6_ref_eq(Potion *P, PN cl, PN self, PN a, PN b) {
@@ -1273,6 +1280,15 @@ static PN p6_named(Potion *P, PN cl, PN self, PN mode, PN a, PN b, PN c) {
 static PN p6_isa(Potion *P, PN cl, PN self, PN v, PN type) {
   const char *t = PN_STR_PTR(type);
   if (v == PN_P5NOARG) return PN_FALSE;
+  { size_t tl = strlen(t); /* Int:D defined, Int:U a type object (or undef), Int:_ either */
+    if (tl > 2 && t[tl - 2] == ':' && (t[tl - 1] == 'D' || t[tl - 1] == 'U' || t[tl - 1] == '_')) {
+      char sm = t[tl - 1];
+      if (sm == 'U') return PN_BOOL(v == PN_NIL || (PN_IS_PTR(v) && PN_TYPE(v) == PN_TVTABLE));
+      if (sm == 'D' && (v == PN_NIL || (PN_IS_PTR(v) && PN_TYPE(v) == PN_TVTABLE))) return PN_FALSE;
+      { char base[256]; /* an interned name: the lobby lookup of a class keys on it */
+        snprintf(base, sizeof base, "%.*s", (int)(tl - 2), t);
+        return p6_isa(P, cl, self, v, potion_str(P, base)); }
+    } }
   if (!strcmp(t, "Int")) return PN_BOOL(PN_IS_INT(v));
   if (!strcmp(t, "Num") || !strcmp(t, "Numeric") || !strcmp(t, "Rat")) return PN_BOOL(PN_IS_NUM(v));
   if (!strcmp(t, "Str")) return PN_BOOL(PN_IS_STR(v));
@@ -1280,7 +1296,16 @@ static PN p6_isa(Potion *P, PN cl, PN self, PN v, PN type) {
   if (!strcmp(t, "Array") || !strcmp(t, "List") || !strcmp(t, "Positional")) return PN_BOOL(PN_IS_TUPLE(v));
   if (!strcmp(t, "Hash") || !strcmp(t, "Associative")) return PN_BOOL(PN_IS_TABLE(v));
   if (!strcmp(t, "Any") || !strcmp(t, "Mu")) return PN_TRUE;
-  if (PN_IS_PTR(v)) { PN cls = potion_send(P->lobby, PN_STR(t)); return PN_BOOL(cls != PN_NIL && PN_VTABLE(PN_TYPE(v)) == cls); }
+  if (PN_IS_PTR(v)) { /* an object of the class T or of a subclass: the vtable names (p6_classname) along the parent chain */
+    PNType ty = PN_TYPE(v) == PN_TVTABLE ? ((struct PNVtable *)potion_fwd(v))->type : PN_TYPE(v);
+    int depth;
+    for (depth = 0; depth < 64 && ty >= PN_TUSER; depth++) {
+      struct PNVtable *vt = (struct PNVtable *)PN_VTABLE(ty);
+      if (PN_IS_STR(vt->name) && !strcmp(PN_STR_PTR(vt->name), PN_STR_PTR(type))) return PN_TRUE;
+      if (vt->parent == ty) break;
+      ty = vt->parent;
+    }
+  }
   return PN_FALSE;
 }
 
