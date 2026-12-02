@@ -566,6 +566,8 @@ funcall =
 #  L  Named unary       temp let
 named_unary_expr =
     ('my' | 'our') ws+ c:class { $$ = c; }   # my class / my role: a package (not lexically scoped here)
+    # my $ = EXPR: an anonymous variable, its value
+    | 'my' ws+ [$@%] ![-A-Za-z0-9_^.!*?:<({[] - '=' !'=' - e:item_assignment_expr { $$ = e; }
     | ('my' | 'our') ws+ r:role { $$ = r; }
     | {type=NULL; } 'my' ws+ type:ident? - a:junctive_or_expr { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_MY, MAYBE(type), a); }
     | 'our' ws+ a:junctive_or_expr { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_OUR, a); }
@@ -1016,9 +1018,17 @@ hash = '{' -
     ','?
     - '}' { $$=p1; }
     | '{' - '}' { $$ = PVIP_node_new_children(&(G->data), PVIP_NODE_HASH); }
+    | ':' &'{' h:hash { $$ = h; }   # :{ ... } object hash: a plain hash here (the keys are not kept as objects)
 
 pair =
+    # :42a is a => 42
     k:hash_key - '=>' - v:loose_unary_expr { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_PAIR, k, v); }
+    | ':' < [0-9]+ [a-zA-Z_] [-a-zA-Z0-9_]* > {
+        int d = 0;
+        while (d < yyleng && yytext[d] >= '0' && yytext[d] <= '9') d++;
+        $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_PAIR, PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, yytext + d, yyleng - d),
+                                     PVIP_node_new_intf(&(G->data), PVIP_NODE_INT, yytext, d, 10));
+    }
     | ':' < key:ident > '<' value:ident '>' {
         PVIP_node_change_type(key, PVIP_NODE_STRING);
         PVIP_node_change_type(value, PVIP_NODE_STRING);

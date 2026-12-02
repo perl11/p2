@@ -605,6 +605,8 @@ PN p6_range(Potion *P, PN cl, PN self, PN a, PN b) {
   }
   {
     long la = (long)p6c_dbl(a), lb = (long)floor(p6c_dbl(b)), i;
+    if (lb > la && (unsigned long)(lb - la) > 50000000UL) /* ranges are eager here: 1..10**17 cannot be a list */
+      return p6_die(P, cl, self, PN_STR("Range too large: p2 ranges are not lazy"));
     for (i = la; i <= lb; i++) PN_PUSH(t, PN_NUM(i)); /* 5 .. 1 is empty */
   }
   return t;
