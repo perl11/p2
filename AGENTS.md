@@ -7,7 +7,11 @@ the "p5/roast5" section below it). TODO items only — for what's already
 been fixed, read `git log`, not this file.
 
 `python3 test/sweep5.py` runs every roast5 file and buckets the failures (pass count, top messages).
-Current state (2026-11-01): 358 of 480 non-fresh_perl files exit 0 (122 failing). `sub { $a, $b }` comma-body fix was reverted — it broke `eval "{ 'a', 1 }"` (hash ref with comma parsed as block stmt).
+Current state (2026-12-02): 388 of 482 roast5 files exit 0, 558 of 915 roast6 files (a full roast5 sweep takes ~45s since the
+parser memo below). `sub { $a, $b }` comma-body fix was reverted — it broke `eval "{ 'a', 1 }"` (hash ref with comma parsed as block stmt).
+The p5 grammar memoizes the `block` and `eqs` rules (packrat, `p5_bm_*` in `syn/syntax-p5.y`): without it nested blocks and
+brackets were exponential (op/do.t took 18s to parse). GOTCHA: a new parse-time state read by a predicate (`&{ }`) inside
+those rules must become part of the memo key (now `p5_lb_depth`, `p5_quasi_depth`), else a replay returns a stale result.
 Tie CLEAR is optional (guarded by tie_can); FETCH/STORE remain required.
 `bless REF` 1-arg works: p5_meth sets p5_runtime_pkg before calling the method; p5_bless reads it when cls is absent.
 eval EXPR (no parens) uses bitshift precedence (same as other named unaries): `eval $x and die` is `(eval $x) and die`.
