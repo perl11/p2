@@ -469,8 +469,11 @@ loose_unary_expr =
     | 'so' ![-a-zA-Z0-9] - f1:loose_unary_expr { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_SO, f1); }
     | f1:item_assignment_expr { $$=f1 }
 
+# `word => value` quotes the word, also a term name: e => 1, pi => 2, if => 3
+pair_key = < [A-Za-z_] ( [A-Za-z0-9_] | [-'] [A-Za-z_] )* > &(- '=>') { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_IDENT, yytext, yyleng); }
 item_assignment_expr =
-    a:conditional_expr (
+    k:pair_key - '=>' - b:item_assignment_expr { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_PAIR, k, b); }
+    | a:conditional_expr (
         - (
               '=>'  - b:item_assignment_expr { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_PAIR,             a, b); a=$$; }
             | '+='  - b:item_assignment_expr { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_INPLACE_ADD,      a, b); a=$$; }
@@ -550,7 +553,9 @@ funcall =
 
 #  L  Named unary       temp let
 named_unary_expr =
-    {type=NULL; } 'my' ws+ type:ident? - a:junctive_or_expr { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_MY, MAYBE(type), a); }
+    ('my' | 'our') ws+ c:class { $$ = c; }   # my class / my role: a package (not lexically scoped here)
+    | ('my' | 'our') ws+ r:role { $$ = r; }
+    | {type=NULL; } 'my' ws+ type:ident? - a:junctive_or_expr { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_MY, MAYBE(type), a); }
     | 'our' ws+ a:junctive_or_expr { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_OUR, a); }
     | !slname !uprefix !reserved i:ident ws+ a:bare_args { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_FUNCALL, i, a); }
     | junctive_or_expr

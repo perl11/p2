@@ -1226,6 +1226,9 @@ static PN p6_safecall(Potion *P, PN cl, PN self, PN obj, PN name, PN args) {
   for (i = 0; i < n; i++) argv[i + 1] = PN_TUPLE_AT(args, i);
   return potion_call(P, m, n + 1, argv);
 }
+/* a Pair is the tuple (key, value) (p6_pair) */
+static PN p6_pair_key(Potion *P, PN cl, PN self) { return PN_TUPLE_LEN(self) > 0 ? PN_TUPLE_AT(self, 0) : PN_NIL; }
+static PN p6_pair_value(Potion *P, PN cl, PN self) { return PN_TUPLE_LEN(self) > 1 ? PN_TUPLE_AT(self, 1) : PN_NIL; }
 static PN p6_fh_say(Potion *P, PN cl, PN self, PN s) { return potion_send(self, PN_STR("p5say"), p6_strval(P, s)); }
 static PN p6_program(Potion *P, PN cl, PN self) { return p6_iopath_new(P, p6_program_name(P, cl, self)); }
 static PN p6_str_slurp(Potion *P, PN cl, PN self) { return p6_slurp(P, cl, self, self); }
@@ -2262,6 +2265,8 @@ void Potion_Init_libp6(Potion *P) {
   potion_method(PN_VTABLE(PN_TTUPLE), "max", p6_list_max, 0);
   potion_method(PN_VTABLE(PN_TTUPLE), "min", p6_list_min, 0);
   potion_method(PN_VTABLE(PN_TTUPLE), "unique", p6_list_unique, 0);
+  potion_method(PN_VTABLE(PN_TTUPLE), "key", p6_pair_key, 0);
+  potion_method(PN_VTABLE(PN_TTUPLE), "value", p6_pair_value, 0);
   potion_method(PN_VTABLE(PN_TTUPLE), "flat", p6_list_flat, 0);
   potion_method(PN_VTABLE(PN_TSTRING), "chars", p6_str_chars, 0);
   potion_method(PN_VTABLE(PN_TSTRING), "lines", p6_str_lines, 0);

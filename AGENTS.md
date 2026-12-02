@@ -327,6 +327,9 @@ to this metric — it undercounts remaining semantic bugs. Prefer `prove`
   Open: the exception is always swallowed (no rethrow when no `when` matches), `return` in the body, `.message` / typed `when X`.
 - **`PVIP_NODE_PERL`** node type is entirely unhandled (falls to
   `default:`, returns bare `PN_NIL`). `perl:5<...>`-style embedding, rare.
+- GOTCHA: libp6 is not linked against libp5. A libp6 function that calls a libp5 symbol (`p5_call_method`, ...) makes
+  the dlopen of libp6 fail; `potion_dlopen_find` prints the dlerror now, before that every p6 native was silently undef.
+  Call p5 natives by message (`potion_send(x, PN_STR("p5readline"))`) or use core functions (`potion_call`).
 - `make test.roast6` runs `OK_ROAST6` (in test/roast6.sh) with `prove` via `test/roast6.sh`; `python3 test/newok6.py [--write]` lists/adds the
   roast6 files that really pass (plan met, no failure). The Test functions (plan ok is isnt is-deeply like cmp-ok skip todo lives-ok
   dies-ok ...) are natives in `lib/p6/p6test.c` (`use Test` itself is a no-op). 20 of 915 files pass.
