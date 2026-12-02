@@ -210,6 +210,7 @@ const char* PVIP_node_name(PVIP_node_type_t t) {
     case PVIP_NODE_WHERE: return "where";
     case PVIP_NODE_CATCH: return "catch";
     case PVIP_NODE_SAFE_METHODCALL: return "safe_methodcall";
+    case PVIP_NODE_INFIXREF: return "infixref";
   }
   return "UNKNOWN";
 }

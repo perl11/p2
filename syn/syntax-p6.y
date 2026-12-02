@@ -858,7 +858,9 @@ path =
         | esc "}" { PVIP_node_append_string(&(G->data), $$, "/", 1); }
     )+ '}'
 
-funcref = '&' i:ident { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_FUNCREF, i); }
+# &[op]: the infix operator as a sub; &name: a sub
+funcref = '&[' < [^\]]+ > ']' { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_INFIXREF, PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, yytext, yyleng)); }
+    | '&' i:ident { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_FUNCREF, i); }
 
 twvars =
     '$?LINE' { $$ = PVIP_node_new_int(&(G->data), PVIP_NODE_INT, G->data.line_number); }

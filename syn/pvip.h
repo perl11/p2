@@ -225,6 +225,7 @@ typedef enum {
     PVIP_NODE_BIGINT, /* integer literal beyond int64, a decimal string */
     PVIP_NODE_CATCH, /* CATCH { handler }: children HANDLER block */
     PVIP_NODE_SAFE_METHODCALL, /* $x.?m(args): children OBJ, NAME, ARGS (optional); Nil when there is no such method */
+    PVIP_NODE_INFIXREF, /* &[op]: the infix operator as a sub of two arguments; child OP (a string) */
 } PVIP_node_type_t;
 
 typedef enum {

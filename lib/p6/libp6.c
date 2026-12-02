@@ -60,6 +60,7 @@ static PN p6c_gcd_(Potion *P, PN cl, PN self, PN o);
 static PN p6c_lcm_(Potion *P, PN cl, PN self, PN o);
 static PN p6c_str_succ(Potion *P, PN cl, PN self);
 static PN p6_table_bool(Potion *P, PN cl, PN self);
+static PN p6_invoke(Potion *P, PN closure, PN recv, PN args);
 PN p6_die(Potion *P, PN cl, PN self, PN msg);
 static const char *p6t_str(Potion *P, PN v, char *buf, size_t sz);
 
@@ -1218,13 +1219,8 @@ static PN p6_m_undefined(Potion *P, PN cl, PN self) { return PN_FALSE; }
 /* $x.?m(args): the method m of $x if there is one, else Nil */
 static PN p6_safecall(Potion *P, PN cl, PN self, PN obj, PN name, PN args) {
   PN m = potion_bind(P, obj, PN_IS_STR(name) ? potion_str(P, PN_STR_PTR(name)) : name); /* the method tables key on the interned string */
-  PN argv[13];
-  PN_SIZE i, n = PN_IS_TUPLE(args) ? PN_TUPLE_LEN(args) : 0;
   if (!PN_IS_CLOSURE(m)) return PN_NIL;
-  if (n > 12) n = 12;
-  argv[0] = obj;
-  for (i = 0; i < n; i++) argv[i + 1] = PN_TUPLE_AT(args, i);
-  return potion_call(P, m, n + 1, argv);
+  return p6_invoke(P, m, obj, PN_IS_TUPLE(args) ? args : PN_TUP0());
 }
 /* a Pair is the tuple (key, value) (p6_pair) */
 static PN p6_pair_key(Potion *P, PN cl, PN self) { return PN_TUPLE_LEN(self) > 0 ? PN_TUPLE_AT(self, 0) : PN_NIL; }
@@ -1539,6 +1535,14 @@ static PN p6_invoke(Potion *P, PN closure, PN recv, PN args) {
     for (i = 0; i < n; i++) argv[i + 1] = PN_TUPLE_AT(args, i);
     return potion_call(P, closure, n + 1, argv);
   }
+}
+
+/* (EXPR)(args): call the code value FN with the ARGS tuple; another object with its `call` method */
+static PN p6_callv(Potion *P, PN cl, PN self, PN fn, PN args) {
+  args = PN_IS_TUPLE(args) ? args : PN_TUP0();
+  if (PN_IS_CLOSURE(fn)) return p6_invoke(P, fn, P->lobby, args);
+  { PN m = potion_bind(P, fn, PN_call);
+    return PN_IS_CLOSURE(m) ? p6_invoke(P, m, fn, args) : PN_NIL; }
 }
 
 /* p6_callnext(self, Class, "meth", (args)): callsame, nextsame, callwith and SUPER::meth: the method
@@ -2358,6 +2362,7 @@ void Potion_Init_libp6(Potion *P) {
   /* 18. Metaprogramming */
   P6_METHOD(p6_meta,     "a=o,b=o");
   P6_METHOD(p6_classname, "cls=o,name=o");
+  P6_METHOD(p6_callv,    "fn=o,args=o");
   P6_METHOD(p6_attr,     "a=o,b=o");
   P6_METHOD(p6_funcref,  "a=o");
   P6_METHOD(p6_vargs,    "a=o");

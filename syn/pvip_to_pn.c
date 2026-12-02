@@ -1341,7 +1341,7 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
       PVIPNode *can = NC > 1 ? node->children.nodes[1] : NULL;
       int ci;
       for (ci = 0; can && ci < (int)can->children.size; ci++) cargs = PN_PUSH(cargs, pvip_to_pn(P, can->children.nodes[ci]));
-      return pvip_send(P, node, pvip_to_pn(P, fn), PN_STRN("call", 4), cargs);
+      return CALL(PN_STRN("p6_callv", 8), LIST(TUP2(pvip_to_pn(P, fn), EXPR(SRC(LIST, cargs)))));
     }
     /* children[1] is an ARGS/LIST node; flatten it so we don't emit
      * a nested list(list(...)) */
@@ -2092,6 +2092,12 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
   /* --- p6-specific (30%): emit runtime calls into libp6 --- */
   case PVIP_NODE_RANGE:    return p6_call(P, node, "p6_range");
   case PVIP_NODE_REDUCE:   return p6_call(P, node, "p6_reduce");
+  case PVIP_NODE_INFIXREF: { /* &[op]: -> $a, $b { [op] $a, $b } (p6_reduce folds two values with the op) */
+    PVIPNode *on = node->children.nodes[0];
+    PN a = EXPR(MSG(PN_STRN("$__ia", 5), PN_NIL)), b = EXPR(MSG(PN_STRN("$__ib", 5), PN_NIL));
+    PN call = CALL(PN_STRN("p6_reduce", 9), LIST(TUP2(SRC(VALUE, PN_STRN(on->pv->buf, on->pv->len)), EXPR(SRC(LIST, TUP2(a, b))))));
+    return EXPR(SRC2(PROTO, LIST(TUP2(PN_STRN("$__ia", 5), PN_STRN("$__ib", 5))), SRC(BLOCK, PN_TUP(call))));
+  }
   case PVIP_NODE_CHAIN: {
     /* In pvip, `a == b` becomes CHAIN[INT(a), EQ(INT(b))].
      * The operator sub-node is partial: it has only the right operand.
