@@ -21,6 +21,14 @@ static PN p5_mkref(Potion *P, PN cl, PN self, PN c) {
   ((struct PNObject *)ref)->ivars[0] = box;
   return ref;
 }
+/* p5mkvref(v): \"str" / \f(): a SCALAR (or REF) reference to a fresh box holding a copy of v */
+static PN p5_mkvref(Potion *P, PN cl, PN self, PN v) {
+  PN box = potion_ref(P, v), ref;
+  ref = potion_object_new(P, PN_NIL, p5_sref_vt);
+  ((struct PNObject *)ref)->ivars[0] = box;
+  PN_TOUCH(ref);
+  return ref;
+}
 
 static PN p5_deref(Potion *P, PN cl, PN self) {
   return PN_DEREF(((struct PNObject *)self)->ivars[0]);
@@ -95,6 +103,7 @@ void p5_ref_init(Potion *P) {
   p5_sref_vt = potion_class(P, 0, 0, PN_TUP(PN_STR("box")));
   potion_gc_root(P, &p5_sref_vt); /* the class object moves with the collector */
   potion_method(P->lobby, "p5mkref", p5_mkref, "c=o");
+  potion_method(P->lobby, "p5mkvref", p5_mkvref, "v=o");
   potion_method(p5_sref_vt, "p5deref", p5_deref, 0);
   potion_method(p5_sref_vt, "p5assign", p5_assign, "v=o");
   potion_method(p5_sref_vt, "ref", p5_sref_ref, 0);
