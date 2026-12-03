@@ -5608,7 +5608,11 @@ myassign = MY i:global d:declattrs assign e:eqs -  { PN rhs = p5_each_scalar(P, 
 mylassign = MY l:list d:declattrs assign r:cond-rhs -  { $$ = p5_aasign_count(P, G->lineno, P->line, l, r) }
 cond-rhs = r:listrhs &(- ')') &(!("or" | "and") !utfw) { $$ = r }
          | e:eqs             { $$ = PN_AST(LIST, PN_TUP(e)) }
-listitem = fatkey | mylassign | myassign | myopassign | rangeset
+listitem = fatkey | mylassign | myassign | myopassign | listasg | rangeset
+# map EXPR, (%h, $x) = LIST: a list assignment as an item; its value is the target list after the assignment
+listasg = &(balparen - '=' ![=~>]) l:list - assign r:listrhs -
+          { PN f = p5_flatten_multi(P, G->lineno, P->line, l);   /* the trailing p5aref (identity) makes it a list item that callers spread */
+            $$ = PN_AST(EXPR, PN_PUSH(PN_PUSH(PN_TUP(p5_aasign(P, G->lineno, P->line, l, r)), PN_AST(EXPR, PN_TUP(f != l ? f : p5_flatten1(P, l)))), PN_AST(MSG, PN_STR("p5aref")))) }
 callitem = fatkey | rangeset
 # a..b in list context: p5range(a, b) returns the tuple of integers
 dots = "..." { $$ = PN_NUM(3) } | ".." !'.' { $$ = PN_NUM(2) }
@@ -5811,8 +5815,13 @@ ifnexpr = ifexpr &(- (semi | '}' | !. | ("if" | "unless" | "for" | "foreach" | "
 # the empty alternatives return NIL explicitly: an optional 'x:rule?' leaves
 # the previous match's stale value in greg's slot when it does not match
 # 'STMT for LIST;' list part: a parenthesized list, a range, or one expression
-formod-list = l:list { $$ = l }
+formod-list = a:listasg { $$ = PN_AST(LIST, PN_TUP(a)) }   # $_++ foreach ($x, %h) = LIST
+            | l:list { $$ = l }
             | x:range { $$ = PN_AST(LIST, PN_TUP(x)) }
+            | v:hashvar assign r:list   # $_++ foreach %h = LIST: the pairs after the assignment (copies: no aliasing into %h)
+              { PN fm = p5_flatten_multi(P, G->lineno, P->line, r);
+                PN asg = PN_AST2(ASSIGN, v, PN_AST(EXPR, PN_PUSH(PN_TUP(fm != r ? fm : p5_flatten1(P, r)), PN_AST(MSG, PN_STR("table")))));
+                $$ = PN_AST(LIST, PN_TUP(PN_AST(EXPR, PN_PUSH(PN_PUSH(PN_TUP(PN_AST(EXPR, PN_TUP(asg))), p5_hash_pairs(P, v)), PN_AST(MSG, PN_STR("p5aref")))))) }
             | x1:eqs { $$ = x1 = PN_TUP(x1) } ( - comma - x2:eqs { $$ = x1 = PN_PUSH(x1, x2) } )+ { $$ = PN_AST(LIST, x1) }
             | x:eqs { $$ = PN_AST(LIST, PN_TUP(x)) }
 cfor-init = assigndecl | sets | '' { $$ = PN_NIL }
