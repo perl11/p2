@@ -936,7 +936,8 @@ path =
 
 # &[op]: the infix operator as a sub; &name: a sub
 funcref = '&[' < [^\]]+ > ']' { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_INFIXREF, PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, yytext, yyleng)); }
-    | '&' i:ident { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_FUNCREF, i); }
+# &f: the code variable f (a parameter `&f`, `my &f = ..`, a sub `f`)
+    | '&' i:ident { char fb[128]; int fl = snprintf(fb, sizeof fb, "&%.*s", (int)i->pv->len, i->pv->buf); $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_VARIABLE, fb, fl); }
 
 twvars =
     '$?LINE' { $$ = PVIP_node_new_int(&(G->data), PVIP_NODE_INT, G->data.line_number); }
@@ -1432,6 +1433,8 @@ dq_string_inner =
             }
         )* ']'
         | esc esc { APPEND_S("\\", 1) }
+        # "\(" "\@" "\>" ...: an escaped non-word character is itself
+        | esc < [^a-zA-Z0-9_ \t\n] > { APPEND_S(yytext, yyleng); }
     )
 
 subst_lit =

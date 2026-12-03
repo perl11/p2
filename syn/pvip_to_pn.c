@@ -1200,6 +1200,10 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
       int vl = snprintf(vb, sizeof vb, "$%.*s", (int)node->pv->len - 2, node->pv->buf + 2);
       return EXPR(MSG(PN_STRN(vb, vl), PN_NIL));
     }
+    if (node->pv && node->pv->len > 9 && !memcmp(node->pv->buf, "&infix:<", 8) && node->pv->buf[node->pv->len - 1] == '>')
+      /* &infix:<+>: a user operator sub if there is one, else the builtin op as a closure */
+      return CALL(PN_STRN("p6_funcref", 10), LIST(TUP2(EXPR(MSG(strip_sigil(P, node), PN_NIL)),
+                                                       p6_op_proto(P, node, node->pv->buf + 8, node->pv->len - 9))));
     return EXPR(MSG(strip_sigil(P, node), PN_NIL));
 
   case PVIP_NODE_MY: {
@@ -1369,7 +1373,8 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
   }
   case PVIP_NODE_FUNCALL: {
     PVIPNode *fn = node->children.nodes[0];
-    if (PVIP_node_category(fn->type) != PVIP_CATEGORY_STRING) { /* a call of an expression: $f(..), (..)(..) */
+    if (PVIP_node_category(fn->type) != PVIP_CATEGORY_STRING /* a call of an expression: $f(..), (..)(..), &f(..) */
+        || (fn->type == PVIP_NODE_VARIABLE && fn->pv && fn->pv->len > 1 && fn->pv->buf[0] == '&')) {
       PN cargs = PN_TUP0();
       PVIPNode *can = NC > 1 ? node->children.nodes[1] : NULL;
       int ci;
@@ -2315,13 +2320,6 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
   }
   case PVIP_NODE_ATTRIBUTE_VARIABLE:
     return EXPR(SRC(PATH, ivar_name(P, node)));
-  case PVIP_NODE_FUNCREF: {
-    PVIPNode *in = node->children.nodes[0];
-    /* &infix:<+>: a user operator sub if there is one, else the builtin op as a closure */
-    if (in->type == PVIP_NODE_IDENT && in->pv && in->pv->len > 8 && !memcmp(in->pv->buf, "infix:<", 7) && in->pv->buf[in->pv->len - 1] == '>')
-      return CALL(PN_STRN("p6_funcref", 10), LIST(TUP2(CHILD(0), p6_op_proto(P, node, in->pv->buf + 7, in->pv->len - 8))));
-    return p6_call(P, node, "p6_funcref");
-  }
   case PVIP_NODE_VARGS:                return p6_call(P, node, "p6_vargs");
   case PVIP_NODE_PARAM: {
     /* grammar: children4(PARAM, MAYBE(type), var, MAYBE(default), attr)
@@ -2344,7 +2342,7 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
     if (vt && vt->pv && (vt->type == PVIP_NODE_IDENT || vt->type == PVIP_NODE_VARIABLE
                        || vt->type == PVIP_NODE_ATTRIBUTE_VARIABLE
                        || (vt->type == PVIP_NODE_STRING && vt->pv->len > 1 && vt->pv->buf[0] == '$')))
-      return PN_STRN(vt->pv->buf, vt->pv->len);
+      return vt->type == PVIP_NODE_VARIABLE ? strip_sigil(P, vt) : PN_STRN(vt->pv->buf, vt->pv->len); /* &g is the local g */
     return PN_STRN("$_", 2);
   }
   case PVIP_NODE_OUR:                  return p6_call(P, node, "p6_our");
