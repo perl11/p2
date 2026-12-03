@@ -2336,8 +2336,10 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
    * `$*PROGRAM.sibling('test-data')` */
   case PVIP_NODE_TW_PROGRAM: return CALL(PN_STRN("p6_program", 10), PN_NIL);
   case PVIP_NODE_TW_ROUTINE: return CALL(PN_STRN("p6_routine",10), PN_NIL);
-  case PVIP_NODE_TW_PACKAGE: return CALL(PN_STRN("p6_package",10), PN_NIL);
-  case PVIP_NODE_TW_CLASS:   return CALL(PN_STRN("p6_class",  8), PN_NIL);
+  case PVIP_NODE_TW_PACKAGE: /* $?CLASS / ::?CLASS in a method: the class object; elsewhere still a stub */
+  case PVIP_NODE_TW_CLASS:
+    if (p6_cur_class[0]) return EXPR(MSG(PN_STRN(p6_cur_class, strlen(p6_cur_class)), PN_NIL));
+    return node->type == PVIP_NODE_TW_CLASS ? CALL(PN_STRN("p6_class", 8), PN_NIL) : CALL(PN_STRN("p6_package", 10), PN_NIL);
   case PVIP_NODE_TW_MODULE:  return CALL(PN_STRN("p6_module",  9), PN_NIL);
   case PVIP_NODE_TW_A: return EXPR(MSG(PN_STRN("a", 1), PN_NIL));
   case PVIP_NODE_TW_B: return EXPR(MSG(PN_STRN("b", 1), PN_NIL));

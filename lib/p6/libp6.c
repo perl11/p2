@@ -1352,6 +1352,27 @@ static PN p6_safecall(Potion *P, PN cl, PN self, PN obj, PN name, PN args) {
   if (!PN_IS_CLOSURE(m)) return PN_NIL;
   return p6_invoke(P, m, obj, PN_IS_TUPLE(args) ? args : PN_TUP0());
 }
+/* $c.new(args) / ::?CLASS.new on a class object only known at run time: what calling the class does
+ * (OP_CALL on a vtable): a new object, then the constructor with the arguments and the signature
+ * defaults of the rest. Positional arguments only: trailing undefs count as not given. */
+void potion_c_defaults(PN sig, int from, int to, PN *args);
+static PN p6_class_new(Potion *P, PN cl, PN self, PN a0, PN a1, PN a2, PN a3, PN a4, PN a5, PN a6, PN a7) {
+  PN in[8] = { a0, a1, a2, a3, a4, a5, a6, a7 }, argv[22], ctor;
+  int n = 8, i, arity;
+  if (!PN_IS_PTR(self) || PN_TYPE(self) != PN_TVTABLE) return PN_NIL;
+  ctor = ((struct PNVtable *)self)->ctor;
+  argv[0] = potion_object_new(P, PN_NIL, self);
+  if (!PN_IS_CLOSURE(ctor)) return argv[0];
+  while (n && in[n - 1] == PN_NIL) n--;
+  for (i = 0; i < n; i++) argv[i + 1] = in[i];
+  arity = PN_CLOSURE(ctor)->arity;
+  if (arity > 20) arity = 20;
+  if (n < arity && PN_IS_TUPLE(PN_CLOSURE(ctor)->sig)) {
+    potion_c_defaults(PN_CLOSURE(ctor)->sig, n, arity, argv + 1 + n);
+    n = arity;
+  }
+  return potion_call(P, ctor, n + 1, argv);
+}
 /* a Pair is the tuple (key, value) (p6_pair) */
 static PN p6_pair_key(Potion *P, PN cl, PN self) { return PN_TUPLE_LEN(self) > 0 ? PN_TUPLE_AT(self, 0) : PN_NIL; }
 static PN p6_pair_value(Potion *P, PN cl, PN self) { return PN_TUPLE_LEN(self) > 1 ? PN_TUPLE_AT(self, 1) : PN_NIL; }
@@ -2470,6 +2491,7 @@ void Potion_Init_libp6(Potion *P) {
   potion_method(PN_VTABLE(PN_TTUPLE), "key", p6_pair_key, 0);
   potion_method(PN_VTABLE(PN_TTUPLE), "value", p6_pair_value, 0);
   potion_method(PN_VTABLE(PN_TTUPLE), "pick", p6_list_pick, "n=o");
+  potion_method(PN_VTABLE(PN_TVTABLE), "new", p6_class_new, "|a=o,b=o,c=o,d=o,e=o,f=o,g=o,h=o");
   potion_method(PN_VTABLE(PN_TTUPLE), "roll", p6_list_roll, "n=o");
   potion_method(PN_VTABLE(PN_TTUPLE), "flat", p6_list_flat, 0);
   potion_method(PN_VTABLE(PN_TSTRING), "chars", p6_str_chars, 0);
