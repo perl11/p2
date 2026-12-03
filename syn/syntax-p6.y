@@ -14,6 +14,10 @@ static int p6_sl_name(const char *name);
 static int p6_uop_mark(struct _GREG *G);
 static int p6_uop_step(struct _GREG *G, int kind);
 static int p6_uop_done(struct _GREG *G, int kind);
+static int p6_qq_push(struct _GREG *G, char open);
+static int p6_qq_isclose(char c);
+static int p6_qq_pop(void);
+static int p6_qq_drop(struct _GREG *G);
 static struct { char text[32]; int kind; } p6_uops[32]; /* kind 0 prefix, 1 postfix, 2 infix */
 static int p6_uops_n;
 
@@ -105,6 +109,13 @@ static int node_all_children_are(PVIPNode * node, PVIP_node_type_t type) {
     }
     return 1;
 }
+
+/* "a{ f(",") }b": the actions of a string inside an interpolated closure replace the literal being
+ * built (G->data.literal_str); the closure saves and restores it */
+static PVIPNode *p6_lit_stack[64];
+static int p6_lit_sp;
+static void p6_lit_push(PVIPNode *s) { if (p6_lit_sp < 64) p6_lit_stack[p6_lit_sp] = s; p6_lit_sp++; }
+static PVIPNode *p6_lit_pop(void) { p6_lit_sp--; return p6_lit_sp < 64 ? p6_lit_stack[p6_lit_sp] : NULL; }
 
 /* method m($s: ..) / m(Foo $s: ..): the invocant parameter (marked PVIP_FUNC_ATTR_INVOCANT by `params`)
  * leaves the signature and the body starts with `my $s = self` */
@@ -235,13 +246,17 @@ statement =
 
 normal_or_postfix_stmt =
     n:normal_stmt (
-          ( ' '+ 'if' - cond_if:expr - eat_terminator ) { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_IF, cond_if, n); }
-        | ( ' '+ 'unless' - cond_unless:expr - eat_terminator ) { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_UNLESS, cond_unless, n); }
-        | ( ' '+ 'for' - cond_for:expr - eat_terminator ) { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_FOR, cond_for, n); }
-        | ( ' '+ 'while' - cond_for:expr - eat_terminator ) { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_WHILE, cond_for, n); }
-        | ( ' '+ 'until' - cond_for:expr - eat_terminator ) { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_UNTIL, cond_for, n); }
+          ( modsp 'if' - cond_if:expr - eat_terminator ) { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_IF, cond_if, n); }
+        | ( modsp 'unless' - cond_unless:expr - eat_terminator ) { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_UNLESS, cond_unless, n); }
+        | ( modsp 'for' - cond_for:expr - eat_terminator ) { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_FOR, cond_for, n); }
+        | ( modsp 'while' - cond_for:expr - eat_terminator ) { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_WHILE, cond_for, n); }
+        | ( modsp 'until' - cond_for:expr - eat_terminator ) { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_UNTIL, cond_for, n); }
         | ( - eat_terminator ) { $$=n; }
     )
+
+# the space before a statement modifier; it may be a line break, except after a closing brace
+# (`}` at the end of a line ends the statement, a next line `if ..` is a new statement)
+modsp = ' '+ | &{ p6_not_after_brace(G) } [ \t]* '\n' [ \t\n]*
 
 package_stmt =
     'package' ws+ pkg:pkg_name - blk:block {
@@ -491,8 +506,9 @@ reduce_operator =
     | < ( '<' | '>' ) ![=] > { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, yytext, yyleng); }
     | < ( 'min' | 'max' | 'gcd' | 'lcm' | 'eq' | 'ne' | 'lt' | 'gt' | 'le' | 'ge' | 'and' | 'or' ) ![-a-zA-Z0-9_] > { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, yytext, yyleng); }
 
+# a list in parens is one item: (1, 2), 3 has two elements (PVIP_PAREN_LIST marks the parenthesized list)
 comma_operator_expr = a:loose_unary_expr { $$=a; } ( - ',' - b:loose_unary_expr {
-        if (a->type==PVIP_NODE_LIST) {
+        if (a->type==PVIP_NODE_LIST && !(a->line_number & PVIP_PAREN_LIST)) {
             PVIP_node_push_child(a, b);
             $$=a;
         } else {
@@ -500,7 +516,7 @@ comma_operator_expr = a:loose_unary_expr { $$=a; } ( - ',' - b:loose_unary_expr 
             a=$$;
         }
     } )* ( - ',' {
-        if (a->type==PVIP_NODE_LIST) {
+        if (a->type==PVIP_NODE_LIST && !(a->line_number & PVIP_PAREN_LIST)) {
             $$=a;
         } else {
             $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_LIST, a);
@@ -869,7 +885,7 @@ term =
     | string
     | '(' - e:expr - 'if' - c:expr - ')' { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_IF_EXPR, c, e); }
     | '(' - e:expr - 'unless' - c:expr - ')' { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_UNLESS_EXPR, c, e); }
-    | '(' - e:expr  - ')' { $$ = e; }
+    | '(' - e:expr  - ')' { if (e->type == PVIP_NODE_LIST) e->line_number |= PVIP_PAREN_LIST; $$ = e; }
     | variable
     | array
     | class
@@ -1350,15 +1366,28 @@ dq_string =
         )* '>' { $$=G->data.literal_str; }
     )
 
+qq_piece =
+    < ( !qq_close !qq_nest [^>"{\\\n$%] )+ > { APPEND_S(yytext, yyleng); }
+    | esc < . > &{ p6_qq_isclose(yytext[0]) || p6_qq_isnestc(yytext[0]) } { APPEND_S(yytext, yyleng); }
+    # qq[a [b] c]: a balanced inner pair of the bracket delimiter is text
+    | < qq_nest > { APPEND_S(yytext, yyleng); } ( !qq_close qq_piece )* < qq_close > { APPEND_S(yytext, yyleng); }
+    | dq_string_inner
+    | '"' { APPEND_S("\"", 1); }
+    | '>' { APPEND_S(">", 1); }
+
+# no < > capture inside these two: it would replace the yytext of the text run that tests them
+qq_close = &. &{ p6_qq_isclose(G->buf[G->pos]) } .
+qq_nest = &. &{ p6_qq_isnestc(G->buf[G->pos]) } .
+
 dq_string_inner =
     (
         "\n" { G->data.line_number++; APPEND_S("\n", 1); }
-        | "{" - e:statementlist - "}" { APPEND_N(e); }
+        | "{" { p6_lit_push(G->data.literal_str); } - e:statementlist - "}" { G->data.literal_str = p6_lit_pop(); APPEND_N(e); }
         | "{" - "}" { APPEND_S("", 0); }
         | < [^>"{\\\n$%]+ > { APPEND_S(yytext, yyleng); }
         | h:variable '<' - k:atkey_key - '>' { APPEND_N((CHILDREN2(PVIP_NODE_ATKEY, h, k))); }
         # %hash{do_a}
-        | h:variable '{' - k:expr - '}' {  APPEND_N(CHILDREN2(PVIP_NODE_ATKEY, h, k)); }
+        | h:variable '{' { p6_lit_push(G->data.literal_str); } - k:expr - '}' { G->data.literal_str = p6_lit_pop(); APPEND_N(CHILDREN2(PVIP_NODE_ATKEY, h, k)); }
         | h:variable ( '{' - '}' | '<' - '>' ) {  APPEND_N(CHILDREN1(PVIP_NODE_STRINGIFY, h)); }
         | '%' { APPEND_S("%", 1); }
         | v:variable { APPEND_N(v); }
@@ -1641,6 +1670,8 @@ PVIPNode * PVIP_parse_string(pvip_t* pvip, const char *string, int len, int debu
     PVIPNode *root = NULL;
     p6_sl_scan(string, len);
     p6_uops_scan(string, len);
+    p6_qq_depth = 0;
+    p6_lit_sp = 0;
 
     GREG g;
     YY_NAME(init)(&g);

@@ -28,7 +28,7 @@
       potion_p(P, p)
 
 /* local helpers — no G context here, so line text is PN_NIL */
-#define LN  (node->line_number)
+#define LN  (node->line_number & ~PVIP_PAREN_LIST)
 #define SRC(T,A)        potion_source(P, AST_##T, (A),    PN_NIL, PN_NIL, LN, PN_NIL)
 #define SRC2(T,A,B)     potion_source(P, AST_##T, (A),(B),PN_NIL, LN, PN_NIL)
 #define SRC3(T,A,B,C)   potion_source(P, AST_##T, (A),(B),(C),    LN, PN_NIL)
@@ -297,11 +297,14 @@ static PN p6_wrap_matcher_args(Potion *P, const char *name, size_t nlen, PVIPNod
 
 static PN pvip_send(Potion *P, PVIPNode *node, PN obj, PN method, PN args) {
   /* @a.push(x, y) / @a.unshift(x, y): the tuple methods take one value, so a chain of single pushes
-   * (unshift in reverse order: x stays first) */
+   * (unshift in reverse order: x stays first); append / prepend with several arguments are the same
+   * (raku flattens only a single argument) */
   if (PN_IS_STR(method) && args != PN_NIL && PN_TUPLE_LEN(args) > 1
-      && (!strcmp(PN_STR_PTR(method), "push") || !strcmp(PN_STR_PTR(method), "unshift"))) {
-    int rev = PN_STR_PTR(method)[0] == 'u';
+      && (!strcmp(PN_STR_PTR(method), "push") || !strcmp(PN_STR_PTR(method), "unshift")
+          || !strcmp(PN_STR_PTR(method), "append") || !strcmp(PN_STR_PTR(method), "prepend"))) {
+    int rev = PN_STR_PTR(method)[0] == 'u' || (PN_STR_PTR(method)[0] == 'p' && PN_STR_PTR(method)[1] == 'r');
     PN_SIZE k, n = PN_TUPLE_LEN(args);
+    method = PN_STR(rev ? "unshift" : "push");
     for (k = 0; k < n; k++)
       obj = pvip_send(P, node, obj, method, PN_TUP(PN_TUPLE_AT(args, rev ? n - 1 - k : k)));
     return obj;
@@ -1385,6 +1388,36 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
         PN margs = PN_TUP0();
         for (i = 0; i < argc; i++) margs = PN_PUSH(margs, pvip_to_pn(P, argn->children.nodes[i]));
         return p6_macro_expand(P, mcl, margs);
+      }
+    }
+    if (fn->pv->len == 5 && !memcmp(fn->pv->buf, "first", 5) && argc >= 2) {
+      /* first(MATCHER, LIST.., :end, :k): p6_first_fn spreads the slips and takes the colon pair flags */
+      PN items = PN_TUP0();
+      long mask = 0;
+      for (i = 1; i < argc; i++) {
+        PVIPNode *a = argn->children.nodes[i];
+        int slip = a->type == PVIP_NODE_UNARY_FLATTEN_OBJECT;
+        if (slip && i - 1 < 62) mask |= 1L << (i - 1);
+        items = PN_PUSH(items, pvip_to_pn(P, slip ? a->children.nodes[0] : a));
+      }
+      return CALL(PN_STRN("p6_first_fn", 11), LIST(PN_PUSH(TUP2(pvip_to_pn(P, argn->children.nodes[0]), EXPR(SRC(LIST, items))),
+                                                          SRC(VALUE, PN_NUM(mask)))));
+    }
+    { /* f(a, |@b): a call with slips spreads them at run time (p6_slipcall) */
+      long mask = 0;
+      for (i = 0; i < argc && i < 62; i++)
+        if (argn->children.nodes[i]->type == PVIP_NODE_UNARY_FLATTEN_OBJECT) mask |= 1L << i;
+      if (mask) {
+        PN items = PN_TUP0(), lobfn;
+        for (i = 0; i < argc; i++) {
+          PVIPNode *a = argn->children.nodes[i];
+          items = PN_PUSH(items, pvip_to_pn(P, (mask >> i) & 1 ? a->children.nodes[0] : a));
+        }
+        /* a lobby function (sprintf, a native) is found by name at run time; a sub is the local's value */
+        lobfn = potion_bind(P, P->lobby, potion_str(P, PN_STR_PTR(fname)));
+        return CALL(PN_STRN("p6_slipcall", 11), LIST(PN_PUSH(PN_PUSH(TUP2(SRC(VALUE, fname),
+                      PN_IS_CLOSURE(lobfn) ? SRC(VALUE, PN_NIL) : EXPR(MSG(fname, PN_NIL))),
+                      EXPR(SRC(LIST, items))), SRC(VALUE, PN_NUM(mask)))));
       }
     }
     { PN st = p6_multi_static(P, fname, argn); if (st != PN_NIL) return st; }

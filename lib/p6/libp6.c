@@ -1050,9 +1050,18 @@ static PN p6_list_map(Potion *P, PN cl, PN self, PN block) {
   PN out = PN_TUP0(), mode = p6_match_setup(P, block);
   /* a bare scalar list (grep(Int, 2)) is a one-element list, like Raku */
   if (!PN_IS_TUPLE(self)) self = PN_TUP(self);
-  PN_SIZE i;
-  for (i = 0; i < PN_TUPLE_LEN(self); i++) {
-    PN r = p6_call1(P, mode, PN_TUPLE_AT(self, i));
+  PN_SIZE i, k = 1;
+  /* -> $a, $b { }: each call takes as many elements as the block has parameters */
+  if (PN_IS_CLOSURE(mode) && PN_CLOSURE(mode)->arity > 1) k = (PN_SIZE)PN_CLOSURE(mode)->arity;
+  for (i = 0; i < PN_TUPLE_LEN(self); i += k) {
+    PN r;
+    if (k > 1) {
+      PN args = PN_TUP0();
+      PN_SIZE j;
+      for (j = 0; j < k; j++) args = PN_PUSH(args, i + j < PN_TUPLE_LEN(self) ? PN_TUPLE_AT(self, i + j) : PN_NIL);
+      r = p6_invoke(P, mode, P->lobby, args);
+    } else
+      r = p6_call1(P, mode, PN_TUPLE_AT(self, i));
     if (p6_last_flag) { p6_last_flag = 0; break; }
     if (PN_IS_TUPLE(r)) { PN_SIZE j; for (j = 0; j < PN_TUPLE_LEN(r); j++) out = PN_PUSH(out, PN_TUPLE_AT(r, j)); }
     else out = PN_PUSH(out, r);
@@ -1122,6 +1131,28 @@ static PN p6_list_first(Potion *P, PN cl, PN self, PN block, PN f1, PN f2) {
     }
   }
   return PN_NIL;
+}
+/* first(MATCHER, ITEMS..., :end, :k): ITEMS is the tuple of the other arguments, the ones whose bit is
+ * set in MASK are slips (spread); a colon pair flag (:end, :k, :kv, :p, value True) is an option, a
+ * single unslipped list item is the list */
+static PN p6_first_fn(Potion *P, PN cl, PN self, PN m, PN items, PN mask) {
+  PN list = PN_TUP0(), f[2] = { PN_NIL, PN_NIL };
+  long mk = PN_IS_INT(mask) ? PN_INT(mask) : 0;
+  PN_SIZE i, n = PN_IS_TUPLE(items) ? PN_TUPLE_LEN(items) : 0, nf = 0, plain = 0;
+  PN last = PN_NIL;
+  for (i = 0; i < n; i++) {
+    PN it = PN_TUPLE_AT(items, i);
+    if (PN_IS_TUPLE(it) && PN_TUPLE_LEN(it) == 2 && PN_IS_STR(PN_TUPLE_AT(it, 0)) && PN_TUPLE_AT(it, 1) == PN_TRUE) {
+      if (nf < 2) f[nf++] = it;
+      continue;
+    }
+    if (i < 62 && (mk >> i) & 1 && PN_IS_TUPLE(it)) {
+      PN_SIZE j;
+      for (j = 0; j < PN_TUPLE_LEN(it); j++) list = PN_PUSH(list, PN_TUPLE_AT(it, j));
+    } else { list = PN_PUSH(list, it); plain++; last = it; }
+  }
+  if (plain == 1 && PN_TUPLE_LEN(list) == 1 && PN_IS_TUPLE(last)) list = last;
+  return p6_list_first(P, cl, list, m, f[0], f[1]);
 }
 static PN p6_map_fn(Potion *P, PN cl, PN self, PN block, PN list) {
   return p6_list_map(P, cl, list, block);
@@ -2531,6 +2562,8 @@ void Potion_Init_libp6(Potion *P) {
   potion_method(PN_VTABLE(PN_TTUPLE), "pick", p6_list_pick, "n=o");
   potion_method(PN_VTABLE(PN_TVTABLE), "new", p6_class_new, "|a=o,b=o,c=o,d=o,e=o,f=o,g=o,h=o");
   potion_method(PN_VTABLE(PN_TTUPLE), "roll", p6_list_roll, "n=o");
+  potion_method(PN_VTABLE(PN_TTUPLE), "permutations", p6_list_permutations, 0);
+  potion_method(PN_VTABLE(PN_TTUPLE), "append", p6_list_append, "value=o");
   potion_method(PN_VTABLE(PN_TTUPLE), "flat", p6_list_flat, 0);
   potion_method(PN_VTABLE(PN_TSTRING), "chars", p6_str_chars, 0);
   potion_method(PN_VTABLE(PN_TSTRING), "lines", p6_str_lines, 0);
