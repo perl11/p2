@@ -48,7 +48,10 @@ static PN p6_multi_static(Potion *P, PN name, PVIPNode *argn);
  * don't strip it, or "my @a" and "my $a" alias the same local and corrupt
  * each other (observed as a got-a-Tuple-instead-of-a-Num infinite recursion
  * in potion_any_cmp). Name kept for caller-compat. */
+/* the name of a variable: its text with the sigil, except for `&f`, which is the code variable `f`
+ * (a sub is the local `f` too, so `f(..)` and `&f` work for both) */
 static PN strip_sigil(Potion *P, PVIPNode *node) {
+  if (node->pv->len > 1 && node->pv->buf[0] == '&') return PN_STRN(node->pv->buf + 1, node->pv->len - 1);
   return PN_STRN(node->pv->buf, node->pv->len);
 }
 
