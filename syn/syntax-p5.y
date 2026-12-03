@@ -614,6 +614,23 @@ static PN p5_expand_heredocs(Potion *P, PN code) {
   return (PN)out;
 }
 
+/* s<PAT>'REPL': a single quoted replacement is literal; escape it for the double quoted replacement
+ * code (\\ and \' are the character, $ @ and a lone backslash are literal) */
+static PN p5_sq_repl(Potion *P, const char *s, long len) {
+  char *b = malloc(len * 2 + 1);
+  long i, o = 0;
+  PN r;
+  if (!b) potion_allocation_error();
+  for (i = 0; i < len; i++) {
+    char c = s[i];
+    if (c == '\\' && i + 1 < len && (s[i + 1] == '\\' || s[i + 1] == '\'')) { c = s[++i]; if (c == '\\') b[o++] = '\\'; b[o++] = c; continue; }
+    if (c == '$' || c == '@' || c == '\\') b[o++] = '\\';
+    b[o++] = c;
+  }
+  r = PN_STRN(b, o);
+  free(b);
+  return r;
+}
 /* split qw(...) capture text into a LIST of VALUE(string) AST nodes;
  * uses potion_source directly with an explicit lineno since the PN_AST
  * macro needs the complete GREG struct, unavailable in this prologue */
@@ -5536,6 +5553,7 @@ p5-siglist = list-start args2* list-end { $$ = PN_AST(LIST, P->source); P->sourc
 #TODO: store name globally
 # sub f ($$;@) {...}: a prototype is only sigils, so it is parsed and ignored
 p5proto = '(' [$@%&*;\\ \t_+\[\]]* ')' -
+        | '(' [^)$@%\n]* ')' -   # an illegal prototype (`sub (x)`): perl warns and ignores it; no sigils, so no signature
 # sub attributes (:lvalue, :method, :Name(args)) are parsed and ignored
 subattrs = ( ':' - !':' [A-Za-z_] [A-Za-z0-9_]* ( '(' [^)]* ')' )? - )*
 # declaration attributes (my/our/state): `my $x :attr(args) ...`, the optional trailing
@@ -5948,6 +5966,8 @@ eqterm = c:cmps
       | '=~' - x:rxs -      { c = p5_subst2(P, G->lineno, c, x) }
       | '=~' - x:rxt_sp -   { c = p5_tr(P, G->lineno, c, x) }
       | '=~' - x:regexp     { c = p5_matchval(P, G->lineno, P->line, c, x, 0) }
+      # "a" =~ do { ...; qr/../ }: the value of the block is the pattern
+      | '=~' - "do" !utfw - b:lbblock - { c = p5_matchval(P, G->lineno, P->line, c, PN_AST(EXPR, PN_TUP(PN_AST3(MSG, PN_STR("p5do"), PN_NIL, b))), 0) }
       | '=~' - x:hashel     { c = p5_matchval(P, G->lineno, P->line, c, x, 0) }   # $s =~ $h{re}: the element's value is the pattern
       | '=~' - x:listel     { c = p5_matchval(P, G->lineno, P->line, c, x, 0) }   # $s =~ $a[0] / $_[0]
       # $s =~ $t->[1]: an element behind a reference is the pattern (before x:scalar, which would stop at $t)
@@ -7107,7 +7127,12 @@ rxb_p3 = < rxn_p3 > { $$ = PN_STRN(yytext, yyleng) }
 rxm_p3 = '<' a:rxb_p3 '>' { $$ = a }
 rxs_p3 = '<' a:rxb_p3 '>' - '<' b:rxb_p3 '>' { $$ = PN_PUSH(PN_TUP(a), b) }
 rxmbody = rxm_d0 | rxm_d1 | rxm_d2 | rxm_d3 | rxm_d4 | rxm_d5 | rxm_d6 | rxm_d7 | rxm_d8 | rxm_d9 | rxm_d10 | rxm_d11 | rxm_d12 | rxm_d13 | rxm_d14 | rxm_d15 | rxm_p0 | rxm_p1 | rxm_p2 | rxm_p3
-rxsbody = rxs_d0 | rxs_d1 | rxs_d2 | rxs_d3 | rxs_d4 | rxs_d5 | rxs_d6 | rxs_d7 | rxs_d8 | rxs_d9 | rxs_d10 | rxs_d11 | rxs_d12 | rxs_d13 | rxs_p0 | rxs_p1 | rxs_p2 | rxs_p3
+rxsbody = rxs_d0 | rxs_d1 | rxs_d2 | rxs_d3 | rxs_d4 | rxs_d5 | rxs_d6 | rxs_d7 | rxs_d8 | rxs_d9 | rxs_d10 | rxs_d11 | rxs_d12 | rxs_d13 | rxs_p0 | rxs_p1 | rxs_p2 | rxs_p3 | rxs_pb
+# s<PAT>'REPL' / s{PAT}/REPL/: a bracketed pattern may be followed by a replacement in other delimiters;
+# in '..' it is not interpolated (perl)
+rxs_pb = ( a:rxm_p0 | a:rxm_p1 | a:rxm_p2 | a:rxm_p3 ) -
+         ( "'" < ( '\\' . | [^'] )* > "'" { $$ = PN_PUSH(PN_TUP(a), p5_sq_repl(P, yytext, yyleng)) }
+         | b:rxmbody { $$ = PN_PUSH(PN_TUP(a), b) } )
 rxflags = < [imsxgcuado]* > { $$ = PN_STRN(yytext, yyleng) }
 rxsflags = < [gimsxero]* > { $$ = PN_STRN(yytext, yyleng) }
 rxtflags = < [cdsr]* > { $$ = PN_STRN(yytext, yyleng) }
