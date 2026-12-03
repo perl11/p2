@@ -1102,7 +1102,8 @@ static PN p5_aa_asg(Potion *P, long lineno, PN line, PN v, PN value) {
   }
   a = potion_source(P, AST_ASSIGN, v, value, PN_NIL, lineno, line);
   if (PN_IS_PTR(v) && PN_VTYPE(v) == PN_TSOURCE &&
-      ((PN_PART(v) == AST_MSG && PN_S(v, 1) != PN_NIL) || (PN_PART(v) == AST_EXPR && PN_IS_TUPLE(PN_S(v, 0)) && PN_TUPLE_LEN(PN_S(v, 0)) >= 2))) {
+      ((PN_PART(v) == AST_MSG && PN_S(v, 1) != PN_NIL) || (PN_PART(v) == AST_EXPR && PN_IS_TUPLE(PN_S(v, 0)) && PN_TUPLE_LEN(PN_S(v, 0)) >= 2) ||
+       (p5_tied_n && PN_PART(v) == AST_EXPR && p5_var_msg(v) != PN_NIL && p5_var_msg(v) != v))) {   /* ($tied, $b) = ..: the p5tfetch read becomes a STORE */
     p5_aa_target = 1;
     a = p5_fix_assign(P, lineno, line, a);
     p5_aa_target = 0;
@@ -6369,7 +6370,7 @@ expr = o:fhop - "STDERR" !utfw - l:listexprs
     | "substr" !utfw - list-start - sv:plainscalar - comma - so:eqs - comma - sl:eqs - comma - sr:eqs - list-end -
         { $$ = p5_substr_set(P, G->lineno, P->line, sv, so, p5_unparen(P, sl), sr) }
     | c:p5delete       { $$ = PN_AST(EXPR, c) }
-    | c:p5tie          { $$ = c }
+    | c:p5tie !(- "->") { $$ = c }   # tied(@a)->m(..) is a method call (methlhs)
     | c:p5coderef       { $$ = PN_AST(EXPR, c) }
     | c:loopctl         { $$ = PN_AST(EXPR, PN_TUP(c)) }
     | c:method  	        { $$ = PN_AST(EXPR, c) }
@@ -6892,6 +6893,7 @@ mvalue = i:immed - { $$ = PN_AST(VALUE, i) }
 
 balparen = '(' ( !'(' !')' . | balparen )* ')'   # a cheap scan, no semantics
 methlhs = &(listref - "->") b:listref   { $$ = b }   # [1,2]->clone: the anonymous list is the receiver
+        | &("tied" !utfw) b:p5tie - &"->" { $$ = b }   # tied(@a)->method(..): the tie object is the receiver
         | &(anonhash - "->") b:anonhash  { $$ = b }   # {a=>1}->clone
         | global
         | &(("shift" | "pop") !utfw - "->") u:p5unary { $$ = PN_AST(EXPR, PN_PUSH(PN_TUP(PN_AST(MSG, PN_STR("@_"))), u)) }   # shift->method

@@ -17,3 +17,10 @@ tie my $j => 'T', 'j';
 print "$j\n";                            #=> other
 my %l; @l{'a'..'c'} = 'A'..'C';
 print join(",", map { $l{$_} } sort keys %l), "\n";   #=> A,B,C
+# a tied scalar as a list assignment target: STORE
+my $b7 = 7;
+($j, $b7) = ($b7, $j);
+print "$j $b7\n";                        #=> 7 other
+# tied(VAR)->method(..)
+sub T::name { "T obj" }
+print tied($j)->name, "\n";              #=> T obj
