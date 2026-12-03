@@ -7,7 +7,7 @@ the "p5/roast5" section below it). TODO items only — for what's already
 been fixed, read `git log`, not this file.
 
 `python3 test/sweep5.py` runs every roast5 file and buckets the failures (pass count, top messages).
-Current state (2026-12-04): 414 of 482 roast5 files exit 0, 668 of 1463 roast6 files; about 775 roast6 files stop on a p6 parse error, a long tail of constructs (a full roast5 sweep takes ~45s since the
+Current state (2026-12-04): 420 of 482 roast5 files exit 0, 668 of 1463 roast6 files; about 775 roast6 files stop on a p6 parse error, a long tail of constructs (a full roast5 sweep takes ~45s since the
 parser memo below). `sub { $a, $b }` comma-body fix was reverted — it broke `eval "{ 'a', 1 }"` (hash ref with comma parsed as block stmt).
 The p5 grammar memoizes the `block` and `eqs` rules (packrat, `p5_bm_*` in `syn/syntax-p5.y`): without it nested blocks and
 brackets were exponential (op/do.t took 18s to parse). GOTCHA: a new parse-time state read by a predicate (`&{ }`) inside
@@ -430,7 +430,8 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   The parser remembers the tied names (`p5_tied_name`): a scalar read becomes `p5tfetch($x)`, `$x = v`
   `p5tstore`, `$a[i]`/`$h{k}` an `at` message (`p5_tel`) and the store a `put` (`p5_fix_assign`), `@a = LIST`
   `p5tassign` (`p5_tie_aggr`), foreach over `@a` iterates `p5tlist(@a)` (all FETCHes happen before the loop
-  body, perl interleaves them). Limits: names are tied lexically-after-the-tie in source order only (a sub
+  body, perl interleaves them). A `tie my VAR` name ends with its block and a later `my VAR` declares an untied
+  variable (`p5_tied_depth`, `p5_tie_blockend`, `p5_my_fresh`). Limits: names are tied lexically-after-the-tie in source order only (a sub
   defined before the `tie` still reads the plain variable), `%h` / `@a` read as a whole list
   (`my @l = %h`, `print %h`) are not forwarded, no tied handles (TIEHANDLE), no `local` on tied elements.
   Test: `test/p5/tie.t` (+ .expected, cross-checked with perl).
@@ -1267,10 +1268,7 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   names; `local %{$x}` compiles but silently no-ops, `local %aa` works);
   mro/method_caching.t `sub { ${MCTest::Base::}{foo} = sub {..} }` (nested
   sub, package-stash-element assign); op/filetest.t (un-bisected, the
-  brace bisector trips on braces in strings). `op/state.t` + `op/hash.t`
-  die `Can't locate object method "STORE"` on a tie class that defines only
-  FETCH (`tie my $y, C; sub foo { state $x = $y; $x++ }` — the minimal form
-  passes, the trigger is context-dependent). `my ($t) //= 3` / `state ($t)
+  brace bisector trips on braces in strings). `my ($t) //= 3` / `state ($t)
   //= 3` (list LHS with `//=`/`||=`) compile but silently no-op (print
   nothing where perl prints `3 4`) — same gap class as op/list.t's `||=`.
   op/hashassign.t `$_++ foreach %h = LIST` (modifier form; the block form

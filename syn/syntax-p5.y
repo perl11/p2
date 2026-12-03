@@ -915,12 +915,29 @@ static PN p5_fix_assign(Potion *P, long lineno, PN line, PN n);
  * become p5tfetch(..), their assignments p5tstore(..), whole array/hash assignments p5tassign(..).
  * Elements and methods of tied arrays/hashes dispatch to the Tie object at run time. */
 static char p5_tied_names[64][64];
+static int p5_tied_depth[64]; /* the block depth of a `tie my VAR` (it ends with the block), -1 for other variables */
 static int p5_tied_n;
+static int p5_my_fresh; /* the next variable p5_vn sees is the one a `my` declares */
+static char p5_my_last[64]; /* that variable (sigil and name) */
+static int p5_local_depth;
+static void p5_tie_forget(int i) {
+  memmove(p5_tied_names[i], p5_tied_names[i + 1], sizeof p5_tied_names[0] * (p5_tied_n - i - 1));
+  memmove(&p5_tied_depth[i], &p5_tied_depth[i + 1], sizeof p5_tied_depth[0] * (p5_tied_n - i - 1));
+  p5_tied_n--;
+}
 static void p5_tie_note(PN name) {
   int i;
   if (!PN_IS_STR(name) || PN_STR_LEN(name) >= 64) return;
   for (i = 0; i < p5_tied_n; i++) if (!strcmp(p5_tied_names[i], PN_STR_PTR(name))) return;
-  if (p5_tied_n < 64) strcpy(p5_tied_names[p5_tied_n++], PN_STR_PTR(name));
+  if (p5_tied_n < 64) {
+    p5_tied_depth[p5_tied_n] = !strcmp(p5_my_last, PN_STR_PTR(name)) ? p5_local_depth : -1;
+    strcpy(p5_tied_names[p5_tied_n++], PN_STR_PTR(name));
+  }
+}
+/* the end of a block: its `tie my` variables are out of scope */
+static void p5_tie_blockend(void) {
+  int i;
+  for (i = p5_tied_n - 1; i >= 0; i--) if (p5_tied_depth[i] > p5_local_depth) p5_tie_forget(i);
 }
 static int p5_tied_name(PN name) {
   int i;
@@ -985,7 +1002,7 @@ static PN p5_untie_ast(Potion *P, long lineno, PN line, PN var) {
   if (vm != PN_NIL && PN_IS_STR(PN_S(vm, 0))) { /* source order: what follows `untie $x` reads and writes the plain variable again */
     int i;
     for (i = 0; i < p5_tied_n; i++)
-      if (!strcmp(p5_tied_names[i], PN_STR_PTR(PN_S(vm, 0)))) { memmove(p5_tied_names[i], p5_tied_names[i + 1], sizeof p5_tied_names[0] * (p5_tied_n - i - 1)); p5_tied_n--; break; }
+      if (!strcmp(p5_tied_names[i], PN_STR_PTR(PN_S(vm, 0)))) { p5_tie_forget(i); break; }
   }
   return potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_ASSIGN, var, call, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
 }
@@ -1646,6 +1663,14 @@ static PN p5_vn(Potion *P, const char *sigil, PN name) {
   /* the lobby tables are built on first use; they allocate, so the name pointer is taken after it */
   if (sigil[0] == '%' && (!strcmp(PN_STR_PTR(name), "ENV") || !strcmp(PN_STR_PTR(name), "Config") || !strcmp(PN_STR_PTR(name), "SIG"))) p5_env_touch(P);
   nm = PN_STR_PTR(name);
+  p5_my_last[0] = 0;
+  if (p5_my_fresh) { /* `my %h` declares a new variable: an earlier `tie my %h` of another block no longer applies */
+    int i;
+    p5_my_fresh = 0;
+    snprintf(p5_my_last, sizeof p5_my_last, "%s%s", sigil, nm);
+    for (i = 0; i < p5_tied_n; i++)
+      if (!strcmp(p5_tied_names[i], p5_my_last)) { p5_tie_forget(i); break; }
+  }
   {
     int i;
     char key[64];
@@ -2324,7 +2349,7 @@ static PN p5_local_blockend(Potion *P, long lineno, PN line, PN stmts) {
   char nb[40];
   int nn;
   p5_local_depth--;
-  p5_pkg_restore(); p5_hh_restore(P);
+  p5_pkg_restore(); p5_hh_restore(P); p5_tie_blockend();
   if (p5_local_depth >= 0 && p5_local_depth < 16) p5_state_n = p5_state_marks[p5_local_depth];
   mark = (p5_local_depth >= 0 && p5_local_depth < 16) ? p5_local_marks[p5_local_depth] : p5_local_n;
   nloc = p5_local_n - mark;
@@ -5671,7 +5696,7 @@ WHILE   = "while" !utfw -
 UNTIL   = "until" !utfw -
 ELSIF   = "elsif" !utfw -
 ELSE    = "else" !utfw -
-MY      = "my" !utfw space* ( &'(' { p5_in_my = 2; } | '' { p5_in_my = 1; } )   # see p5_vn: the session variables of p2 -d
+MY      = "my" !utfw space* ( &'(' { p5_in_my = 2; } | '' { p5_in_my = 1; p5_my_fresh = 1; } )   # see p5_vn: the session variables of p2 -d
 MYFOR   = "my" !utfw space* { p5_in_my = 3; }
 LOCAL   = "local" !utfw space*
 STATE   = "state" !utfw space*
