@@ -4273,7 +4273,15 @@ static PN p5_mod_subject(Potion *P, PN subject, PN *target) {
     return potion_source(P, AST_EXPR, PN_TUP(k), PN_NIL, PN_NIL, 0, PN_NIL);
   }
   *target = u;
+  { /* a tied $x: the read is p5tfetch($x), the store goes to the variable (p5tstore, p5_mod_assign) */
+    PN vm = p5_var_msg(u);
+    if (vm != PN_NIL && p5_tied_n && PN_STR_PTR(PN_S(vm, 0))[0] == '$' && p5_tied_name(PN_S(vm, 0))) *target = vm;
+  }
   return u;
+}
+static PN p5_mod_assign(Potion *P, long lineno, PN target, PN call) {
+  PN a = potion_source(P, AST_ASSIGN, target, call, PN_NIL, lineno, P->line);
+  return p5_tied_n ? p5_fix_assign(P, lineno, P->line, a) : a;
 }
 /* `$s =~ s/PAT/REPL/flags`  =>  `($s = $s->subst(/PAT/, "REPL", global))->p5subcount`: the new
  * string is stored, the value of the expression is the number of substitutions. REPL is literal
@@ -4324,7 +4332,7 @@ static PN p5_subst(Potion *P, long lineno, PN subject, PN pat, PN repl, int glob
         msg = potion_source(P, AST_MSG, PN_STR("p5substf"), args, PN_NIL, lineno, P->line);
         call = potion_source(P, AST_EXPR, PN_PUSH(PN_TUP(source), msg), PN_NIL, PN_NIL, lineno, P->line);
         if (rflag) return call;   /* s///r: the new string is the value, the subject is not changed */
-        assign = potion_source(P, AST_ASSIGN, target, call, PN_NIL, lineno, P->line);
+        assign = p5_mod_assign(P, lineno, target, call);
         return potion_source(P, AST_EXPR,
                  PN_PUSH(PN_TUP(potion_source(P, AST_EXPR, PN_TUP(assign), PN_NIL, PN_NIL, lineno, P->line)),
                          potion_source(P, AST_MSG, PN_STR("p5subcount"), PN_NIL, PN_NIL, lineno, P->line)),
@@ -4341,7 +4349,7 @@ static PN p5_subst(Potion *P, long lineno, PN subject, PN pat, PN repl, int glob
   msg = potion_source(P, AST_MSG, PN_STR("p5subst"), args, PN_NIL, lineno, P->line);
   call = potion_source(P, AST_EXPR, PN_PUSH(PN_TUP(source), msg), PN_NIL, PN_NIL, lineno, P->line);
   if (rflag) return call;   /* s///r */
-  assign = potion_source(P, AST_ASSIGN, target, call, PN_NIL, lineno, P->line);
+  assign = p5_mod_assign(P, lineno, target, call);
   return potion_source(P, AST_EXPR,
            PN_PUSH(PN_TUP(potion_source(P, AST_EXPR, PN_TUP(assign), PN_NIL, PN_NIL, lineno, P->line)),
                    potion_source(P, AST_MSG, PN_STR("p5subcount"), PN_NIL, PN_NIL, lineno, P->line)),
@@ -4367,7 +4375,7 @@ static PN p5_tr(Potion *P, long lineno, PN subject, PN x) {
            PN_PUSH(PN_TUP(source), potion_source(P, AST_MSG, PN_STR("p5tr"), args, PN_NIL, lineno, P->line)),
            PN_NIL, PN_NIL, lineno, P->line);
   if (memchr(PN_STR_PTR(flags), 'r', PN_STR_LEN(flags))) return call;
-  assign = potion_source(P, AST_ASSIGN, target, call, PN_NIL, lineno, P->line);
+  assign = p5_mod_assign(P, lineno, target, call);
   return potion_source(P, AST_EXPR,
            PN_PUSH(PN_TUP(potion_source(P, AST_EXPR, PN_TUP(assign), PN_NIL, PN_NIL, lineno, P->line)),
                    potion_source(P, AST_MSG, PN_STR("p5trcount"), PN_NIL, PN_NIL, lineno, P->line)),
@@ -5309,7 +5317,7 @@ perl5 = vivstart -- repl-mark s:statements end-of-file
    { if (p5_repl) s = p5_local_blockend(P, G->lineno, P->line, s); s = p5_data_stmts(P, s); p5_top_args(P, s); $$ = P->source = PN_AST(CODE, p5_viv_prologue(P, p5_end_append(P, p5_predeclare(P, s))));
      s = (PN)(G->buf+G->pos);
      if (yyleng) YY_ERROR("** Syntax error");
-     else if (*(char*)s) YY_ERROR("** Internal parser error: Couldn't parse all statements") }
+     else if (G->pos < G->limit && *(char*)s) YY_ERROR("** Internal parser error: Couldn't parse all statements") /* an empty input (s/x//e) never fills buf */ }
 
 # AST BLOCK captures lexicals
 # Note that if/else blocks (mblock) do not capture lexicals
@@ -5812,6 +5820,8 @@ assigndecl0 =
             }); $$ = PN_AST(EXPR, s1) }
       | MY? l:listvar assign x:rangeonly -    # my @a = 1..3
           { $$ = PN_AST2(ASSIGN, l, x) }
+      | p:slicepair assign x:rangeonly -    # @h{'a'..'z'} = 'A'..'Z'
+          { $$ = p5_slice_op(P, G->lineno, P->line, PN_TUPLE_AT(p, 0), PN_TUPLE_AT(p, 1), x) }
       | MY? l:hashvar assign x:rangeonly -    # my %h = 1..4
           { $$ = PN_AST2(ASSIGN, l, PN_AST(EXPR, PN_PUSH(PN_TUP(x), PN_AST(MSG, PN_STR("table"))))) }
       | MY? l:scalar d:declattrs assign x:rangeonly -    # my $r = /a/ .. /b/: the flip-flop
@@ -6556,6 +6566,9 @@ elemchain = b:scalar k:elemstep1 { $$ = k = PN_PUSH(PN_TUP(b), k) }
           # (map {..} @x)[0]->{a} / (LIST)[N]->[M]: a key of the element a list slice yields
           | &(balparen - '[') l:list - '[' - i:listexprs - ']' - k:elemstep1 { $$ = k = PN_PUSH(PN_TUP(p5_list_slice(P, G->lineno, P->line, l, i)), k) }
             ( k2:elemstep { $$ = k = PN_PUSH(k, k2) } )*
+          # tied($s)->[0] = v: the element of the tie object
+          | &("tied" !utfw) b:p5tie - k:elemstep1 { $$ = k = PN_PUSH(PN_TUP(b), k) }
+            ( k2:elemstep { $$ = k = PN_PUSH(k, k2) } )*
 dscalar = '$' b:plainscalar { $$ = p5_deref(P, G->lineno, P->line, b) }
         | '$' d:dscalar { $$ = p5_deref(P, G->lineno, P->line, d) }
 plainscalar = < '$' i:gid > - { $$ = PN_AST(MSG, p5_vn(P, "$", i)) }
@@ -6659,13 +6672,13 @@ tvar = < '$' i:gid > -  { $$ = PN_AST(MSG, p5_vn(P, "$", i)) }
      | v:listvar { $$ = v }
      | v:hashvar { $$ = v }
 tiedel = v:listel { $$ = v } | v:hashel { $$ = v }   # tied $a[0] / tied $h{k}: the element has no tie of its own, so undef
-p5tie = "tie" !utfw - '(' - MY? v:tvar - comma - cls:eqs - comma - a:listexprs - ')' -
+p5tie = "tie" !utfw - '(' - MY? v:tvar - (comma | fatcomma) - (cls:fatkey - fatcomma | cls:eqs - comma) - a:listexprs - ')' -
         { $$ = p5_tie_ast(P, G->lineno, P->line, v, cls, a) }
-      | "tie" !utfw - '(' - MY? v:tvar - comma - cls:eqs - ')' -
+      | "tie" !utfw - '(' - MY? v:tvar - (comma | fatcomma) - cls:eqs - ')' -
         { $$ = p5_tie_ast(P, G->lineno, P->line, v, cls, PN_NIL) }
-      | "tie" !utfw - MY? v:tvar - comma - cls:eqs - comma - a:listexprs
+      | "tie" !utfw - MY? v:tvar - (comma | fatcomma) - (cls:fatkey - fatcomma | cls:eqs - comma) - a:listexprs
         { $$ = p5_tie_ast(P, G->lineno, P->line, v, cls, a) }
-      | "tie" !utfw - MY? v:tvar - comma - cls:eqs
+      | "tie" !utfw - MY? v:tvar - (comma | fatcomma) - (cls:fatkey - fatcomma | cls:eqs)
         { $$ = p5_tie_ast(P, G->lineno, P->line, v, cls, PN_NIL) }
       | "tied" !utfw - v:tiedel
         { $$ = p5_fcall(P, G->lineno, P->line, "p5tobj", PN_TUP(v)) }
@@ -6957,6 +6970,7 @@ funcvar = < '&' i:id > - { $$ = PN_AST(MSG, PN_STRCAT("&", PN_STR_PTR(i))) }
 globvar = < '*' i:gid '::' > - { PN nm = PN_STRCAT(PN_STR_PTR(i), "::"); $$ = p5_glob_ast(P, G->lineno, P->line, nm, PN_STR("")); }
         | < '*' i:gid > - { $$ = p5_glob_ast(P, G->lineno, P->line, i, PN_STR("")); }
         | < '*' i:id > - { $$ = p5_glob_ast(P, G->lineno, P->line, i, PN_STR("")); }
+        | < '*' i:digitname > - { $$ = p5_glob_ast(P, G->lineno, P->line, i, PN_STR("")); }   # *1: the glob of $1
 listel  = < '$-' '[' - i:eqs - ']' > -          # $-[N], $+[N]: where group N of the last match started / ended
           { $$ = PN_AST2(MSG, PN_STR("@-"), PN_AST(LIST, PN_TUP(p5_index(P, i)))) }
         | < '$+' '[' - i:eqs - ']' > -
