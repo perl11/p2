@@ -1907,6 +1907,15 @@ static PN p5_elem_incdec(Potion *P, long lineno, PN line, PN e, int delta, int p
     return potion_source(P, AST_OR, potion_source(P, AST_AND, st, zero, PN_NIL, lineno, line), value, PN_NIL, lineno, line);
   }
 }
+/* ++my $x->{foo}: $x = undef, then the element increment (the store vivifies the hash) */
+static PN p5_my_incdec(Potion *P, long lineno, PN line, PN e, int delta) {
+  PN bv = e;
+  while (PN_IS_PTR(bv) && PN_VTYPE(bv) == PN_TSOURCE && PN_PART(bv) == AST_EXPR && PN_IS_TUPLE(PN_S(bv, 0)) && PN_TUPLE_LEN(PN_S(bv, 0)) >= 1)
+    bv = PN_TUPLE_AT(PN_S(bv, 0), 0);
+  return potion_source(P, AST_EXPR, PN_PUSH(PN_TUP(potion_source(P, AST_ASSIGN, potion_source(P, AST_MSG, PN_S(bv, 0), PN_NIL, PN_NIL, lineno, line),
+           potion_source(P, AST_VALUE, PN_NIL, PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line)),
+           p5_elem_incdec(P, lineno, line, e, delta, 1)), PN_NIL, PN_NIL, lineno, line);
+}
 /* use overload KEY => CODE, ...: the operator table of the current package */
 static PN p5_use_overload(Potion *P, long lineno, PN line, PN items) {
   PN lst = potion_source(P, AST_LIST, items, PN_NIL, PN_NIL, lineno, line);
@@ -5853,7 +5862,7 @@ assigndecl0 =
           { $$ = PN_AST2(ASSIGN, l, PN_AST(VALUE, PN_NIL)) }
       | myopassign
       | MY l:list d:declattrs &(- (semi | '}' | !.))   # my ($a, @b) :attr; the arrays and hashes start out empty
-          { PN s1 = PN_TUP0(); PN_TUPLE_EACH(PN_S(l,0), i, v, {
+          { PN s1 = PN_TUP0(); if (PN_IS_TUPLE(PN_S(l,0))) PN_TUPLE_EACH(PN_S(l,0), i, v, {   /* my (): no items */
               PN m = v;
               const char *nm;
               if (PN_PART(m) == AST_EXPR && PN_IS_TUPLE(PN_S(m,0)) && PN_TUPLE_LEN(PN_S(m,0)) == 1)
@@ -5863,7 +5872,7 @@ assigndecl0 =
                       : nm[0] == '%' ? PN_AST(EXPR, PN_PUSH(PN_TUP(PN_AST(LIST, PN_NIL)), PN_AST(MSG, PN_STR("table"))))
                       : PN_AST(VALUE, PN_NIL);
               s1 = PN_PUSH(s1, PN_AST2(ASSIGN, v, init));
-            }); $$ = PN_AST(EXPR, s1) }
+            }); $$ = PN_AST(EXPR, PN_TUPLE_LEN(s1) ? s1 : PN_TUP(PN_AST(VALUE, PN_NIL))) }
       | MY? l:listvar assign x:rangeonly -    # my @a = 1..3
           { $$ = PN_AST2(ASSIGN, l, x) }
       | p:slicepair assign x:rangeonly -    # @h{'a'..'z'} = 'A'..'Z'
@@ -6525,6 +6534,8 @@ opexpr = '\\' - b:plainscalar !'[' !'{' !arrow  { $$ = p5_scalar_ref(P, G->linen
     | '+' !'+' - e:expr		{ $$ = e }  # unary plus
     | !"--" !('-' ([1-9.] | '0' ![0-9xXbB_])) minus e:expr		{ $$ = PN_OP(AST_MINUS, PN_AST(VALUE, PN_ZERO), e) }  # -7 is one literal token
     | k:incop e:elemlike     { $$ = p5_elem_incdec(P, G->lineno, P->line, e, (int)PN_INT(k), 1) }
+    | k:incop MY &('$' gid - "->") e:elemlike   # ++my $x->{foo}: a fresh $x, vivified by the store
+        { $$ = p5_my_incdec(P, G->lineno, P->line, e, (int)PN_INT(k)) }
     | e:elemlike k:incop     { $$ = p5_elem_incdec(P, G->lineno, P->line, e, (int)PN_INT(k), 0) }
     | mminus e:mvalue		{ $$ = PN_AST(EXPR, PN_TUP(PN_AST2(ASSIGN, e, PN_OP(AST_MINUS, e, PN_AST(VALUE, PN_NUM(1)))))) }   # an EXPR: a bare ASSIGN among list items is a key => value pair
     | pplus OUR - e:mvalue { p5_in_our = 0; $$ = p5_pinc(P, G->lineno, P->line, e) }   # ++our $count in an overload sub
