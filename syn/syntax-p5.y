@@ -4676,6 +4676,12 @@ static PN p5_unpack_node(Potion *P, long lineno, PN line, PN tpl, PN l) {
 static PN p5_cat_operand(Potion *P, PN a) {
   return p5_is_cat(P, a) ? potion_source(P, AST_EXPR, PN_TUP(a), PN_NIL, PN_NIL, 0, PN_NIL) : a;
 }
+/* $Pkg::{KEY}: the name "Pkg::KEY" (main:: for $::{KEY}) as an expression */
+static PN p5_stash_name(Potion *P, long lineno, PN line, PN pkg, PN key) {
+  char buf[256];
+  snprintf(buf, sizeof buf, "%s::", PN_STR_LEN(pkg) ? PN_STR_PTR(pkg) : "main");
+  return p5_cat2(P, lineno, line, potion_source(P, AST_VALUE, potion_str(P, buf), PN_NIL, PN_NIL, lineno, line), key);
+}
 static PN p5_cat2(Potion *P, long lineno, PN line, PN a, PN b) {
   b = p5_cat_item(P, lineno, line, b);
   if (p5_is_cat(P, a)) { /* extend the chain */
@@ -6023,6 +6029,8 @@ assigndecl0 =
             $$ = PN_AST(EXPR, PN_TUP(p5_globset_ast(P, G->lineno, P->line, p5_unparen(P, gk), potion_str(P, p5_pkg[0] ? p5_pkg : "main"), rhs))) }
       | ("local" !utfw -)? '*{' - gk:eqs - '}' - assign e:eqs -     # *{"Pkg::name"} = ..., the name is computed
           { $$ = PN_AST(EXPR, PN_TUP(p5_globset_ast(P, G->lineno, P->line, p5_unparen(P, gk), potion_str(P, p5_pkg[0] ? p5_pkg : "main"), p5_unparen(P, e)))) }
+      | ("local" !utfw -)? stn:stashname stk:stashkey assign e:eqs -   # ${Pkg::}{name} = CODE / *glob: the glob Pkg::name
+          { $$ = PN_AST(EXPR, PN_TUP(p5_globset_ast(P, G->lineno, P->line, p5_stash_name(P, G->lineno, P->line, stn, stk), potion_str(P, p5_pkg[0] ? p5_pkg : "main"), p5_unparen(P, e)))) }
       | '$#{' &(![0-9]) r:eqs - '}' - assign e:eqs   # $#{$r} = N: resize; $#{4} = N is the symbol table, not a reference
           { $$ = PN_AST(EXPR, PN_PUSH(PN_TUP(r), PN_AST2(MSG, PN_STR("p5setlast"),
                    PN_AST(LIST, PN_TUP(PN_OP(AST_PLUS, p5_unparen(P, e), PN_AST(VALUE, PN_NUM(1)))))))) }
@@ -7036,7 +7044,14 @@ specialcaratscalar = < '^' [A-Z] >
 specialscalar = < '$' ( [[@%!"$()0<>&`'+|/,.;?\\\]~=] | ':' !':' | '-' | specialcaratscalar | '^' ) > # " ($: is the format line break set, not $::x)
   { $$ = PN_STRN(yytext, yyleng) }  # without it 'i:specialscalar' read a stale slot
 # send the value a msg, every global is a closure (see name)
-scalar  = < '$' [1-9] [0-9]* > - !'[' !'{'     # $N: group N of the last match
+# the symbol table hash of a package: $Pkg::{k}, $::{k}, ${Pkg::}{k} (the package name, "" for main)
+stashname = '${' - < ( IDFIRST utfw* ( '::' IDFIRST utfw* )* )? > '::' - '}' - { $$ = PN_STRN(yytext, yyleng) }
+          | '$' < ( IDFIRST utfw* ( '::' IDFIRST utfw* )* )? > '::' &'{' { $$ = PN_STRN(yytext, yyleng) }
+stashkey = '{' - k:id - '}' - { $$ = PN_AST(VALUE, k) }
+         | '{' - k:eqs - '}' - { $$ = p5_unparen(P, k) }
+scalar  = s:stashname k:stashkey !(assign)   # $Pkg::{name} / ${Pkg::}{name}: the glob of Pkg::name
+          { $$ = PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5glob"), PN_AST(LIST, PN_PUSH(PN_TUP(p5_stash_name(P, G->lineno, P->line, s, k)), p5_str_value(P, PN_STR(""))))))) }
+	| < '$' [1-9] [0-9]* > - !'[' !'{'     # $N: group N of the last match
 	  { $$ = PN_AST2(MSG, PN_STR("@^M"),
 	                 PN_AST(LIST, PN_TUP(PN_AST(VALUE, PN_NUM(PN_ATOI(yytext + 1, yyleng - 1, 10)))))) }
 	| < '$' i:gid > - !'[' !'{'
@@ -7097,6 +7112,7 @@ hashvar = '%+' - { $$ = PN_AST(MSG, PN_STR("%+")) }
         | '%^H' !utfw - { $$ = PN_AST(MSG, PN_STR("%^H")) }
         | '%' < ("ENV" | "Config" | "INC" | "SIG") > !utfw - { p5_env_touch(P); $$ = PN_AST(MSG, PN_STRCAT("%", yytext)) }
         | < '%' i:gid '::' > - { PN vn = p5_vn(P, "%", PN_STRCAT(PN_STR_PTR(i), "::")); p5_see(PN_STR_PTR(vn), PN_STR_LEN(vn)); $$ = PN_AST(MSG, vn); }
+        | '%{' - i:gid '::' - '}' - { PN vn = p5_vn(P, "%", PN_STRCAT(PN_STR_PTR(i), "::")); p5_see(PN_STR_PTR(vn), PN_STR_LEN(vn)); $$ = PN_AST(MSG, vn); }   # %{Pkg::}: the same as %Pkg::
         | < '%' '::' > - { PN vn = p5_vn(P, "%", PN_STR("::")); p5_see(PN_STR_PTR(vn), PN_STR_LEN(vn)); $$ = PN_AST(MSG, vn); }
         | < '%' i:gid > - { PN vn = p5_vn(P, "%", i); p5_see(PN_STR_PTR(vn), PN_STR_LEN(vn)); $$ = PN_AST(MSG, vn); }
         | < '%' i:digitname > -   # %4: numeric global hash name
