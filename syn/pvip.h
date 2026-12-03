@@ -251,6 +251,9 @@ typedef struct {
     size_t buflen;
 } PVIPString;
 
+/* a flag in PVIPNode.line_number: the LIST was written in parens, `(1, 2), 3` keeps it one item */
+#define PVIP_PAREN_LIST 0x40000000
+
 typedef struct _PVIPNode {
     PVIP_node_type_t type;
     int line_number;

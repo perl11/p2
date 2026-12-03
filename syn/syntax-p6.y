@@ -16,8 +16,10 @@ static int p6_uop_step(struct _GREG *G, int kind);
 static int p6_uop_done(struct _GREG *G, int kind);
 static int p6_qq_push(struct _GREG *G, char open);
 static int p6_qq_isclose(char c);
+static int p6_qq_isnestc(char c);
 static int p6_qq_pop(void);
 static int p6_qq_drop(struct _GREG *G);
+static int p6_not_after_brace(struct _GREG *G);
 static struct { char text[32]; int kind; } p6_uops[32]; /* kind 0 prefix, 1 postfix, 2 infix */
 static int p6_uops_n;
 
@@ -1365,6 +1367,13 @@ dq_string =
             | '"' { APPEND_S("\"", 1); }
         )* '>' { $$=G->data.literal_str; }
     )
+    | (
+        # qq/../, qq[..], qq(..), qq{..}, qq|..|, qq!..!, qq'..': the close delimiter is on a parse time stack
+        'qq' < [/[(|!'{] > &{ p6_qq_push(G, yytext[0]) } {
+            G->data.literal_str = PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, "", 0);
+        } ( !qq_close qq_piece )* qq_close &{ p6_qq_pop() } { $$=G->data.literal_str; }
+    )
+    | &{ p6_qq_drop(G) }
 
 qq_piece =
     < ( !qq_close !qq_nest [^>"{\\\n$%] )+ > { APPEND_S(yytext, yyleng); }
@@ -1580,6 +1589,28 @@ static void p6_uni_warn_at(const char *file, long line, const char *name, int le
 }
 /* the UTF-8 character just matched ends at the input position: is it an XID_Start/XID_Continue
  * identifier character (core/unicode.c)? Looks back, never refills the input buffer. */
+/* qq/../ and friends: the close delimiters of the open qq strings, a parse time stack (a nested qq
+ * lives in a {closure}); each entry remembers where its qq started, so a qq that failed to parse
+ * after the push is dropped by p6_qq_drop when the parser has backtracked before it */
+static char p6_qq_close[32];
+static int p6_qq_start[32], p6_qq_depth;
+static int p6_qq_push(GREG *G, char open) {
+  if (p6_qq_depth >= 32) return 0;
+  p6_qq_close[p6_qq_depth] = open == '[' ? ']' : open == '(' ? ')' : open == '{' ? '}' : open;
+  p6_qq_start[p6_qq_depth++] = G->pos - 3; /* before the 'qq' and the delimiter */
+  return 1;
+}
+static int p6_qq_isclose(char c) { return p6_qq_depth > 0 && p6_qq_close[p6_qq_depth - 1] == c; }
+/* the open bracket of a qq[..] / qq(..) / qq{..} delimiter: a nested pair inside is text (in qq{..} not a closure) */
+static int p6_qq_isnestc(char c) { char t = p6_qq_depth > 0 ? p6_qq_close[p6_qq_depth - 1] : 0; return (t == ']' && c == '[') || (t == ')' && c == '(') || (t == '}' && c == '{'); }
+static int p6_qq_pop(void) { if (p6_qq_depth > 0) p6_qq_depth--; return 1; }
+/* a statement modifier on the next line: not after a line that ends with a closing brace (modsp) */
+static int p6_not_after_brace(GREG *G) { return G->pos > 0 && G->buf[G->pos - 1] != 0x7d; }
+static int p6_qq_drop(GREG *G) {
+  while (p6_qq_depth > 0 && p6_qq_start[p6_qq_depth - 1] >= G->pos) p6_qq_depth--;
+  return 0;
+}
+
 /* user operators are matched character by character (see p5_mop_*): mark / step / done */
 static int p6_uop_start;
 static int p6_uop_mark(GREG *G) { p6_uop_start = G->pos; return 1; }

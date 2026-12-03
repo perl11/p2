@@ -1440,6 +1440,39 @@ static PN p6_class_new(Potion *P, PN cl, PN self, PN a0, PN a1, PN a2, PN a3, PN
   }
   return potion_call(P, ctor, n + 1, argv);
 }
+/* @l.permutations: all orders of the elements, the index tuples in lexicographic order (as raku) */
+static PN p6_list_permutations(Potion *P, PN cl, PN self) {
+  PN out = PN_TUP0();
+  long n, i, j, *ix;
+  if (!PN_IS_TUPLE(self)) self = PN_TUP(self);
+  n = (long)PN_TUPLE_LEN(self);
+  if (n > 10) return p6_die(P, cl, self, PN_STR("permutations of more than 10 elements: the list is eager here"));
+  ix = malloc((n + 1) * sizeof(long));
+  if (!ix) potion_allocation_error();
+  for (i = 0; i < n; i++) ix[i] = i;
+  for (;;) {
+    PN t = PN_TUP0();
+    for (i = 0; i < n; i++) t = PN_PUSH(t, PN_TUPLE_AT(self, ix[i]));
+    out = PN_PUSH(out, t);
+    for (i = n - 2; i >= 0 && ix[i] > ix[i + 1]; i--) {} /* the next permutation */
+    if (i < 0) break;
+    for (j = n - 1; ix[j] < ix[i]; j--) {}
+    { long s = ix[i]; ix[i] = ix[j]; ix[j] = s; }
+    for (j = i + 1, i = n - 1; j < i; j++, i--) { long s = ix[i]; ix[i] = ix[j]; ix[j] = s; }
+  }
+  free(ix);
+  return out;
+}
+/* @a.append(LIST): one argument is flattened (raku), several are pushed as they are (the translator
+ * turns those into single pushes) */
+static PN p6_list_append(Potion *P, PN cl, PN self, PN v) {
+  if (PN_IS_TUPLE(v) && v != self) {
+    PN_SIZE i, n = PN_TUPLE_LEN(v);
+    for (i = 0; i < n; i++) self = PN_PUSH(self, PN_TUPLE_AT(v, i));
+    return self;
+  }
+  return PN_PUSH(self, v);
+}
 /* a Pair is the tuple (key, value) (p6_pair) */
 static PN p6_pair_key(Potion *P, PN cl, PN self) { return PN_TUPLE_LEN(self) > 0 ? PN_TUPLE_AT(self, 0) : PN_NIL; }
 static PN p6_pair_value(Potion *P, PN cl, PN self) { return PN_TUPLE_LEN(self) > 1 ? PN_TUPLE_AT(self, 1) : PN_NIL; }
@@ -1803,6 +1836,23 @@ static PN p6_callv(Potion *P, PN cl, PN self, PN fn, PN args) {
   if (PN_IS_CLOSURE(fn)) return p6_invoke(P, fn, P->lobby, args);
   { PN m = potion_bind(P, fn, PN_call);
     return PN_IS_CLOSURE(m) ? p6_invoke(P, m, fn, args) : PN_NIL; }
+}
+/* f(a, |@b, c): the items whose bit is set in MASK are spread into the arguments; FN is the code
+ * value of a sub (a local), nil for a lobby function, which is then found by NAME */
+static PN p6_slipcall(Potion *P, PN cl, PN self, PN name, PN fn, PN items, PN mask) {
+  PN args = PN_TUP0();
+  long m = PN_IS_INT(mask) ? PN_INT(mask) : 0;
+  PN_SIZE i, n = PN_IS_TUPLE(items) ? PN_TUPLE_LEN(items) : 0;
+  for (i = 0; i < n; i++) {
+    PN it = PN_TUPLE_AT(items, i);
+    if (i < 62 && (m >> i) & 1 && PN_IS_TUPLE(it)) {
+      PN_SIZE j;
+      for (j = 0; j < PN_TUPLE_LEN(it); j++) args = PN_PUSH(args, PN_TUPLE_AT(it, j));
+    } else args = PN_PUSH(args, it);
+  }
+  if (!PN_IS_CLOSURE(fn) && PN_IS_STR(name)) fn = potion_bind(P, P->lobby, potion_str(P, PN_STR_PTR(name))); /* lookups want the interned string */
+  if (!PN_IS_CLOSURE(fn)) return PN_NIL; /* an unknown function is Nil, as a plain call of it */
+  return p6_invoke(P, fn, P->lobby, args);
 }
 
 /* p6_callnext(self, Class, "meth", (args)): callsame, nextsame, callwith and SUPER::meth: the method
@@ -2632,6 +2682,8 @@ void Potion_Init_libp6(Potion *P) {
   P6_METHOD(p6_meta,     "a=o,b=o");
   P6_METHOD(p6_classname, "cls=o,name=o");
   P6_METHOD(p6_callv,    "fn=o,args=o");
+  P6_METHOD(p6_slipcall, "name=o,fn=o,items=o,mask=o");
+  P6_METHOD(p6_first_fn, "m=o,items=o,mask=o");
   P6_METHOD(p6_attr,     "a=o,b=o");
   P6_METHOD(p6_funcref,  "a=o|dflt=o");
   P6_METHOD(p6_vargs,    "a=o");
