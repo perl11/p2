@@ -86,6 +86,12 @@ static PN p6_call(Potion *P, PVIPNode *node, const char *name) {
   for (i = 0; i < NC; i++) PN_PUSH(args, CHILD(i));
   return CALL(PN_STRN((char*)name, strlen(name)), LIST(args));
 }
+/* &[op] / &infix:<op> of a builtin op: -> $a, $b { [op] $a, $b } (p6_reduce folds two values with the op) */
+static PN p6_op_proto(Potion *P, PVIPNode *node, const char *op, int len) {
+  PN a = EXPR(MSG(PN_STRN("$__ia", 5), PN_NIL)), b = EXPR(MSG(PN_STRN("$__ib", 5), PN_NIL));
+  PN call = CALL(PN_STRN("p6_reduce", 9), LIST(TUP2(SRC(VALUE, PN_STRN((char *)op, len)), EXPR(SRC(LIST, TUP2(a, b))))));
+  return EXPR(SRC2(PROTO, LIST(TUP2(PN_STRN("$__ia", 5), PN_STRN("$__ib", 5))), SRC(BLOCK, PN_TUP(call))));
+}
 
 /* emit a p6 runtime call: p6_name(text) -- for nodes built via
  * PVIP_node_new_string() (->pv set, no ->children array). Routing these
@@ -2106,11 +2112,9 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
   /* --- p6-specific (30%): emit runtime calls into libp6 --- */
   case PVIP_NODE_RANGE:    return p6_call(P, node, "p6_range");
   case PVIP_NODE_REDUCE:   return p6_call(P, node, "p6_reduce");
-  case PVIP_NODE_INFIXREF: { /* &[op]: -> $a, $b { [op] $a, $b } (p6_reduce folds two values with the op) */
+  case PVIP_NODE_INFIXREF: { /* &[op] */
     PVIPNode *on = node->children.nodes[0];
-    PN a = EXPR(MSG(PN_STRN("$__ia", 5), PN_NIL)), b = EXPR(MSG(PN_STRN("$__ib", 5), PN_NIL));
-    PN call = CALL(PN_STRN("p6_reduce", 9), LIST(TUP2(SRC(VALUE, PN_STRN(on->pv->buf, on->pv->len)), EXPR(SRC(LIST, TUP2(a, b))))));
-    return EXPR(SRC2(PROTO, LIST(TUP2(PN_STRN("$__ia", 5), PN_STRN("$__ib", 5))), SRC(BLOCK, PN_TUP(call))));
+    return p6_op_proto(P, node, on->pv->buf, on->pv->len);
   }
   case PVIP_NODE_CHAIN: {
     /* In pvip, `a == b` becomes CHAIN[INT(a), EQ(INT(b))].
@@ -2262,7 +2266,13 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
   }
   case PVIP_NODE_ATTRIBUTE_VARIABLE:
     return EXPR(SRC(PATH, ivar_name(P, node)));
-  case PVIP_NODE_FUNCREF:              return p6_call(P, node, "p6_funcref");
+  case PVIP_NODE_FUNCREF: {
+    PVIPNode *in = node->children.nodes[0];
+    /* &infix:<+>: a user operator sub if there is one, else the builtin op as a closure */
+    if (in->type == PVIP_NODE_IDENT && in->pv && in->pv->len > 8 && !memcmp(in->pv->buf, "infix:<", 7) && in->pv->buf[in->pv->len - 1] == '>')
+      return CALL(PN_STRN("p6_funcref", 10), LIST(TUP2(CHILD(0), p6_op_proto(P, node, in->pv->buf + 7, in->pv->len - 8))));
+    return p6_call(P, node, "p6_funcref");
+  }
   case PVIP_NODE_VARGS:                return p6_call(P, node, "p6_vargs");
   case PVIP_NODE_PARAM: {
     /* grammar: children4(PARAM, MAYBE(type), var, MAYBE(default), attr)

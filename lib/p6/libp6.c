@@ -716,7 +716,7 @@ PN p6_seq(Potion *P, PN cl, PN self, PN a, PN b, PN inf, PN excl) {
       PN args = p6_seq_last(P, out, k), nv;
       if (args == PN_NIL) break;
       nv = p6_invoke(P, gen, P->lobby, args);
-      if (!is_cl && !PN_TEST(inf) && PN_IS_NUM(b) && PN_IS_NUM(nv) && n && PN_TEST(p6_seq_cmp_end(P, nv, b, p6c_dbl(b) >= p6c_dbl(PN_TUPLE_AT(out, 0))))) break;
+      /* an explicit generator stops only on an exact hit of the end value: 1, 1, &[+] ... 9 misses it */
       out = PN_PUSH(out, nv);
       if (is_cl && p6_seq_term(P, b, out)) { hit = 1; break; }
       if (!is_cl && !PN_TEST(inf) && PN_IS_NUM(b) && PN_IS_NUM(nv) && p6c_dbl(nv) == p6c_dbl(b)) { hit = 1; break; }
@@ -1880,8 +1880,9 @@ PN p6_attr(Potion *P, PN cl, PN self, PN a, PN b) {
   P6_STUB("attribute");
 }
 
-PN p6_funcref(Potion *P, PN cl, PN self, PN a) {
-  return a;
+/* &name; &infix:<op> also passes the builtin op closure, taken when no user sub has the name */
+PN p6_funcref(Potion *P, PN cl, PN self, PN a, PN dflt) {
+  return PN_IS_CLOSURE(a) || dflt == PN_NIL || !PN_IS_CLOSURE(dflt) ? a : dflt;
 }
 
 PN p6_vargs(Potion *P, PN cl, PN self, PN a) {
@@ -2513,7 +2514,7 @@ void Potion_Init_libp6(Potion *P) {
   P6_METHOD(p6_classname, "cls=o,name=o");
   P6_METHOD(p6_callv,    "fn=o,args=o");
   P6_METHOD(p6_attr,     "a=o,b=o");
-  P6_METHOD(p6_funcref,  "a=o");
+  P6_METHOD(p6_funcref,  "a=o|dflt=o");
   P6_METHOD(p6_vargs,    "a=o");
   P6_METHOD(p6_param,    "a=o,b=o");
 
