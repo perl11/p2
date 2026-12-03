@@ -97,9 +97,10 @@ PN p6_time(Potion *P, PN cl, PN self) {
 /* ------------------------------------------------------------------ */
 /* 3. Whatever / Stub */
 
+/* a bare `*` value (not a WhateverCode): the string "*"; .pick(*) and @a[*] read it */
+static int p6_is_whatever(PN v) { return PN_IS_STR(v) && PN_STR_LEN(v) == 1 && PN_STR_PTR(v)[0] == '*'; }
 PN p6_whatever(Potion *P, PN cl, PN self) {
-  /* Whatever ("*") is a sentinel object; create a singleton type */
-  P6_STUB("Whatever");
+  return potion_str(P, "*");
 }
 
 PN p6_stub(Potion *P, PN cl, PN self) {
@@ -886,6 +887,7 @@ PN p6_pair(Potion *P, PN cl, PN self, PN key, PN val) {
 PN p6_index(Potion *P, PN cl, PN self, PN obj, PN idx) {
   if (PN_IS_CLOSURE(idx) && PN_IS_TUPLE(obj)) /* @a[*-2]: the code gets the number of elements */
     idx = p6_invoke(P, idx, P->lobby, PN_TUP(PN_NUM(PN_TUPLE_LEN(obj))));
+  if (p6_is_whatever(idx) && PN_IS_TUPLE(obj)) return obj; /* @a[*]: all of it */
   if (PN_IS_TUPLE(idx)) {
     PN out = PN_TUP0();
     PN_SIZE i;
@@ -1478,7 +1480,7 @@ static PN p6_pair_key(Potion *P, PN cl, PN self) { return PN_TUPLE_LEN(self) > 0
 static PN p6_pair_value(Potion *P, PN cl, PN self) { return PN_TUPLE_LEN(self) > 1 ? PN_TUPLE_AT(self, 1) : PN_NIL; }
 /* @a.pick / .pick(N): one element or N distinct ones at random; .roll / .roll(N): with repetition */
 static PN p6_list_pickroll(Potion *P, PN self, PN cnt, int roll) {
-  long n = (long)PN_TUPLE_LEN(self), k = PN_IS_INT(cnt) ? PN_INT(cnt) : -1, i;
+  long n = (long)PN_TUPLE_LEN(self), k = PN_IS_INT(cnt) ? PN_INT(cnt) : p6_is_whatever(cnt) ? n : -1, i;
   PN out = PN_TUP0();
   if (!n) return k < 0 ? PN_NIL : out;
   if (k < 0) return PN_TUPLE_AT(self, random() % n);
@@ -1500,6 +1502,8 @@ static PN p6_list_pickroll(Potion *P, PN self, PN cnt, int roll) {
 }
 static PN p6_list_pick(Potion *P, PN cl, PN self, PN cnt) { return p6_list_pickroll(P, self, cnt, 0); }
 static PN p6_list_roll(Potion *P, PN cl, PN self, PN cnt) { return p6_list_pickroll(P, self, cnt, 1); }
+/* @a.end: the last index */
+static PN p6_list_end(Potion *P, PN cl, PN self) { return PN_NUM((long)PN_TUPLE_LEN(self) - 1); }
 static PN p6_fh_say(Potion *P, PN cl, PN self, PN s) { return potion_send(self, PN_STR("p5say"), p6_strval(P, s)); }
 static PN p6_program(Potion *P, PN cl, PN self) { return p6_iopath_new(P, p6_program_name(P, cl, self)); }
 static PN p6_str_slurp(Potion *P, PN cl, PN self) { return p6_slurp(P, cl, self, self); }
@@ -2538,6 +2542,8 @@ void Potion_Init_libp6(Potion *P) {
   P6_METHOD(p6_pair,    "a=o,b=o");
   /* @a.elems: the number of elements */
   potion_method(PN_VTABLE(PN_TTUPLE), "elems", potion_tuple_length, 0);
+  potion_method(PN_VTABLE(PN_TTUPLE), "end", p6_list_end, 0);
+  P6_METHOD(p6_whatever, 0);
   P6_METHOD(p6_atpos,   "a=o,b=o");
   P6_METHOD(p6_index,   "a=o,b=o");
   P6_METHOD(p6_atkey,   "a=o,b=o");

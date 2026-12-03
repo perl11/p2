@@ -120,8 +120,9 @@ to this metric — it undercounts remaining semantic bugs. Prefer `prove`
 - **Sprintf:** the S32-str/sprintf-{b,c,d,e,f,o,s,u,x}.t files (6.c and 6.d) pass: `p6c_f_zprintf`
   (`lib/p6/p6core.c`) follows rakudo's flag rules, cross-checked format by format (test/p6/sprintf-flags.p6,
   the comments of `p6c_fmt_int`), including the `%-08.2f` quirk the roast data pins. Open: the main
-  S32-str/sprintf.t (`enum Str (..)`, `.FatRat`, `Pair.new`), `%g` with `-` and `0` (rakudo pads oddly),
-  `.pick(*)` / `.roll(*)` (the Whatever argument arrives as Nil).
+  S32-str/sprintf.t (`enum Str (..)`, `.FatRat`, `Pair.new`), `%g` with `-` and `0` (rakudo pads oddly).
+  A bare `*` value is the string "*" (`p6_whatever`, `p6_is_whatever`: `.pick(*)`, `@a[*]`); `.roll(*)`
+  gives as many elements as the list has (no lazy lists).
 - **p6 regex/control (done subset):** `s/pat/repl/[g]`, `s:g/../../` on a variable (`$x ~~ s///`) or `$_`
   (`p6_subst`, PCRE patterns and literal replacement, no Raku regex syntax, no `$0`/`$<n>` interpolation),
   `[op] LIST` reduce, `try`/`$!`, `X`/`Z`, `given`/`when`/`default` (desugared to `for`/`if`+`next`),
