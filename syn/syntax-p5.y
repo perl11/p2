@@ -1214,6 +1214,7 @@ static PN p5_aref(Potion *P, long lineno, PN line, PN node) {
            PN_PUSH(PN_TUP(node), potion_source(P, AST_MSG, PN_STR("p5aref"), PN_NIL, PN_NIL, lineno, line)),
            PN_NIL, PN_NIL, lineno, line);
 }
+static PN p5_flatten_multi(Potion *P, long lineno, PN line, PN list_ast);
 /* map/grep/sort BLOCK LIST: EXPR[LIST, MSG p5xxx(block)] -- the list is the
  * receiver (a lone array is used directly, not nested) */
 static PN p5_listop(Potion *P, long lineno, PN line, const char *op, PN block, PN items) {
@@ -1223,7 +1224,7 @@ static PN p5_listop(Potion *P, long lineno, PN line, const char *op, PN block, P
   if (PN_IS_TUPLE(items)) { PN_SIZE li; for (li = 0; li < PN_TUPLE_LEN(items); li++) p5_listctx(P, PN_TUPLE_AT(items, li)); } /* the list of map/grep/sort is in list context */
   lst = (PN_IS_TUPLE(items) && PN_TUPLE_LEN(items) == 1)
     ? PN_TUPLE_AT(items, 0)
-    : potion_source(P, AST_LIST, items, PN_NIL, PN_NIL, lineno, line);
+    : p5_flatten_multi(P, lineno, line, potion_source(P, AST_LIST, items, PN_NIL, PN_NIL, lineno, line));   /* sort 4, @p: the array items are spread */
   PN msg;
   if (block != PN_NIL && (!strcmp(op, "p5map") || !strcmp(op, "p5grep"))) {
     /* the block is a closure taking the element as $_: a `$_` the caller assigned (for, $_ = ..) is a local of the
@@ -2184,6 +2185,11 @@ static PN p5_fix_assign(Potion *P, long lineno, PN line, PN n) {
     while (PN_IS_PTR(r) && PN_VTYPE(r) == PN_TSOURCE && PN_PART(r) == AST_EXPR && PN_IS_TUPLE(PN_S(r, 0)) && PN_TUPLE_LEN(PN_S(r, 0)) == 1)
       r = PN_TUPLE_AT(PN_S(r, 0), 0);
     konst = PN_IS_PTR(r) && PN_VTYPE(r) == PN_TSOURCE && PN_PART(r) == AST_VALUE && PN_S(r, 0) != PN_NIL && !PN_IS_TUPLE(PN_S(r, 0));
+    if (PN_IS_PTR(r) && PN_VTYPE(r) == PN_TSOURCE && PN_PART(r) == AST_EXPR && PN_IS_TUPLE(PN_S(r, 0)) && PN_TUPLE_LEN(PN_S(r, 0)) == 2) {
+      PN i0 = PN_TUPLE_AT(PN_S(r, 0), 0), i1 = PN_TUPLE_AT(PN_S(r, 0), 1);   /* @a = COND ? X : $s: a scalar branch is one element */
+      if (PN_IS_PTR(i0) && PN_VTYPE(i0) == PN_TSOURCE && PN_PART(i0) == AST_MSG && PN_S(i0, 0) == PN_if &&
+          PN_IS_PTR(i1) && PN_VTYPE(i1) == PN_TSOURCE && PN_PART(i1) == AST_MSG && PN_S(i1, 0) == PN_else) konst = 1;
+    }
     if (PN_IS_PTR(lhs) && PN_VTYPE(lhs) == PN_TSOURCE && PN_PART(lhs) == AST_MSG && PN_S(lhs, 1) == PN_NIL && PN_IS_STR(PN_S(lhs, 0)) &&
         PN_STR_LEN(PN_S(lhs, 0)) > 1 && PN_STR_PTR(PN_S(lhs, 0))[0] == '@' && (konst || p5_is_callish(PN_S(n, 1)))) {
       PN call = potion_source(P, AST_MSG, PN_STR("p5aslist"),
@@ -5874,11 +5880,11 @@ assigndecl0 =
             $$ = PN_AST2(ASSIGN, l, PN_AST(EXPR, PN_PUSH(PN_TUP(inner), PN_AST(MSG, PN_STR("clone"))))) }
       | MY? l:listvar assign '(' - l2:listvar assign e2:eqs - ')' -   # @x = (@y = split(...))
           { $$ = PN_AST2(ASSIGN, l, PN_AST(EXPR, PN_PUSH(PN_TUP(PN_AST2(ASSIGN, l2, e2)), PN_AST(MSG, PN_STR("clone"))))) }
-      | p:slicepair assign r:list !(- '[')           # @a[1,2] = LIST; @h{qw(a b)} = LIST
+      | p:slicepair assign r:list !(- [\[?])           # @a[1,2] = LIST; @h{qw(a b)} = LIST
           { PN f = p5_flatten_multi(P, G->lineno, P->line, r); PN rhs = f != r ? f : p5_flatten1(P, r);
             $$ = p5_slice_op(P, G->lineno, P->line, PN_TUPLE_AT(p, 0), PN_TUPLE_AT(p, 1), rhs) }
-      | MY? l:listvar d:declattrs assign r:list !(- '[')       { PN f = p5_flatten_multi(P, G->lineno, P->line, r); PN rhs = p5_copy_rhs(P, l, f != r ? f : p5_flatten1(P, r)); $$ = p5_isa_assign(P, G->lineno, P->line, l, rhs, PN_AST2(ASSIGN, l, rhs)) }
-      | MY? l:hashvar d:declattrs assign r:list !(- '[')
+      | MY? l:listvar d:declattrs assign r:list !(- [\[?])       { PN f = p5_flatten_multi(P, G->lineno, P->line, r); PN rhs = p5_copy_rhs(P, l, f != r ? f : p5_flatten1(P, r)); $$ = p5_isa_assign(P, G->lineno, P->line, l, rhs, PN_AST2(ASSIGN, l, rhs)) }   # not `@a = (COND) ? X : Y`
+      | MY? l:hashvar d:declattrs assign r:list !(- [\[?])
           { PN m = PN_AST(MSG, PN_STR("table"));
             PN fm = p5_flatten_multi(P, G->lineno, P->line, r);
             PN call = PN_AST(EXPR, PN_PUSH(PN_TUP(fm != r ? fm : p5_flatten1(P, r)), m));
