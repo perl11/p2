@@ -45,6 +45,28 @@ integration/substr-after-match-in-gather-in-for.t
 integration/topic_in_double_loop.t
 integration/advent2012-day02.t
 integration/say-crash.t
+6.c/S32-io/file-tests.t
+6.d/S32-str/sprintf-c.t
+6.d/S32-str/sprintf-o.t
+6.d/S32-str/sprintf-s.t
+6.d/S32-str/sprintf-u.t
+S01-perl-5-integration/eval_lex.t
+S02-names/dynamic-scope.t
+S02-types/generics.t
+S03-smartmatch/00-sanity.t
+S03-smartmatch/any-type.t
+S05-modifier/Perl_10.t
+S11-compunit/rt126904.t
+S11-repository/cur-current-distribution.t
+S12-class/rw.t
+S24-testing/fails-like.t
+S24-testing/line-numbers.t
+S32-str/append.t
+S32-str/sprintf-c.t
+S32-str/sprintf-o.t
+S32-str/sprintf-s.t
+S32-str/sprintf-u.t
+integration/advent2011-day04.t
 "
 
 cd "$root/test/roast6" || exit 1

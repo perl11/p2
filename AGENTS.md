@@ -7,7 +7,7 @@ the "p5/roast5" section below it). TODO items only — for what's already
 been fixed, read `git log`, not this file.
 
 `python3 test/sweep5.py` runs every roast5 file and buckets the failures (pass count, top messages).
-Current state (2026-12-02): 389 of 482 roast5 files exit 0, 607 of 1463 roast6 files; about 840 roast6 files stop on a p6 parse error, a long tail of constructs (a full roast5 sweep takes ~45s since the
+Current state (2026-12-03): 389 of 482 roast5 files exit 0, 647 of 1463 roast6 files; about 790 roast6 files stop on a p6 parse error, a long tail of constructs (a full roast5 sweep takes ~45s since the
 parser memo below). `sub { $a, $b }` comma-body fix was reverted — it broke `eval "{ 'a', 1 }"` (hash ref with comma parsed as block stmt).
 The p5 grammar memoizes the `block` and `eqs` rules (packrat, `p5_bm_*` in `syn/syntax-p5.y`): without it nested blocks and
 brackets were exponential (op/do.t took 18s to parse). GOTCHA: a new parse-time state read by a predicate (`&{ }`) inside
@@ -332,7 +332,7 @@ to this metric — it undercounts remaining semantic bugs. Prefer `prove`
   Call p5 natives by message (`potion_send(x, PN_STR("p5readline"))`) or use core functions (`potion_call`).
 - `make test.roast6` runs `OK_ROAST6` (in test/roast6.sh) with `prove` via `test/roast6.sh`; `python3 test/newok6.py [--write]` lists/adds the
   roast6 files that really pass (plan met, no failure). The Test functions (plan ok is isnt is-deeply like cmp-ok skip todo lives-ok
-  dies-ok ...) are natives in `lib/p6/p6test.c` (`use Test` itself is a no-op). 20 of 915 files pass.
+  dies-ok ...) are natives in `lib/p6/p6test.c` (`use Test` itself is a no-op). 62 of 1463 files pass (`OK_ROAST6`).
   Gotcha: `OK_ROAST6` must only list files that pass on **every** CI platform
   (Linux/macOS/NetBSD/OpenBSD), not just the local one. `S32-list/are.t`
   (`.are`/`is-deeply`) and `integration/advent2012-day24.t` pass on Linux but
