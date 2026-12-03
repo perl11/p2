@@ -597,11 +597,15 @@ static void p6_placeholders(PVIPNode *n, PN *names, Potion *P) {
   if (!n) return;
   if (PVIP_node_category(n->type) == PVIP_CATEGORY_STRING) {
     if (n->type == PVIP_NODE_VARIABLE && n->pv && n->pv->len > 2 && n->pv->buf[0] == '$' && n->pv->buf[1] == '^') {
-      PN nm = PN_STRN(n->pv->buf, n->pv->len);
+      /* $^x is the parameter $x; the names sort by their text without sigil, $^a / $^b / $^c have none */
+      char vb[64];
+      int vl = snprintf(vb, sizeof vb, "$%.*s", (int)n->pv->len - 2, n->pv->buf + 2);
+      PN nm = PN_STRN(vb, vl);
       PN_SIZE k;
       for (k = 0; k < PN_TUPLE_LEN(*names); k++) {
         PN o = PN_TUPLE_AT(*names, k);
-        int c = strcmp(PN_STR_PTR(nm), PN_STR_PTR(o));
+        const char *os = PN_STR_PTR(o);
+        int c = strcmp(PN_STR_PTR(nm) + 1, os[0] == '$' ? os + 1 : os);
         if (!c) return;
         if (c < 0) { /* insert before */
           PN t = PN_TUP0(); PN_SIZE j;
@@ -619,10 +623,11 @@ static void p6_placeholders(PVIPNode *n, PN *names, Potion *P) {
     char c[2] = { n->type == PVIP_NODE_TW_A ? 'a' : n->type == PVIP_NODE_TW_B ? 'b' : 'c', 0 };
     PN nm = PN_STRN(c, 1);
     PN_SIZE k;
-    for (k = 0; k < PN_TUPLE_LEN(*names); k++) if (PN_STR_PTR(PN_TUPLE_AT(*names, k))[0] == c[0]) return;
+    for (k = 0; k < PN_TUPLE_LEN(*names); k++) if (!strcmp(PN_STR_PTR(PN_TUPLE_AT(*names, k)), c)) return;
     { PN t = PN_TUP0(); int done = 0;
       for (k = 0; k < PN_TUPLE_LEN(*names); k++) {
-        if (!done && PN_STR_PTR(PN_TUPLE_AT(*names, k))[0] > c[0]) { t = PN_PUSH(t, nm); done = 1; }
+        const char *os = PN_STR_PTR(PN_TUPLE_AT(*names, k));
+        if (!done && strcmp(os[0] == '$' ? os + 1 : os, c) > 0) { t = PN_PUSH(t, nm); done = 1; }
         t = PN_PUSH(t, PN_TUPLE_AT(*names, k));
       }
       if (!done) t = PN_PUSH(t, nm);
@@ -1187,6 +1192,11 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
     }
     return EXPR(MSG(strip_sigil(P, node), PN_NIL));
   case PVIP_NODE_VARIABLE:
+    if (node->pv && node->pv->len > 2 && node->pv->buf[0] == '$' && node->pv->buf[1] == '^') { /* $^x is the block's $x */
+      char vb[64];
+      int vl = snprintf(vb, sizeof vb, "$%.*s", (int)node->pv->len - 2, node->pv->buf + 2);
+      return EXPR(MSG(PN_STRN(vb, vl), PN_NIL));
+    }
     return EXPR(MSG(strip_sigil(P, node), PN_NIL));
 
   case PVIP_NODE_MY: {

@@ -904,9 +904,11 @@ twvars =
     | '$*PROGRAM' { $$ = PVIP_node_new_children(&(G->data), PVIP_NODE_TW_PROGRAM); }
     | '&?ROUTINE' { $$ = PVIP_node_new_children(&(G->data), PVIP_NODE_TW_ROUTINE); }
     | '%*ENV' { $$ = PVIP_node_new_children(&(G->data), PVIP_NODE_TW_ENV); }
-    | '$^a' { $$ = PVIP_node_new_children(&(G->data), PVIP_NODE_TW_A); }
-    | '$^b' { $$ = PVIP_node_new_children(&(G->data), PVIP_NODE_TW_B); }
-    | '$^c' { $$ = PVIP_node_new_children(&(G->data), PVIP_NODE_TW_C); }
+    | '$^a' ![a-zA-Z0-9_] { $$ = PVIP_node_new_children(&(G->data), PVIP_NODE_TW_A); }
+    | '$^b' ![a-zA-Z0-9_] { $$ = PVIP_node_new_children(&(G->data), PVIP_NODE_TW_B); }
+    | '$^c' ![a-zA-Z0-9_] { $$ = PVIP_node_new_children(&(G->data), PVIP_NODE_TW_C); }
+# $^x: a placeholder parameter, the variable $x of the block
+    | < '$^' [a-zA-Z_] [a-zA-Z0-9_]* > { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_VARIABLE, yytext, yyleng); }
     | '$*TMPDIR' { $$ = PVIP_node_new_children(&(G->data), PVIP_NODE_TW_TMPDIR); }
     | '$*' v:varname { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_VARIABLE, yytext, yyleng); }
     | '@*' v:varname { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_VARIABLE, yytext, yyleng); }

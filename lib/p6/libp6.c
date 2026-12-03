@@ -1062,6 +1062,31 @@ static PN p6_list_grep(Potion *P, PN cl, PN self, PN block, PN flag) {
 static PN p6_grep_fn(Potion *P, PN cl, PN self, PN block, PN list, PN flag) {
   return p6_list_grep(P, cl, list, block, flag);
 }
+/* @l.first(MATCHER [, :k | :kv | :p] [, :end]): the first (or with :end the last) element the
+ * matcher accepts, Nil when none; without a matcher the first element */
+static int p6_is_end_flag(PN f) {
+  return PN_IS_TUPLE(f) && PN_TUPLE_LEN(f) == 2 && PN_IS_STR(PN_TUPLE_AT(f, 0))
+    && PN_STR_LEN(PN_TUPLE_AT(f, 0)) == 3 && !memcmp(PN_STR_PTR(PN_TUPLE_AT(f, 0)), "end", 3) && PN_TEST(PN_TUPLE_AT(f, 1));
+}
+static PN p6_list_first(Potion *P, PN cl, PN self, PN block, PN f1, PN f2) {
+  int end = p6_is_end_flag(f1) || p6_is_end_flag(f2), fl = p6_grep_flag(p6_is_end_flag(f1) ? f2 : f1);
+  PN mode;
+  long n, i;
+  if (!PN_IS_TUPLE(self)) self = PN_TUP(self);
+  n = (long)PN_TUPLE_LEN(self);
+  if (block == PN_NIL) return n ? PN_TUPLE_AT(self, 0) : PN_NIL;
+  mode = p6_match_setup(P, block);
+  for (i = 0; i < n; i++) {
+    long ix = end ? n - 1 - i : i;
+    PN el = PN_TUPLE_AT(self, ix), r = p6_call1(P, mode, el);
+    if (PN_TEST(r) && r != PN_ZERO && r != PN_STR0) {
+      if (fl == 1) return PN_NUM(ix);
+      if (fl == 2 || fl == 3) return PN_PUSH(PN_TUP(PN_NUM(ix)), el); /* :kv and :p (a pair is a 2-tuple) */
+      return el;
+    }
+  }
+  return PN_NIL;
+}
 static PN p6_map_fn(Potion *P, PN cl, PN self, PN block, PN list) {
   return p6_list_map(P, cl, list, block);
 }
@@ -2433,6 +2458,7 @@ void Potion_Init_libp6(Potion *P) {
     } }
   potion_method(PN_VTABLE(PN_TTUPLE), "map", p6_list_map, "block=o");
   potion_method(PN_VTABLE(PN_TTUPLE), "grep", p6_list_grep, "block=o|flag=o");
+  potion_method(PN_VTABLE(PN_TTUPLE), "first", p6_list_first, "|block=o,f1=o,f2=o");
   potion_method(P->lobby, "map", p6_map_fn, "block=o,list=o");
   potion_method(P->lobby, "grep", p6_grep_fn, "block=o,list=o|flag=o");
   potion_method(P->lobby, "p6_last", p6_last, "a=o");
