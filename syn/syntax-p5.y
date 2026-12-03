@@ -1109,6 +1109,17 @@ static PN p5_aa_asg(Potion *P, long lineno, PN line, PN v, PN value) {
   }
   return a;
 }
+/* %h as a list (`@l = %h`, `($k, $v) = %h`): EXPR[ (), p5ext(%h) ], the key/value pairs; else NIL */
+static PN p5_hash_pairs(Potion *P, PN item) {
+  PN m = item;
+  while (PN_IS_PTR(m) && PN_VTYPE(m) == PN_TSOURCE && PN_PART(m) == AST_EXPR && PN_IS_TUPLE(PN_S(m, 0)) && PN_TUPLE_LEN(PN_S(m, 0)) == 1) m = PN_TUPLE_AT(PN_S(m, 0), 0);
+  if (!(PN_IS_PTR(m) && PN_VTYPE(m) == PN_TSOURCE && PN_PART(m) == AST_MSG && PN_S(m, 1) == PN_NIL && PN_IS_STR(PN_S(m, 0)) &&
+        PN_STR_LEN(PN_S(m, 0)) > 1 && PN_STR_PTR(PN_S(m, 0))[0] == '%'))
+    return PN_NIL;
+  return potion_source(P, AST_EXPR, PN_PUSH(PN_TUP(potion_source(P, AST_LIST, PN_TUP0(), PN_NIL, PN_NIL, 0, PN_NIL)),
+           potion_source(P, AST_MSG, PN_STR("p5ext"), potion_source(P, AST_LIST, PN_TUP(m), PN_NIL, PN_NIL, 0, PN_NIL), PN_NIL, 0, PN_NIL)),
+           PN_NIL, PN_NIL, 0, PN_NIL);
+}
 static int p5_is_callish(PN e);
 static PN p5_aasign(Potion *P, long lineno, PN line, PN lhs, PN r) {
   static int ctr = 0;
@@ -1167,6 +1178,8 @@ static PN p5_aasign(Potion *P, long lineno, PN line, PN lhs, PN r) {
   if (PN_IS_TUPLE(items) && PN_TUPLE_LEN(items) == 1 && p5_list_call(P, PN_TUPLE_AT(items, 0),
         PN_IS_TUPLE(PN_S(lhs, 0)) ? (long)PN_TUPLE_LEN(PN_S(lhs, 0)) : 0))
     return p5_aasign_count_stmt(P, lineno, line, lhs, r);
+  { PN hp = PN_IS_TUPLE(items) && PN_TUPLE_LEN(items) == 1 ? p5_hash_pairs(P, PN_TUPLE_AT(items, 0)) : PN_NIL;
+    if (hp != PN_NIL) { r = hp; goto pairs; } }   /* ($k, $v) = %h */
   if (!PN_IS_TUPLE(items) || PN_TUPLE_LEN(items) < 2) {
     PN_SIZE nt = PN_IS_TUPLE(PN_S(lhs, 0)) ? PN_TUPLE_LEN(PN_S(lhs, 0)) : 0;
     int firstel = nt == 1 && PN_IS_TUPLE(items) && PN_TUPLE_LEN(items) == 1 && p5_is_callish(PN_TUPLE_AT(items, 0));
@@ -1178,6 +1191,7 @@ static PN p5_aasign(Potion *P, long lineno, PN line, PN lhs, PN r) {
     });
     return potion_source(P, AST_EXPR, s1, PN_NIL, PN_NIL, lineno, line);
   }
+pairs:
   tmp = potion_source(P, AST_MSG, PN_STRN(nb, nn), PN_NIL, PN_NIL, lineno, line);
   s1 = PN_PUSH(s1, potion_source(P, AST_ASSIGN, tmp, r, PN_NIL, lineno, line));
   PN_TUPLE_EACH(PN_S(lhs, 0), i, v, {
@@ -2175,6 +2189,11 @@ static PN p5_fix_assign(Potion *P, long lineno, PN line, PN n) {
       PN call = potion_source(P, AST_MSG, PN_STR("p5aslist"),
                   potion_source(P, AST_LIST, PN_TUP(PN_S(n, 1)), PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line);
       PN_SRC(n)->a[1] = PN_SRC(potion_source(P, AST_EXPR, PN_TUP(call), PN_NIL, PN_NIL, lineno, line)); PN_TOUCH(n);
+    }
+    else if (PN_IS_PTR(lhs) && PN_VTYPE(lhs) == PN_TSOURCE && PN_PART(lhs) == AST_MSG && PN_S(lhs, 1) == PN_NIL && PN_IS_STR(PN_S(lhs, 0)) &&
+             PN_STR_LEN(PN_S(lhs, 0)) > 1 && PN_STR_PTR(PN_S(lhs, 0))[0] == '@') {   /* @l = %h: the pairs */
+      PN hp = p5_hash_pairs(P, r);
+      if (hp != PN_NIL) { PN_SRC(n)->a[1] = PN_SRC(hp); PN_TOUCH(n); }
     }
   }
   if (PN_IS_PTR(n) && PN_VTYPE(n) == PN_TSOURCE && PN_PART(n) == AST_ASSIGN) {
@@ -3718,6 +3737,7 @@ static PN p5_flatten1(Potion *P, PN list_ast) {
     if (PN_IS_PTR(in) && PN_VTYPE(in) == PN_TSOURCE && PN_PART(in) == AST_LIST && PN_IS_TUPLE(PN_S(in, 0)) && PN_TUPLE_LEN(PN_S(in, 0)) > 0)
       return PN_TUPLE_LEN(PN_S(in, 0)) == 1 ? p5_flatten1(P, in) : p5_flatten_multi(P, 0, PN_NIL, in);
   }
+  { PN hp = p5_hash_pairs(P, only); if (hp != PN_NIL) return hp; }   /* @l = (%h) */
   if (p5_arrayish(P, only)) return only;
   if (PN_PART(only) == AST_EXPR && PN_IS_TUPLE(PN_S(only, 0)) &&
       PN_TUPLE_LEN(PN_S(only, 0)) == 1) {
@@ -5580,7 +5600,7 @@ BEGIN   = "BEGIN" space+
 PACKAGE = "package" space+
 USE     = "use" space+
 NO      = "no" space+
-SUB     = "sub" (space+ | &'{')
+SUB     = "sub" (space+ | &'{' | &'(')   # sub() { 0 }: a prototype may follow without a space
 MACRO   = "macro" space+
 IF      = "if" !utfw -
 UNLESS  = "unless" !utfw -
