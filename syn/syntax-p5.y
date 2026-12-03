@@ -5520,6 +5520,8 @@ stmt = dataend
         $$ = p5_while_mod(P, G->lineno, P->line, e, body) }
     | a:assigndecl - ',' - b:sets sep?    # $x = 1, "\n"; the comma operator after an assignment
       { $$ = PN_AST(EXPR, PN_PUSH(PN_TUP(a), b)) }
+    | a:assigndecl - &lowassign ( or (x:assigndecl | x:sets) { a = PN_OP(AST_OR, a, p5_unparen(P, x)) }
+                               | and (x:assigndecl | x:sets) { a = PN_OP(AST_AND, a, p5_unparen(P, x)) } )+ sep? { $$ = a }   # $r = f() or $ok = 0;
     | assigndecl sep?
     | &{ p5_lb_bare_block_guard(G) } ( b:blockbody &{ p5_lb_unzero() } | &{ p5_lb_unzero_fail() } ) ( - "continue" !utfw - cb:block sep? { $$ = p5_bare_cont(P, G->lineno, P->line, b, cb) }
               | '' { $$ = p5_bare_block(P, G->lineno, P->line, b) } )
@@ -5555,7 +5557,9 @@ stmt = dataend
     | e:sets - comma - &('}' | !.) { $$ = e }   # `f(),` as the last statement of a block
     | e:sets sep { $$ = p5_want_void(P, G->lineno, P->line, e) }   # `f();`: void context (only when the source mentions wantarray)
     | s:sets
-        ( or x:sets           { s = PN_OP(AST_OR, p5_unparen(P, s), p5_unparen(P, x)) }
+        ( &lowassign or x:assigndecl { s = PN_OP(AST_OR, p5_unparen(P, s), x) }
+        | &lowassign and x:assigndecl { s = PN_OP(AST_AND, p5_unparen(P, s), x) }
+        | or x:sets           { s = PN_OP(AST_OR, p5_unparen(P, s), p5_unparen(P, x)) }
         | and x:sets          { s = PN_OP(AST_AND, p5_unparen(P, s), p5_unparen(P, x)) })* sep?
                               { $$ = s }
     | s:sets sep?             { $$ = s }
@@ -6059,11 +6063,13 @@ eqterm = c:cmps
       { $$ = c }
 
 # && binds tighter than || // xor
-andeqs = c:eqterm ( and !'=' x:eqterm { c = PN_OP(AST_AND, p5_ffop(P, G->lineno, P->line, c), p5_ffop(P, G->lineno, P->line, x)) } )*
+andeqs = c:eqterm ( !lowassign and !'=' x:eqterm { c = PN_OP(AST_AND, p5_ffop(P, G->lineno, P->line, c), p5_ffop(P, G->lineno, P->line, x)) } )*
       { $$ = c }
+# `X or $v = Y` / `X and $v = Y`: the word operators bind looser than =, the statement level `or` takes them
+lowassign = ("or" | "and") !utfw -- MY? (global | balparen) - '=' ![=~>]
 eqs = &{ p5_bm_hit(G, 1) } | &{ p5_bm_begin(G, 1) } ( eqsraw &{ p5_bm_done(G, 1) } | &{ p5_bm_done(G, 0) } )
 eqsraw = c:andeqs
-      ( or !'=' x:andeqs       { c = PN_OP(AST_OR, p5_ffop(P, G->lineno, P->line, c), p5_ffop(P, G->lineno, P->line, x)) }
+      ( !lowassign or !'=' x:andeqs       { c = PN_OP(AST_OR, p5_ffop(P, G->lineno, P->line, c), p5_ffop(P, G->lineno, P->line, x)) }
       | "xor" !utfw - x:andeqs { c = p5_bitop(P, G->lineno, P->line, "p5lxor", c, x) }
       | "//" !'=' - x:andeqs   { c = p5_defor(P, G->lineno, P->line, c, x) })*
       ( '?' - t:eqs - ':' - f:eqs -
