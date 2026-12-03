@@ -106,6 +106,34 @@ static int node_all_children_are(PVIPNode * node, PVIP_node_type_t type) {
     return 1;
 }
 
+/* method m($s: ..) / m(Foo $s: ..): the invocant parameter (marked PVIP_FUNC_ATTR_INVOCANT by `params`)
+ * leaves the signature and the body starts with `my $s = self` */
+static PVIPNode *p6_invocant(PVIPParserContext *c, PVIPNode *params, PVIPNode *blk) {
+    PVIPNode *p, *var, *st, *stmts;
+    int i;
+    if (!params || params->type != PVIP_NODE_PARAMS || params->children.size == 0) return blk;
+    p = params->children.nodes[0];
+    if (p->type != PVIP_NODE_PARAM || p->children.size < 4 || !(p->children.nodes[3]->iv & PVIP_FUNC_ATTR_INVOCANT)) return blk;
+    var = p->children.nodes[1];
+    for (i = 1; i < (int)params->children.size; i++) params->children.nodes[i - 1] = params->children.nodes[i];
+    params->children.size--;
+    if (blk->type != PVIP_NODE_BLOCK) return blk;
+    st = PVIP_node_new_children2(c, PVIP_NODE_LIST_ASSIGNMENT,
+           PVIP_node_new_children2(c, PVIP_NODE_MY, PVIP_node_new_children(c, PVIP_NODE_NOP), var),
+           PVIP_node_new_string(c, PVIP_NODE_IDENT, "self", 4));
+    if (blk->children.size == 0) {
+        stmts = PVIP_node_new_children(c, PVIP_NODE_STATEMENTS);
+        PVIP_node_push_child(stmts, st);
+        PVIP_node_push_child(blk, stmts);
+        return blk;
+    }
+    stmts = blk->children.nodes[0];
+    PVIP_node_push_child(stmts, st);
+    for (i = (int)stmts->children.size - 1; i > 0; i--) stmts->children.nodes[i] = stmts->children.nodes[i - 1];
+    stmts->children.nodes[0] = st;
+    return blk;
+}
+
 static char PVIP_input(char *buf, YY_XTYPE D) {
     if (D.is_string) {
         if (D.str->len == D.str->pos) {
@@ -252,7 +280,7 @@ multi_method_stmt =
     | method_stmt
 
 method_stmt =
-    { p=NULL; } 'method' ws - i:ident ( - '(' - p:params? - ')' )? - b:block { $$ = PVIP_node_new_children3(&(G->data), PVIP_NODE_METHOD, i, MAYBE(p), b); }
+    { p=NULL; } 'method' ws - i:ident ( - '(' - p:params? - ')' )? - b:block { $$ = PVIP_node_new_children3(&(G->data), PVIP_NODE_METHOD, i, MAYBE(p), p6_invocant(&(G->data), p, b)); }
     | { p=NULL; } 'submethod' ws - i:ident ( - '(' - p:params? - ')' )? - b:block { $$ = PVIP_node_new_children3(&(G->data), PVIP_NODE_SUBMETHOD, i, MAYBE(p), b); }
 
 normal_stmt = return_stmt | last_stmt | next_stmt | expr
@@ -1131,8 +1159,11 @@ lambda =
         $$ = PVIP_node_new_children4(&(G->data), PVIP_NODE_FUNC, PVIP_node_new_children(&(G->data), PVIP_NODE_NOP), p, NOP(), b);
     }
 
+# a method signature may start with an invocant: `$s:`, `Foo $s:`, or only its type `Foo:D:`
 params =
-    v:param { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_PARAMS, v); v=$$; }
+    ident ( ':' [UDT] )? ':' ![:] - &')' { $$ = PVIP_node_new_children(&(G->data), PVIP_NODE_PARAMS); }
+    | v:param { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_PARAMS, v); v=$$; }
+    ( - ':' ![:] { v->children.nodes[0]->children.nodes[3]->iv |= PVIP_FUNC_ATTR_INVOCANT; } ( - v1:param { PVIP_node_push_child(v, v1); $$=v; } )? )?
     ( - ',' - v1:param { PVIP_node_push_child(v, v1); $$=v; } )*
     { $$=v; }
 
