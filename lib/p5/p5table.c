@@ -171,12 +171,15 @@ static PN p5_range(Potion *P, PN cl, PN self, PN lo, PN hi) {
     }
     return out;
   }
-  if (PN_IS_STR(lo) || PN_IS_STR(hi) || (PN_IS_PTR(lo) && PN_IS_DBL(lo)) || (PN_IS_PTR(hi) && PN_IS_DBL(hi))) { /* numeric strings and doubles: truncated */
-    lo = PN_NUM((long)(PN_IS_STR(lo) ? strtod(PN_STR_PTR(lo), NULL) : PN_DBL(lo)));
-    hi = PN_NUM((long)(PN_IS_STR(hi) ? strtod(PN_STR_PTR(hi), NULL) : PN_DBL(hi)));
+  { /* numbers, numeric strings, doubles (truncated), undef (0): PN_DBL of undef was a NULL dereference */
+    long a, b;
+#define P5_RNUM(v) (PN_IS_INT(v) ? PN_INT(v) : PN_IS_STR(v) ? (long)strtod(PN_STR_PTR(v), NULL) : \
+                    PN_IS_PTR(v) && PN_IS_DBL(v) ? (long)PN_DBL(v) : (v) == PN_TRUE ? 1 : 0)
+    a = P5_RNUM(lo); b = P5_RNUM(hi);
+#undef P5_RNUM
+    if (a > b) return PN_TUP0();
+    lo = PN_NUM(a); hi = PN_NUM(b);
   }
-  if (!PN_IS_INT(lo) || !PN_IS_INT(hi) || PN_INT(lo) > PN_INT(hi))
-    return PN_TUP0();
   n = PN_INT(hi) - PN_INT(lo) + 1;
   t = potion_tuple_with_size(P, n); /* one allocation, not n pushes */
   for (i = 0; i < n; i++)
