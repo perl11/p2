@@ -271,6 +271,27 @@ static PN p5_meth(Potion *P, PN cl, PN self, PN name, PN args) {
       PN want = PN_IS_TUPLE(args) ? PN_TUPLE_AT(args, 0) : args;
       return want != PN_NIL && p5_is_isa(P, cls, p5_tostr(P, want)) ? PN_TRUE : PN_STR0;
     }
+    if (!strcmp(nm, "VERSION")) { /* Class->VERSION: $Class::VERSION; Class->VERSION(REQ) dies when it is lower */
+      char vb[256], cb[256];
+      PN want = PN_IS_TUPLE(args) && PN_TUPLE_LEN(args) > 0 ? PN_TUPLE_AT(args, 0) : PN_IS_TUPLE(args) ? PN_NIL : args, key, have;
+      snprintf(cb, sizeof cb, "%s", PN_STR_PTR(cls));
+      snprintf(vb, sizeof vb, "$%s::VERSION", cb);
+      key = potion_str(P, vb);
+      have = potion_send(P->lobby, key); /* an unset global reads undef */
+      if (want == PN_NIL || want == PN_P5NOARG) return have;
+      want = p5_tostr(P, want);
+      if (have == PN_NIL) {
+        if (!strcmp(nm, "VERSION")) return p5_die_msg(P, potion_str_format(P, "%s does not define $%s::VERSION--version check failed", cb, cb));
+      } else {
+        PN hs = p5_tostr(P, have);
+        if (strtod(PN_STR_PTR(hs), NULL) < strtod(PN_STR_PTR(want), NULL)) {
+          char wb[64], hb[64];
+          snprintf(wb, sizeof wb, "%s", PN_STR_PTR(want)); snprintf(hb, sizeof hb, "%s", PN_STR_PTR(hs));
+          return p5_die_msg(P, potion_str_format(P, "%s version %s required--this is only version %s", cb, wb, hb));
+        }
+      }
+      return have;
+    }
     if (!strcmp(nm, "import") || !strcmp(nm, "unimport") || !strcmp(nm, "DESTROY")) return PN_NIL;
     { /* AUTOLOAD: the first package of the MRO that has one; $Pkg::AUTOLOAD is "Class::method" */
       PN lin[P5_MAXLIN];
@@ -306,13 +327,22 @@ static PN p5_meth(Potion *P, PN cl, PN self, PN name, PN args) {
 }
 
 /* p5super(PKG, INV, NAME, ARGS): $self->SUPER::name(ARGS) written in package PKG */
+static PN p5_u_isa(Potion *P, PN cl, PN self, PN obj, PN parent);
+static PN p5_u_can(Potion *P, PN cl, PN self, PN obj, PN name);
 static PN p5_super(Potion *P, PN cl, PN self, PN pkg, PN inv, PN name, PN args) {
   PN m = p5_find(P, pkg, name, 1);
-  if (m == PN_NIL)
-    { char cb1[256], cb2[256];
-      snprintf(cb1, sizeof cb1, "%s", PN_STR_PTR(name));
-      snprintf(cb2, sizeof cb2, "%s", PN_STR_PTR(pkg));
-      return p5_die_msg(P, potion_str_format(P, "Can't locate object method \"%s\" via package \"%s\"\n", cb1, cb2)); }
+  if (m == PN_NIL) {
+    char cb1[256], cb2[256];
+    PN a0 = PN_IS_TUPLE(args) && PN_TUPLE_LEN(args) > 0 ? PN_TUPLE_AT(args, 0) : PN_NIL;
+    if (PN_IS_TUPLE(a0)) a0 = PN_TUPLE_LEN(a0) > 0 ? PN_TUPLE_AT(a0, 0) : PN_NIL;   /* SUPER::isa(@_): the array is one argument */
+    snprintf(cb1, sizeof cb1, "%s", PN_STR_PTR(name));
+    /* no parent defines it: the UNIVERSAL methods (isa, can, DOES, VERSION) */
+    if (!strcmp(cb1, "isa") || !strcmp(cb1, "DOES")) return p5_u_isa(P, cl, self, inv, a0);
+    if (!strcmp(cb1, "can")) return p5_u_can(P, cl, self, inv, a0);
+    if (!strcmp(cb1, "VERSION")) return p5_meth(P, cl, inv, name, args);
+    snprintf(cb2, sizeof cb2, "%s", PN_STR_PTR(pkg));
+    return p5_die_msg(P, potion_str_format(P, "Can't locate object method \"%s\" via package \"%s\"\n", cb1, cb2));
+  }
   return p5_invoke(P, m, inv, args);
 }
 

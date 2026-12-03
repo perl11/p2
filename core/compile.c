@@ -559,7 +559,10 @@ void potion_source_asmb(Potion *P, struct PNProto * volatile f, struct PNLoop *l
 	      PN_STR_PTR(PN_S(lhs,0))[1] != '_') ||
 	     /* $^I, $^W ...: caret variables (not $^H, the compile time hints) */
 	     (PN_STR_LEN(PN_S(lhs,0)) == 3 && PN_STR_PTR(PN_S(lhs,0))[0] == '$' && PN_STR_PTR(PN_S(lhs,0))[1] == '^' &&
-	      PN_STR_PTR(PN_S(lhs,0))[2] != 'H'))) {
+	      PN_STR_PTR(PN_S(lhs,0))[2] != 'H') ||
+	     /* $Pkg::VERSION: read by Pkg->VERSION (lib/p5/p5oo.c) */
+	     (PN_STR_LEN(PN_S(lhs,0)) > 10 && PN_STR_PTR(PN_S(lhs,0))[0] == '$' &&
+	      !strcmp(PN_STR_PTR(PN_S(lhs,0)) + PN_STR_LEN(PN_S(lhs,0)) - 9, "::VERSION")))) {
           num = PN_PUTF(f, values, PN_S(lhs,0));
           PN_ASM2(OP_LOADK, breg, num);
           opcode = OP_GLOBAL;
