@@ -1916,6 +1916,30 @@ static PN p5_my_incdec(Potion *P, long lineno, PN line, PN e, int delta) {
            potion_source(P, AST_VALUE, PN_NIL, PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line)),
            p5_elem_incdec(P, lineno, line, e, delta, 1)), PN_NIL, PN_NIL, lineno, line);
 }
+/* (A, B, $x) ||= v / &&= v: the comma operator, the last item is the target */
+static PN p5_list_opassign(Potion *P, long lineno, PN line, PN l, int op, PN s) {
+  PN items = PN_S(l, 0), out = PN_TUP0(), last;
+  PN_SIZE i, n;
+  if (!PN_IS_TUPLE(items) || (n = PN_TUPLE_LEN(items)) == 0) return potion_source(P, AST_VALUE, PN_NIL, PN_NIL, PN_NIL, lineno, line);
+  for (i = 0; i + 1 < n; i++) out = PN_PUSH(out, PN_TUPLE_AT(items, i));
+  last = PN_TUPLE_AT(items, n - 1);
+  while (PN_IS_PTR(last) && PN_VTYPE(last) == PN_TSOURCE && PN_PART(last) == AST_EXPR && PN_IS_TUPLE(PN_S(last, 0)) && PN_TUPLE_LEN(PN_S(last, 0)) == 1)
+    last = PN_TUPLE_AT(PN_S(last, 0), 0);
+  if (PN_IS_PTR(last) && PN_VTYPE(last) == PN_TSOURCE && PN_PART(last) == AST_MSG && PN_IS_STR(PN_S(last, 0)) && !strcmp(PN_STR_PTR(PN_S(last, 0)), "my") &&
+      PN_IS_PTR(PN_S(last, 1)) && PN_IS_TUPLE(PN_S(PN_S(last, 1), 0)) && PN_TUPLE_LEN(PN_S(PN_S(last, 1), 0)) == 1) { /* (.., my $x): parsed as a call of my */
+    last = PN_TUPLE_AT(PN_S(PN_S(last, 1), 0), 0);
+    while (PN_IS_PTR(last) && PN_VTYPE(last) == PN_TSOURCE && PN_PART(last) == AST_EXPR && PN_IS_TUPLE(PN_S(last, 0)) && PN_TUPLE_LEN(PN_S(last, 0)) == 1)
+      last = PN_TUPLE_AT(PN_S(last, 0), 0);
+    last = potion_source(P, AST_ASSIGN, last, potion_source(P, AST_VALUE, PN_NIL, PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line);
+  }
+  if (PN_IS_PTR(last) && PN_VTYPE(last) == PN_TSOURCE && PN_PART(last) == AST_ASSIGN) { /* my $x: declared first */
+    out = PN_PUSH(out, potion_source(P, AST_EXPR, PN_TUP(last), PN_NIL, PN_NIL, lineno, line));
+    last = PN_S(last, 0);
+  }
+  out = PN_PUSH(out, potion_source(P, AST_EXPR, PN_TUP(p5_fix_assign(P, lineno, line, potion_source(P, AST_ASSIGN, last,
+          potion_source(P, op, last, p5_unparen(P, s), PN_NIL, lineno, line), PN_NIL, lineno, line))), PN_NIL, PN_NIL, lineno, line));
+  return potion_source(P, AST_EXPR, out, PN_NIL, PN_NIL, lineno, line);
+}
 /* use overload KEY => CODE, ...: the operator table of the current package */
 static PN p5_use_overload(Potion *P, long lineno, PN line, PN items) {
   PN lst = potion_source(P, AST_LIST, items, PN_NIL, PN_NIL, lineno, line);
@@ -5989,6 +6013,10 @@ assigndecl0 =
       | "--" '$' '#' l:id -  # --$#a: drop the last element
           { $$ = PN_AST(EXPR, PN_PUSH(PN_TUP(PN_AST(MSG, p5_vn(P, "@", l))), PN_AST2(MSG, PN_STR("p5setlast"),
                    PN_AST(LIST, PN_TUP(PN_OP(AST_MINUS, PN_AST(EXPR, PN_PUSH(PN_TUP(PN_AST(MSG, p5_vn(P, "@", l))), PN_AST(MSG, PN_STR("length")))), PN_AST(VALUE, PN_NUM(1)))))))) }
+      | l:list - or assign s:sets -    # ("const", my $x) ||= 1: only the last item is the lvalue
+          { $$ = p5_list_opassign(P, G->lineno, P->line, l, AST_OR, s) }
+      | l:list - and assign s:sets -
+          { $$ = p5_list_opassign(P, G->lineno, P->line, l, AST_AND, s) }
       | "++" '$' '#' l:id -  # ++$#a: grow by one
           { $$ = PN_AST(EXPR, PN_PUSH(PN_TUP(PN_AST(MSG, p5_vn(P, "@", l))), PN_AST2(MSG, PN_STR("p5setlast"),
                    PN_AST(LIST, PN_TUP(PN_OP(AST_PLUS, PN_AST(EXPR, PN_PUSH(PN_TUP(PN_AST(MSG, p5_vn(P, "@", l))), PN_AST(MSG, PN_STR("length")))), PN_AST(VALUE, PN_NUM(1)))))))) }
