@@ -4830,9 +4830,15 @@ static PN p5_open(Potion *P, long lineno, PN line, PN target, PN args) {
   if (n < 1) n = 1;
   if (n == 1)
     lst = potion_source(P, AST_LIST, PN_TUP(PN_TUPLE_AT(args, 0)), PN_NIL, PN_NIL, lineno, line);
-  else
-    lst = potion_source(P, AST_LIST, PN_PUSH(PN_TUP(PN_TUPLE_AT(args, 0)), PN_TUPLE_AT(args, 1)),
+  else {
+    PN path = PN_TUPLE_AT(args, 1), m = path;   /* open(my $o, ">&", STDOUT): the bareword is the handle's name */
+    while (PN_IS_PTR(m) && PN_VTYPE(m) == PN_TSOURCE && PN_PART(m) == AST_EXPR && PN_IS_TUPLE(PN_S(m, 0)) && PN_TUPLE_LEN(PN_S(m, 0)) == 1) m = PN_TUPLE_AT(PN_S(m, 0), 0);
+    if (PN_IS_PTR(m) && PN_VTYPE(m) == PN_TSOURCE && PN_PART(m) == AST_MSG && PN_S(m, 1) == PN_NIL && PN_IS_STR(PN_S(m, 0)) &&
+        PN_STR_LEN(PN_S(m, 0)) > 0 && isupper((unsigned char)PN_STR_PTR(PN_S(m, 0))[0]) && !p5_is_subname(PN_STR_PTR(PN_S(m, 0)), PN_STR_LEN(PN_S(m, 0))))
+      path = potion_source(P, AST_VALUE, PN_S(m, 0), PN_NIL, PN_NIL, lineno, line);
+    lst = potion_source(P, AST_LIST, PN_PUSH(PN_TUP(PN_TUPLE_AT(args, 0)), path),
                         PN_NIL, PN_NIL, lineno, line);
+  }
   call = potion_source(P, AST_EXPR,
            PN_TUP(potion_source(P, AST_MSG, PN_STR(n == 1 ? "p5open2" : "p5open3"), lst, PN_NIL, lineno, line)),
            PN_NIL, PN_NIL, lineno, line);
@@ -5594,7 +5600,7 @@ rangeset = a:sets ( - d:dots - b:eqs
 
 listexprs = e1:listitem      { $$ = e1 = PN_IS_TUPLE(e1) ? e1 : PN_TUP(e1) }
         ( - (comma|fatcomma) ( - comma )* - e2:listitem   { $$ = e1 = PN_PUSH(e1, e2) } )*
-        ( - comma )?   # trailing comma
+        ( - comma - )?   # trailing comma (and the space after it: `ok f(), "x", || diag`)
 # listexprs + named args: $x=1 (i.e. assignment)
 callexprs = e1:callitem      { $$ = e1 = PN_IS_TUPLE(e1) ? e1 : PN_TUP(e1) }
         ( - (comma|fatcomma) - e2:callitem   { $$ = e1 = PN_PUSH(e1, e2) } )*
