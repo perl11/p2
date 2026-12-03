@@ -283,8 +283,10 @@ static PN potion_regex_substitute(Potion *P, pcre2_code *code, PN subject,
     }
   }
 
-  pcre2_match_data_free(data);
   potion_regex_nsubst = rc > 0 ? rc : 0;
+  if (rc > 0 && !(flags & PCRE2_SUBSTITUTE_GLOBAL)) /* s/// sets $& $1 .. like a match (a /g one keeps the last match's data only when it failed) */
+    potion_regex_publish(P, subject, code, data, (int)pcre2_get_ovector_count(data));
+  pcre2_match_data_free(data);
   if (rc == PCRE2_ERROR_NOMATCH) {
     free(output);
     return subject;

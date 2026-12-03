@@ -3912,6 +3912,13 @@ modifiers_done:
                        PN_NIL, PN_NIL, lineno, P->line);
 }
 
+/* ${^NAME}: the global $^NAME; ${^PREMATCH} / ${^MATCH} / ${^POSTMATCH} (the /p variables) are $` $& $' */
+static PN p5_caret_var(Potion *P, const char *name) {
+  if (!strcmp(name, "PREMATCH")) return PN_STR("$`");
+  if (!strcmp(name, "MATCH")) return PN_STR("$&");
+  if (!strcmp(name, "POSTMATCH")) return PN_STR("$'");
+  return PN_STRCAT("$^", name);
+}
 /* /g and /c of the regex literal parsed last: not part of the pattern, the callers choose the match */
 static int p5_re_g, p5_re_c;
 /* LITERAL is "/pat/flags": the flags g and c are removed and noted in p5_re_g / p5_re_c */
@@ -3924,7 +3931,7 @@ static PN p5_regexp(Potion *P, long lineno, char *literal, long len) {
   for (i = close + 1; i < len; i++) {
     if (literal[i] == 'g') p5_re_g = 1;
     else if (literal[i] == 'c') p5_re_c = 1;
-    else if (literal[i] == 'u' || literal[i] == 'a' || literal[i] == 'd' || literal[i] == 'o') {}   /* unicode semantics and compile-once: byte-oriented no-ops, but they must not reach p5_regexp1, whose trailing i/m/s/x scan stops at any other character (re/pat.t: /.../o, /.../iu) */
+    else if (literal[i] == 'u' || literal[i] == 'a' || literal[i] == 'd' || literal[i] == 'o' || literal[i] == 'p') {}   /* unicode semantics, compile-once, /p: no-ops, but they must not reach p5_regexp1, whose trailing i/m/s/x scan stops at any other character (re/pat.t: /.../o, /.../iu) */
     else buf[n++] = literal[i];
   }
   return p5_regexp1(P, lineno, buf, n);
@@ -6950,7 +6957,7 @@ scalar  = < '$' [1-9] [0-9]* > - !'[' !'{'     # $N: group N of the last match
 	# ${^NAME}: a special variable with a long name (${^UTF8CACHE}, ${^OPEN}), a plain global here
 	| '${^' < [A-Z] [A-Z0-9_]* > '}' - !'[' !'{'
 	  { if (!strcmp(yytext, "GLOBAL_PHASE")) { p5_end_root(P); p5_phase_used = 1; }
-	    $$ = PN_AST(MSG, PN_STRCAT("$^", yytext)) }
+	    $$ = PN_AST(MSG, p5_caret_var(P, yytext)) }
 	# $$r / ${$r}: the scalar a reference points to
 	| d:dscalar !'[' !'{' { $$ = d }
 	| < '${' - i:gid - '}' > - !'[' !'{'     # ${name}: the scalar $name
@@ -7238,8 +7245,8 @@ rxsbody = rxs_d0 | rxs_d1 | rxs_d2 | rxs_d3 | rxs_d4 | rxs_d5 | rxs_d6 | rxs_d7 
 rxs_pb = ( a:rxm_p0 | a:rxm_p1 | a:rxm_p2 | a:rxm_p3 ) -
          ( "'" < ( '\\' . | [^'] )* > "'" { $$ = PN_PUSH(PN_TUP(a), p5_sq_repl(P, yytext, yyleng)) }
          | b:rxmbody { $$ = PN_PUSH(PN_TUP(a), b) } )
-rxflags = < [imsxgcuado]* > { $$ = PN_STRN(yytext, yyleng) }
-rxsflags = < [gimsxero]* > { $$ = PN_STRN(yytext, yyleng) }
+rxflags = < [imsxgcuadop]* > { $$ = PN_STRN(yytext, yyleng) }
+rxsflags = < [gimsxeroup]* > { $$ = PN_STRN(yytext, yyleng) }
 rxtflags = < [cdsr]* > { $$ = PN_STRN(yytext, yyleng) }
 # m/PAT/ etc. also takes a space before the delimiter ('m /pat/' is a regex, not a call).
 # rxkwsp is spaces/tabs only: greg's '-' would also swallow a '#' comment and break m#PAT#.
@@ -7265,15 +7272,15 @@ rxs_ns = "s" !utfw a:rxsbody f:rxsflags { $$ = PN_PUSH(a, f) }
 qrexp = x:rxqr - { p5_re_g = 0; $$ = x }
 regexp = x:rxm - { $$ = x }
         | x:rxqr - { $$ = x }
-       | < '/' ('\\' . | [^/\r\n])* '/' [imsxgcuado]* > -
+       | < '/' ('\\' . | [^/\r\n])* '/' [imsxgcuadop]* > -
          { $$ = p5_regexp(P, G->lineno, yytext, yyleng); }
-       | < '/' ('\\' . | [^/])* '/' [imsgcuado]* 'x' [imsxgcuado]* > -
+       | < '/' ('\\' . | [^/])* '/' [imsgcuadop]* 'x' [imsxgcuadop]* > -
          { $$ = p5_regexp(P, G->lineno, yytext, yyleng); }
 regexp_ns = x:rxm_ns - { $$ = x }
            | x:rxqr - { $$ = x }
-          | < '/' ('\\' . | [^/\r\n])* '/' [imsxgcuado]* > -
+          | < '/' ('\\' . | [^/\r\n])* '/' [imsxgcuadop]* > -
             { $$ = p5_regexp(P, G->lineno, yytext, yyleng); }
-          | < '/' ('\\' . | [^/])* '/' [imsgcuado]* 'x' [imsxgcuado]* > -
+          | < '/' ('\\' . | [^/])* '/' [imsgcuadop]* 'x' [imsxgcuadop]* > -
             { $$ = p5_regexp(P, G->lineno, yytext, yyleng); }
 
 q1 = [']   # ' emacs highlight problems
@@ -7539,7 +7546,7 @@ dqspecial = '$' < ( '^' [A-Z] | ',' | ';' | '.' | '/' | '`' | ['] | '$' !'{' | '
 # "${name}": the scalar $name
 # "${^NAME}": a special variable with a long name
 dqcaret = '${^' < [A-Z] [A-Z0-9_]* > '}' {
-  PN nm = PN_STRCAT("$^", yytext);
+  PN nm = p5_caret_var(P, yytext);
   if (!strcmp(yytext, "GLOBAL_PHASE")) { p5_end_root(P); p5_phase_used = 1; }
   P->dqpieces = PN_PUSH(P->dqpieces, PN_AST(VALUE, potion_bytes_string(P, PN_NIL, (PN)P->pbuf)));
   P->dqpieces = PN_PUSH(P->dqpieces, PN_AST(MSG, nm));
