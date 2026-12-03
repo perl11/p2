@@ -54,7 +54,7 @@ static pcre2_code *potion_regex_compile_code(Potion *P, PN pattern,
     return NULL;
   }
   regex = pcre2_compile((PCRE2_SPTR)PN_STR_PTR(pattern), PN_STR_LEN(pattern),
-                        options | PCRE2_UTF | PCRE2_UCP,
+                        options | PCRE2_UTF | PCRE2_UCP | PCRE2_DUPNAMES, /* perl allows (?<A>..)..(?<A>..) */
                         &code, &offset, NULL);
   if (regex == NULL)
     *error = potion_regex_error(P, code, offset);
@@ -89,8 +89,9 @@ static void potion_regex_publish(Potion *P, PN subject, pcre2_code *code, pcre2_
     groups = PN_PUSH(groups, val);
   }
   potion_define_global(P, potion_str(P, "@^M"), groups);
-  { /* @- and @+ (character offsets) and %+ (named groups), perl's match variables */
-    PN starts = PN_TUP0(), ends = PN_TUP0(), names = potion_table_empty(P);
+  { /* @- and @+ (character offsets), %+ (named groups, the leftmost set one of a name) and %- (all the
+     * groups of each name, an array: perl's match variables */
+    PN starts = PN_TUP0(), ends = PN_TUP0(), names = potion_table_empty(P), allnames = potion_table_empty(P);
     uint32_t count = 0, entry = 0;
     PCRE2_SPTR tab = NULL;
     long k;
@@ -110,11 +111,18 @@ static void potion_regex_publish(Potion *P, PN subject, pcre2_code *code, pcre2_
       for (k = 0; k < (long)count; k++) {
         PCRE2_SPTR e = tab + k * entry;
         int g = (e[0] << 8) | e[1];
-        if (g < n && ovector[2 * g] != PCRE2_UNSET)
-          potion_table_put(P, PN_NIL, names, potion_str(P, (const char *)e + 2), PN_TUPLE_AT(groups, g));
+        PN nm = potion_str(P, (const char *)e + 2), all, cur;
+        PN v = g < n && ovector[2 * g] != PCRE2_UNSET ? PN_TUPLE_AT(groups, g) : PN_NIL;
+        /* the name table is sorted by name, duplicates in group order */
+        if (v != PN_NIL && potion_table_at(P, PN_NIL, names, nm) == PN_NIL)
+          potion_table_put(P, PN_NIL, names, nm, v);
+        cur = potion_table_at(P, PN_NIL, allnames, nm);
+        all = PN_PUSH(PN_IS_TUPLE(cur) ? cur : PN_TUP0(), v);
+        potion_table_put(P, PN_NIL, allnames, nm, all);
       }
     }
     potion_define_global(P, potion_str(P, "%+"), names);
+    potion_define_global(P, potion_str(P, "%-"), allnames);
   }
   potion_define_global(P, potion_str(P, "$&"), PN_TUPLE_AT(groups, 0));
   potion_define_global(P, potion_str(P, "$`"),
@@ -471,6 +479,7 @@ void potion_regex_init(Potion *P) {
     potion_define_global(P, potion_str(P, "@-"), PN_TUP0());
     potion_define_global(P, potion_str(P, "@+"), PN_TUP0());
     potion_define_global(P, potion_str(P, "%+"), potion_table_empty(P));
+    potion_define_global(P, potion_str(P, "%-"), potion_table_empty(P));
     potion_define_global(P, potion_str(P, "$*MATCH"), PN_NIL); /* p6 $/, set by grammar parse and actions */
   }
   PN str_vt = PN_VTABLE(PN_TSTRING);

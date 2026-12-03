@@ -9,3 +9,8 @@ heredoc
 END
 chomp $h;
 print "$h\n";                          #=> heredoc
+# a << inside qw( ) / q{ } is no heredoc
+my @e = qw(
+    <<right>>
+);
+print scalar(@e), "\n";                #=> 1

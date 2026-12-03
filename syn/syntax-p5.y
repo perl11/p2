@@ -145,6 +145,15 @@ static int p5_find_heredoc(const char *input, long from, long end, int *quote_st
   int quote = *quote_state;
   while (i < end) {
     unsigned char c = (unsigned char)s[i];
+    if (quote > 255) { /* inside q qq qw qx qr: close char, open char (bracket pairs nest) and depth */
+      int close = quote & 0xff, open = (quote >> 8) & 0xff, depth = quote >> 16;
+      if (c == '\\' && i + 1 < end) { i += 2; continue; }
+      if (open != close && c == open) depth++;
+      else if (c == close) { if (depth == 0) { quote = 0; i++; continue; } depth--; }
+      quote = (depth << 16) | (open << 8) | close;
+      i++;
+      continue;
+    }
     if (quote) {
       if (c == '\\' && quote == '"' && i + 1 < end) i += 2;
       else {
@@ -161,6 +170,24 @@ static int p5_find_heredoc(const char *input, long from, long end, int *quote_st
       quote = c;
       i++;
       continue;
+    }
+    if (c == 'q' && (i == from || !(p5_ident_char(s[i - 1]) || s[i - 1] == '$' || s[i - 1] == '@' || s[i - 1] == '%'
+                                    || s[i - 1] == '&' || s[i - 1] == '>' || s[i - 1] == '{'))) {
+      /* q(..) qq{..} qw<..> qx[..] qr/../: a `<<` inside (qw( <<a>> )) is no heredoc */
+      long p = i + 1;
+      if (p < end && (s[p] == 'q' || s[p] == 'w' || s[p] == 'x' || s[p] == 'r')) p++;
+      if (p < end && !p5_ident_char(s[p])) {
+        long d = p;
+        while (d < end && (s[d] == ' ' || s[d] == '\t')) d++;
+        if (d < end && s[d] != '=' && s[d] != ',' && s[d] != ';' && s[d] != ')' && !p5_ident_char(s[d])
+            && s[d] != '\n' && s[d] != '#') {
+          int open = (unsigned char)s[d];
+          int close = open == '(' ? ')' : open == '[' ? ']' : open == '{' ? '}' : open == '<' ? '>' : open;
+          quote = (open << 8) | close;
+          i = d + 1;
+          continue;
+        }
+      }
     }
     if (c == '#' && (i == from || s[i - 1] == ' ' || s[i - 1] == '\t')) {
       *quote_state = 0;
@@ -2105,9 +2132,13 @@ static PN p5_fix_assign(Potion *P, long lineno, PN line, PN n) {
     }
   }
   if (PN_IS_PTR(n) && PN_VTYPE(n) == PN_TSOURCE && PN_PART(n) == AST_ASSIGN) { /* @a = f(): a scalar result is a one element list */
-    PN lhs = PN_S(n, 0);
+    PN lhs = PN_S(n, 0), r = PN_S(n, 1);
+    int konst; /* @a = "x" / @a = qw(x): a constant is a one element list too */
+    while (PN_IS_PTR(r) && PN_VTYPE(r) == PN_TSOURCE && PN_PART(r) == AST_EXPR && PN_IS_TUPLE(PN_S(r, 0)) && PN_TUPLE_LEN(PN_S(r, 0)) == 1)
+      r = PN_TUPLE_AT(PN_S(r, 0), 0);
+    konst = PN_IS_PTR(r) && PN_VTYPE(r) == PN_TSOURCE && PN_PART(r) == AST_VALUE && PN_S(r, 0) != PN_NIL && !PN_IS_TUPLE(PN_S(r, 0));
     if (PN_IS_PTR(lhs) && PN_VTYPE(lhs) == PN_TSOURCE && PN_PART(lhs) == AST_MSG && PN_S(lhs, 1) == PN_NIL && PN_IS_STR(PN_S(lhs, 0)) &&
-        PN_STR_LEN(PN_S(lhs, 0)) > 1 && PN_STR_PTR(PN_S(lhs, 0))[0] == '@' && p5_is_callish(PN_S(n, 1))) {
+        PN_STR_LEN(PN_S(lhs, 0)) > 1 && PN_STR_PTR(PN_S(lhs, 0))[0] == '@' && (konst || p5_is_callish(PN_S(n, 1)))) {
       PN call = potion_source(P, AST_MSG, PN_STR("p5aslist"),
                   potion_source(P, AST_LIST, PN_TUP(PN_S(n, 1)), PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line);
       PN_SRC(n)->a[1] = PN_SRC(potion_source(P, AST_EXPR, PN_TUP(call), PN_NIL, PN_NIL, lineno, line)); PN_TOUCH(n);
@@ -6848,6 +6879,7 @@ listvar = < '@' i:gid > - { PN vn = p5_vn(P, "@", i); p5_see(PN_STR_PTR(vn), PN_
         # @{ EXPR }: arrays are tuples, the reference already is the array
         | '@{' - e:eqs - '}' - { $$ = p5_aref(P, G->lineno, P->line, e) }
 hashvar = '%+' - { $$ = PN_AST(MSG, PN_STR("%+")) }
+        | '%-' !( [0-9=] | '-' ) - { $$ = PN_AST(MSG, PN_STR("%-")) }   # %-: all the groups of each name
         | '%^H' !utfw - { $$ = PN_AST(MSG, PN_STR("%^H")) }
         | '%' < ("ENV" | "Config" | "INC" | "SIG") > !utfw - { p5_env_touch(P); $$ = PN_AST(MSG, PN_STRCAT("%", yytext)) }
         | < '%' i:gid '::' > - { PN vn = p5_vn(P, "%", PN_STRCAT(PN_STR_PTR(i), "::")); p5_see(PN_STR_PTR(vn), PN_STR_LEN(vn)); $$ = PN_AST(MSG, vn); }
@@ -6884,6 +6916,10 @@ hashel  = < '$+' '{' - k:id - '}' > -          # $+{name}: the named group of th
           { $$ = p5_tel(P, G->lineno, P->line, PN_STR("%::"), PN_AST(LIST, PN_TUP(PN_AST(VALUE, k)))) }
         | < '$+' '{' - k:eqs - '}' > -
           { $$ = PN_AST2(MSG, PN_STR("%+"), PN_AST(LIST, PN_TUP(k))) }
+        | < '$-' [ \t]* '{' - k:id - '}' > -     # $-{name} / $- {name}: the array of all the groups named name
+          { $$ = PN_AST2(MSG, PN_STR("%-"), PN_AST(LIST, PN_TUP(PN_AST(VALUE, k)))) }
+        | < '$-' [ \t]* '{' - k:eqs - '}' > -
+          { $$ = PN_AST2(MSG, PN_STR("%-"), PN_AST(LIST, PN_TUP(k))) }
         | < '$!' '{' - k:id - '}' > -          # $!{ENOENT}: is $! that error
           { $$ = PN_AST2(MSG, PN_STR("p5errnoname"), PN_AST(LIST, PN_TUP(PN_AST(VALUE, k)))) }
         | < '$^H' '{' - k:id - '}' > -          # $^H{name}: the hints hash %^H, a plain global hash here
