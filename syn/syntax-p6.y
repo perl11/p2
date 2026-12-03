@@ -280,7 +280,7 @@ multi_method_stmt =
     | method_stmt
 
 method_stmt =
-    { p=NULL; } 'method' ws - i:ident ( - '(' - p:params? - ')' )? - b:block { $$ = PVIP_node_new_children3(&(G->data), PVIP_NODE_METHOD, i, MAYBE(p), p6_invocant(&(G->data), p, b)); }
+    { p=NULL; } 'method' ws - ( i:ident | i:privname ) ( - '(' - p:params? - ')' )? - b:block { $$ = PVIP_node_new_children3(&(G->data), PVIP_NODE_METHOD, i, MAYBE(p), p6_invocant(&(G->data), p, b)); }
     | { p=NULL; } 'submethod' ws - i:ident ( - '(' - p:params? - ')' )? - b:block { $$ = PVIP_node_new_children3(&(G->data), PVIP_NODE_SUBMETHOD, i, MAYBE(p), b); }
 
 normal_stmt = return_stmt | last_stmt | next_stmt | expr
@@ -837,6 +837,11 @@ method_postfix_expr =
                 }
             )
             | '.' f2:ident { $$=PVIP_node_new_children2(&(G->data), PVIP_NODE_METHODCALL, f1, f2); f1=$$; }
+            | f2:privname { f3 = NULL; } f3:paren_args? {
+                /* self!m(args): a private method, the method named "!m" */
+                $$ = f3 ? PVIP_node_new_children3(&(G->data), PVIP_NODE_METHODCALL, f1, f2, f3) : PVIP_node_new_children2(&(G->data), PVIP_NODE_METHODCALL, f1, f2);
+                f1=$$;
+            }
             | '.' f2:string f3:paren_args {
                 /* Rakudo says "Quoted method name requires parenthesized arguments" */
                 $$ = PVIP_node_new_children3(&(G->data), PVIP_NODE_METHODCALL, f1, f2, f3);
@@ -846,6 +851,12 @@ method_postfix_expr =
           )*
 
 atkey_key = < [^>]+ > { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, yytext, yyleng); }
+# !name: a private method (declared `method !name`, called `self!name`)
+privname = '!' < [a-zA-Z_] [a-zA-Z0-9_]* ( '-' [a-zA-Z_] [a-zA-Z0-9_]* )* > {
+    char pb[128];
+    int pn = snprintf(pb, sizeof pb, "!%.*s", yyleng, yytext);
+    $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_IDENT, pb, pn);
+}
 
 term = 
     '{{{' - e:expr - '}}}' { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_UNQUOTE, e); }
