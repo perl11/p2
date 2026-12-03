@@ -605,7 +605,7 @@ PN p6_range(Potion *P, PN cl, PN self, PN a, PN b) {
   }
   {
     long la = (long)p6c_dbl(a), lb = (long)floor(p6c_dbl(b)), i;
-    if (lb > la && (unsigned long)(lb - la) > 50000000UL) /* ranges are eager here: 1..10**17 cannot be a list */
+    if (lb > la && (unsigned long)(lb - la) > 10000000UL) /* ranges are eager here: 1..10**17 cannot be a list, and a tuple holds at most 32M (256MB) */
       return p6_die(P, cl, self, PN_STR("Range too large: p2 ranges are not lazy"));
     for (i = la; i <= lb; i++) PN_PUSH(t, PN_NUM(i)); /* 5 .. 1 is empty */
   }
@@ -700,7 +700,7 @@ static int p6_seq_term(Potion *P, PN b, PN out) {
 PN p6_seq(Potion *P, PN cl, PN self, PN a, PN b, PN inf, PN excl) {
   PN out = PN_TUP0(), seeds = PN_IS_TUPLE(a) ? a : PN_TUP(a), v, gen = PN_NIL;
   PN_SIZE n = PN_TUPLE_LEN(seeds), i;
-  long count = 0, limit = PN_TEST(inf) || !PN_IS_NUM(b) ? 10000 : 20000000; /* no end value: at most 10000 */
+  long count = 0, limit = PN_TEST(inf) || !PN_IS_NUM(b) ? 10000 : 10000000; /* no end value: at most 10000 */
   int hit = 0;
   int is_cl = PN_IS_CLOSURE(b), geo = 0, up = 1;
   double step = 1, ratio = 1;
@@ -901,10 +901,45 @@ PN p6_index(Potion *P, PN cl, PN self, PN obj, PN idx) {
   return potion_send(obj, PN_STRN("at", 2), idx);
 }
 
+/* `for A..B` / `for ^N` over integers does not build the list: the loop source is the counting
+ * range (MARK, first, count), which only p6_atpos and p6_elems (the for desugaring) read */
+#define P6_LAZY_MARK "\001p6range"
+static int p6_is_lazy(PN obj) {
+  PN m;
+  if (!PN_IS_TUPLE(obj) || PN_TUPLE_LEN(obj) != 3) return 0;
+  m = PN_TUPLE_AT(obj, 0);
+  return PN_IS_STR(m) && PN_STR_LEN(m) == sizeof(P6_LAZY_MARK) - 1 && !memcmp(PN_STR_PTR(m), P6_LAZY_MARK, sizeof(P6_LAZY_MARK) - 1);
+}
+static int p6_intval(PN v, long *out) {
+  if (PN_IS_INT(v)) { *out = PN_INT(v); return 1; }
+  if (PN_IS_DBL(v) && PN_DBL(v) == floor(PN_DBL(v)) && fabs(PN_DBL(v)) < 4e18) { *out = (long)PN_DBL(v); return 1; }
+  return 0;
+}
+static PN p6_lazy(Potion *P, long first, long count) {
+  return PN_PUSH(PN_PUSH(PN_TUP(PN_STRN(P6_LAZY_MARK, sizeof(P6_LAZY_MARK) - 1)), PN_NUM(first)), PN_NUM(count < 0 ? 0 : count));
+}
+PN p6_range(Potion *P, PN cl, PN self, PN a, PN b);
+PN p6_upto(Potion *P, PN cl, PN self, PN a);
+static PN p6_for_range(Potion *P, PN cl, PN self, PN a, PN b) {
+  long la, lb;
+  if (p6_intval(a, &la) && PN_IS_NUM(b) && (PN_IS_INT(b) || isfinite(PN_DBL(b)))) {
+    lb = PN_IS_INT(b) ? PN_INT(b) : (long)floor(PN_DBL(b));
+    return p6_lazy(P, la, lb - la + 1);
+  }
+  return p6_range(P, cl, self, a, b);
+}
+static PN p6_for_upto(Potion *P, PN cl, PN self, PN a) {
+  long n;
+  if (p6_intval(a, &n)) return p6_lazy(P, 0, n);
+  return p6_upto(P, cl, self, a);
+}
+
 PN p6_atpos(Potion *P, PN cl, PN self, PN obj, PN idx) {
   /* @ indexing (positional) */
   if (PN_IS_TUPLE(obj)) {
     long i = PN_IS_NUM(idx) ? (long)PN_DBL(idx) : 0;
+    if (p6_is_lazy(obj))
+      return i < 0 || i >= PN_INT(PN_TUPLE_AT(obj, 2)) ? PN_NIL : PN_NUM(PN_INT(PN_TUPLE_AT(obj, 1)) + i);
     if (i < 0 || i >= (long)PN_TUPLE_LEN(obj)) return PN_NIL;
     return PN_TUPLE_AT(obj, i);
   }
@@ -915,6 +950,7 @@ PN p6_atpos(Potion *P, PN cl, PN self, PN obj, PN idx) {
 
 PN p6_elems(Potion *P, PN cl, PN self, PN obj) {
   /* .elems / number of positional items, for `for` loop desugaring */
+  if (p6_is_lazy(obj)) return PN_TUPLE_AT(obj, 2);
   if (PN_IS_TUPLE(obj)) return PN_NUM(PN_TUPLE_LEN(obj));
   if (obj == PN_NIL) return PN_NUM(0);
   return PN_NUM(1);
@@ -2401,6 +2437,8 @@ void Potion_Init_libp6(Potion *P) {
   P6_METHOD(p6_minmax,    "a=o,b=o");
   P6_METHOD(p6_zip,       "a=o,b=o");
   P6_METHOD(p6_upto,      "a=o");
+  P6_METHOD(p6_for_range, "a=o,b=o");
+  P6_METHOD(p6_for_upto,  "a=o");
   P6_METHOD(p6_flatten,   "a=o");
   P6_METHOD(p6_elems,     "a=o");
   P6_METHOD(p6_chr,       "a=o");

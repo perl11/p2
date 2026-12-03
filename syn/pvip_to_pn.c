@@ -1674,7 +1674,13 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
     }
     if (PN_TUPLE_LEN(varnames) == 0) PN_PUSH(varnames, PN_STRN("$_", 2));
 
-    PN src  = pvip_to_pn(P, src_node);
+    PN src;
+    if (src_node->type == PVIP_NODE_RANGE && src_node->children.size == 2) /* for 1..$n: an integer range is counted, not built */
+      src = CALL(PN_STRN("p6_for_range", 12), LIST(TUP2(pvip_to_pn(P, src_node->children.nodes[0]), pvip_to_pn(P, src_node->children.nodes[1]))));
+    else if (src_node->type == PVIP_NODE_UNARY_UPTO && src_node->children.size == 1)
+      src = CALL(PN_STRN("p6_for_upto", 11), LIST(PN_TUP(pvip_to_pn(P, src_node->children.nodes[0]))));
+    else
+      src = pvip_to_pn(P, src_node);
     p6_loopd++;
     PN body = pvip_to_pn(P, stmts_node);
     p6_loopd--;
