@@ -27,6 +27,7 @@ void p5_tie_init(Potion *P);
 void p5_pack_init(Potion *P);
 PN p5_sub_get(Potion *P, PN name); /* a named sub of the registry ("Pkg::name"), or nil */
 void p5_sub_set(Potion *P, PN name, PN closure); /* register a named sub */
+void p5_sub_del(Potion *P, PN name); /* undef *Pkg::name: forget the sub */
 PN p5_call_method(Potion *P, PN closure, PN recv, PN args); /* closure.call(recv, args...) with the signature defaults */
 PN p5_class_of(Potion *P, PN v);
 PN p5_overload_find(Potion *P, PN obj, const char *key); /* the code of use overload, or nil */

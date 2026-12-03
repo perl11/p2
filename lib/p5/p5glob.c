@@ -148,6 +148,15 @@ static PN p5_glob_say(Potion *P, PN cl, PN self, PN str) {
 }
 
 
+/* undef *NAME: the sub (and the scalar/array/hash slots) of the glob are gone */
+static PN p5_globundef(Potion *P, PN cl, PN self, PN name, PN pkg) {
+  PN qn = (PN_IS_PTR(name) && PN_TYPE(name) == potion_class_type(P, p5_glob_vt)) ? ((struct PNObject *)name)->ivars[0]
+          : p5_glob_qname(P, p5_tostr(P, name), pkg);
+  p5_sub_del(P, qn);
+  if (!strstr(PN_STR_PTR(qn), "::")) p5_sub_del(P, PN_STRCAT("main::", PN_STR_PTR(qn)));
+  potion_define_global(P, qn, PN_NIL);
+  return PN_NIL;
+}
 void p5_glob_init(Potion *P) {
   p5_globs = potion_table_empty(P);   potion_gc_root(P, &p5_globs);
   p5_glob_vt = potion_class(P, 0, 0, PN_TUP(PN_STR("name")));
@@ -160,4 +169,5 @@ void p5_glob_init(Potion *P) {
   potion_method(P->lobby, "p5glob", p5_glob_new, "name=o,pkg=o");
   potion_method(P->lobby, "p5globset", p5_globset, "name=o,pkg=o,v=o");
   potion_method(P->lobby, "p5globslot", p5_globslot, "name=o,pkg=o,slot=o");
+  potion_method(P->lobby, "p5globundef", p5_globundef, "name=o,pkg=o");
 }

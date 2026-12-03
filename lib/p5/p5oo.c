@@ -233,6 +233,7 @@ static PN p5_sub_ref(Potion *P, PN cl, PN self, PN pkg, PN name) {
 /* the registry of named subs for the typeglobs (p5glob.c) */
 PN p5_sub_get(Potion *P, PN name) { return potion_table_at(P, PN_NIL, p5_subs, name); }
 void p5_sub_set(Potion *P, PN name, PN closure) { p5_defsub(P, PN_NIL, PN_NIL, name, closure); }
+void p5_sub_del(Potion *P, PN name) { potion_send(p5_subs, PN_STR("remove"), name); }
 
 /* INV.p5meth(NAME, ARGS): a method call on anything */
 static PN p5_meth(Potion *P, PN cl, PN self, PN name, PN args) {

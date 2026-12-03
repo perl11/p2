@@ -6491,6 +6491,15 @@ expr = o:fhop - "STDERR" !utfw - l:listexprs
         { $$ = PN_AST(EXPR, PN_TUP(PN_AST2(ASSIGN, l, PN_AST(LIST, PN_NIL)))) }
     | "undef" !utfw - l:hashvar &(- (semi | '}' | ')' | !.))
         { $$ = PN_AST(EXPR, PN_TUP(PN_AST2(ASSIGN, l, PN_AST(EXPR, PN_PUSH(PN_TUP(PN_AST(LIST, PN_NIL)), PN_AST(MSG, PN_STR("table"))))))) }
+    # undef *NAME / undef *{"NAME"}: the glob's sub is removed (p5globundef)
+    | "undef" !utfw - '*' qid '::' !'{' -   # undef *Pkg::: the stash, no subs are tracked by it here
+        { $$ = PN_AST(EXPR, PN_TUP(PN_AST(VALUE, PN_NIL))) }
+    | "undef" !utfw - '*' n:qid !'{' -
+        { $$ = PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5globundef"), PN_AST(LIST, PN_PUSH(PN_TUP(p5_str_value(P, p5_qname(P, n))),
+                 p5_str_value(P, potion_str(P, p5_pkg[0] ? p5_pkg : "main"))))))) }
+    | "undef" !utfw - '*{' - e:eqs - '}' -
+        { $$ = PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5globundef"), PN_AST(LIST, PN_PUSH(PN_TUP(p5_unparen(P, e)),
+                 p5_str_value(P, potion_str(P, p5_pkg[0] ? p5_pkg : "main"))))))) }
     # a bare undef is the value (not a call that would take `// 2` as its argument)
     | "undef" !utfw - !'$' !'@' !'%' !'(' !'\\'
         { $$ = PN_AST(EXPR, PN_TUP(PN_AST(VALUE, PN_NIL))) }
