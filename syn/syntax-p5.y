@@ -153,6 +153,10 @@ static int p5_find_heredoc(const char *input, long from, long end, int *quote_st
       }
       continue;
     }
+    if (c == '$' && i + 1 < end && (s[i + 1] == '"' || s[i + 1] == '\'')) { /* $" / $': variables, not string starts */
+      i += 2;
+      continue;
+    }
     if (c == '\'' || c == '"') {
       quote = c;
       i++;
@@ -5901,21 +5905,32 @@ eqterm = c:cmps
       | smartmatch x:cmps   { c = p5_opmacro(P, G->lineno, P->line, "~~", c, x, p5_numeq(P, G->lineno, P->line, P5N(c), P5N(x))) }
       | strneq x:cmps       { c = P5N(c); x = P5N(x); c = PN_OP(AST_NEQ, p5_strval(P, G->lineno, P->line, c),
                                                p5_strval(P, G->lineno, P->line, x)) }
+      # `$s =~ s/x/y/g > 1`: =~ binds tighter than the relational operators; after a cmps operand they were
+      # consumed by cmps already, so these only follow a binding
+      | gte x:bitors        { c = PN_OP(AST_GTE, P5N(c), P5N(x)) }
+      | gt x:bitors         { c = PN_OP(AST_GT, P5N(c), P5N(x)) }
+      | lte x:bitors        { c = PN_OP(AST_LTE, P5N(c), P5N(x)) }
+      | lt x:bitors         { c = PN_OP(AST_LT, P5N(c), P5N(x)) }
       | '=~' - x:rxs -      { c = p5_subst2(P, G->lineno, c, x) }
-      | '=~' - x:rxt -      { c = p5_tr(P, G->lineno, c, x) }
+      | '=~' - x:rxt_sp -   { c = p5_tr(P, G->lineno, c, x) }
       | '=~' - x:regexp     { c = p5_matchval(P, G->lineno, P->line, c, x, 0) }
       | '=~' - x:hashel     { c = p5_matchval(P, G->lineno, P->line, c, x, 0) }   # $s =~ $h{re}: the element's value is the pattern
       | '=~' - x:listel     { c = p5_matchval(P, G->lineno, P->line, c, x, 0) }   # $s =~ $a[0] / $_[0]
+      # $s =~ $t->[1]: an element behind a reference is the pattern (before x:scalar, which would stop at $t)
+      | '=~' - x:elemchain - { c = p5_matchval(P, G->lineno, P->line, c, p5_elem_chain(P, G->lineno, P->line, x, PN_NIL), 0) }
       | '=~' - x:scalar     { c = p5_matchval(P, G->lineno, P->line, c, x, 0) }
       | '=~' - x:list       { c = p5_matchval(P, G->lineno, P->line, c, p5_unparen(P, PN_AST(EXPR, PN_S(x, 0))), 0) }
       | '=~' - x:str1       { c = p5_matchval(P, G->lineno, P->line, c, PN_AST(VALUE, x), 0) }
       | '=~' - x:str2       { c = p5_matchval(P, G->lineno, P->line, c, x, 0) }
-      | '!~' - x:rxt -      { c = PN_AST(NOT, PN_AST(EXPR, PN_TUPIF(p5_tr(P, G->lineno, c, x)))) }   # $s !~ tr/a-z//c: true when nothing was counted
+      # $s =~ RX(): the value of a call is the pattern (after the regexp forms: m(..) s(..) qr(..) stay regexps)
+      | '=~' - x:calllist   { c = p5_matchval(P, G->lineno, P->line, c, PN_AST(EXPR, x), 0) }
+      | '!~' - x:rxt_sp -   { c = PN_AST(NOT, PN_AST(EXPR, PN_TUPIF(p5_tr(P, G->lineno, c, x)))) }   # $s !~ tr/a-z//c: true when nothing was counted
       | '!~' - x:rxs -      { c = PN_AST(NOT, PN_AST(EXPR, PN_TUPIF(p5_subst2(P, G->lineno, c, x)))) }
       | '!~' - x:scalar     { c = p5_matchval(P, G->lineno, P->line, c, x, 1) }
       | '!~' - x:str1       { c = p5_matchval(P, G->lineno, P->line, c, PN_AST(VALUE, x), 1) }
       | '!~' - x:str2       { c = p5_matchval(P, G->lineno, P->line, c, x, 1) }
-      | '!~' - x:regexp     { c = p5_matchval(P, G->lineno, P->line, c, x, 1) })*
+      | '!~' - x:regexp     { c = p5_matchval(P, G->lineno, P->line, c, x, 1) }
+      | '!~' - x:calllist   { c = p5_matchval(P, G->lineno, P->line, c, PN_AST(EXPR, x), 1) })*
       { $$ = c }
 
 # && binds tighter than || // xor
@@ -6780,6 +6795,9 @@ scalar  = < '$' [1-9] [0-9]* > - !'[' !'{'     # $N: group N of the last match
 	                 PN_AST(LIST, PN_TUP(PN_AST(VALUE, PN_NUM(PN_ATOI(yytext + 1, yyleng - 1, 10)))))) }
 	| < '$' i:gid > - !'[' !'{'
 	  { $$ = p5_sread(P, G->lineno, P->line, p5_vn(P, "$", i)) }
+	# `$ i`: perl allows blanks between the sigil and the name
+	| '$' [ \t]+ i:gid - !'[' !'{'
+	  { $$ = p5_sread(P, G->lineno, P->line, p5_vn(P, "$", i)) }
 	# ${^NAME}: a special variable with a long name (${^UTF8CACHE}, ${^OPEN}), a plain global here
 	| '${^' < [A-Z] [A-Z0-9_]* > '}' - !'[' !'{'
 	  { if (!strcmp(yytext, "GLOBAL_PHASE")) { p5_end_root(P); p5_phase_used = 1; }
@@ -7062,8 +7080,10 @@ rxm = "m" rxkwsp !utfw a:rxmbody f:rxflags { $$ = p5_re_lit(P, G->lineno, a, f) 
 rxqr = "qr" rxkwsp !utfw a:rxmbody f:rxflags { $$ = p5_re_lit(P, G->lineno, a, f) }
 # s/PAT/REPL/flags and tr/FROM/TO/flags: (pattern, replacement, flags)
 rxs = "s" rxkwsp !utfw a:rxsbody f:rxsflags { $$ = PN_PUSH(a, f) }
-# tr/yc take no space between keyword and delimiter (perl: syntax error)
+# tr/y take no space between keyword and delimiter as a bare expression; after =~ / !~ they may
+# (`$f =~ tr /dDfF//`, perl accepts it there: rxt_sp)
 rxt = ("tr" | "y") !utfw a:rxsbody f:rxtflags { $$ = PN_PUSH(a, f) }
+rxt_sp = ("tr" | "y") !utfw rxkwsp a:rxsbody f:rxtflags { $$ = PN_PUSH(a, f) }
 # The BARE expression forms of m/s must NOT take a space: '-m \*F' / '-s \*F' are
 # filetests (a '-' precedes the letter, so `minus` in `power` eats the '-' and the
 # operand `m \*F` would otherwise match `m` + space + a backslash-delimited body,
@@ -7075,13 +7095,13 @@ rxs_ns = "s" !utfw a:rxsbody f:rxsflags { $$ = PN_PUSH(a, f) }
 # qr/PAT/flags: the (?flags)PAT string; usable as the rhs of =~
 qrexp = x:rxqr - { p5_re_g = 0; $$ = x }
 regexp = x:rxm - { $$ = x }
-        | x:rxqr { $$ = x }
+        | x:rxqr - { $$ = x }
        | < '/' ('\\' . | [^/\r\n])* '/' [imsxgcuado]* > -
          { $$ = p5_regexp(P, G->lineno, yytext, yyleng); }
        | < '/' ('\\' . | [^/])* '/' [imsgcuado]* 'x' [imsxgcuado]* > -
          { $$ = p5_regexp(P, G->lineno, yytext, yyleng); }
 regexp_ns = x:rxm_ns - { $$ = x }
-           | x:rxqr { $$ = x }
+           | x:rxqr - { $$ = x }
           | < '/' ('\\' . | [^/\r\n])* '/' [imsxgcuado]* > -
             { $$ = p5_regexp(P, G->lineno, yytext, yyleng); }
           | < '/' ('\\' . | [^/])* '/' [imsgcuado]* 'x' [imsxgcuado]* > -
