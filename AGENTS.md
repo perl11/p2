@@ -7,7 +7,7 @@ the "p5/roast5" section below it). TODO items only — for what's already
 been fixed, read `git log`, not this file.
 
 `python3 test/sweep5.py` runs every roast5 file and buckets the failures (pass count, top messages).
-Current state (2026-12-03): 389 of 482 roast5 files exit 0, 647 of 1463 roast6 files; about 790 roast6 files stop on a p6 parse error, a long tail of constructs (a full roast5 sweep takes ~45s since the
+Current state (2026-12-03): 389 of 482 roast5 files exit 0, 668 of 1463 roast6 files; about 775 roast6 files stop on a p6 parse error, a long tail of constructs (a full roast5 sweep takes ~45s since the
 parser memo below). `sub { $a, $b }` comma-body fix was reverted — it broke `eval "{ 'a', 1 }"` (hash ref with comma parsed as block stmt).
 The p5 grammar memoizes the `block` and `eqs` rules (packrat, `p5_bm_*` in `syn/syntax-p5.y`): without it nested blocks and
 brackets were exponential (op/do.t took 18s to parse). GOTCHA: a new parse-time state read by a predicate (`&{ }`) inside
@@ -117,19 +117,11 @@ to this metric — it undercounts remaining semantic bugs. Prefer `prove`
 
 ### TODO (in rough priority order)
 
-- **Sprintf (roast S32-str/sprintf-*.t):** `zprintf`/`sprintf` (same p6 native,
-  `p6c_f_zprintf` in `lib/p6/p6core.c`) is implemented and cross-checked against
-  raku's `sprintf` (test/p6/sprintf.p6): integer specs are bigint-aware
-  (flags/width/precision by hand, `%X` uppercases, `42**20`/39-digit exact),
-  `%s`/`%c`/float specs via snprintf. The Test harness gained `subtest {..},
-  "desc"` (p6t_subtest, TAP-indented, runs the block under the p5 eval frame),
-  `List / scalar = .elems / scalar` (p6_list_div, the tuple vtable's `/`), and
-  `plan` with a double (p6t_plan now uses PN_DBL). The test now emits real TAP
-  (`1..961`, subtests). Still open to make the FULL test pass (all separate
-  from zprintf): building `@info` needs `.permutations` and the `>>.join` hyper
-  method (`>>` is a p6 *parse error* today); the per-subtest `is-deeply` needs
-  `Pair.new`/`.key`/`.value`, `.FatRat` (the `+ .1`/`.FatRat` cases) and the
-  `|` slip operator; the test description uses `qq/.../` with nested `{...}`.
+- **Sprintf:** the S32-str/sprintf-{b,c,d,e,f,o,s,u,x}.t files (6.c and 6.d) pass: `p6c_f_zprintf`
+  (`lib/p6/p6core.c`) follows rakudo's flag rules, cross-checked format by format (test/p6/sprintf-flags.p6,
+  the comments of `p6c_fmt_int`), including the `%-08.2f` quirk the roast data pins. Open: the main
+  S32-str/sprintf.t (`enum Str (..)`, `.FatRat`, `Pair.new`), `%g` with `-` and `0` (rakudo pads oddly),
+  `.pick(*)` / `.roll(*)` (the Whatever argument arrives as Nil).
 - **p6 regex/control (done subset):** `s/pat/repl/[g]`, `s:g/../../` on a variable (`$x ~~ s///`) or `$_`
   (`p6_subst`, PCRE patterns and literal replacement, no Raku regex syntax, no `$0`/`$<n>` interpolation),
   `[op] LIST` reduce, `try`/`$!`, `X`/`Z`, `given`/`when`/`default` (desugared to `for`/`if`+`next`),
@@ -332,7 +324,7 @@ to this metric — it undercounts remaining semantic bugs. Prefer `prove`
   Call p5 natives by message (`potion_send(x, PN_STR("p5readline"))`) or use core functions (`potion_call`).
 - `make test.roast6` runs `OK_ROAST6` (in test/roast6.sh) with `prove` via `test/roast6.sh`; `python3 test/newok6.py [--write]` lists/adds the
   roast6 files that really pass (plan met, no failure). The Test functions (plan ok is isnt is-deeply like cmp-ok skip todo lives-ok
-  dies-ok ...) are natives in `lib/p6/p6test.c` (`use Test` itself is a no-op). 62 of 1463 files pass (`OK_ROAST6`).
+  dies-ok ...) are natives in `lib/p6/p6test.c` (`use Test` itself is a no-op). 72 of 1463 files pass (`OK_ROAST6`).
   Gotcha: `OK_ROAST6` must only list files that pass on **every** CI platform
   (Linux/macOS/NetBSD/OpenBSD), not just the local one. `S32-list/are.t`
   (`.are`/`is-deeply`) and `integration/advent2012-day24.t` pass on Linux but

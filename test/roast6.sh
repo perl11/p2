@@ -67,6 +67,16 @@ S32-str/sprintf-o.t
 S32-str/sprintf-s.t
 S32-str/sprintf-u.t
 integration/advent2011-day04.t
+6.d/S32-str/sprintf-b.t
+6.d/S32-str/sprintf-d.t
+6.d/S32-str/sprintf-e.t
+6.d/S32-str/sprintf-f.t
+6.d/S32-str/sprintf-x.t
+S32-str/sprintf-b.t
+S32-str/sprintf-d.t
+S32-str/sprintf-e.t
+S32-str/sprintf-f.t
+S32-str/sprintf-x.t
 "
 
 cd "$root/test/roast6" || exit 1

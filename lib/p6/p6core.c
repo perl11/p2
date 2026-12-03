@@ -407,6 +407,26 @@ static void p6c_sb_add(p6c_sb *s, const char *t, size_t l) {
 static void p6c_sb_adds(p6c_sb *s, const char *t) { p6c_sb_add(s, t, strlen(t)); }
 static void p6c_sb_spaces(p6c_sb *s, int n) { for (int i = 0; i < n; i++) p6c_sb_add(s, " ", 1); }
 static void p6c_sb_zeros(p6c_sb *s, int n) { for (int i = 0; i < n; i++) p6c_sb_add(s, "0", 1); }
+/* %c / %s: a codepoint as UTF-8; the characters of a UTF-8 string; the bytes of its first N characters */
+static int p6c_utf8_enc(unsigned long c, char *u) {
+  if (c < 0x80) { u[0] = (char)c; return 1; }
+  if (c < 0x800) { u[0] = (char)(0xc0 | (c >> 6)); u[1] = (char)(0x80 | (c & 0x3f)); return 2; }
+  if (c < 0x10000) { u[0] = (char)(0xe0 | (c >> 12)); u[1] = (char)(0x80 | ((c >> 6) & 0x3f)); u[2] = (char)(0x80 | (c & 0x3f)); return 3; }
+  u[0] = (char)(0xf0 | ((c >> 18) & 7)); u[1] = (char)(0x80 | ((c >> 12) & 0x3f)); u[2] = (char)(0x80 | ((c >> 6) & 0x3f)); u[3] = (char)(0x80 | (c & 0x3f));
+  return 4;
+}
+static int p6c_utf8_chars(const char *s, int n) {
+  int c = 0;
+  for (int i = 0; i < n; i++) if (((unsigned char)s[i] & 0xc0) != 0x80) c++;
+  return c;
+}
+static int p6c_utf8_prefix(const char *s, int n, int chars) {
+  int i, c = 0;
+  for (i = 0; i < n; i++) {
+    if (((unsigned char)s[i] & 0xc0) != 0x80) { if (c == chars) break; c++; }
+  }
+  return i;
+}
 
 static int p6c_is_zero_int(PN v) {
   if (PN_IS_INT(v)) return PN_INT(v) == 0;
@@ -416,10 +436,17 @@ static int p6c_is_zero_int(PN v) {
 /* absolute digit string of a non-negative integer PN in a base; malloc'd.
  * upper: use A-F (not a-f) for base 16. */
 static char *p6c_abs_digits(Potion *P, PN v, int base, int upper) {
-  char b[64];
+  char b[72];
   if (PN_IS_INT(v)) {
     unsigned long long n = (unsigned long long)(PN_INT(v) < 0 ? -(long)PN_INT(v) : PN_INT(v));
-    if (base == 16) snprintf(b, sizeof b, upper ? "%llX" : "%llx", n);
+    if (base == 2) { /* no %b in C */
+      int k = 0;
+      char r[66];
+      do { r[k++] = (char)('0' + (n & 1)); n >>= 1; } while (n);
+      for (int j = 0; j < k; j++) b[j] = r[k - 1 - j];
+      b[k] = 0;
+    }
+    else if (base == 16) snprintf(b, sizeof b, upper ? "%llX" : "%llx", n);
     else if (base == 8) snprintf(b, sizeof b, "%llo", n);
     else snprintf(b, sizeof b, "%llu", n);
     return strdup(b);
@@ -431,10 +458,14 @@ static char *p6c_abs_digits(Potion *P, PN v, int base, int upper) {
   snprintf(b, sizeof b, "%d", (int)p6c_dbl(v));
   return strdup(b);
 }
-static void p6c_fmt_int(Potion *P, p6c_sb *sb, PN v, int flags, int width, int prec, int hprec, int base, int uns, int upper) {
+/* flags: 1 '+', 2 ' ', 4 '-', 8 '0', 16 '#'. kind: 0 %d %i, 1 %u, 2 %o %x %X, 3 %b %B. Rakudo's rules
+ * (cross-checked): '+' / ' ' apply to %d and %b only, an empty %b (%.0b of 0) gets no sign and no
+ * prefix; '#' puts 0 / 0x / 0X before the sign of %o %x %X (0x-40) but 0b after it (-0b100), octal
+ * only when the digits do not start with 0, the others for a nonzero value; a precision turns '0' off */
+static void p6c_fmt_int(Potion *P, p6c_sb *sb, PN v, int flags, int width, int prec, int hprec, int base, int kind, int upper) {
   int neg = 0;
   PN abs;
-  if (!uns) {
+  if (kind != 1) {
     if (PN_IS_INT(v)) neg = PN_INT(v) < 0;
     else if (PN_IS_BIG(v)) neg = potion_big_cmp(v, PN_NUM(0)) < 0;
   }
@@ -442,20 +473,36 @@ static void p6c_fmt_int(Potion *P, p6c_sb *sb, PN v, int flags, int width, int p
   else if (PN_IS_BIG(v)) abs = neg ? potion_big_neg(P, v) : v;
   else abs = v;
   char *digits = p6c_abs_digits(P, abs, base, upper);
-  int dlen = (int)strlen(digits);
-  if (hprec) {
-    if (prec == 0 && p6c_is_zero_int(v)) { free(digits); digits = strdup(""); dlen = 0; }
-    else if (dlen < prec) { char *nd = malloc((size_t)prec + 1); memset(nd, '0', (size_t)(prec - dlen)); memcpy(nd + (prec - dlen), digits, (size_t)dlen); nd[prec] = 0; free(digits); digits = nd; dlen = prec; }
-  }
+  int dlen = (int)strlen(digits), zeros = 0;
+  if (hprec && prec == 0 && p6c_is_zero_int(v)) { digits[0] = 0; dlen = 0; }
   const char *sign = "";
-  if (!uns && neg) sign = "-";
-  else if (!uns && (flags & 1)) sign = "+"; /* '+' */
-  else if (!uns && (flags & 2)) sign = " "; /* ' ' */
-  int slen = (int)strlen(sign);
-  int padlen = (width > slen + dlen) ? width - slen - dlen : 0;
-  if (flags & 4) { p6c_sb_adds(sb, sign); p6c_sb_add(sb, digits, (size_t)dlen); p6c_sb_spaces(sb, padlen); } /* '-' */
-  else if (flags & 8) { p6c_sb_adds(sb, sign); p6c_sb_zeros(sb, padlen); p6c_sb_add(sb, digits, (size_t)dlen); } /* '0' */
-  else { p6c_sb_spaces(sb, padlen); p6c_sb_adds(sb, sign); p6c_sb_add(sb, digits, (size_t)dlen); }
+  if (dlen || kind == 0) { /* %.0d of 0 keeps a '+' / ' ' sign, %.0b of 0 is empty */
+    if (neg) sign = "-";
+    else if ((kind == 0 || kind == 3) && (flags & 1)) sign = "+";
+    else if ((kind == 0 || kind == 3) && (flags & 2)) sign = " ";
+  }
+  /* the precision counts a '-' but not a '+' / ' ' (%+.3d of 4 is +004, of -4 is -04); %b counts no sign */
+  int scount = neg && kind != 3 ? 1 : 0;
+  if (hprec && scount + dlen < prec) zeros = prec - scount - dlen;
+  const char *pfx = "";
+  if ((flags & 16) && dlen) {
+    if (base == 8) { if (zeros == 0 && digits[0] != '0') pfx = "0"; }
+    else if (!p6c_is_zero_int(v)) pfx = base == 16 ? (upper ? "0X" : "0x") : base == 2 ? (upper ? "0B" : "0b") : "";
+  }
+  int used = (int)strlen(sign) + (int)strlen(pfx) + zeros + dlen;
+  int padlen = width > used ? width - used : 0;
+  int zpad = (flags & 8) && !hprec && !(flags & 4);
+  if (!(flags & 4) && !zpad) p6c_sb_spaces(sb, padlen);
+  if (zpad && kind == 2) p6c_sb_zeros(sb, padlen); /* %#08x of 4 is 000000x4: the whole text is zero padded */
+  if (kind == 2) { /* %.3x of -4 is 0-4: the precision pads the signed text too */
+    p6c_sb_adds(sb, pfx); p6c_sb_zeros(sb, zeros); p6c_sb_adds(sb, sign);
+  } else {
+    p6c_sb_adds(sb, sign); p6c_sb_adds(sb, pfx);
+    if (zpad) p6c_sb_zeros(sb, padlen); /* %08d of -4 is -0000004 */
+    p6c_sb_zeros(sb, zeros);
+  }
+  p6c_sb_add(sb, digits, (size_t)dlen);
+  if (flags & 4) p6c_sb_spaces(sb, padlen);
   free(digits);
 }
 static PN p6c_f_zprintf(Potion *P, PN cl, PN self, PN format, PN a, PN b, PN c, PN d, PN e, PN f, PN g) {
@@ -475,8 +522,8 @@ static PN p6c_f_zprintf(Potion *P, PN cl, PN self, PN format, PN a, PN b, PN c, 
     size_t spec_start = i;
     i++;
     int flags = 0;
-    while (i < flen && (fmt[i] == '-' || fmt[i] == '0' || fmt[i] == ' ' || fmt[i] == '+')) {
-      if (fmt[i] == '-') flags |= 4; else if (fmt[i] == '0') flags |= 8; else if (fmt[i] == ' ') flags |= 2; else flags |= 1;
+    while (i < flen && (fmt[i] == '-' || fmt[i] == '0' || fmt[i] == ' ' || fmt[i] == '+' || fmt[i] == '#')) {
+      if (fmt[i] == '-') flags |= 4; else if (fmt[i] == '0') flags |= 8; else if (fmt[i] == ' ') flags |= 2; else if (fmt[i] == '#') flags |= 16; else flags |= 1;
       i++;
     }
     int width = 0;
@@ -494,40 +541,58 @@ static PN p6c_f_zprintf(Potion *P, PN cl, PN self, PN format, PN a, PN b, PN c, 
     if (conv == '%') { p6c_sb_adds(&sb, "%"); continue; }
     PN v = (ai < nargs) ? argv[ai++] : PN_NIL;
     if (conv == 'd' || conv == 'i') p6c_fmt_int(P, &sb, v, flags, width, prec, hprec, 10, 0, 0);
-    else if (conv == 'u' || conv == 'o' || conv == 'x' || conv == 'X') p6c_fmt_int(P, &sb, v, flags, width, prec, hprec, (conv == 'o') ? 8 : ((conv == 'x' || conv == 'X') ? 16 : 10), 1, conv == 'X');
-    else if (conv == 's') {
-      PN s = (v == PN_NIL) ? PN_NIL : p6c_str(P, v);
-      int sl = (s == PN_NIL || !PN_IS_STR(s)) ? 0 : (int)PN_STR_LEN(s);
-      if (sl > 0 && hprec && sl > prec) sl = prec;
-      const char *sp = (sl > 0) ? PN_STR_PTR(s) : "";
-      int pad = (width > sl) ? width - sl : 0;
+    else if (conv == 'u' || conv == 'o' || conv == 'x' || conv == 'X' || conv == 'b' || conv == 'B')
+      p6c_fmt_int(P, &sb, v, flags, width, prec, hprec, conv == 'o' ? 8 : (conv == 'x' || conv == 'X') ? 16 : (conv == 'b' || conv == 'B') ? 2 : 10,
+                  conv == 'u' ? 1 : (conv == 'b' || conv == 'B') ? 3 : 2, conv == 'X' || conv == 'B');
+    else if (conv == 's' || conv == 'c') {
+      /* width and precision count characters (UTF-8), the '0' flag pads with zeros unless a precision is given (raku) */
+      char cb[8];
+      const char *sp;
+      int sl, chars;
+      if (conv == 'c') {
+        long cc = (v == PN_NIL) ? 0 : PN_IS_STR(v) ? (long)(unsigned char)PN_STR_PTR(v)[0] : (long)p6c_dbl(v);
+        sl = p6c_utf8_enc((unsigned long)cc, cb);
+        sp = cb; chars = 1;
+      } else {
+        PN s = (v == PN_NIL) ? PN_NIL : p6c_str(P, v);
+        sl = (s == PN_NIL || !PN_IS_STR(s)) ? 0 : (int)PN_STR_LEN(s);
+        sp = (sl > 0) ? PN_STR_PTR(s) : "";
+        chars = p6c_utf8_chars(sp, sl);
+        if (hprec && chars > prec) { sl = p6c_utf8_prefix(sp, sl, prec); chars = prec; }
+      }
+      int pad = (width > chars) ? width - chars : 0;
       if (flags & 4) { p6c_sb_add(&sb, sp, (size_t)sl); p6c_sb_spaces(&sb, pad); }
+      else if ((flags & 8) && !hprec) { p6c_sb_zeros(&sb, pad); p6c_sb_add(&sb, sp, (size_t)sl); }
       else { p6c_sb_spaces(&sb, pad); p6c_sb_add(&sb, sp, (size_t)sl); }
     }
-    else if (conv == 'c') {
-      int cc = 0;
-      if (v != PN_NIL && PN_IS_STR(v)) cc = (unsigned char)PN_STR_PTR(v)[0];
-      else if (v != PN_NIL) cc = (int)p6c_dbl(v);
-      char cb[2] = { (char)cc, 0 };
-      int pad = (width > 1) ? width - 1 : 0;
-      if (flags & 4) { p6c_sb_adds(&sb, cb); p6c_sb_spaces(&sb, pad); }
-      else { p6c_sb_spaces(&sb, pad); p6c_sb_adds(&sb, cb); }
-    }
     else if (conv == 'f' || conv == 'F' || conv == 'g' || conv == 'G' || conv == 'e' || conv == 'E') {
-      size_t slen = i - spec_start;
+      /* rebuilt from the parsed parts: raku ignores '#' for floats (%#.0f of 0 is 0, not 0.) and a
+       * '*' width / precision comes from the arguments. With both '-' and '0' the '0' wins; without a
+       * sign rakudo then pads one zero less in front and appends a 0 (%-08.2f of 1 is 0001.000; the
+       * roast data calls it bogus but pins it) */
       char spec[64];
-      if (slen >= sizeof spec) slen = sizeof spec - 1;
-      memcpy(spec, &fmt[spec_start], slen); spec[slen] = 0;
-      char buf[160];
-      snprintf(buf, sizeof buf, spec, (v == PN_NIL) ? 0.0 : p6c_dbl(v));
-      p6c_sb_adds(&sb, buf);
+      double dv = (v == PN_NIL) ? 0.0 : p6c_dbl(v);
+      int zeroleft = (flags & 4) && (flags & 8), shift = 0;
+      if (zeroleft) flags &= ~4;
+      if (zeroleft && !(flags & 3) && !(dv < 0) && width > 0) {
+        snprintf(spec, sizeof spec, "%%%s%.0d%c", hprec ? "." : "", prec, conv);
+        if (snprintf(NULL, 0, spec, dv) < width) { shift = 1; width--; }
+      }
+      snprintf(spec, sizeof spec, "%%%s%s%s%s%.0d%s%.0d%c", (flags & 4) ? "-" : "", (flags & 1) ? "+" : "",
+               (flags & 2) ? " " : "", (flags & 8) ? "0" : "", width, hprec ? "." : "", prec, conv);
+      int need = snprintf(NULL, 0, spec, dv);
+      char *buf = malloc((size_t)need + 1);
+      snprintf(buf, (size_t)need + 1, spec, dv);
+      p6c_sb_add(&sb, buf, (size_t)need);
+      if (shift) p6c_sb_add(&sb, "0", 1);
+      free(buf);
     }
     else { /* unknown conversion: copy the spec literally */
       p6c_sb_add(&sb, &fmt[spec_start], i - spec_start);
     }
   }
   free(fmt);
-  PN res = potion_str(P, sb.b);
+  PN res = potion_str2(P, sb.b, sb.n); /* %c of 0 is a NUL inside the string */
   free(sb.b);
   return res;
 }
