@@ -1,4 +1,5 @@
 # ::?CLASS / $?CLASS in methods, $class.new on a class object in a variable, BEGIN STATEMENT, proto sub f(|)
+BEGIN say "begin";                                 #=> begin
 class A {
     method m { $?CLASS.^name }
     method n { ::?CLASS.^name }
