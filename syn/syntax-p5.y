@@ -5678,7 +5678,7 @@ loopctl = "last" !utfw - n:utf8label -  { $$ = p5_loopctl_label(P, G->lineno, P-
         | "next" !utfw -                { $$ = PN_AST(MSG, PN_continue) }
         | "redo" !utfw -                { $$ = PN_AST(MSG, PN_redo) }
 modname = < utfw+ ('::' utfw+)* > - { $$ = PN_STRN(yytext, yyleng) }
-pkgname = < utfw+ ('::' utfw+)* > -  { $$ = PN_STRN(yytext, yyleng) }
+pkgname = < utfw+ ('::' utfw+)* > ('::' !utfw)? -  { $$ = PN_STRN(yytext, yyleng) }   # package Bear::; is package Bear here
 # perl 5.38 class feature: class NAME [VERSION] [:isa(PARENT)] { ... } or `class NAME;`
 # up to the next class/package. Items: field, method, ADJUST, any other statement.
 CLASS  = "class" space+
@@ -6406,6 +6406,8 @@ expr = o:fhop - "STDERR" !utfw - l:listexprs
         { $$ = PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5globslot"), PN_AST(LIST, PN_PUSH(PN_PUSH(PN_TUP(p5_unparen(P, e)), p5_str_value(P, PN_STR(""))), p5_str_value(P, sl)))))) }
     | '*{' - e:eqs - '}' - !(assign)   # *{"name"}: the glob object of a computed name (assignments to it are handled by assigndecl)
         { $$ = PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5glob"), PN_AST(LIST, PN_PUSH(PN_TUP(p5_unparen(P, e)), p5_str_value(P, PN_STR(""))))))) }
+    | '*' s:plainscalar !'{' !(assign)   # *$ref / *$name: the glob of a computed name (or handle)
+        { $$ = PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5glob"), PN_AST(LIST, PN_PUSH(PN_TUP(s), p5_str_value(P, PN_STR(""))))))) }
     # (LIST)[INDEXES]: a list slice; one plain index is the element itself
     | &(balparen - '[') l:list - '[' - i:listexprs - ']' -
         { $$ = p5_list_slice(P, G->lineno, P->line, l, i) }
@@ -6564,10 +6566,13 @@ elemchain = b:scalar k:elemstep1 { $$ = k = PN_PUSH(PN_TUP(b), k) }
           | '(' - b:eqs - ')' - k:elemstep1 { $$ = k = PN_PUSH(PN_TUP(b), k) }
             ( k2:elemstep { $$ = k = PN_PUSH(k, k2) } )*
           # (map {..} @x)[0]->{a} / (LIST)[N]->[M]: a key of the element a list slice yields
-          | &(balparen - '[') l:list - '[' - i:listexprs - ']' - k:elemstep1 { $$ = k = PN_PUSH(PN_TUP(p5_list_slice(P, G->lineno, P->line, l, i)), k) }
+          | &(balparen - '[') l:list - '[' - i:listexprs - ']' - k:elemstep { $$ = k = PN_PUSH(PN_TUP(p5_list_slice(P, G->lineno, P->line, l, i)), k) }   # the arrow between subscripts is optional
             ( k2:elemstep { $$ = k = PN_PUSH(k, k2) } )*
           # tied($s)->[0] = v: the element of the tie object
           | &("tied" !utfw) b:p5tie - k:elemstep1 { $$ = k = PN_PUSH(PN_TUP(b), k) }
+            ( k2:elemstep { $$ = k = PN_PUSH(k, k2) } )*
+          # shift->[0] / pop->{k}: an element of the reference shifted off @_
+          | &(("shift" | "pop") !utfw - "->" - [\[{]) u:p5unary k:elemstep1 { $$ = k = PN_PUSH(PN_TUP(PN_AST(EXPR, PN_PUSH(PN_TUP(PN_AST(MSG, PN_STR("@_"))), u))), k) }
             ( k2:elemstep { $$ = k = PN_PUSH(k, k2) } )*
 dscalar = '$' b:plainscalar { $$ = p5_deref(P, G->lineno, P->line, b) }
         | '$' d:dscalar { $$ = p5_deref(P, G->lineno, P->line, d) }
@@ -6599,17 +6604,19 @@ p5coderef0 = s:scalar arrow l:list -
             { PN_SRC(s)->a[1] = PN_SRC(l); PN_TOUCH(s); $$ = PN_TUP(s) }
           | '&{' - e:eqs - '}' - l:list -
             { $$ = PN_TUP(p5_callv_node(P, G->lineno, P->line, e, l)) }
-          | '&{' - e:eqs - '}' - &(semi | '}' | !. | ')')       # &{$c}; calls with the current @_
+          | '&{' - e:eqs - '}' - &(semi | '}' | !. | ')' | ',')       # &{$c}; / is(&{$c}, ..): calls with the current @_
             { $$ = PN_PUSH(PN_TUP(e), PN_AST2(MSG, PN_STR("p5callv"), PN_AST(LIST, PN_TUP(PN_AST(EXPR, PN_TUP(PN_AST(MSG, PN_STR("@_")))))))) }
           | s:anonsub - arrow l:list -     # sub { ... }->(ARGS)
             { $$ = PN_TUP(p5_callv_node(P, G->lineno, P->line, s, l)) }
           | c:elemchain - '->' - l:list -
             { $$ = PN_TUP(p5_callv_node(P, G->lineno, P->line, p5_elem_chain(P, G->lineno, P->line, c, PN_NIL), l)) }
+          | &(balparen - '[') l:list - '[' - i:listexprs - ']' - arrow? - ca:list -   # (sub {..})[0](ARGS) / ->(ARGS): call the element of a list slice
+            { $$ = PN_TUP(p5_callv_node(P, G->lineno, P->line, p5_list_slice(P, G->lineno, P->line, l, i), ca)) }
           | '&' i:id - !'(' &(semi | '}' | !. | ')')       # &name; calls name with the current @_
             { $$ = PN_PUSH(PN_TUP(PN_AST(MSG, i)),
                      PN_AST2(MSG, PN_STR("p5callv"),
                        PN_AST(LIST, PN_TUP(PN_AST(EXPR, PN_TUP(PN_AST(MSG, PN_STR("@_")))))))) }
-          | '&' s:plainscalar - &(semi | '}' | !. | ')')
+          | '&' s:plainscalar - &(semi | '}' | !. | ')' | ',')
             { PN_SRC(s)->a[1] = PN_SRC(PN_AST(LIST, PN_NIL)); PN_TOUCH(s); $$ = PN_TUP(s) }
 # exists $h{k} / exists $h->{k}: table "exists" method
 p5exists = "exists" !utfw - '&' sn:qid -
@@ -7736,7 +7743,9 @@ end-of-file = !'\0'
 dqid = < IDFIRST utfw* ('::' utfw+)* > { $$ = PN_STRN(yytext, yyleng) }
 id = < IDFIRST utfw* > { $$ = p5_uni_warn(P, yytext, yyleng) }
 # Foo::bar function name: package namespaces are not modelled, it is one flat name
-qid = < IDFIRST utfw* ('::' IDFIRST utfw*)* > { $$ = p5_idname(P, G->filename, G->lineno, yytext, yyleng) }
+qid = < IDFIRST utfw* ('::' IDFIRST utfw*)* > !'::::' { $$ = p5_idname(P, G->filename, G->lineno, yytext, yyleng) }
+    | a:qid0 '::::' b:qid0 { PN ab = PN_STRCAT(PN_STR_PTR(a), "::"); $$ = PN_STRCAT(PN_STR_PTR(ab), PN_STR_PTR(b)) }   # Bear::::baz: baz of package Bear:: (package Bear here)
+qid0 = < IDFIRST utfw* ('::' IDFIRST utfw*)* > { $$ = p5_idname(P, G->filename, G->lineno, yytext, yyleng) }
 # package-qualified variable name: $::x, $Foo::Bar::x
 gid = < '::'? IDFIRST utfw* ('::' utfw+)* > { $$ = p5_idname(P, G->filename, G->lineno, yytext, yyleng) }
 # purely numeric variable name (@4, $4[0], %4: perl's global numeric names)
