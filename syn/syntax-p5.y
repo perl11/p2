@@ -8018,6 +8018,13 @@ PN p2_parse(Potion *P, PN code, char *filename) {
   p5_want_used = strstr(PN_STR_PTR(code), "wantarray") != NULL;
   p5_pos_used = p5_mentions_pos(PN_STR_PTR(code));
   p5_lsep_used = strstr(PN_STR_PTR(code), "$\"") != NULL;
+  { /* $` and $' cost a copy of the subject per match: published only once a source mentions them */
+    static int first = 1;
+    const char *c = PN_STR_PTR(code);
+    if (first) { potion_regex_prepost = 0; first = 0; }
+    if (strstr(c, "$`") || strstr(c, "$'") || strstr(c, "${`}") || strstr(c, "${'}") || strstr(c, "PREMATCH") || strstr(c, "POSTMATCH"))
+      potion_regex_prepost = 1;
+  }
   p5_prescan_macros(PN_STR_PTR(code), PN_STR_LEN(code));
 #ifdef DEBUG
   yydebug = P->flags;

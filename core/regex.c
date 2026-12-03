@@ -13,6 +13,22 @@
 
 /* the number of substitutions made by the last String.subst / Regex.replace (p5 s/// value) */
 long potion_regex_nsubst;
+/* publish $` and $' after every match: they copy the subject, so an m//g loop over a long string is
+ * quadratic. The p5 parser clears it for programs that never mention them (p2_parse) */
+int potion_regex_prepost = 1;
+/* the character offset of a byte offset in the subject of the previous match: m//g walks forward, so
+ * counting on from the previous offset keeps @- / @+ linear */
+static PN rx_cnt_subj;
+static long rx_cnt_byte, rx_cnt_char;
+static PN rx_valid_subj; /* the last subject that passed PCRE2's UTF-8 check (potion_regex_match_at) */
+static long rx_chars(PN subject, long byte) {
+  const char *t = PN_STR_PTR(subject);
+  long k = 0, c = 0;
+  if (subject == rx_cnt_subj && byte >= rx_cnt_byte) { k = rx_cnt_byte; c = rx_cnt_char; }
+  for (; k < byte; k++) if ((((unsigned char)t[k]) & 0xC0) != 0x80) c++;
+  rx_cnt_subj = subject; rx_cnt_byte = byte; rx_cnt_char = c;
+  return c;
+}
 typedef struct {
   pcre2_code *code;
   uint32_t options;
@@ -69,20 +85,16 @@ static pcre2_code *potion_regex_compile_code(Potion *P, PN pattern,
 static void potion_regex_publish(Potion *P, PN subject, pcre2_code *code, pcre2_match_data *data,
                                  int rc) {
   PCRE2_SIZE *ovector = pcre2_get_ovector_pointer(data);
-  /* the GC moves objects: copy the subject text before allocating anything */
+  /* subject is on the C stack, so the collector does not move it: PN_STR_PTR(subject) is re-read after
+   * every allocation and the text is not copied (a copy made every match of m//g quadratic) */
   size_t len = PN_STR_LEN(subject);
-  char *text = malloc(len + 1);
   long i, n = rc > 0 ? rc : 1;
   PN val, groups;
-
-  if (text == NULL)
-    return;
-  memcpy(text, PN_STR_PTR(subject), len);
 
   groups = PN_TUP0();
   for (i = 0; i < n; i++) {
     if (ovector[2 * i] != PCRE2_UNSET)
-      val = potion_str2(P, text + ovector[2 * i],
+      val = potion_str2(P, PN_STR_PTR(subject) + ovector[2 * i],
                         ovector[2 * i + 1] - ovector[2 * i]);
     else
       val = PN_NIL;
@@ -94,11 +106,15 @@ static void potion_regex_publish(Potion *P, PN subject, pcre2_code *code, pcre2_
     PN starts = PN_TUP0(), ends = PN_TUP0(), names = potion_table_empty(P), allnames = potion_table_empty(P);
     uint32_t count = 0, entry = 0;
     PCRE2_SPTR tab = NULL;
-    long k;
+    long k, a0 = rx_chars(subject, (long)ovector[0]);
     for (i = 0; i < n; i++) {
       long a, b;
+      const char *text = PN_STR_PTR(subject);
       if (ovector[2 * i] == PCRE2_UNSET) { starts = PN_PUSH(starts, PN_NIL); ends = PN_PUSH(ends, PN_NIL); continue; }
-      for (a = 0, k = 0; k < (long)ovector[2 * i]; k++) if ((((unsigned char)text[k]) & 0xC0) != 0x80) a++;
+      if ((long)ovector[2 * i] >= (long)ovector[0])
+        for (a = a0, k = (long)ovector[0]; k < (long)ovector[2 * i]; k++) { if ((((unsigned char)text[k]) & 0xC0) != 0x80) a++; }
+      else
+        for (a = 0, k = 0; k < (long)ovector[2 * i]; k++) { if ((((unsigned char)text[k]) & 0xC0) != 0x80) a++; }   /* a group in a lookbehind */
       for (b = a; k < (long)ovector[2 * i + 1]; k++) if ((((unsigned char)text[k]) & 0xC0) != 0x80) b++;
       starts = PN_PUSH(starts, PN_NUM(a)); ends = PN_PUSH(ends, PN_NUM(b));
     }
@@ -125,11 +141,12 @@ static void potion_regex_publish(Potion *P, PN subject, pcre2_code *code, pcre2_
     potion_define_global(P, potion_str(P, "%-"), allnames);
   }
   potion_define_global(P, potion_str(P, "$&"), PN_TUPLE_AT(groups, 0));
-  potion_define_global(P, potion_str(P, "$`"),
-                       potion_str2(P, text, ovector[0]));
-  potion_define_global(P, potion_str(P, "$'"),
-                       potion_str2(P, text + ovector[1], len - ovector[1]));
-  free(text);
+  if (potion_regex_prepost) {
+    potion_define_global(P, potion_str(P, "$`"),
+                         potion_str2(P, PN_STR_PTR(subject), ovector[0]));
+    potion_define_global(P, potion_str(P, "$'"),
+                         potion_str2(P, PN_STR_PTR(subject) + ovector[1], len - ovector[1]));
+  }
 }
 
 static PN potion_regex_run_match(Potion *P, pcre2_code *regex, PN subject) {
@@ -452,7 +469,11 @@ PN potion_regex_match_at(Potion *P, PN cl, PN subject, PN pattern, PN off) {
     pcre2_code_free(regex);
     return potion_error(P, potion_str(P, "Unable to allocate regex match data"), 0, 0, PN_NIL);
   }
-  rc = pcre2_match(regex, (PCRE2_SPTR)PN_STR_PTR(subject), PN_STR_LEN(subject), o, 0, data, NULL);
+  /* PCRE2 checks the whole subject for valid UTF-8 on every call: an m//g loop over a long string was
+   * quadratic. A subject that passed once (the previous one) is matched without the check */
+  rc = pcre2_match(regex, (PCRE2_SPTR)PN_STR_PTR(subject), PN_STR_LEN(subject), o,
+                   subject == rx_valid_subj ? PCRE2_NO_UTF_CHECK : 0, data, NULL);
+  if (rc >= 0 || rc == PCRE2_ERROR_NOMATCH) rx_valid_subj = subject;
   if (rc >= 0) {
     ovector = pcre2_get_ovector_pointer(data);
     potion_regex_publish(P, subject, regex, data, rc);
@@ -471,6 +492,8 @@ PN potion_regex_match_at(Potion *P, PN cl, PN subject, PN pattern, PN off) {
 }
 
 void potion_regex_init(Potion *P) {
+  potion_gc_root(P, &rx_cnt_subj); /* kept alive, so its address is not reused by another string */
+  potion_gc_root(P, &rx_valid_subj);
   { /* pre-create the match variables so a match only updates existing keys */
     potion_define_global(P, potion_str(P, "$&"), PN_NIL);
     potion_define_global(P, potion_str(P, "$`"), PN_NIL);

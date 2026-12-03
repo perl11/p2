@@ -546,24 +546,35 @@ static PN p5_postab(Potion *P) {
   if (!p5_pos_tab) { p5_pos_tab = potion_table_empty(P); potion_gc_root(P, &p5_pos_tab); }
   return p5_pos_tab;
 }
-/* the byte offset after the last /g match of the variable KEY (a string "$s") on SUBJECT, -1 if none */
+/* the byte offset after the last /g match of the variable KEY (a string "$s") on SUBJECT, -1 if none.
+ * The entry is (subject, byte offset, empty-match flag, character offset) */
 static long p5_pos_of(Potion *P, PN key, PN subject) {
   PN e = potion_table_at(P, PN_NIL, p5_postab(P), key);
   if (!PN_IS_TUPLE(e) || !PN_IS_STR(PN_TUPLE_AT(e, 0))) return -1;
-  if (PN_STR_LEN(PN_TUPLE_AT(e, 0)) != PN_STR_LEN(subject) ||
-      memcmp(PN_STR_PTR(PN_TUPLE_AT(e, 0)), PN_STR_PTR(subject), PN_STR_LEN(subject))) return -1; /* assigned a new value */
+  if (PN_TUPLE_AT(e, 0) != subject && /* the same string object: no compare (an m//g loop over a long string) */
+      (PN_STR_LEN(PN_TUPLE_AT(e, 0)) != PN_STR_LEN(subject) ||
+       memcmp(PN_STR_PTR(PN_TUPLE_AT(e, 0)), PN_STR_PTR(subject), PN_STR_LEN(subject)))) return -1; /* assigned a new value */
   return PN_INT(PN_TUPLE_AT(e, 1));
+}
+static long p5_chars(const char *s, long from, long to) {
+  long n = 0;
+  for (; from < to; from++) if ((((unsigned char)s[from]) & 0xC0) != 0x80) n++;
+  return n;
+}
+static PN p5_posrec(Potion *P, PN subject, long off, int empty, long chars) {
+  return PN_PUSH(PN_PUSH(PN_PUSH(PN_PUSH(PN_TUP0(), subject), PN_NUM(off)), empty ? PN_TRUE : PN_FALSE), PN_NUM(chars));
 }
 /* SUBJECT.p5matchg(PATTERN, KEY): the next match after pos(KEY): true and the new pos, else false and pos reset */
 static PN p5_matchg(Potion *P, PN cl, PN self, PN pattern, PN key, PN keep) {
   PN subject = p5_tostr(P, self), rec, e;
-  long off = p5_pos_of(P, key, subject), start, end;
+  long off = p5_pos_of(P, key, subject), start, end, chars = 0;
   int again = 0;
   PN tab = p5_postab(P);
   if (off < 0) off = 0;
   else {
     PN old = potion_table_at(P, PN_NIL, tab, key);
     again = PN_TUPLE_LEN(old) > 2 && PN_TUPLE_AT(old, 2) == PN_TRUE; /* the last match was empty */
+    chars = PN_TUPLE_LEN(old) > 3 ? PN_INT(PN_TUPLE_AT(old, 3)) : p5_chars(PN_STR_PTR(subject), 0, off);
   }
   rec = potion_send(subject, potion_str(P, "match_at"), pattern, PN_NUM(off));
   if (PN_IS_TUPLE(rec) && again && PN_INT(PN_TUPLE_AT(rec, 0)) == off && PN_INT(PN_TUPLE_AT(rec, 1)) == off) {
@@ -577,31 +588,34 @@ static PN p5_matchg(Potion *P, PN cl, PN self, PN pattern, PN key, PN keep) {
     return PN_FALSE;
   }
   start = PN_INT(PN_TUPLE_AT(rec, 0)); end = PN_INT(PN_TUPLE_AT(rec, 1));
-  e = PN_PUSH(PN_PUSH(PN_PUSH(PN_TUP0(), subject), PN_NUM(end)), end == start ? PN_TRUE : PN_FALSE);
+  chars = end >= off ? chars + p5_chars(PN_STR_PTR(subject), off, end) : p5_chars(PN_STR_PTR(subject), 0, end);
+  e = p5_posrec(P, subject, end, end == start, chars);
   potion_table_put(P, PN_NIL, tab, key, e);
   return PN_TRUE;
 }
 /* pos($s): the character position after the last /g match, undef if none (KEY is "$s") */
 static PN p5_pos(Potion *P, PN cl, PN self, PN key, PN subject) {
-  PN s = p5_tostr(P, subject);
-  long off = p5_pos_of(P, key, s), n = 0, i;
+  PN s = p5_tostr(P, subject), e;
+  long off = p5_pos_of(P, key, s);
   if (off < 0) return PN_NIL;
-  for (i = 0; i < off; i++) if ((((unsigned char)PN_STR_PTR(s)[i]) & 0xC0) != 0x80) n++;
-  return PN_NUM(n);
+  e = potion_table_at(P, PN_NIL, p5_postab(P), key);
+  if (PN_TUPLE_LEN(e) > 3) return PN_TUPLE_AT(e, 3);
+  return PN_NUM(p5_chars(PN_STR_PTR(s), 0, off));
 }
 /* pos($s) = N: the next //g match starts after character N (negative: from the end; clamped), undef resets it */
 static PN p5_posset(Potion *P, PN cl, PN self, PN key, PN subject, PN val) {
   PN s = p5_tostr(P, subject), tab = p5_postab(P);
-  long n, chars = 0, i, off = 0;
+  long n, chars = 0, i, off = 0, at;
   if (val == PN_NIL) { potion_table_put(P, PN_NIL, tab, key, PN_NIL); return PN_NIL; }
   n = PN_IS_INT(val) ? PN_INT(val) : PN_IS_DBL(val) ? (long)PN_DBL(val) : 0;
   for (i = 0; i < (long)PN_STR_LEN(s); i++) if ((((unsigned char)PN_STR_PTR(s)[i]) & 0xC0) != 0x80) chars++;
   if (n < 0) n += chars;
   if (n < 0) n = 0;
   if (n > chars) n = chars;
+  at = n;
   for (i = 0; i < (long)PN_STR_LEN(s) && n > 0; i++)
     if (i + 1 >= (long)PN_STR_LEN(s) || (((unsigned char)PN_STR_PTR(s)[i + 1]) & 0xC0) != 0x80) { n--; off = i + 1; }
-  potion_table_put(P, PN_NIL, tab, key, PN_PUSH(PN_PUSH(PN_PUSH(PN_TUP0(), s), PN_NUM(off)), PN_FALSE));
+  potion_table_put(P, PN_NIL, tab, key, p5_posrec(P, s, off, 0, at));
   return PN_NUM(off == 0 ? 0 : PN_INT(val) < 0 ? chars + PN_INT(val) : PN_INT(val) > chars ? chars : PN_INT(val));
 }
 /* SUBJECT.p5matchall(PATTERN): m//g in list context: the groups of every match, or the matches
