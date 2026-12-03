@@ -11,6 +11,7 @@
   (c) 2026 perl11.com */
 #include "p5.h"
 #include <ctype.h>
+#include <math.h>
 
 /* ---- growable output buffer (pack) ---- */
 struct p5pk {
@@ -141,8 +142,13 @@ static void p5pk_packnum(struct p5pk *o, char c, int bang, PN v) {
   }
 }
 static PN p5pack(Potion *P, PN cl, PN self, PN tpl) {
-  const char *t = PN_STR_PTR(tpl);
+  /* a copy of the template: stringifying a value (p5pk_cstr) allocates and may move it */
+  if (!PN_IS_STR(tpl)) tpl = p5_tostr(P, tpl);
   size_t tlen = PN_STR_LEN(tpl);
+  char *tbuf = malloc(tlen + 1);
+  if (!tbuf) potion_allocation_error();
+  memcpy(tbuf, PN_STR_PTR(tpl), tlen); tbuf[tlen] = 0;
+  const char *t = tbuf;
   struct p5pk o; o.b = NULL; o.n = 0; o.cap = 0;
   long vi = 0, nvals = PN_IS_TUPLE(self) ? (long)PN_TUPLE_LEN(self) : 0;
 
@@ -230,22 +236,53 @@ static PN p5pack(Potion *P, PN cl, PN self, PN tpl) {
   }
   PN r = o.n ? potion_byte_str2(P, o.b, o.n) : potion_byte_str2(P, "", 0);
   free(o.b);
+  free(tbuf);
   return r;
 }
 
 /* ---- unpack ---- */
+/* %N<directive>: the values the directive unpacked (from MARK on) are replaced by their N-bit sum; a
+ * bit string (B / b) counts its 1 bits */
+static PN p5unpack_csum(Potion *P, PN out, size_t mark, int bits) {
+  double s = 0;
+  PN keep = PN_TUP0();
+  size_t k;
+  for (k = mark; k < PN_TUPLE_LEN(out); k++) {
+    PN v = PN_TUPLE_AT(out, k);
+    if (PN_IS_STR(v)) { const char *sp = PN_STR_PTR(v); size_t sl = PN_STR_LEN(v), q; for (q = 0; q < sl; q++) s += sp[q] == '1'; }
+    else s += PN_IS_INT(v) ? (double)PN_INT(v) : PN_IS_DBL(v) ? PN_DBL(v) : 0;
+  }
+  for (k = 0; k < mark; k++) keep = PN_PUSH(keep, PN_TUPLE_AT(out, k));
+  if (bits < 64) { double m = ldexp(1.0, bits); s = fmod(s, m); if (s < 0) s += m; return PN_PUSH(keep, PN_NUM((long)s)); }
+  return PN_PUSH(keep, potion_double(P, s));
+}
 static PN p5unpack_parse(Potion *P, PN self, PN tpl) {
-  const char *t = PN_STR_PTR(tpl);
+  /* the template and the data are copied: PUSHVAL allocates and a collection moves the strings
+   * (a pointer into them dangled: op/pack.t crashed); either may also be a number */
+  if (!PN_IS_STR(tpl)) tpl = p5_tostr(P, tpl);
+  if (!PN_IS_STR(self)) self = p5_tostr(P, self);
   size_t tlen = PN_STR_LEN(tpl);
-  const unsigned char *b = (const unsigned char *)PN_STR_PTR(self);
   size_t blen = PN_STR_LEN(self);
+  char *tbuf = malloc(tlen + 1), *bbuf = malloc(blen + 1);
+  if (!tbuf || !bbuf) potion_allocation_error();
+  memcpy(tbuf, PN_STR_PTR(tpl), tlen); tbuf[tlen] = 0;
+  memcpy(bbuf, PN_STR_PTR(self), blen); bbuf[blen] = 0;
+  const char *t = tbuf;
+  const unsigned char *b = (const unsigned char *)bbuf;
   size_t pos = 0;
   PN out = PN_TUP0();
   #define PUSHVAL(x) (out = PN_PUSH(out, (x)))
+  int csum = 0;          /* %N: the next directive gives the N-bit checksum of its values */
+  size_t csum_mark = 0;
 
   for (size_t i = 0; i < tlen; ) {
     char c = t[i];
+    if (pos > blen) pos = blen; /* the numeric directives step past the end of short data */
+    if (csum && PN_TUPLE_LEN(out) > csum_mark && c != ' ' && c != '\t') { out = p5unpack_csum(P, out, csum_mark, csum); csum = 0; }
     if (c == ' ' || c == '\t') { i++; continue; } /* perl ignores whitespace in templates */
+    if (c == '%') { size_t j = i + 1; int n = 0;
+      while (j < tlen && t[j] >= '0' && t[j] <= '9') n = n * 10 + (t[j++] - '0');
+      csum = n ? n : 16; csum_mark = PN_TUPLE_LEN(out); i = j; continue; }
     if (c == '(' || c == ')' || c == '!') { i++; continue; }
     if (c == '.') { pos = 0; i++; continue; }
     if (c == '@') { size_t j = i + 1;
@@ -311,6 +348,11 @@ static PN p5unpack_parse(Potion *P, PN self, PN tpl) {
       long cnt = d.star ? (long)(blen - pos) : (d.count > 0 ? d.count : 1);
       if (cnt < 0) cnt = 0;
       for (long k = 0; k < cnt; k++) {
+        if (d.star) { /* N* / s*: as many whole values as the data holds */
+          size_t w = strchr("sSnv", d.type) ? 2 : strchr("iINVf", d.type) ? 4 : strchr("dDF", d.type) ? 8
+                   : (d.type == 'l' || d.type == 'L') ? (d.bang ? 8 : 4) : 1;
+          if (pos + w > blen) break;
+        }
         switch (d.type) {
           case 'C': case 'W': case 'o': case 'U': PUSHVAL(pos < blen ? PN_NUM((int)b[pos]) : PN_NUM(0)); pos++; break;
           case 'c': PUSHVAL(pos < blen ? PN_NUM((int)(signed char)b[pos]) : PN_NUM(0)); pos++; break;
@@ -345,7 +387,9 @@ static PN p5unpack_parse(Potion *P, PN self, PN tpl) {
       }
     }
   }
+  if (csum && PN_TUPLE_LEN(out) > csum_mark) out = p5unpack_csum(P, out, csum_mark, csum);
   #undef PUSHVAL
+  free(tbuf); free(bbuf);
   return out;
 }
 /* unpack in scalar context: the first value (perl semantics); list context: the whole list */

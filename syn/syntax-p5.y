@@ -4214,7 +4214,10 @@ static PN p5_subst(Potion *P, long lineno, PN subject, PN pat, PN repl, int glob
         if (!b) potion_allocation_error();
         b[o++] = '"';
         for (k = 0; k < rl; k++) {
-          if (r[k] == '\\' && k + 1 < rl) { b[o++] = r[k]; b[o++] = r[++k]; }
+          if (r[k] == '\\' && k + 1 < rl && r[k + 1] >= '1' && r[k + 1] <= '9') { /* \1 in a replacement is $1 (perl), not chr(1) */
+            b[o++] = '$'; b[o++] = r[++k];
+          }
+          else if (r[k] == '\\' && k + 1 < rl) { b[o++] = r[k]; b[o++] = r[++k]; }
           else { if (r[k] == '"') b[o++] = '\\'; b[o++] = r[k]; }
         }
         b[o++] = '"';
@@ -7129,7 +7132,7 @@ escx        = esc 'x' '{' < (!'}' utf8)* > '}'  { p5_put_numbrace(P, yytext, yyl
             | esc 'x' < hexl hexl? >     { p5_put_cp(P, PN_ATOI(yytext, yyleng, 16)) }
             | esc 'x' !hexl              { p5_put_cp(P, 0) }
             | esc 'N{U+' < hexl+ > '}'   { p5_put_cp(P, PN_ATOI(yytext, yyleng, 16)) }
-            | esc < ( '0' [0-7]? [0-7]? | [1-7] [0-7] [0-7] ) > { { unsigned long o = 0; int oi; for (oi = 0; oi < yyleng; oi++) o = o * 8 + (yytext[oi] - '0'); p5_put_cp(P, o); } }
+            | esc < ( '0' [0-7]? [0-7]? | [1-7] [0-7]? [0-7]? ) > { { unsigned long o = 0; int oi; for (oi = 0; oi < yyleng; oi++) o = o * 8 + (yytext[oi] - '0'); p5_put_cp(P, o); } }
             | esc 'e'                    { p5_put_cp(P, 27) }
             | esc 'a'                    { p5_put_cp(P, 7) }
             | esc 'c' '\\' '\\'          { p5_put_cp(P, 28) }
