@@ -44,6 +44,14 @@ sub skip_all_without_config {
 sub skip_all_if_miniperl {
     my ($why) = @_;
 }
+# p2 has no dynamically loaded (XS) extensions. Encode and Fcntl are approximated natively (strings are
+# utf8, the Fcntl constants are absent but harmless), so their tests run; B and Devel::Peek have no
+# equivalent and their tests skip.
+sub _p2_has_ext { my ($ext) = @_; return $ext eq 'Encode' || $ext eq 'Fcntl'; }
+sub skip_all_without_dynamic_extension {
+    my ($ext) = @_;
+    skip_all("no dynamic extension $ext") unless _p2_has_ext($ext);
+}
 
 sub _report {
     my ($pass, $name) = @_;
@@ -100,6 +108,11 @@ sub skip {
         print "ok $TESTNUM # skip $why\n";
         $i = $i + 1;
     }
+}
+# the parser ends the SKIP: block after this call (p5_skip_walk), so it is only used with missing extensions
+sub skip_without_dynamic_extension {
+    my ($ext, $n) = @_;
+    skip("extension $ext was not built", $n);
 }
 
 sub cmp_ok {

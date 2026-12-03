@@ -2563,6 +2563,8 @@ static PN p5_do_while(Potion *P, long lineno, PN line, PN body, PN cond) {
   return potion_source(P, AST_BLOCK, PN_PUSH(PN_TUP(once), loop), PN_NIL, PN_NIL, lineno, line);
 }
 
+/* the test.pl calls that leave a SKIP: block: skip(..) and skip_without_dynamic_extension(..) */
+static int p5_is_skip(const char *s) { return !strcmp(s, "skip") || !strcmp(s, "skip_without_dynamic_extension"); }
 /* C-style 'for (INIT; COND; STEP) BLOCK' => { INIT; while (COND) { BLOCK; STEP } }.
  * Known limit: 'next' jumps to the loop test and skips STEP. */
 /* a bare block is a loop that runs once for last / next: with one of them inside it becomes
@@ -2570,7 +2572,7 @@ static PN p5_do_while(Potion *P, long lineno, PN line, PN body, PN cond) {
 static void p5_loopctl_seen(Potion *P, PN node, void *ud) {
   if (PN_PART(node) == AST_MSG && PN_IS_STR(PN_S(node, 0)) && (PN_S(node, 0) == PN_break || PN_S(node, 0) == PN_continue || PN_S(node, 0) == PN_redo)) *(int *)ud = 1;
   /* a skip(..) call may leave a SKIP: block (p5_skip_walk adds the `last SKIP`), so the block needs the loop */
-  if (PN_PART(node) == AST_MSG && PN_IS_STR(PN_S(node, 0)) && PN_S(node, 1) != PN_NIL && !strcmp(PN_STR_PTR(PN_S(node, 0)), "skip")) *(int *)ud = 1;
+  if (PN_PART(node) == AST_MSG && PN_IS_STR(PN_S(node, 0)) && PN_S(node, 1) != PN_NIL && p5_is_skip(PN_STR_PTR(PN_S(node, 0)))) *(int *)ud = 1;
 }
 static PN p5_bare_block(Potion *P, long lineno, PN line, PN b) {
   static int ctr = 0;
@@ -4254,7 +4256,7 @@ static PN p5_skip_walk(Potion *P, long lineno, PN line, PN n, PN label) {
   if (PN_PART(n) == AST_EXPR && PN_IS_TUPLE(PN_S(n, 0)) && PN_TUPLE_LEN(PN_S(n, 0)) >= 1) {
     PN last = PN_TUPLE_AT(PN_S(n, 0), PN_TUPLE_LEN(PN_S(n, 0)) - 1);
     if (PN_IS_PTR(last) && PN_VTYPE(last) == PN_TSOURCE && PN_PART(last) == AST_MSG && PN_IS_STR(PN_S(last, 0)) &&
-        !strcmp(PN_STR_PTR(PN_S(last, 0)), "skip") && PN_S(last, 1) != PN_NIL)
+        p5_is_skip(PN_STR_PTR(PN_S(last, 0))) && PN_S(last, 1) != PN_NIL)
       return potion_source(P, AST_EXPR, PN_PUSH(PN_TUP(n), potion_source(P, AST_EXPR,
                PN_TUP(p5_loopctl_label(P, lineno, line, PN_break, label)), PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
   }
