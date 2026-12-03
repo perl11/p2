@@ -5659,9 +5659,15 @@ cond-rhs = r:listrhs &(- ')') &(!("or" | "and") !utfw) { $$ = r }
          | e:eqs             { $$ = PN_AST(LIST, PN_TUP(e)) }
 listitem = fatkey | mylassign | myassign | myopassign | listasg | rangeset
 # map EXPR, (%h, $x) = LIST: a list assignment as an item; its value is the target list after the assignment
-listasg = &(balparen - '=' ![=~>]) l:list - assign r:listrhs -
+listasg = countasg
+        | &(balparen - '=' ![=~>]) l:list - assign r:listrhs -
           { PN f = p5_flatten_multi(P, G->lineno, P->line, l);   /* the trailing p5aref (identity) makes it a list item that callers spread */
             $$ = PN_AST(EXPR, PN_PUSH(PN_PUSH(PN_TUP(p5_aasign(P, G->lineno, P->line, l, r)), PN_AST(EXPR, PN_TUP(f != l ? f : p5_flatten1(P, l)))), PN_AST(MSG, PN_STR("p5aref")))) }
+# (() = EXPR), COND ? () = EXPR : 0: the number of elements
+countasg = '(' - ')' - assign e:rangeonly -
+          { $$ = p5_aasign_count(P, G->lineno, P->line, PN_AST(LIST, PN_TUP0()), PN_AST(LIST, PN_TUP(e))) }
+         | '(' - ')' - assign e:eqs -
+          { $$ = p5_aasign_count(P, G->lineno, P->line, PN_AST(LIST, PN_TUP0()), PN_AST(LIST, PN_TUP(e))) }
 callitem = fatkey | rangeset
 # a..b in list context: p5range(a, b) returns the tuple of integers
 dots = "..." { $$ = PN_NUM(3) } | ".." !'.' { $$ = PN_NUM(2) }
@@ -6586,7 +6592,8 @@ expr = o:fhop - "STDERR" !utfw - l:listexprs
 
 eatom = e:atom                  { $$ = PN_AST(EXPR, PN_TUPIF(e)) }
 
-opexpr = '\\' - b:plainscalar !'[' !'{' !arrow  { $$ = p5_scalar_ref(P, G->lineno, P->line, b) }
+opexpr = c:countasg { $$ = c }   # COND ? () = EXPR : 0
+    | '\\' - b:plainscalar !'[' !'{' !arrow  { $$ = p5_scalar_ref(P, G->lineno, P->line, b) }
     | '\\' '&' i:qid -       { $$ = PN_AST(EXPR, PN_TUP(p5_qualify_call(P, PN_AST(MSG, i)))) }   # \&f: the sub itself (of the pac
     | '\\' '&' '{' - e:eqs - '}' - { $$ = PN_AST(EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5subref"), potion_source(P, AST_LIST, PN_PUSH(PN_TUP(p5_str_value(P, potion_str(P, p5_pkg[0] ? p5_pkg : "main"))), PN_AST(EXPR, PN_TUP(e))), PN_NIL, PN_NIL, G->lineno, P->line), PN_NIL, G->lineno, P->line))) }   # \&{"name"}: the sub a computed name refers tokage)
     | '\\' - e:expr		{ $$ = p5_is_arrvar(e) ? PN_AST(EXPR, PN_PUSH(PN_TUP(e), PN_AST(MSG, PN_STR("p5refid")))) : p5_is_rvalue(e) ? PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5mkvref"), PN_AST(LIST, PN_TUP(e))))) : PN_AST(EXPR, PN_TUP(e)) }  # \@a, \%h, \&f: the object itself (wrapped: not a count); \"str" / \f(): a reference to a copy of the value
