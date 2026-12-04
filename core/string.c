@@ -132,7 +132,10 @@ PN potion_str_format(Potion *P, const char *format, ...) {
   vsnprintf(s->chars, len + 1, format, args);
   va_end(args);
   s->len = len;
-  return (PN)s;
+  { /* interned like every other string: string identity is equality (AST_EQ, table keys) */
+    PN exist = potion_lookup_strn(P, s->chars, s->len);
+    return exist != PN_NIL ? exist : potion_add_str(P, (PN)s);
+  }
 }
 
 ///\memberof PNString

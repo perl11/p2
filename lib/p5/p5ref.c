@@ -71,9 +71,9 @@ PN p5_tostr(Potion *P, PN v) {
     if (cls != PN_NIL) {
       char cb[256];
       snprintf(cb, sizeof cb, "%s", PN_STR_PTR(cls)); /* copy: the alloc inside potion_str_format may move cls */
-      return potion_str_format(P, "%s=CODE(0x%lx)", cb, (unsigned long)PN_CLOSURE(v)->data[0]);
+      return potion_str_format(P, "%s=CODE(0x%lx)", cb, (unsigned long)PN_UNIQ(v));
     }
-    return potion_str_format(P, "CODE(0x%lx)", (unsigned long)PN_CLOSURE(v)->data[0]);
+    return potion_str_format(P, "CODE(0x%lx)", (unsigned long)PN_UNIQ(v)); /* each closure (clone) its own: not the shared proto */
   }
   case PN_TTUPLE: { /* a list in a scalar is an array reference (arrays are flattened at parse time) */
     PN cls = p5_class_of(P, v);
