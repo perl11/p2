@@ -6644,6 +6644,8 @@ eatom = e:atom                  { $$ = PN_AST(EXPR, PN_TUPIF(e)) }
 
 opexpr = c:countasg { $$ = c }   # COND ? () = EXPR : 0
     | '\\' - b:plainscalar !'[' !'{' !arrow  { $$ = p5_scalar_ref(P, G->lineno, P->line, b) }
+    | '\\' '&' &"UNIVERSAL::" i:qid -   # \&UNIVERSAL::isa: a native, the sub registry has it (a bare MSG would call it)
+        { $$ = PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5subref"), PN_AST(LIST, PN_PUSH(PN_TUP(p5_str_value(P, PN_STR("main"))), p5_str_value(P, i)))))) }
     | '\\' '&' i:qid -       { $$ = PN_AST(EXPR, PN_TUP(p5_qualify_call(P, PN_AST(MSG, i)))) }   # \&f: the sub itself (of the pac
     | '\\' '&' '{' - e:eqs - '}' - { $$ = PN_AST(EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5subref"), potion_source(P, AST_LIST, PN_PUSH(PN_TUP(p5_str_value(P, potion_str(P, p5_pkg[0] ? p5_pkg : "main"))), PN_AST(EXPR, PN_TUP(e))), PN_NIL, PN_NIL, G->lineno, P->line), PN_NIL, G->lineno, P->line))) }   # \&{"name"}: the sub a computed name refers tokage)
     | '\\' - e:expr		{ $$ = p5_is_arrvar(e) ? PN_AST(EXPR, PN_PUSH(PN_TUP(e), PN_AST(MSG, PN_STR("p5refid")))) : p5_is_rvalue(e) ? PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5mkvref"), PN_AST(LIST, PN_TUP(e))))) : PN_AST(EXPR, PN_TUP(e)) }  # \@a, \%h, \&f: the object itself (wrapped: not a count); \"str" / \f(): a reference to a copy of the value

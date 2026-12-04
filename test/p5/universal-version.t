@@ -18,3 +18,8 @@ package main;
 print B1->isa('A1') ? "y" : "n", B1->isa('X') ? "y" : "n", B1->can('isa') ? "c" : "-", "\n";   #=> ync
 my $colon = $:;
 print "ok\n";                                              #=> ok
+# can() finds the UNIVERSAL methods; \&UNIVERSAL::isa is that sub
+package D9; package main;
+print D9->can("isa") == \&UNIVERSAL::isa ? "same\n" : "diff\n";   #=> same
+print ref(\&UNIVERSAL::isa), "\n";                                 #=> CODE
+print UNIVERSAL::can("D9", "can") ? "c\n" : "-\n";                 #=> c

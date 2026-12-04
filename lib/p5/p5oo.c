@@ -235,6 +235,12 @@ PN p5_sub_get(Potion *P, PN name) { return potion_table_at(P, PN_NIL, p5_subs, n
 void p5_sub_set(Potion *P, PN name, PN closure) { p5_defsub(P, PN_NIL, PN_NIL, name, closure); }
 void p5_sub_del(Potion *P, PN name) { potion_send(p5_subs, PN_STR("remove"), name); }
 
+/* UNIVERSAL::NAME (isa, can): every class inherits them, so `can` finds them */
+static PN p5_universal(Potion *P, PN name) {
+  char buf[128];
+  snprintf(buf, sizeof buf, "UNIVERSAL::%s", PN_STR_PTR(name));
+  return potion_table_at(P, PN_NIL, p5_subs, potion_str(P, buf));
+}
 /* INV.p5meth(NAME, ARGS): a method call on anything */
 static PN p5_meth(Potion *P, PN cl, PN self, PN name, PN args) {
   PN cls, m;
@@ -266,6 +272,7 @@ static PN p5_meth(Potion *P, PN cl, PN self, PN name, PN args) {
     }
     if (!strcmp(nm, "can")) {
       PN want = PN_IS_TUPLE(args) ? PN_TUPLE_AT(args, 0) : args, f = want == PN_NIL ? PN_NIL : p5_find(P, cls, p5_tostr(P, want), 0);
+      if (f == PN_NIL && want != PN_NIL) f = p5_universal(P, p5_tostr(P, want));
       return f != PN_NIL ? f : PN_STR0;
     }
     if (!strcmp(nm, "isa") || !strcmp(nm, "DOES")) {
@@ -364,6 +371,7 @@ static PN p5_u_can(Potion *P, PN cl, PN self, PN obj, PN name) {
   PN cls = p5_class_of(P, obj), m;
   if (cls == PN_NIL && PN_IS_STR(obj)) cls = obj;
   m = cls == PN_NIL || name == PN_NIL ? PN_NIL : p5_find(P, cls, p5_tostr(P, name), 0);
+  if (m == PN_NIL && cls != PN_NIL && name != PN_NIL) m = p5_universal(P, p5_tostr(P, name));
   return m != PN_NIL ? m : PN_STR0;
 }
 static PN p5_u_blessed(Potion *P, PN cl, PN self, PN obj) { return p5_class_of(P, obj); }
@@ -520,6 +528,9 @@ void p5_oo_init(Potion *P) {
   potion_method(P->lobby, "p5super", p5_super, "pkg=o,inv=o,name=o,args=o");
   potion_method(P->lobby, "UNIVERSAL::isa", p5_u_isa, "obj=o,cls=o");
   potion_method(P->lobby, "UNIVERSAL::can", p5_u_can, "obj=o,name=o");
+  /* \&UNIVERSAL::isa / ->can("isa"): the natives as named subs */
+  potion_table_set(P, p5_subs, PN_STR("UNIVERSAL::isa"), potion_bind(P, P->lobby, PN_STR("UNIVERSAL::isa")));
+  potion_table_set(P, p5_subs, PN_STR("UNIVERSAL::can"), potion_bind(P, P->lobby, PN_STR("UNIVERSAL::can")));
   potion_method(P->lobby, "Scalar::Util::blessed", p5_u_blessed, "obj=o");
   potion_method(P->lobby, "mro::get_linear_isa", p5_linear_isa, "cls=o|kind=o");
   potion_method(P->lobby, "p5meth", p5_meth, "name=o,args=o"); /* every value inherits the lobby methods */
