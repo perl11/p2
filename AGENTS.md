@@ -473,7 +473,7 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   call, else `p5new` (runtime). A subclass flattens the parent's params and ctor body
   (`p5_cls_store`) and gets its own ivar names `Class::x`; method defaults (`$m = 0`) are
   `PN_P5NOARG` + body prologue, because message-send call sites cannot fill them (JIT). Ivar
-  names must be interned strings (`PN_STRN`), `potion_str_format` gives an unusable bytes object.
+  names must be interned strings (`PN_STRN`).
   Missing: `SUPER::`, `__CLASS__`, anonymous/lexical (`my method`) methods, `:reader` with
   array results beyond the plain tuple, `DOES`, `class` before its use in another file, a
   dynamic invocant (`$class->new`), field references inside closures within a method, a `my $x`
@@ -577,9 +577,7 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   Two more traps found writing `p5subref`: native C functions take
   `(Potion *P, PN cl, PN self, PN arg1, ...)` — a missing `self` silently shifts every
   argument by one (no compile error); and a bare `PN_STRING` in a call-args list compiles
-  to undef (wrap constants in a `VALUE` node). Also: `potion_str_format` produces a string
-  that `potion_table_at` does NOT find, while `potion_str`/`PN_STRCAT` with the same bytes
-  do (content-hash lookup; not root-caused — avoid it for table keys).
+  to undef (wrap constants in a `VALUE` node).
 
 - **Regex (PCRE2, `core/regex.c`, p5 natives in `lib/p5/p5string.c`):** `m//`, `m{}` `m!!` `m##`
   etc., `qr`, `s///`, `tr///` / `y///` (flags c d s r) with any delimiter (`rx*` rules, generated
