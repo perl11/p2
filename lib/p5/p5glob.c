@@ -157,6 +157,11 @@ static PN p5_globundef(Potion *P, PN cl, PN self, PN name, PN pkg) {
   potion_define_global(P, qn, PN_NIL);
   return PN_NIL;
 }
+/* the end of `local *NAME = ..`'s block: the saved sub is back, or none when there was none */
+static PN p5_globrestore(Potion *P, PN cl, PN self, PN name, PN pkg, PN code) {
+  if (PN_IS_PTR(code) && PN_TYPE(code) == PN_TCLOSURE) return p5_globset(P, cl, self, name, pkg, code);
+  return p5_globundef(P, cl, self, name, pkg);
+}
 void p5_glob_init(Potion *P) {
   p5_globs = potion_table_empty(P);   potion_gc_root(P, &p5_globs);
   p5_glob_vt = potion_class(P, 0, 0, PN_TUP(PN_STR("name")));
@@ -170,4 +175,5 @@ void p5_glob_init(Potion *P) {
   potion_method(P->lobby, "p5globset", p5_globset, "name=o,pkg=o,v=o");
   potion_method(P->lobby, "p5globslot", p5_globslot, "name=o,pkg=o,slot=o");
   potion_method(P->lobby, "p5globundef", p5_globundef, "name=o,pkg=o");
+  potion_method(P->lobby, "p5globrestore", p5_globrestore, "name=o,pkg=o,code=o");
 }

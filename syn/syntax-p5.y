@@ -1320,6 +1320,24 @@ static void p5_local_blockstart(Potion *P) {
   if (p5_local_depth < 16) { p5_local_marks[p5_local_depth] = p5_local_n; p5_state_marks[p5_local_depth] = p5_state_n; }
   p5_local_depth++;
 }
+static PN p5_local_note(Potion *P, PN name);
+/* local *NAME = ..: the sub of the glob is saved at the block start and put back at its end ("*Pkg::name") */
+static PN p5_qname(Potion *P, PN n);
+static void p5_local_glob(Potion *P, PN n) {
+  PN q = p5_qname(P, n);
+  char buf[256];
+  snprintf(buf, sizeof buf, "*%s", PN_STR_PTR(q));
+  p5_local_note(P, potion_str(P, buf));
+}
+/* the glob slot calls of the save / restore: p5globslot(NAME, "", "CODE") / p5globrestore(NAME, "", saved) */
+static PN p5_glob_saverestore(Potion *P, long lineno, PN line, PN name, PN tmp) {
+  PN nm = potion_source(P, AST_VALUE, potion_str(P, PN_STR_PTR(name) + 1), PN_NIL, PN_NIL, lineno, line);
+  PN pk = potion_source(P, AST_VALUE, PN_STR(""), PN_NIL, PN_NIL, lineno, line);
+  PN third = tmp == PN_NIL ? potion_source(P, AST_VALUE, PN_STR("CODE"), PN_NIL, PN_NIL, lineno, line)
+                           : potion_source(P, AST_MSG, tmp, PN_NIL, PN_NIL, lineno, line);
+  return potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR(tmp == PN_NIL ? "p5globslot" : "p5globrestore"),
+           potion_source(P, AST_LIST, PN_PUSH(PN_PUSH(PN_TUP(nm), pk), third), PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
+}
 static PN p5_local_note(Potion *P, PN name) {
   static int rooted;
   if (!rooted) { /* the names are GC pointers in a static array: keep them updated */
@@ -2325,7 +2343,13 @@ static PN p5_local_restores(Potion *P, long lineno, PN line, PN out, PN names, P
       out = PN_PUSH(out, potion_source(P, AST_EXPR, PN_PUSH(PN_TUP(potion_source(P, AST_MSG, PN_S(el, 0), PN_NIL, PN_NIL, lineno, line)),
               potion_source(P, AST_MSG, PN_STR("p5lrestore"), args, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line));
     } else
-    if (p5_is_hint(PN_TUPLE_AT(names, i)))
+    if (PN_STR_PTR(PN_TUPLE_AT(names, i))[0] == '*') { /* local *NAME: the saved sub goes back (registry, and the variable a `sub NAME` / `*NAME = sub` assigns) */
+      out = PN_PUSH(out, p5_glob_saverestore(P, lineno, line, PN_TUPLE_AT(names, i), PN_TUPLE_AT(tmps, i)));
+      out = PN_PUSH(out, potion_source(P, AST_ASSIGN,
+              potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, potion_str(P, PN_STR_PTR(PN_TUPLE_AT(names, i)) + 1), PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line),
+              potion_source(P, AST_MSG, PN_TUPLE_AT(tmps, i), PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line));
+    }
+    else if (p5_is_hint(PN_TUPLE_AT(names, i)))
       out = PN_PUSH(out, p5_hints_call(P, lineno, line,
               potion_source(P, AST_MSG, PN_TUPLE_AT(tmps, i), PN_NIL, PN_NIL, lineno, line)));
     else
@@ -2362,6 +2386,11 @@ static PN p5_local_blockend(Potion *P, long lineno, PN line, PN stmts) {
     tmp = PN_STRN(nb, nn);
     names = PN_PUSH(names, name);
     tmps = PN_PUSH(tmps, tmp);
+    if (PN_IS_STR(name) && PN_STR_PTR(name)[0] == '*') { /* local *NAME: tmp = the glob's sub */
+      out = PN_PUSH(out, potion_source(P, AST_ASSIGN, potion_source(P, AST_MSG, tmp, PN_NIL, PN_NIL, lineno, line),
+              p5_glob_saverestore(P, lineno, line, name, PN_NIL), PN_NIL, lineno, line));
+      continue;
+    }
     if (!PN_IS_STR(name)) { /* an element: tmp = CONTAINER.p5lsave(key) */
       PN key = PN_TUPLE_AT(PN_S(PN_S(name, 1), 0), 0);
       out = PN_PUSH(out, potion_source(P, AST_ASSIGN, potion_source(P, AST_MSG, tmp, PN_NIL, PN_NIL, lineno, line),
@@ -5711,6 +5740,7 @@ ELSE    = "else" !utfw -
 MY      = "my" !utfw space* ( &'(' { p5_in_my = 2; } | '' { p5_in_my = 1; p5_my_fresh = 1; } )   # see p5_vn: the session variables of p2 -d
 MYFOR   = "my" !utfw space* { p5_in_my = 3; }
 LOCAL   = "local" !utfw space*
+localkw = "local" !utfw - { $$ = PN_TRUE } | '' { $$ = PN_NIL }   # an optional local (the value tells; `x:rule?` would keep a stale slot)
 STATE   = "state" !utfw space*
 OUR     = "our" !utfw space*
 END     = "END" !utfw -
@@ -6006,13 +6036,16 @@ assigndecl0 =
           { $$ = p5_aasign(P, G->lineno, P->line, l, r) }
       | MY? l:list d:declattrs assign e:eqs -   # my ($a, $b) :attr = split ...; = f(); = "str"
           { $$ = p5_aasign(P, G->lineno, P->line, l, PN_AST(LIST, PN_TUP(p5_listctx(P, e)))) }
-      | ("local" !utfw -)? '*' n:qid - assign '*' gs:qid -          # *a = *b: every slot
-          { $$ = PN_AST(EXPR, PN_TUP(p5_globset_ast(P, G->lineno, P->line, p5_str_value(P, p5_qname(P, n)), PN_STR(""),
+      | lo:localkw '*' n:qid - assign '*' gs:qid -          # *a = *b: every slot
+          { if (lo != PN_NIL) p5_local_glob(P, n);
+            $$ = PN_AST(EXPR, PN_TUP(p5_globset_ast(P, G->lineno, P->line, p5_str_value(P, p5_qname(P, n)), PN_STR(""),
                    p5_glob_ast(P, G->lineno, P->line, p5_str_value(P, p5_qname(P, gs)), PN_STR(""))))) }
-      | ("local" !utfw -)? '*' n:qid - assign &(SUB | '\\' '&') e:eqs -   # *name = sub {..} / \&f: defines the sub
-          { $$ = PN_AST(EXPR, PN_TUP(p5_sub_def(P, G->lineno, P->line, n, p5_unparen(P, e)))) }
-      | ("local" !utfw -)? '*' n:qid - assign e:eqs -               # *name = \@a / \%h / \&f ... : sets that slot
-          { $$ = PN_AST(EXPR, PN_TUP(p5_globset_ast(P, G->lineno, P->line, p5_str_value(P, p5_qname(P, n)), PN_STR(""), p5_unparen(P, e)))) }
+      | lo:localkw '*' n:qid - assign &(SUB | '\\' '&') e:eqs -   # *name = sub {..} / \&f: defines the sub
+          { if (lo != PN_NIL) p5_local_glob(P, n);
+            $$ = PN_AST(EXPR, PN_TUP(p5_sub_def(P, G->lineno, P->line, n, p5_unparen(P, e)))) }
+      | lo:localkw '*' n:qid - assign e:eqs -               # *name = \@a / \%h / \&f ... : sets that slot
+          { if (lo != PN_NIL) p5_local_glob(P, n);
+            $$ = PN_AST(EXPR, PN_TUP(p5_globset_ast(P, G->lineno, P->line, p5_str_value(P, p5_qname(P, n)), PN_STR(""), p5_unparen(P, e)))) }
       | ("local" !utfw -)? '*{' - n:qid - '}' - assign '*' gs:qid -     # *{Pkg::name} = *other: bare qualified name
           { $$ = PN_AST(EXPR, PN_TUP(p5_globset_ast(P, G->lineno, P->line, p5_str_value(P, p5_qname(P, n)), PN_STR(""),
                    p5_glob_ast(P, G->lineno, P->line, p5_str_value(P, p5_qname(P, gs)), PN_STR(""))))) }
