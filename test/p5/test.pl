@@ -161,8 +161,12 @@ sub note {
     print STDOUT "# $msg\n";
 }
 
-# the number of the next test (perl's t/test.pl: $test starts at 1)
-sub curr_test { return $TESTNUM + 1; }
+# the number of the next test (perl's t/test.pl: $test starts at 1); curr_test(N) sets it, after a
+# test printed its own "ok N" lines
+sub curr_test {
+    if (@_) { $TESTNUM = $_[0] - 1; }
+    return $TESTNUM + 1;
+}
 sub next_test {
     $TESTNUM = $TESTNUM + 1;
     return $TESTNUM;
