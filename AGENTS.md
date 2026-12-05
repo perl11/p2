@@ -569,6 +569,16 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   `!` edge, `U` non-ASCII, high-byte inputs (p2 stores `\x80` UTF-8, a byte/char limit, not a
   pack bug).
 
+- **GC hazard: a narrow C local (u8, char, bool, a byte-spilled int) live across an allocation.**
+  The C stack is scanned conservatively and a word that is an object start is *rewritten* with the
+  object's new address. A byte-sized spill leaves the other 7 bytes of its stack slot as they were
+  (often an old pointer), so `0` stored over a stale pointer can be an exact object start: the
+  collection rewrites the slot and the value turns into a low address byte. Seen twice under
+  `P2_GCSTRESS`: the compiler's `u8 breg` became 240 (`my @z = (@ary = split(//))` called register
+  240; core/compile.c now uses the full word `creg`), and `p5_lsave`'s `PN_BOOL(ex)` became 870.
+  Keep such values in full words (`PN`, `size_t`, a `volatile PN` for a flag) or compute them after
+  the last allocation. Probably a cause of the flaky single-test CI failures. There is no general fix
+  without exact stack maps or pinning; the start map (`P2_GCMAP`) only removes interior pointers.
 - **GC hazard: raw `PN_STR_PTR(x)` across an allocation.** The collector moves strings; a
   `char *` taken from a GC string before an allocating call (PN_STRN, PN_PUSH, potion_str)
   dangles afterwards. `potion_str`/`potion_str2`/`potion_strcat` copy a source inside the
@@ -754,9 +764,9 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   (a stringification under `P2_GCSTRESS` N=10 crashed in `vsnprintf`→`strlen` before).
   A stress build (`#define P2_GCSTRESS 1` prepended to core/potion.h in a copy; config.inc `DEBUGFLAGS = -g -O1` for
   gdb) crashed at most N in libp5's init until the vtable `call`/`callset` setters got their write barrier
-  (`potion_type_call_is(P, ..)`); since then test/p5/*.t match the normal output at N=1, 7, 13 (`-B`) except
-  **OPEN: test/p5/split-misc.t at N=13 and 19**: `my @z = (@ary = split(//)); say scalar(@z), scalar(@ary)` prints
-  empty counts; it depends on the whole file's allocations (dropping any later line moves it out of N=1..30).
+  (`potion_type_call_is(P, ..)`); since then test/p5/*.t match the normal output at N=1, 7, 13, 19 (`-B`). Finding a
+  layout dependent difference: instrument with `fprintf` only where it does not move the bug (C code changes keep the
+  allocation pattern, a new registration at init does not), gdb breakpoints and `watch -l` keep it in place.
   Run the p5 tests from the tree root too
   (filehandle.t uses a path relative to it). Run the p6 tests from the tree root (`libsyntax-p6` is found relative to it). `N>=1000` passes everything.
 - **ASAN**: `make ASAN=1 CC=clang` (config.mak) in a copy of the tree, run with `ASAN_OPTIONS=detect_leaks=0:detect_stack_use_after_return=0`

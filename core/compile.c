@@ -27,6 +27,11 @@
 /* a value stored into a proto that a GC may have promoted meanwhile */
 #define PN_SETF(f, fld, v) do { PN __v = (PN)(v); (f)->fld = __v; PN_TOUCH(f); } while (0)
 #define PN_PUTF(f, fld, x) ({ PN_SIZE __pn = PN_PUT((f)->fld, (x)); PN_TOUCH(f); __pn; })
+/* a register number or an opcode while compiling: a full machine word. A narrower local (it was u8)
+ * shares its stack slot with the stale bytes of an earlier pointer; that word can be the start of an
+ * object, and the moving collector then rewrites it with the object's new address, changing the
+ * register (`my @z = (@ary = split(//))` compiled its call at register 240 under P2_GCSTRESS=13) */
+typedef size_t creg;
 #endif
 
 /* the proto may already be in the old generation: record it in the write barrier,
@@ -281,7 +286,7 @@ PN potion_proto_string(Potion *P, PN cl, PN self) {
 #define PN_ASM_DEBUG(REG, T) REG = potion_source_debug(P, f, T, REG)
 
 /// insert DEBUG ops for every new line
-u8 potion_source_debug(Potion *P, struct PNProto * volatile f, struct PNSource * volatile t, u8 reg) {
+creg potion_source_debug(Potion *P, struct PNProto * volatile f, struct PNSource * volatile t, creg reg) {
   static PNType lineno = 0;
   if (PN_DEBUGGING(P) && t && t->loc.lineno != lineno && t->loc.lineno > 0) {
     PN_SIZE num = PN_PUTF(f, debugs, (PN)t);
@@ -343,14 +348,14 @@ static PN potion_loop_label(Potion *P, PN body) {
   return PN_NIL;
 }
 
-void potion_source_asmb(Potion *, struct PNProto * volatile, struct PNLoop *, PN_SIZE, struct PNSource * volatile, u8);
+void potion_source_asmb(Potion *, struct PNProto * volatile, struct PNLoop *, PN_SIZE, struct PNSource * volatile, creg);
 
-void potion_arg_asmb(Potion *P, struct PNProto * volatile f, struct PNLoop *loop, PN args, u8 *reg, int inc) {
+void potion_arg_asmb(Potion *P, struct PNProto * volatile f, struct PNLoop *loop, PN args, creg *reg, int inc) {
   if (args != PN_NIL) {
     if (PN_PART(args) == AST_LIST) {
       args = PN_S(args,0);
       if (!PN_IS_NIL(args)) {
-        u8 freg = *reg, sreg = *reg + PN_TUPLE_LEN(args) + 1;
+        creg freg = *reg, sreg = *reg + PN_TUPLE_LEN(args) + 1;
 	DBG_c("ARGLIST %d %d\n", freg, sreg);
         PN_TUPLE_EACH(args, i, v, {
           /* a front end handed over a raw value instead of a tree node: an undef argument */
@@ -400,7 +405,7 @@ void potion_arg_asmb(Potion *P, struct PNProto * volatile f, struct PNLoop *loop
 }
 
 void potion_source_asmb(Potion *P, struct PNProto * volatile f, struct PNLoop *loop, PN_SIZE count,
-                        struct PNSource * volatile t, u8 reg) {
+                        struct PNSource * volatile t, creg reg) {
   //PN fname = 0;
   PN_REG(f, reg);
   PN_ASM_DEBUG(reg, t);
@@ -446,7 +451,7 @@ void potion_source_asmb(Potion *P, struct PNProto * volatile f, struct PNLoop *l
         PN tpl = PN_S(msg, 0);
         // locals or upvals. locals alone broke nbody
         PN_SIZE num = PN_UPVAL(tpl);
-        u8 opcode =  OP_GETUPVAL;
+        creg opcode =  OP_GETUPVAL;
         PN key = PN_S(PN_TUPLE_AT(a->a[1]->a[0], 0), 0);
         if (num == PN_NONE) {
           num = PN_PUTF(f, locals, tpl);
@@ -493,7 +498,7 @@ void potion_source_asmb(Potion *P, struct PNProto * volatile f, struct PNLoop *l
         PN_ASM2(OP_LOADK, reg, num);
       }
       if (PN_S(t,1) != PN_NIL && a->part != AST_LICK) {
-        u8 breg = reg;
+        creg breg = reg;
         PN_ASM1(OP_SELF, ++breg);
         PN_ARG_TABLE(PN_S(t,1), breg, 1);
         if (PN_S(t,2) != PN_NIL) {
@@ -509,7 +514,7 @@ void potion_source_asmb(Potion *P, struct PNProto * volatile f, struct PNLoop *l
     case AST_ASSIGN: {
       vPN(Source) lhs = t->a[0];
       PN_SIZE num = PN_NONE, c = count;
-      u8 opcode = OP_GETUPVAL, breg = reg;
+      creg opcode = OP_GETUPVAL, breg = reg;
       int fresh_local = 0; /* this assignment creates the local: a new variable each time it runs */
       int sess_elem = 0;   /* an element of a p2 -d session array or hash: its container is a lobby global */
 
@@ -657,10 +662,10 @@ void potion_source_asmb(Potion *P, struct PNProto * volatile f, struct PNLoop *l
     break;
 
     case AST_INC: {
-      u8 breg = reg;
+      creg breg = reg;
       vPN(Source) lhs = t->a[0];
       PN_SIZE num = PN_UPVAL(PN_S(lhs,0));
-      u8 opcode = OP_SETUPVAL;
+      creg opcode = OP_SETUPVAL;
       if (num == PN_NONE) {
         num = PN_PUTF(f, locals, PN_S(lhs,0));
 	DBG_c("locals %s => %d\n", AS_STR(lhs->a[0]), (int)num);
@@ -754,7 +759,7 @@ void potion_source_asmb(Potion *P, struct PNProto * volatile f, struct PNLoop *l
     // TODO: this stuff is ugly and repetitive. replace by compiler macros for control structures
     case AST_MSG:
     case AST_QUERY: {
-      u8 breg = reg;
+      creg breg = reg;
       int arg = (PN_S(t,1) != PN_NIL);
       int call = (PN_S(t,2) != PN_NIL || arg);
       PN ifconst = PN_NONE;
@@ -888,7 +893,7 @@ void potion_source_asmb(Potion *P, struct PNProto * volatile f, struct PNLoop *l
           PN_OP_AT(f->asmb, jmp).b = (PN_OP_LEN(f->asmb) - jmp) - 1;
         }
       } else if (t->part == AST_MSG && PN_S(t,0) == PN_class) {
-        u8 breg = reg;
+        creg breg = reg;
         if (count == 0)
           PN_ASM1(OP_SELF, reg);
         if (PN_S(t,2) != PN_NIL) {
@@ -1087,7 +1092,7 @@ void potion_source_asmb(Potion *P, struct PNProto * volatile f, struct PNLoop *l
       } else {
         // TODO lookup if macro
       loopfunc: ;
-	u8 opcode = OP_GETUPVAL;
+	creg opcode = OP_GETUPVAL;
         PN_SIZE num = PN_NONE;
         PN v = PN_S(t,0);
         if (count == 0 && t->part == AST_MSG) {
@@ -1100,7 +1105,7 @@ void potion_source_asmb(Potion *P, struct PNProto * volatile f, struct PNLoop *l
         }
 
         if (num == PN_NONE && PN_S(t,0) != PN_NIL) {
-          u8 oreg = ++breg;
+          creg oreg = ++breg;
           int jmp = 0;
           num = PN_PUTF(f, values, PN_S(t,0));
 	  DBG_c("values %d %s => %d\n", reg, AS_STR(t->a[0]), (int)num);
@@ -1126,7 +1131,7 @@ void potion_source_asmb(Potion *P, struct PNProto * volatile f, struct PNLoop *l
           }
 #define LOAD_ARG() PN_ARG_TABLE(PN_S(t,1), breg, 1)
           if (arg) {
-            u8 part1 = PN_PART(PN_S(t,1));
+            creg part1 = PN_PART(PN_S(t,1));
             if (part1 == AST_VALUE || (part1 == AST_LIST && PN_S(t,2) == PN_NIL)) {
               LOAD_ARG();
             }
@@ -1193,7 +1198,7 @@ void potion_source_asmb(Potion *P, struct PNProto * volatile f, struct PNLoop *l
     break;
 
     case AST_LICK: {
-      u8 breg = reg;
+      creg breg = reg;
       PN_SIZE num = PN_PUTF(f, values, PN_S(t,0));
       DBG_c("values %d %s => %d\n", reg, AS_STR(t->a[0]), (int)num);
       PN_ASM2(OP_LOADK, reg, num);
