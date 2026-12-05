@@ -30,8 +30,13 @@
 /* local helpers — no G context here, so line text is PN_NIL */
 #define LN  (node->line_number & ~PVIP_PAREN_LIST)
 #define SRC(T,A)        potion_source(P, AST_##T, (A),    PN_NIL, PN_NIL, LN, PN_NIL)
-#define SRC2(T,A,B)     potion_source(P, AST_##T, (A),(B),PN_NIL, LN, PN_NIL)
-#define SRC3(T,A,B,C)   potion_source(P, AST_##T, (A),(B),(C),    LN, PN_NIL)
+/* the children are translated in source order: C leaves the order of function arguments
+   open (gcc evaluates them right to left), and the translation has state, the WhateverCode
+   parameters of `* - *` are numbered as their stars are reached */
+#define SRC2(T,A,B)     ({ PN src2a_ = (A); PN src2b_ = (B); \
+                           potion_source(P, AST_##T, src2a_, src2b_, PN_NIL, LN, PN_NIL); })
+#define SRC3(T,A,B,C)   ({ PN src3a_ = (A); PN src3b_ = (B); PN src3c_ = (C); \
+                           potion_source(P, AST_##T, src3a_, src3b_, src3c_, LN, PN_NIL); })
 #define NC              (node->children.size)
 #define CHILD(i)        pvip_to_pn(P, node->children.nodes[i])
 #define EXPR(x)         SRC(EXPR, PN_TUP(x))
@@ -1153,8 +1158,8 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
   case PVIP_NODE_UNARY_MINUS: return SRC2(MINUS, SRC(VALUE, PN_NUM(0)), CHILD(0));
 
   /* --- comparisons --- */
-  case PVIP_NODE_EQ:  return p6_numeq(P, node, CHILD(0), CHILD(1));
-  case PVIP_NODE_NE:  return SRC(NOT, p6_numeq(P, node, CHILD(0), CHILD(1)));
+  case PVIP_NODE_EQ:  { PN a = CHILD(0); return p6_numeq(P, node, a, CHILD(1)); }
+  case PVIP_NODE_NE:  { PN a = CHILD(0); return SRC(NOT, p6_numeq(P, node, a, CHILD(1))); }
   case PVIP_NODE_LT:  return SRC2(LT,  CHILD(0), CHILD(1));
   case PVIP_NODE_LE:  return SRC2(LTE, CHILD(0), CHILD(1));
   case PVIP_NODE_GT:  return SRC2(GT,  CHILD(0), CHILD(1));

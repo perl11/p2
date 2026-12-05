@@ -17,6 +17,15 @@
 #include <sys/time.h>
 #include <sys/stat.h>
 #include <errno.h>
+#ifdef _WIN32
+/* no lstat/symlinks in mingw's sys/stat.h, and no random(): stat the target for .l,
+   which is false, and rand() for .pick/.roll */
+#define lstat(p, st) stat(p, st)
+#ifndef S_ISLNK
+#define S_ISLNK(m) 0
+#endif
+#define random() rand()
+#endif
 
 #include "potion.h"
 #ifdef _WIN32 /* msvcrt has no strndup */

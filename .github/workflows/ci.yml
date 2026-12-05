@@ -140,6 +140,9 @@ jobs:
             gmake CC=cc
             ./bin/p2 --version
             gmake CC=cc test
+            # file-tests.t leaves a dangling symlink in the working dir; the rsync of the
+            # workspace back to the runner skips it ("symlink with 0-length value") and fails the job
+            find test -type l -delete 2>/dev/null || true
 
   netbsd:
     runs-on: ubuntu-latest
@@ -165,6 +168,9 @@ jobs:
             gmake CC=cc
             ./bin/p2 --version
             gmake CC=cc test
+            # file-tests.t leaves a dangling symlink in the working dir; the rsync of the
+            # workspace back to the runner skips it ("symlink with 0-length value") and fails the job
+            find test -type l -delete 2>/dev/null || true
 
   openbsd:
     runs-on: ubuntu-latest
@@ -191,3 +197,6 @@ jobs:
             gmake CC=cc
             ./bin/p2 --version
             gmake CC=cc test
+            # file-tests.t leaves a dangling symlink in the working dir; the rsync of the
+            # workspace back to the runner skips it ("symlink with 0-length value") and fails the job
+            find test -type l -delete 2>/dev/null || true
