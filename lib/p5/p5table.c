@@ -418,12 +418,17 @@ PN potion_table_delete(Potion *, PN, PN, PN);
 PN potion_table_exists(Potion *, PN, PN, PN);
 static int p5_aidx(PN self, PN idx, long *k);
 static PN p5_adelete(Potion *P, PN cl, PN self, PN idx);
+/* (existed, value) of $h{k} / $a[i] for `local`. The flag is a full word before the next allocation:
+ * an int or bool kept across one may be spilled as a byte beside the stale bytes of an earlier pointer,
+ * the moving stack scan took that word for an object start and rewrote it (PN_BOOL(ex) became 870) */
 static PN p5_lsave(Potion *P, PN cl, PN self, PN key) {
-  PN v = p5_slice_pick(P, potion_fwd(self), key, PN_TUP0());
+  PN empty = PN_TUP0(), v = p5_slice_pick(P, potion_fwd(self), key, empty), out;
   long k;
-  int ex = PN_IS_TUPLE(self) ? p5_aidx(self, key, &k)
-         : PN_IS_PTR(self) && PN_TYPE(self) == PN_TTABLE && potion_table_exists(P, PN_NIL, self, p5_tostr(P, key)) == PN_TRUE;
-  return PN_PUSH(PN_PUSH(PN_TUP0(), PN_BOOL(ex)), PN_TUPLE_AT(v, 0));
+  volatile PN flag = (PN_IS_TUPLE(self) ? p5_aidx(self, key, &k)
+         : PN_IS_PTR(self) && PN_TYPE(self) == PN_TTABLE && potion_table_exists(P, PN_NIL, self, p5_tostr(P, key)) == PN_TRUE)
+    ? PN_TRUE : PN_FALSE;
+  out = PN_PUSH(PN_TUP0(), flag);
+  return PN_PUSH(out, PN_TUPLE_AT(v, 0));
 }
 static PN p5_lrestore(Potion *P, PN cl, PN self, PN key, PN saved) {
   int ex = PN_IS_TUPLE(saved) && PN_TUPLE_AT(saved, 0) == PN_TRUE;
