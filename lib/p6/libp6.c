@@ -2678,9 +2678,9 @@ void Potion_Init_libp6(Potion *P) {
   P6_METHOD(p6_is_ref,     "a=o,b=o");
   P6_METHOD(p6_keep,       "a=o,b=o");
   P6_METHOD(p6_undo,       "a=o,b=o");
-  P6_METHOD(p6_need,       "a=o,b=o");
-  P6_METHOD(p6_our,        "a=o,b=o");
-  P6_METHOD(p6_slang,      "a=o,b=o");
+  P6_METHOD(p6_need,       "a=o|b=o");
+  P6_METHOD(p6_our,        "a=o|b=o");
+  P6_METHOD(p6_slang,      "a=o|b=o");
   P6_METHOD(p6_path,       "a=o,b=o");
   P6_METHOD(p6_enum,       "a=o,b=o");
   P6_METHOD(p6_package,    "a=o,b=o");
