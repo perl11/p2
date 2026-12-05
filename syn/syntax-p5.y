@@ -6427,6 +6427,18 @@ expr = o:fhop - "STDERR" !utfw - l:listexprs
     | < ("say" | "print") > !utfw - &( (semi | '}' | FOR | FOREACH | IF | UNLESS | WHILE | UNTIL | !.))
         { $$ = PN_AST(EXPR, PN_PUSH(PN_TUP(PN_AST(MSG, PN_STR("$_"))),
                                     PN_AST(MSG, PN_STR(yyleng == 3 ? "p5lsay" : "p5lprint")))) }  # bare say/print: $_
+    # print STDOUT; / print STDERR; / print FH; : $_ to the handle (a bareword that names a sub is a call)
+    | o:fhop - "STDOUT" !utfw - &(semi | '}' | !.)
+        { $$ = PN_AST(EXPR, PN_PUSH(PN_TUPIF(p5_cat(P, G->lineno, P->line, PN_TUP(PN_AST(MSG, PN_STR("$_"))))),
+                                    PN_AST(MSG, PN_STR(PN_STR_LEN(o) == 8 ? "p5osay" : "p5oprint")))) }
+    | o:fhop - "STDERR" !utfw - &(semi | '}' | !.)
+        { $$ = PN_AST(EXPR, PN_PUSH(PN_TUPIF(p5_cat(P, G->lineno, P->line, PN_TUP(PN_AST(MSG, PN_STR("$_"))))), PN_AST(MSG, o))) }
+    | o:fhop - &( < [A-Z_] [A-Z0-9_]* > !utfw &{ !p5_is_subname(yytext, (long)strlen(yytext)) && !p5_is_presub(yytext, (long)strlen(yytext)) && !p5_noargsub(yytext, (long)strlen(yytext)) } )
+        i:fhidup - &(semi | '}' | !.)
+        { PN acc = p5_cat(P, G->lineno, P->line, PN_TUP(PN_AST(MSG, PN_STR("$_"))));
+          $$ = PN_AST(EXPR, PN_PUSH(PN_TUP(PN_AST(MSG, PN_STRCAT("*", PN_STR_PTR(i)))),
+                 PN_AST2(MSG, PN_STR(PN_STR_LEN(o) == 8 ? "p5say" : "p5print"),
+                              PN_AST(LIST, PN_TUP(PN_AST(EXPR, PN_TUPIF(acc))))))) }
     | o:fhop - "STDOUT" !utfw - l:listexprs   # an explicit STDOUT: not the handle of select(FH)
         { $$ = PN_AST(EXPR, PN_PUSH(PN_TUPIF(p5_cat(P, G->lineno, P->line, l)),
                                     PN_AST(MSG, PN_STR(PN_STR_LEN(o) == 8 ? "p5osay" : "p5oprint")))) }
