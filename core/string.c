@@ -138,25 +138,31 @@ PN potion_str_format(Potion *P, const char *format, ...) {
   }
 }
 
+/* the byte count of the UTF-8 sequence at c[i], 0 when it is not valid UTF-8 (a lone high
+ * byte, a truncated sequence, a bad continuation byte) */
+static PN_SIZE potion_utf8_seq(const unsigned char *c, PN_SIZE i, PN_SIZE len) {
+  unsigned char b = c[i];
+  PN_SIZE extra, k;
+  if (b < 0x80) return 1;
+  else if ((b & 0xE0) == 0xC0) extra = 1;
+  else if ((b & 0xF0) == 0xE0) extra = 2;
+  else if ((b & 0xF8) == 0xF0) extra = 3;
+  else return 0;
+  if (i + extra >= len) return 0;
+  for (k = 1; k <= extra; k++)
+    if ((c[i + k] & 0xC0) != 0x80) return 0;
+  return extra + 1;
+}
 ///\memberof PNString
 /// "length" method: number of UTF-8 characters. A string that is not valid
 /// UTF-8 (a lone high byte, a truncated or overlong sequence) is a byte
 /// string, so its length is its byte count.
 static PN potion_str_length(Potion *P, PN cl, PN self) {
   const unsigned char *c = (const unsigned char *)PN_STR_PTR(self);
-  PN_SIZE i = 0, n = 0, len = PN_STR_LEN(self);
+  PN_SIZE i = 0, n = 0, len = PN_STR_LEN(self), s;
   while (i < len) {
-    unsigned char b = c[i];
-    PN_SIZE extra;
-    if (b < 0x80) extra = 0;
-    else if ((b & 0xE0) == 0xC0) extra = 1;
-    else if ((b & 0xF0) == 0xE0) extra = 2;
-    else if ((b & 0xF8) == 0xF0) extra = 3;
-    else return PN_NUM(len); /* a lone high byte: not valid UTF-8, count bytes */
-    if (i + extra >= len) return PN_NUM(len); /* truncated sequence: a byte string */
-    for (PN_SIZE k = 1; k <= extra; k++)
-      if ((c[i + k] & 0xC0) != 0x80) return PN_NUM(len); /* bad continuation byte */
-    n++; i += extra + 1;
+    if (!(s = potion_utf8_seq(c, i, len))) return PN_NUM(len); /* not valid UTF-8: a byte string, count bytes */
+    n++; i += s;
   }
   return PN_NUM(n);
 }
@@ -543,11 +549,19 @@ static PN potion_str_uc(Potion *P, PN cl, PN self) {
   }
   r = potion_str2(P, b, n); free(b); return r;
 }
+/* the characters backwards; a string that is not valid UTF-8 (pack output) is a byte string: its
+ * bytes backwards (as length counts them) */
 static PN potion_str_reverse(Potion *P, PN cl, PN self) {
-  size_t i, n = PN_STR_LEN(self);
+  size_t i, n = PN_STR_LEN(self), s = 1;
+  const unsigned char *c = (const unsigned char *)PN_STR_PTR(self);
   char *b = malloc(n + 1);
   PN r;
-  for (i = 0; i < n; i++) b[i] = PN_STR_PTR(self)[n - 1 - i];
+  if (!b) potion_allocation_error();
+  for (i = 0; i < n && s; i += s) s = potion_utf8_seq(c, i, n);
+  if (s) /* valid UTF-8: each sequence keeps its byte order */
+    for (i = 0; i < n; i += s) { s = potion_utf8_seq(c, i, n); memcpy(b + n - i - s, c + i, s); }
+  else
+    for (i = 0; i < n; i++) b[i] = c[n - 1 - i];
   r = potion_str2(P, b, n); free(b); return r;
 }
 static PN potion_str_ucfirst(Potion *P, PN cl, PN self) {
@@ -606,6 +620,7 @@ void potion_str_init(Potion *P) {
   potion_method(byt_vt, "append", potion_bytes_append, "str=S");
   potion_method(byt_vt, "length", potion_bytes_length, 0);
   potion_method(byt_vt, "size", potion_str_size, 0);
+  potion_method(byt_vt, "reverse", potion_str_reverse, 0); /* reverse(pack(..)): a byte buffer is not valid UTF-8, its bytes backwards */
   potion_method(byt_vt, "print", potion_bytes_print, 0);
   potion_method(byt_vt, "string", potion_bytes_string, 0);
   potion_method(byt_vt, "clone", potion_bytes_clone, 0);

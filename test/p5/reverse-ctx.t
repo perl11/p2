@@ -14,3 +14,5 @@ print f(reverse 1, 2, 3), "|", f(reverse 7), "|", f(scalar reverse "xyz"), "\n";
 my %h = (a => 1); my %i = reverse %h; print join(",", %i), "\n";               #=> 1,a
 my @w = map { $_ * 2 } reverse 1, 2; print "@w\n";   #=> 4 2
 for (reverse 1..3) { print } print "\n";             #=> 321
+my $u = reverse "ab\x{e9}c";                         # characters, not bytes, backwards
+print length($u), " ", ($u eq "c\x{e9}ba" ? "chars" : "bytes"), "\n";   #=> 4 chars
