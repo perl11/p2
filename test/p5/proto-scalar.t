@@ -23,3 +23,5 @@ cmp_ok(@a, '==', 3);                                 #=> cmp[3][==][3]
 sub lst ($$) { print ref($_[0]), " ", scalar(@{$_[0]}), "\n" }
 lst(\@a, \@b);                                       #=> ARRAY 3
 print scalar(0..2) ? "flip\n" : "flop\n";            #=> flip
+$_ = "foobar";
+is(reverse(), "raboof");                             #=> [raboof][raboof][-]

@@ -2218,6 +2218,14 @@ static int p5_is_range(PN u);
 static PN p5_flipflop(Potion *P, long lineno, PN line, PN u);
 static PN p5_scalar_of(Potion *P, long lineno, PN line, PN e) {
   PN u = p5_unparen(P, e), nm = PN_NIL;
+  { /* scalar reverse(): $_ reversed */
+    PN w = u;
+    while (PN_IS_PTR(w) && PN_VTYPE(w) == PN_TSOURCE && PN_PART(w) == AST_EXPR && PN_IS_TUPLE(PN_S(w, 0)) && PN_TUPLE_LEN(PN_S(w, 0)) == 1) w = PN_TUPLE_AT(PN_S(w, 0), 0);
+    if (PN_IS_PTR(w) && PN_VTYPE(w) == PN_TSOURCE && PN_PART(w) == AST_MSG && PN_IS_STR(PN_S(w, 0)) && !strcmp(PN_STR_PTR(PN_S(w, 0)), "reverse")
+        && PN_IS_PTR(PN_S(w, 1)) && PN_VTYPE(PN_S(w, 1)) == PN_TSOURCE && PN_PART(PN_S(w, 1)) == AST_LIST && PN_S(PN_S(w, 1), 0) == PN_NIL)
+      return potion_source(P, AST_EXPR, PN_PUSH(PN_TUP(potion_source(P, AST_MSG, PN_STR("$_"), PN_NIL, PN_NIL, lineno, line)),
+               potion_source(P, AST_MSG, PN_STR("p5sreverse"), PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
+  }
   { /* scalar reverse LIST: the concatenation reversed (before the list ops: reverse is one) */
     PN w = u, st, last;
     while (PN_IS_PTR(w) && PN_VTYPE(w) == PN_TSOURCE && PN_PART(w) == AST_EXPR && PN_IS_TUPLE(PN_S(w, 0)) && PN_TUPLE_LEN(PN_S(w, 0)) == 1
