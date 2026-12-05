@@ -2653,8 +2653,8 @@ void Potion_Init_libp6(Potion *P) {
   P6_METHOD(p6_complex, "a=o,b=o");
 
   /* 14. Phasers */
-  P6_METHOD(p6_begin,   "a=o,b=o");
-  P6_METHOD(p6_end,     "a=o,b=o");
+  P6_METHOD(p6_begin,   "a=o|b=o");
+  P6_METHOD(p6_end,     "a=o|b=o");
 
   /* 15. Regex */
   P6_METHOD(p6_regexp,  "a=o");
