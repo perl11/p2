@@ -75,23 +75,25 @@ PN p5_tostr(Potion *P, PN v) {
     }
     return potion_str_format(P, "CODE(0x%lx)", (unsigned long)PN_UNIQ(v)); /* each closure (clone) its own: not the shared proto */
   }
+  /* the uniq, not the address: the collector moves objects, a reference must stringify the same before and
+     after a collection (`$g ne $h` of two copies of one reference was true when a gc ran between them) */
   case PN_TTUPLE: { /* a list in a scalar is an array reference (arrays are flattened at parse time) */
     PN cls = p5_class_of(P, v);
     if (cls != PN_NIL) {
       char cb[256];
       snprintf(cb, sizeof cb, "%s", PN_STR_PTR(cls));
-      return potion_str_format(P, "%s=ARRAY(0x%lx)", cb, (unsigned long)potion_fwd(v));
+      return potion_str_format(P, "%s=ARRAY(0x%lx)", cb, (unsigned long)PN_UNIQ(v));
     }
-    return potion_str_format(P, "ARRAY(0x%lx)", (unsigned long)potion_fwd(v));
+    return potion_str_format(P, "ARRAY(0x%lx)", (unsigned long)PN_UNIQ(v));
   }
   case PN_TTABLE: {
     PN cls = p5_class_of(P, v);
     if (cls != PN_NIL) {
       char cb[256];
       snprintf(cb, sizeof cb, "%s", PN_STR_PTR(cls));
-      return potion_str_format(P, "%s=HASH(0x%lx)", cb, (unsigned long)potion_fwd(v));
+      return potion_str_format(P, "%s=HASH(0x%lx)", cb, (unsigned long)PN_UNIQ(v));
     }
-    return potion_str_format(P, "HASH(0x%lx)", (unsigned long)potion_fwd(v));
+    return potion_str_format(P, "HASH(0x%lx)", (unsigned long)PN_UNIQ(v));
   }
   default: /* doubles (%.15g, p5number.c), lists, hashes, objects: their `string` method */
     break;
