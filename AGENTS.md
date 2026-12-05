@@ -707,7 +707,7 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   `P->dqpieces`, `p5_dq_finish`); `\u`/`\l` (one character, also before `\L..\E`) work; `@{[ EXPR ]}` interpolates (text up to the first `]}`). `map`/`grep` blocks get `$_` as a closure parameter. `{ BODY } continue { CB }`
   on a bare block is a once-loop (`p5_bare_cont`); the continue block is inlined into the loop test, so a `return` in it leaves the sub. `sub NAME(&@)` is noted by the line pre-scan (`p5_blocksubs`) and `NAME BLOCK LIST` becomes
   `NAME(sub BLOCK, LIST)`: only subs defined with the prototype at the start of a line, no imported List::Util `first { }`,
-  other prototypes stay ignored.
+  the `$` slots of other prototypes give scalar context (see Prototypes below).
 - **Heredocs (p5)** (`p5_expand_heredocs` in syn/syntax-p5.y, a pre-parse rewrite like the p6 ones): statement-level
   `<<EOT` / `<<'EOT'` / `<<"EOT"` / `<<\EOT` are rewritten to string literals before the greg parse. The scanner
   (`p5_find_heredoc`) must not mistake a `#` inside a `/.../` regex for a comment (a `/` is a regex when preceded by
@@ -1076,13 +1076,12 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   Gotcha for grammar authors: an optional `x:rule?` that does not match
   leaves the previous match's value in greg's slot (fixed three times now:
   anonsub, cfor; use an explicit `'' { $$ = PN_NIL }` alternative).
-- **OPEN: `$` prototypes do not give scalar context.** Every call argument is in list context
-  (`p5_unparen_args` → `p5_listctx`), whatever the prototype; perl's t/test.pl declares `sub is ($$@)`,
-  `ok ($@)`, `like ($$@)`, `cmp_ok ($$$@)`, so there `is(reverse("abc"), "cba")` reverses the string and
-  `is(@a, 3)` compares the count. In p2 `reverse` in list context is the list backwards (`p5lreverse`,
-  `p5sreverse` for `scalar reverse`), so op/reverse.t test 1 fails. Needs: the pre-scan (`p5_prescan_subs`)
-  records the prototype, the call actions scalarize the `$` positions (`p5_scalar_of`), and test/p5/test.pl
-  gets perl's prototypes.
+- **Prototypes: only the `$` slots act** (`p5_proto_ctx`, `syn/syntax-p5.y`): the pre-scan notes `sub NAME (PROTO)`
+  at a line start (`p5_note_proto`, no identifiers: `($x)` is a signature), a call of the name scalarizes the
+  arguments of its `$` slots with `p5_scalar_of` before the rest go to list context. Open: `\@`/`\[$@]`/`+`/`*`
+  slots, a sub defined later in another file, `&` other than the block call. test/p5/test.pl has perl's
+  prototypes (`is ($$@)`, ..) except `isa_ok`/`object_ok`, which forward `@_` (a `$$` slot would count it).
+  op/stat.t 102 and op/tiehandle.t 23 failed once `ok(@list)` counted: `stat *F{IO}` and tied handles.
 - **OPEN: `eval STRING` sees no lexicals of its site.** The string is compiled as its own program
   (`p5evalstr`, `lib/p5/p5eval.c`): `my $x = 5; eval q{print $x}` prints nothing. The named subs of `main`
   are visible: `p5_defsub` (`lib/p5/p5oo.c`) also defines each one as a lobby global, a copy with an empty

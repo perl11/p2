@@ -1556,6 +1556,35 @@ static int p5_blocksub(const char *name, long len) {
     if (!strncmp(p5_blocksubs[i], name, len) && p5_blocksubs[i][len] == 0) return 1;
   return 0;
 }
+/* subs with a prototype that has $ slots (`sub is ($$@)`): their arguments in those slots are in
+ * scalar context (p5_proto_ctx). Noted by the pre-scan; a signature (`sub f ($x)`) has names */
+static char p5_proto_names[128][48];
+static char p5_protos[128][16];
+static int p5_protos_n;
+static const char *p5_proto_of(const char *name, long len) {
+  int i;
+  for (i = 0; i < p5_protos_n; i++)
+    if (!strncmp(p5_proto_names[i], name, len) && p5_proto_names[i][len] == 0) return p5_protos[i];
+  return NULL;
+}
+static void p5_note_proto(const char *pkg, const char *name, long len, const char *pr, long plen) {
+  char q[48], o[16];
+  long j, k = 0;
+  int dollar = 0;
+  for (j = 0; j < plen; j++) {
+    if (pr[j] == ' ' || pr[j] == '\t') continue;
+    if (!strchr("$@%&*;\\[]+_", pr[j]) || k >= (long)sizeof o - 1) return; /* a signature or too long */
+    if (pr[j] == '$') dollar = 1;
+    o[k++] = pr[j];
+  }
+  o[k] = 0;
+  if (!dollar || p5_protos_n >= 128) return;
+  if (pkg[0] && !memchr(name, ':', len)) snprintf(q, sizeof q, "%s::%.*s", pkg, (int)len, name);
+  else snprintf(q, sizeof q, "%.*s", (int)len, name);
+  if (p5_proto_of(q, (long)strlen(q))) return;
+  strcpy(p5_proto_names[p5_protos_n], q);
+  strcpy(p5_protos[p5_protos_n++], o);
+}
 static void p5_prescan_subs(const char *src, long n) {
   char pkg[64];
   long i = 0;
@@ -1577,6 +1606,11 @@ static void p5_prescan_subs(const char *src, long n) {
         long q = f;
         while (q < e && (src[q] == ' ' || src[q] == '\t')) q++;
         if (q + 1 < e && src[q] == '(' && src[q + 1] == ')' && !strchr(".:", src[b])) p5_note_noarg(src + b, f - b); /* sub NAME() { .. }: takes no arguments */
+        if (q + 1 < e && src[q] == '(') { /* sub NAME ($$@) */
+          long r = q + 1;
+          while (r < e && src[r] != ')') r++;
+          if (r < e) p5_note_proto(pkg, src + b, f - b, src + q + 1, r - q - 1);
+        }
         if (q + 1 < e && src[q] == '(' && src[q + 1] == '&' && !p5_blocksub(src + b, f - b)) {
           memcpy(p5_blocksubs[p5_blocksubs_n], src + b, f - b);
           p5_blocksubs[p5_blocksubs_n++][f - b] = 0;
@@ -2180,21 +2214,54 @@ static PN p5_want_wrap(Potion *P, long lineno, PN line, PN rhs) {
 static PN p5_unparen(Potion *P, PN e);
 static int p5_arrayish(Potion *P, PN item);
 /* scalar(EXPR): the number of elements of a list or hash, a sub call runs in scalar context, else the value */
+static int p5_is_range(PN u);
+static PN p5_flipflop(Potion *P, long lineno, PN line, PN u);
 static PN p5_scalar_of(Potion *P, long lineno, PN line, PN e) {
   PN u = p5_unparen(P, e), nm = PN_NIL;
+  { /* scalar reverse LIST: the concatenation reversed (before the list ops: reverse is one) */
+    PN w = u, st, last;
+    while (PN_IS_PTR(w) && PN_VTYPE(w) == PN_TSOURCE && PN_PART(w) == AST_EXPR && PN_IS_TUPLE(PN_S(w, 0)) && PN_TUPLE_LEN(PN_S(w, 0)) == 1
+           && PN_IS_PTR(PN_TUPLE_AT(PN_S(w, 0), 0)) && PN_VTYPE(PN_TUPLE_AT(PN_S(w, 0), 0)) == PN_TSOURCE && PN_PART(PN_TUPLE_AT(PN_S(w, 0), 0)) == AST_EXPR)
+      w = PN_TUPLE_AT(PN_S(w, 0), 0);
+    st = PN_IS_PTR(w) && PN_VTYPE(w) == PN_TSOURCE && PN_PART(w) == AST_EXPR ? PN_S(w, 0) : PN_NIL;
+    if (PN_IS_TUPLE(st) && PN_TUPLE_LEN(st) >= 2) {
+      last = PN_TUPLE_AT(st, PN_TUPLE_LEN(st) - 1);
+      if (PN_IS_PTR(last) && PN_VTYPE(last) == PN_TSOURCE && PN_PART(last) == AST_MSG && PN_IS_STR(PN_S(last, 0)) && PN_S(last, 1) == PN_NIL
+          && (!strcmp(PN_STR_PTR(PN_S(last, 0)), "reverse") || !strcmp(PN_STR_PTR(PN_S(last, 0)), "p5lreverse"))) {
+        PN_SRC(last)->a[0] = PN_SRC(PN_STR("p5sreverse")); PN_TOUCH(last);
+        return w;
+      }
+    }
+  }
   {
     PN l = u;
     while (PN_IS_PTR(l) && PN_VTYPE(l) == PN_TSOURCE && PN_PART(l) == AST_EXPR && PN_IS_TUPLE(PN_S(l, 0)) && PN_TUPLE_LEN(PN_S(l, 0)) == 1) l = PN_TUPLE_AT(PN_S(l, 0), 0);
-    if (PN_IS_PTR(l) && PN_VTYPE(l) == PN_TSOURCE && PN_PART(l) == AST_LIST && PN_IS_TUPLE(PN_S(l, 0)) && PN_TUPLE_LEN(PN_S(l, 0)) > 1)
-      return p5_scalar_of(P, lineno, line, PN_TUPLE_AT(PN_S(l, 0), PN_TUPLE_LEN(PN_S(l, 0)) - 1)); /* scalar(42, &f): the comma operator, the last item */
+    if (PN_IS_PTR(l) && PN_VTYPE(l) == PN_TSOURCE && PN_PART(l) == AST_LIST && PN_IS_TUPLE(PN_S(l, 0)) && PN_TUPLE_LEN(PN_S(l, 0)) >= 1)
+      return p5_scalar_of(P, lineno, line, PN_TUPLE_AT(PN_S(l, 0), PN_TUPLE_LEN(PN_S(l, 0)) - 1)); /* scalar(42, &f): the comma operator, the last item; scalar((not 1)) the item, not a count */
   }
   {
     PN w = u;
     while (PN_IS_PTR(w) && PN_VTYPE(w) == PN_TSOURCE && PN_PART(w) == AST_EXPR && PN_IS_TUPLE(PN_S(w, 0)) && PN_TUPLE_LEN(PN_S(w, 0)) == 1) w = PN_TUPLE_AT(PN_S(w, 0), 0);
     if (PN_IS_PTR(w) && PN_VTYPE(w) == PN_TSOURCE && PN_PART(w) == AST_MSG && PN_IS_STR(PN_S(w, 0)) && PN_S(w, 1) == PN_NIL) nm = PN_S(w, 0);
   }
-  if (p5_arrayish(P, e) || (nm != PN_NIL && PN_STR_LEN(nm) > 0 && PN_STR_PTR(nm)[0] == '%'))
-    return potion_source(P, AST_EXPR, PN_PUSH(PN_TUPIF(e), potion_source(P, AST_MSG, PN_STR(nm != PN_NIL && PN_STR_LEN(nm) > 0 && PN_STR_PTR(nm)[0] == '@' ? "p5alen" : "length"), PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
+  if (p5_is_range(u)) return p5_flipflop(P, lineno, line, u); /* scalar(a..b): the flip-flop */
+  { /* unpack / glob: the natives are the scalar forms already (the first value, the next match); a list
+       context renames them (p5_listctx), so they are no list to count here. A slice in scalar context is
+       its last element, not a count: (qw(a b c))[2] */
+    PN w = u, st, last;
+    while (PN_IS_PTR(w) && PN_VTYPE(w) == PN_TSOURCE && PN_PART(w) == AST_EXPR && PN_IS_TUPLE(PN_S(w, 0)) && PN_TUPLE_LEN(PN_S(w, 0)) == 1
+           && PN_IS_PTR(PN_TUPLE_AT(PN_S(w, 0), 0)) && PN_VTYPE(PN_TUPLE_AT(PN_S(w, 0), 0)) == PN_TSOURCE && PN_PART(PN_TUPLE_AT(PN_S(w, 0), 0)) == AST_EXPR)
+      w = PN_TUPLE_AT(PN_S(w, 0), 0);
+    st = PN_IS_PTR(w) && PN_VTYPE(w) == PN_TSOURCE && PN_PART(w) == AST_EXPR ? PN_S(w, 0) : PN_NIL;
+    last = PN_IS_TUPLE(st) && PN_TUPLE_LEN(st) ? PN_TUPLE_AT(st, PN_TUPLE_LEN(st) - 1) : PN_NIL;
+    if (PN_IS_PTR(last) && PN_VTYPE(last) == PN_TSOURCE && PN_PART(last) == AST_MSG && PN_IS_STR(PN_S(last, 0))
+        && (!strcmp(PN_STR_PTR(PN_S(last, 0)), "p5unpack") || !strcmp(PN_STR_PTR(PN_S(last, 0)), "glob")
+            || !strcmp(PN_STR_PTR(PN_S(last, 0)), "p5slice") || !strcmp(PN_STR_PTR(PN_S(last, 0)), "p5sliceof")))
+      return potion_source(P, AST_EXPR, PN_TUPIF(u), PN_NIL, PN_NIL, lineno, line);
+  }
+  /* u, not e: (@a) is the array, (5) / (not 1) no one element list to count */
+  if (p5_arrayish(P, u) || (nm != PN_NIL && PN_STR_LEN(nm) > 0 && PN_STR_PTR(nm)[0] == '%'))
+    return potion_source(P, AST_EXPR, PN_PUSH(PN_TUPIF(u), potion_source(P, AST_MSG, PN_STR(nm != PN_NIL && PN_STR_LEN(nm) > 0 && PN_STR_PTR(nm)[0] == '@' ? "p5alen" : "length"), PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
   { /* scalar(localtime(T)): the string form, which a list context (print, call arguments) must not turn into the list */
     PN w = u;
     while (PN_IS_PTR(w) && PN_VTYPE(w) == PN_TSOURCE && PN_PART(w) == AST_EXPR && PN_IS_TUPLE(PN_S(w, 0)) && PN_TUPLE_LEN(PN_S(w, 0)) == 1) w = PN_TUPLE_AT(PN_S(w, 0), 0);
@@ -2585,6 +2652,46 @@ static int p5_is_listlit(Potion *P, PN it) {
     potion_gc_root(P, &p5_pat_listlit);
   }
   return potion_ast_match(P, p5_pat_listlit, it, caps, 0);
+}
+/* the next slot of a prototype: '$' a scalar (also '_'), '@' the list rest ('@', '%'), 'x' another one
+ * (\X, \[..], &, *, +), 0 the end */
+static int p5_proto_slot(const char **pp) {
+  const char *p = *pp;
+  int c;
+  while (*p == ';') p++;
+  if (!*p) { *pp = p; return 0; }
+  if (*p == '\\') {
+    p++;
+    if (*p == '[') { while (*p && *p != ']') p++; if (*p) p++; }
+    else if (*p) p++;
+    *pp = p;
+    return 'x';
+  }
+  c = *p++;
+  *pp = p;
+  return c == '@' || c == '%' ? '@' : c == '$' || c == '_' ? '$' : 'x';
+}
+static PN p5_proto_walk(Potion *P, long lineno, PN line, PN items, const char **pp, int *rest) {
+  PN out = PN_TUP0();
+  PN_SIZE k;
+  for (k = 0; k < PN_TUPLE_LEN(items); k++) {
+    PN it = PN_TUPLE_AT(items, k);
+    int slot;
+    if (*rest) { out = PN_PUSH(out, it); continue; }
+    slot = p5_proto_slot(pp); /* each item is one slot: is((1, 2), 3) is the comma operator, is(2, 3) */
+    if (slot == '@' || slot == 0) { *rest = 1; out = PN_PUSH(out, it); continue; }
+    out = PN_PUSH(out, slot == '$' ? p5_scalar_of(P, lineno, line, it) : it);
+  }
+  return out;
+}
+/* f(ARGS) of a sub with a prototype: the arguments of its $ slots are in scalar context
+ * (perl's t/test.pl: `sub is ($$@)`, is(@a, 3) compares the count) */
+static PN p5_proto_ctx(Potion *P, long lineno, PN line, PN m, PN items) {
+  const char *pr;
+  int rest = 0;
+  if (!PN_IS_TUPLE(items) || !PN_IS_STR(PN_S(m, 0))) return items;
+  if (!(pr = p5_proto_of(PN_STR_PTR(PN_S(m, 0)), PN_STR_LEN(PN_S(m, 0))))) return items;
+  return p5_proto_walk(P, lineno, line, items, &pr, &rest);
 }
 static PN p5_unparen_args(Potion *P, PN items) {
   PN un = PN_TUP0();
@@ -6658,11 +6765,12 @@ expr = o:fhop - "STDERR" !utfw - l:listexprs
     # a sub with an empty prototype (a constant) takes no arguments: `A + B` is a sum
     | &( < [A-Za-z_] [A-Za-z0-9_]* > &{ p5_noargsub(yytext, (long)strlen(yytext)) } ) c:call	{ $$ = p5_bare_call(P, G->lineno, P->line, c) }
     | c:call !(("if" | "unless" | "while" | "until" | "for" | "foreach") !utfw) - l:listexprs 	{ PN fm = PN_TUPLE_AT(c, 0);
-            int mc = PN_S(fm, 1) == PN_NIL && p5_macro_call(P, G->lineno, P->line, fm, p5_unparen_args(P, l)); /* NAME args: a macro call without parens */
-            PN sc = mc ? PN_NIL : p5_spread_call(P, G->lineno, P->line, fm, p5_unparen_args(P, l));
+            PN la = p5_proto_ctx(P, G->lineno, P->line, fm, l); /* the $ slots of a prototype: scalar context */
+            int mc = PN_S(fm, 1) == PN_NIL && p5_macro_call(P, G->lineno, P->line, fm, p5_unparen_args(P, la)); /* NAME args: a macro call without parens */
+            PN sc = mc ? PN_NIL : p5_spread_call(P, G->lineno, P->line, fm, p5_unparen_args(P, la));
             if (mc) $$ = PN_AST(EXPR, c);
             else if (sc != PN_NIL) $$ = PN_AST(EXPR, sc);
-            else { PN_SRC(fm)->a[1] = PN_SRC(PN_AST(LIST, p5_pad_args(P, fm, l))); PN_TOUCH(fm);
+            else { PN_SRC(fm)->a[1] = PN_SRC(PN_AST(LIST, p5_pad_args(P, fm, la))); PN_TOUCH(fm);
               $$ = PN_AST(EXPR, c); } }
             ( arrow l2:list - { $$ = p5_callv_node(P, G->lineno, P->line, $$, l2) } )*   # f(1)->(2)
     | e:opexpr			{ $$ = e }
@@ -6732,6 +6840,8 @@ calllist = u:p5nunary - list-start - list-end -   # length(): the function of $_
              $$ = PN_TUP(m) }
          | m:name - l:list -
            { PN sc = (p5_qualify_call(P, m), PN_NIL);
+             PN pa = p5_proto_ctx(P, G->lineno, P->line, m, PN_S(l, 0));
+             if (pa != PN_S(l, 0)) { PN_SRC(l)->a[0] = PN_SRC(pa); PN_TOUCH(l); }
              int mc = p5_macro_call(P, G->lineno, P->line, m, p5_unparen_args(P, PN_S(l, 0)));
              if (!mc) sc = p5_spread_call(P, G->lineno, P->line, m, p5_unparen_args(P, PN_S(l, 0)));
              if (mc) $$ = PN_TUP(m);
@@ -6739,11 +6849,12 @@ calllist = u:p5nunary - list-start - list-end -   # length(): the function of $_
              else { PN_SRC(m)->a[1] = PN_SRC(PN_AST(LIST, p5_pad_args(P, m, PN_S(l, 0)))); PN_TOUCH(m); $$ = PN_TUP(m); } }
          | m:name - list-start l:callexprs list-end -
            { PN sc = (p5_qualify_call(P, m), PN_NIL);
-             int mc = p5_macro_call(P, G->lineno, P->line, m, p5_unparen_args(P, l));
-             if (!mc) sc = p5_spread_call(P, G->lineno, P->line, m, p5_unparen_args(P, l));
+             PN la = p5_proto_ctx(P, G->lineno, P->line, m, l);
+             int mc = p5_macro_call(P, G->lineno, P->line, m, p5_unparen_args(P, la));
+             if (!mc) sc = p5_spread_call(P, G->lineno, P->line, m, p5_unparen_args(P, la));
              if (mc) $$ = PN_TUP(m);
              else if (sc != PN_NIL) $$ = sc;
-             else { PN_SRC(m)->a[1] = PN_SRC(PN_AST(LIST, p5_pad_args(P, m, l))); PN_TOUCH(m); $$ = PN_TUP(m); } }
+             else { PN_SRC(m)->a[1] = PN_SRC(PN_AST(LIST, p5_pad_args(P, m, la))); PN_TOUCH(m); $$ = PN_TUP(m); } }
          # a constant (a sub with an empty prototype) without parentheses: CONST, CONST->[1], CONST->{k}
          | &( < [A-Za-z_] [A-Za-z0-9_]* > &{ p5_noargsub(yytext, (long)strlen(yytext)) } ) m:name -
            { PN cw = p5_compile_word(P, G->lineno, P->line, m);

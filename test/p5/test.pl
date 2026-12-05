@@ -64,7 +64,8 @@ sub _report {
     return $pass;
 }
 
-sub ok {
+# the prototypes of perl's t/test.pl: the $ arguments are in scalar context (is(@a, 3) is the count)
+sub ok ($@) {
     my ($pass, $name) = @_;
     _report($pass, $name);
 }
@@ -79,7 +80,7 @@ sub fail {
     _report(0, $name);
 }
 
-sub is {
+sub is ($$@) {
     my ($got, $expected, $name) = @_;
     my $pass = 0;
     if (!defined $got && !defined $expected) { $pass = 1; }
@@ -92,7 +93,7 @@ sub is {
     $pass;
 }
 
-sub isnt {
+sub isnt ($$@) {
     my ($got, $unexpected, $name) = @_;
     my $pass = 1;
     if (defined $got && defined $unexpected && $got eq $unexpected) { $pass = 0; }
@@ -115,7 +116,7 @@ sub skip_without_dynamic_extension {
     skip("extension $ext was not built", $n);
 }
 
-sub cmp_ok {
+sub cmp_ok ($$$@) {
     my ($got, $op, $expected, $name) = @_;
     my $pass = 0;
     if ($op eq '==') { $pass = ($got == $expected); }
@@ -134,7 +135,7 @@ sub cmp_ok {
     $pass;
 }
 
-sub like {
+sub like ($$@) {
     my ($got, $re, $name) = @_;
     my $pass = 0;
     if (defined $got && $got =~ $re) { $pass = 1; }
@@ -143,7 +144,7 @@ sub like {
     $pass;
 }
 
-sub unlike {
+sub unlike ($$@) {
     my ($got, $re, $name) = @_;
     my $pass = 1;
     if (defined $got && $got =~ $re) { $pass = 0; }
