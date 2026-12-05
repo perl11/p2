@@ -87,17 +87,29 @@ static long long p5pk_get_nat(const unsigned char *p, int n) {
   if (n < 8 && (v >> (8 * n - 1))) v |= ~0ULL << (8 * n);
   return (long long)v;
 }
+/* a signed N byte integer, big-endian when BE (the > modifier), else little-endian */
+static long long p5pk_get_s(const unsigned char *p, int n, int be) {
+  unsigned long long v;
+  if (!be) return p5pk_get_nat(p, n);
+  v = p5pk_get(p, n, 1);
+  if (n < 8 && (v >> (8 * n - 1))) v |= ~0ULL << (8 * n);
+  return (long long)v;
+}
 
 /* ---- a parsed template directive ---- */
 struct p5dir {
   char type;
   int  count;   /* 0 = one (default), >0 = explicit, -1 = * (rest) */
   int  star, slash, bang;
+  int  be;      /* the > modifier: big-endian (< and the native order are little-endian) */
 };
 static int p5dir_parse(const char *t, size_t tlen, size_t i, struct p5dir *d) {
-  d->type = t[i]; d->count = 0; d->star = 0; d->slash = 0; d->bang = 0;
+  d->type = t[i]; d->count = 0; d->star = 0; d->slash = 0; d->bang = 0; d->be = 0;
   size_t j = i + 1;
-  if (j < tlen && t[j] == '!') { d->bang = 1; j++; }
+  while (j < tlen && (t[j] == '!' || t[j] == '<' || t[j] == '>')) { /* s!> / s>!: the modifiers in any order */
+    if (t[j] == '!') d->bang = 1; else d->be = t[j] == '>';
+    j++;
+  }
   if (j < tlen && t[j] == '*') { d->count = -1; d->star = 1; j++; }
   else if (j < tlen && t[j] == '/') { d->slash = 1; j++; }
   else if (j < tlen && t[j] >= '0' && t[j] <= '9') {
@@ -114,14 +126,14 @@ static int p5pk_onestr(char c) {
 }
 
 /* pack one numeric value into fixed bytes (width per type, bang-aware) */
-static void p5pk_packnum(struct p5pk *o, char c, int bang, PN v) {
+static void p5pk_packnum(struct p5pk *o, char c, int bang, int be, PN v) {
   long long x = p5pk_ll(v);
   double dbl = p5pk_dbl(v);
   switch (c) {
     case 'C': case 'W': case 'o': case 'c': p5pk_byte(o, (int)(x & 0xFF)); break;
-    case 's': case 'S': p5pk_nat_i(o, x, 2); break;
-    case 'i': case 'I': p5pk_nat_i(o, x, 4); break;
-    case 'l': case 'L': p5pk_nat_i(o, x, (bang ? 8 : 4)); break;
+    case 's': case 'S': if (be) p5pk_u(o, (unsigned long long)x, 2, 1); else p5pk_nat_i(o, x, 2); break;
+    case 'i': case 'I': if (be) p5pk_u(o, (unsigned long long)x, 4, 1); else p5pk_nat_i(o, x, 4); break;
+    case 'l': case 'L': if (be) p5pk_u(o, (unsigned long long)x, bang ? 8 : 4, 1); else p5pk_nat_i(o, x, (bang ? 8 : 4)); break;
     case 'n': p5pk_u(o, (unsigned long long)x, 2, 1); break;
     case 'v': p5pk_u(o, (unsigned long long)x, 2, 0); break;
     case 'N': p5pk_u(o, (unsigned long long)x, 4, 1); break;
@@ -230,7 +242,7 @@ static PN p5pack(Potion *P, PN cl, PN self, PN tpl) {
       else cnt = d.count > 0 ? d.count : 1;
       for (long k = 0; k < cnt; k++) {
         PN v = (vi < nvals) ? PN_TUPLE_AT(self, vi++) : PN_NIL;
-        p5pk_packnum(&o, d.type, d.bang, v);
+        p5pk_packnum(&o, d.type, d.bang, d.be, v);
       }
     }
   }
@@ -356,14 +368,14 @@ static PN p5unpack_parse(Potion *P, PN self, PN tpl) {
         switch (d.type) {
           case 'C': case 'W': case 'o': case 'U': PUSHVAL(pos < blen ? PN_NUM((int)b[pos]) : PN_NUM(0)); pos++; break;
           case 'c': PUSHVAL(pos < blen ? PN_NUM((int)(signed char)b[pos]) : PN_NUM(0)); pos++; break;
-          case 's': PUSHVAL(pos+2<=blen ? PN_NUM((int)p5pk_get_nat(b+pos,2)) : PN_NUM(0)); pos += 2; break;
-          case 'S': PUSHVAL(pos+2<=blen ? PN_NUM((long)p5pk_get(b+pos,2,0)) : PN_NUM(0)); pos += 2; break;
-          case 'i': PUSHVAL(pos+4<=blen ? PN_NUM((long)p5pk_get_nat(b+pos,4)) : PN_NUM(0)); pos += 4; break;
-          case 'I': PUSHVAL(pos+4<=blen ? PN_NUM((long)p5pk_get(b+pos,4,0)) : PN_NUM(0)); pos += 4; break;
+          case 's': PUSHVAL(pos+2<=blen ? PN_NUM((int)p5pk_get_s(b+pos,2,d.be)) : PN_NUM(0)); pos += 2; break;
+          case 'S': PUSHVAL(pos+2<=blen ? PN_NUM((long)p5pk_get(b+pos,2,d.be)) : PN_NUM(0)); pos += 2; break;
+          case 'i': PUSHVAL(pos+4<=blen ? PN_NUM((long)p5pk_get_s(b+pos,4,d.be)) : PN_NUM(0)); pos += 4; break;
+          case 'I': PUSHVAL(pos+4<=blen ? PN_NUM((long)p5pk_get(b+pos,4,d.be)) : PN_NUM(0)); pos += 4; break;
           case 'l': { int w = d.bang ? 8 : 4;
-              PUSHVAL(pos+(size_t)w<=blen ? PN_NUM(p5pk_get_nat(b+pos,w)) : PN_NUM(0)); pos += w; break; }
+              PUSHVAL(pos+(size_t)w<=blen ? PN_NUM(p5pk_get_s(b+pos,w,d.be)) : PN_NUM(0)); pos += w; break; }
           case 'L': { int w = d.bang ? 8 : 4;
-              PUSHVAL(pos+(size_t)w<=blen ? PN_NUM((long)p5pk_get(b+pos,w,0)) : PN_NUM(0)); pos += w; break; }
+              PUSHVAL(pos+(size_t)w<=blen ? PN_NUM((long)p5pk_get(b+pos,w,d.be)) : PN_NUM(0)); pos += w; break; }
           case 'n': PUSHVAL(pos+2<=blen ? PN_NUM((int)p5pk_get(b+pos,2,1)) : PN_NUM(0)); pos += 2; break;
           case 'v': PUSHVAL(pos+2<=blen ? PN_NUM((int)p5pk_get(b+pos,2,0)) : PN_NUM(0)); pos += 2; break;
           case 'N': PUSHVAL(pos+4<=blen ? PN_NUM((long)p5pk_get(b+pos,4,1)) : PN_NUM(0)); pos += 4; break;

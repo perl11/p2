@@ -54,3 +54,8 @@ print unpack("S", pack("S",1000)), " ", unpack("N", pack("N",100000)), "\n"; #=>
 # scalar context gives the first element; list context the full list
 print unpack("C C", "AB"), "\n";  #=> 6566
 my @l = unpack("C*", "ABC"); print "list:", join(",", @l), "\n";  #=> list:65,66,67
+# < and > : little-/big-endian integers, also with !
+print unpack("H*", pack("s> s< S>", -32768, -32768, 300)), "\n";    #=> 80000080012c
+print join(",", unpack("s> s< i> I> l> L<", pack("s> s< i> I> l> L<", -2, -2, -3, 70000, -4, 5))), "\n";  #=> -2,-2,-3,70000,-4,5
+print unpack("H*", pack("l!>", 1)), "\n";                           #=> 0000000000000001
+print pack("s>", -32768) eq reverse(pack("s<", -32768)) ? "eq\n" : "ne\n";   #=> eq
