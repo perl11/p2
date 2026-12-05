@@ -521,6 +521,8 @@ static PN p5_num_string(Potion *P, PN cl, PN self) {
   return potion_str(P, buf);
 }
 
+static PN p5_undef0(Potion *P, PN cl, PN self) { return self == PN_NIL ? PN_ZERO : self; }
+
 void p5_number_init(Potion *P) {
   PN vts[4];
   int i;
@@ -538,6 +540,9 @@ void p5_number_init(Potion *P) {
     potion_method(vts[i], "p5inc", p5inc, 0);
     potion_method(vts[i], "string", p5_num_string, 0);
   }
+  /* $x++ returns the old value, undef as 0 (core/compile.c AST_INC: called only for a false old value) */
+  potion_method(PN_VTABLE(PN_TOBJECT), "p5undef0", p5_undef0, 0);
+  potion_method(PN_VTABLE(PN_TNIL), "p5undef0", p5_undef0, 0);
   potion_method(P->lobby, "time", p5_time, 0);
   potion_method(P->lobby, "localtime", p5_localtime, "t=o");
   potion_method(P->lobby, "gmtime", p5_gmtime, "t=o");

@@ -686,6 +686,15 @@ void potion_source_asmb(Potion *P, struct PNProto * volatile f, struct PNLoop *l
         PN_ASM2(OP_LOADPN, reg + 3, PN_NIL); /* a padded argument */
         PN_ASM2(OP_CALL, reg + 1, reg + 3);
         PN_ASM2(opcode, reg + 1, num);
+        /* the value of $x++ is the old one, undef as 0 (perl's pp_postinc); only a false old value
+           pays the p5undef0 call, a loop counter jumps over it */
+        PN_ASM2(OP_TESTJMP, reg, 6);
+        PN_ASM2(OP_MOVE, reg + 2, reg); /* the receiver */
+        PN_ASM2(OP_LOADK, reg + 1, PN_PUTF(f, values, PN_STR("p5undef0")));
+        PN_ASM2(OP_BIND, reg + 1, reg + 2);
+        PN_ASM2(OP_LOADPN, reg + 3, PN_NIL); /* a padded argument */
+        PN_ASM2(OP_CALL, reg + 1, reg + 3);
+        PN_ASM2(OP_MOVE, reg, reg + 1);
         PN_REG(f, reg + 3);
         break;
       }

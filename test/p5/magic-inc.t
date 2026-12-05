@@ -52,3 +52,7 @@ my $x = "az" - 1;          print "$x\n";  #=> -1
 my $s = "a"; my @l;
 while ($s lt "e") { push @l, $s; $s++; }
 print join(",", @l), "\n"; #=> a,b,c,d
+# the value of $x++ is the old value, undef as 0 ("" stays "")
+my $un; my $ov = $un++; print "[$ov][$un]\n";          #=> [0][1]
+my $em = ""; my $ev = $em++; print "[$ev][$em]\n";     #=> [][1]
+my %hc; my $hv = $hc{x}++; print "[$hv][$hc{x}]\n";    #=> [0][1]
