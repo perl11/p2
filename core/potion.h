@@ -781,11 +781,12 @@ struct Potion_State {
 ///
 /// the garbage collector
 ///
-/* the exact object start maps of the conservative stack scan: always in debug builds, and on Windows,
- * where the heap addresses are small numbers (0xec2c70) that stale integers on the stack collide with */
-#if defined(DEBUG) || defined(_WIN32)
+/* the exact object start maps of the conservative stack scan, in every build: without them a stale
+ * stack word into the middle of an object (a JIT code buffer holding `cmp $0x25000c, (%rax)`) passed
+ * the alignment and size check and was copied as a vtable (op/append.t on FreeBSD, test/p5/tie-scope.t
+ * on OpenBSD, depending on the heap layout); on Windows stale integers collide with the small heap
+ * addresses (0xec2c70). The cost is one byte store per allocation. */
 #define P2_GCMAP 1
-#endif
 struct PNMemory {
   /// the birth region
   volatile void *birth_lo, *birth_hi, *birth_cur;

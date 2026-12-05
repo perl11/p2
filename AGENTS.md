@@ -773,7 +773,7 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   commit 38af919 (before tie) crashes the same way (N=13), so it is old: it shows up as random single-test failures of the
   Windows CI job (given-when, rule-in-class-Str, num-perl-semantics, require, roast5 op/exp.t), a rerun usually passes.
   Already fixed on the way: callee-saved registers spilled before the stack scan (`__builtin_unwind_init`), the object
-  start maps (`P2_GCMAP`) are on for Windows (stale integers collide with the small heap addresses), closure upvalue barrier
+  start maps (`P2_GCMAP`) are on in every build (stale integers collide with the small Windows heap addresses), closure upvalue barrier
   in the JIT. Debug with the CI temp-branch technique: a workflow that builds with `#define P2_GCSTRESS 1` prepended to
   core/potion.h and loops over N, plus `gdb -batch -ex run -ex bt`.
 - **OPEN: flaky Windows-only failure of test/p5/cmdline-shebang.t.** Since 8e67c54 (after green 6e23152 and 2ef858e,
@@ -838,10 +838,11 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   unwraps it (also nested) as the rhs of a scalar assignment, a ternary or `if` condition, `return`
   and the operands of `== != <=> lt..`. Still a tuple (always truthy): `&&`/`||` operands, function
   args. A real fix needs scalar-vs-list context threading.
-- **DEBUG builds keep an object start map** (`M->birth_map`/`old_map`, one byte per 8 bytes,
+- **The object start map is on in every build** (`P2_GCMAP`, `M->birth_map`/`old_map`, one byte per 8 bytes,
   `pngc_sane_object` in core/gc.c): the conservative stack scan ignores words that are not the start
-  of an object (stale words into JIT code buffers looked like vtables). Release builds (DEBUG=0)
-  only check alignment and size.
+  of an object. Without it (release builds before) a stale word into a JIT code buffer passed the alignment and
+  size check and was copied as a vtable (`cmp $0x25000c, (%rax)` in the code): op/append.t SIGBUS on FreeBSD,
+  tie-scope.t on OpenBSD, depending on the heap layout. Cost: one byte store per allocation (noise in a benchmark).
 - **Packages as classes** (lib/p5/p5oo.c): `package Foo;` / `package Foo { }` set the parse time
   package (`p5_pkg`, "" is main); `sub name` in it is defined as `Foo::name` and also registered
   by `p5defsub`; `bless REF, CLASS` gives the container (the tuple/table/closure itself) a new
