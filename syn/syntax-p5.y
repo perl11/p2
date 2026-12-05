@@ -901,7 +901,7 @@ static int p5_list_call(Potion *P, PN item, long ntargets) {
     if (PN_IS_PTR(last) && PN_VTYPE(last) == PN_TSOURCE && PN_PART(last) == AST_MSG && PN_IS_STR(PN_S(last, 0)) &&
         (!strcmp(PN_STR_PTR(PN_S(last, 0)), "p5matchl") || !strcmp(PN_STR_PTR(PN_S(last, 0)), "p5matchall"))) return 1; /* m// in list context */
     if (PN_IS_PTR(last) && PN_VTYPE(last) == PN_TSOURCE && PN_PART(last) == AST_MSG && PN_IS_STR(PN_S(last, 0))) { /* my ($first) = sort/map/grep/reverse ... */
-      static const char *lops[] = { "p5sort", "p5map", "p5grep", "reverse", "keys", "values", "p5slice", "p5sliceof", "p5aref", "glob", 0 };
+      static const char *lops[] = { "p5sort", "p5map", "p5grep", "reverse", "p5lreverse", "keys", "values", "p5slice", "p5sliceof", "p5aref", "glob", 0 };
       int k;
       for (k = 0; lops[k]; k++) if (!strcmp(PN_STR_PTR(PN_S(last, 0)), lops[k])) return 1;
     }
@@ -3752,7 +3752,7 @@ static int p5_arrayish(Potion *P, PN item) {
     PN sigil = potion_ast_alt(P, PN_PUSH(PN_PUSH(PN_TUP0(), PN_STR("@*")), PN_STR("%*")));
     PN names = PN_TUP0();
     static const char *ops[] = { "p5aref", "p5slice", "p5sliceof", "p5matchall", "p5matchl", "p5range", "p5map", "p5grep", "p5sort", "keys",
-                                 "values", "reverse", "split", "p5each", "p5lrepeat", "p5splice", "glob", "p5unpack", "p5unpackl", 0 };
+                                 "values", "reverse", "p5lreverse", "split", "p5each", "p5lrepeat", "p5splice", "glob", "p5unpack", "p5unpackl", 0 };
     int k;
     for (k = 0; ops[k]; k++) names = PN_PUSH(names, PN_STR(ops[k]));
     p5_pat_array_bare = potion_source(P, AST_MSG, sigil, PN_NIL, potion_ast_wild(P, -1), 0, PN_NIL); potion_gc_root(P, &p5_pat_array_bare);
@@ -4650,6 +4650,10 @@ static PN p5_listctx(Potion *P, PN item) {
     } else
     if (PN_IS_PTR(m) && PN_VTYPE(m) == PN_TSOURCE && PN_PART(m) == AST_MSG && PN_IS_STR(PN_S(m, 0)) && !strcmp(PN_STR_PTR(PN_S(m, 0)), "glob")) {
       PN_SRC(m)->a[0] = PN_SRC(PN_STR("p5globall")); PN_TOUCH(m); /* glob in list context: all the matches, not the scalar iterator */
+    } else
+    if (PN_IS_PTR(m) && PN_VTYPE(m) == PN_TSOURCE && PN_PART(m) == AST_MSG && PN_IS_STR(PN_S(m, 0)) && !strcmp(PN_STR_PTR(PN_S(m, 0)), "reverse")
+        && PN_S(m, 1) == PN_NIL) {
+      PN_SRC(m)->a[0] = PN_SRC(PN_STR("p5lreverse")); PN_TOUCH(m); /* the list backwards: one scalar is itself, not the string reversed */
     } else
     if (PN_IS_PTR(m) && PN_VTYPE(m) == PN_TSOURCE && PN_PART(m) == AST_MSG && PN_IS_STR(PN_S(m, 0)) && !strcmp(PN_STR_PTR(PN_S(m, 0)), "p5unpack")) {
       PN_SRC(m)->a[0] = PN_SRC(PN_STR("p5unpackl")); PN_TOUCH(m); /* unpack in list context: all the values */
@@ -6415,18 +6419,20 @@ expr = o:fhop - "STDERR" !utfw - l:listexprs
         { $$ = PN_AST(EXPR, PN_PUSH(PN_TUP(PN_AST2(ASSIGN, l, e2)), PN_AST(MSG, PN_STR("length")))) }
     | "scalar" !utfw - "reverse" !utfw - list-start - x:eqs - comma - l:listexprs - list-end -      # scalar reverse(A, B): the concatenation reversed
         { PN cat = p5_cat(P, G->lineno, P->line, p5_prepend(P, x, l));
-          $$ = PN_AST(EXPR, PN_PUSH(PN_TUPIF(cat), PN_AST(MSG, PN_STR("reverse")))) }
+          $$ = PN_AST(EXPR, PN_PUSH(PN_TUPIF(cat), PN_AST(MSG, PN_STR("p5sreverse")))) }
     | "scalar" !utfw - "reverse" !utfw - list-start - list-end -      # scalar reverse(): $_ reversed
-        { $$ = PN_AST(EXPR, PN_PUSH(PN_TUP(PN_AST(MSG, PN_STR("$_"))), PN_AST(MSG, PN_STR("reverse")))) }
+        { $$ = PN_AST(EXPR, PN_PUSH(PN_TUP(PN_AST(MSG, PN_STR("$_"))), PN_AST(MSG, PN_STR("p5sreverse")))) }
     | "scalar" !utfw - "reverse" !utfw - list-start - x:eqs - list-end -      # scalar reverse(STR)
-        { $$ = PN_AST(EXPR, PN_PUSH(PN_TUPIF(p5_unparen(P, x)), PN_AST(MSG, PN_STR("reverse")))) }
+        { $$ = PN_AST(EXPR, PN_PUSH(PN_TUPIF(p5_unparen(P, x)), PN_AST(MSG, PN_STR("p5sreverse")))) }
     | "scalar" !utfw - list-start - "reverse" !utfw - list-start - x:eqs - comma - l:listexprs - list-end - list-end -
         { PN cat = p5_cat(P, G->lineno, P->line, p5_prepend(P, x, l));
-          $$ = PN_AST(EXPR, PN_PUSH(PN_TUPIF(cat), PN_AST(MSG, PN_STR("reverse")))) }
+          $$ = PN_AST(EXPR, PN_PUSH(PN_TUPIF(cat), PN_AST(MSG, PN_STR("p5sreverse")))) }
     | "scalar" !utfw - list-start - "reverse" !utfw - list-start - list-end - list-end -
-        { $$ = PN_AST(EXPR, PN_PUSH(PN_TUP(PN_AST(MSG, PN_STR("$_"))), PN_AST(MSG, PN_STR("reverse")))) }
+        { $$ = PN_AST(EXPR, PN_PUSH(PN_TUP(PN_AST(MSG, PN_STR("$_"))), PN_AST(MSG, PN_STR("p5sreverse")))) }
     | "scalar" !utfw - list-start - "reverse" !utfw - x:eqs - list-end -      # scalar(reverse STR): string reverse
-        { $$ = PN_AST(EXPR, PN_PUSH(PN_TUPIF(p5_unparen(P, x)), PN_AST(MSG, PN_STR("reverse")))) }
+        { $$ = PN_AST(EXPR, PN_PUSH(PN_TUPIF(p5_unparen(P, x)), PN_AST(MSG, PN_STR("p5sreverse")))) }
+    | "scalar" !utfw - "reverse" !utfw - !list-start x:eqs      # scalar reverse STR: string reverse
+        { $$ = PN_AST(EXPR, PN_PUSH(PN_TUPIF(p5_unparen(P, x)), PN_AST(MSG, PN_STR("p5sreverse")))) }
     | "scalar" !utfw - list-start - e:eqs - list-end -
         { $$ = p5_scalar_of(P, G->lineno, P->line, e) }
     | "scalar" !utfw - e:eqs

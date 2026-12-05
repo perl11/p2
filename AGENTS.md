@@ -1076,6 +1076,13 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   Gotcha for grammar authors: an optional `x:rule?` that does not match
   leaves the previous match's value in greg's slot (fixed three times now:
   anonsub, cfor; use an explicit `'' { $$ = PN_NIL }` alternative).
+- **OPEN: `$` prototypes do not give scalar context.** Every call argument is in list context
+  (`p5_unparen_args` → `p5_listctx`), whatever the prototype; perl's t/test.pl declares `sub is ($$@)`,
+  `ok ($@)`, `like ($$@)`, `cmp_ok ($$$@)`, so there `is(reverse("abc"), "cba")` reverses the string and
+  `is(@a, 3)` compares the count. In p2 `reverse` in list context is the list backwards (`p5lreverse`,
+  `p5sreverse` for `scalar reverse`), so op/reverse.t test 1 fails. Needs: the pre-scan (`p5_prescan_subs`)
+  records the prototype, the call actions scalarize the `$` positions (`p5_scalar_of`), and test/p5/test.pl
+  gets perl's prototypes.
 - **OPEN: `eval STRING` sees no lexicals of its site.** The string is compiled as its own program
   (`p5evalstr`, `lib/p5/p5eval.c`): `my $x = 5; eval q{print $x}` prints nothing. The named subs of `main`
   are visible: `p5_defsub` (`lib/p5/p5oo.c`) also defines each one as a lobby global, a copy with an empty

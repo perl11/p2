@@ -226,6 +226,7 @@ void p5_tie_init(Potion *P) {
   potion_method(p5_tar_vt, "p5map", tar_map, "f=o");
   potion_method(p5_tar_vt, "p5grep", tar_grep, "f=o");
   potion_method(p5_tar_vt, "reverse", tar_reverse, 0);
+  potion_method(p5_tar_vt, "p5lreverse", tar_reverse, 0);
   potion_method(p5_tar_vt, "p5slice", tar_slice, "i=o");
   potion_method(p5_tar_vt, "clone", tar_clone, 0);
   potion_method(p5_tar_vt, "string", tar_string, 0);

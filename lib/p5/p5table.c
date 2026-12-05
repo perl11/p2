@@ -492,6 +492,13 @@ static PN p5_table_table(Potion *P, PN cl, PN self) { /* my %g = %h: a copy */
 }
 static PN p5_viv_nil(Potion *P, PN cl, PN self) { return PN_TUP0(); }
 static PN p5_viv_self(Potion *P, PN cl, PN self) { return self; }
+static PN p5_lreverse_list(Potion *P, PN cl, PN self) { return potion_send(self, PN_STR("reverse")); }
+static PN p5_lreverse_one(Potion *P, PN cl, PN self) { return PN_TUP(self); }
+/* scalar reverse LIST: the concatenation of the items, reversed as a string */
+static PN p5_sreverse(Potion *P, PN cl, PN self) {
+  PN s = PN_IS_TUPLE(self) ? potion_send(self, PN_STR("p5join")) : p5_tostr(P, self);
+  return PN_IS_STR(s) ? potion_send(s, PN_STR("reverse")) : PN_STR0;
+}
 static PN p5_pushall(Potion *P, PN cl, PN self, PN l) {
   PN_SIZE i, n;
   if (!PN_IS_TUPLE(l)) return potion_tuple_push(P, self, l), self;
@@ -730,6 +737,13 @@ void p5_table_init(Potion *P) {
   potion_method(PN_VTABLE(PN_TNIL), "p5viv", p5_viv_nil, 0); /* push @$undef, ..: the array springs to life */
   potion_method(tpl_vt, "p5viv", p5_viv_self, 0);
   potion_method(PN_VTABLE(PN_TTABLE), "reverse", p5_table_reverse, 0); /* reverse %h: the key/value list backwards (swaps keys and values in %i = reverse %h) */
+  /* reverse LIST in list context (p5_listctx): a list backwards; a single scalar is a one element
+     list (not the string reversed: `my @a = reverse 9` is (9)) */
+  potion_method(PN_VTABLE(PN_TOBJECT), "p5lreverse", p5_lreverse_one, 0);
+  potion_method(PN_VTABLE(PN_TNIL), "p5lreverse", p5_viv_self, 0); /* nil: the empty list of p2 (a tied empty array), stays empty */
+  potion_method(tpl_vt, "p5lreverse", p5_lreverse_list, 0);
+  potion_method(PN_VTABLE(PN_TTABLE), "p5lreverse", p5_table_reverse, 0);
+  potion_method(PN_VTABLE(PN_TOBJECT), "p5sreverse", p5_sreverse, 0);
   potion_method(PN_VTABLE(PN_TTABLE), "p5viv", p5_viv_self, 0);
   potion_method(PN_VTABLE(PN_TOBJECT), "p5viv", p5_viv_self, 0);
   potion_method(tpl_vt, "p5unshiftall", p5_unshiftall, "l=o");
