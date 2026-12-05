@@ -2150,7 +2150,7 @@ static int p5_is_callish(PN e) {
 /* \EXPR of a value that is no variable: a string/number constant, a sub call, do { } or a string builtin.
  * Such a reference points to a copy (perl: \"x" / \f() are SCALAR or REF refs to a temporary) */
 static int p5_is_rvalue(PN e) {
-  static const char *const fns[] = { "p5do", "uc", "lc", "ucfirst", "lcfirst", "join", "p5sprintf", "sprintf", "p5substr", "substr", "p5join", 0 };
+  static const char *const fns[] = { "p5do", "uc", "lc", "ucfirst", "lcfirst", "join", "p5sprintf", "sprintf", "p5substr", "substr", "p5join", "select", 0 };
   PN n = e;
   int i;
   while (PN_IS_PTR(n) && PN_VTYPE(n) == PN_TSOURCE && PN_PART(n) == AST_EXPR && PN_IS_TUPLE(PN_S(n, 0)) && PN_TUPLE_LEN(PN_S(n, 0)) == 1)
@@ -6308,9 +6308,9 @@ expr = o:fhop - "STDERR" !utfw - l:listexprs
     | < ("say" | "print") > !utfw - &( (semi | '}' | FOR | FOREACH | IF | UNLESS | WHILE | UNTIL | !.))
         { $$ = PN_AST(EXPR, PN_PUSH(PN_TUP(PN_AST(MSG, PN_STR("$_"))),
                                     PN_AST(MSG, PN_STR(yyleng == 3 ? "p5lsay" : "p5lprint")))) }  # bare say/print: $_
-    | o:fhop - "STDOUT" !utfw - l:listexprs
+    | o:fhop - "STDOUT" !utfw - l:listexprs   # an explicit STDOUT: not the handle of select(FH)
         { $$ = PN_AST(EXPR, PN_PUSH(PN_TUPIF(p5_cat(P, G->lineno, P->line, l)),
-                                    PN_AST(MSG, PN_STR(PN_STR_LEN(o) == 8 ? "p5lsay" : "p5lprint")))) }
+                                    PN_AST(MSG, PN_STR(PN_STR_LEN(o) == 8 ? "p5osay" : "p5oprint")))) }
     | o:fhop - h:fhprint - l:listexprs
         { PN acc = p5_cat(P, G->lineno, P->line, l);
           $$ = PN_AST(EXPR, PN_PUSH(PN_TUP(h),
@@ -6340,7 +6340,7 @@ expr = o:fhop - "STDERR" !utfw - l:listexprs
     | "split" !utfw - c:splitpat - (comma | "=>") - l:listexprs
         { $$ = p5_call_padded(P, G->lineno, P->line, "split", p5_prepend(P, c, l)) }
     | "printf" !utfw - "STDERR" !utfw - l:listexprs  { $$ = p5_printf_fh(P, G->lineno, P->line, PN_NIL, "eprint", l) }
-    | "printf" !utfw - "STDOUT" !utfw - l:listexprs  { $$ = p5_printf_fh(P, G->lineno, P->line, PN_NIL, "p5lprint", l) }
+    | "printf" !utfw - "STDOUT" !utfw - l:listexprs  { $$ = p5_printf_fh(P, G->lineno, P->line, PN_NIL, "p5oprint", l) }
     | "printf" !utfw - h:fhprint - l:listexprs  { $$ = p5_printf_fh(P, G->lineno, P->line, h, "p5print", l) }
     | "printf" !utfw - list-start - l:listexprs - list-end -  { $$ = p5_printf(P, G->lineno, P->line, l) }
     | "printf" !utfw - l:listexprs                           { $$ = p5_printf(P, G->lineno, P->line, l) }
@@ -6360,6 +6360,11 @@ expr = o:fhop - "STDERR" !utfw - l:listexprs
     | "fileno" !utfw - "STDIN" !utfw  { $$ = PN_AST(VALUE, PN_NUM(0)) }
     | "fileno" !utfw - "STDOUT" !utfw  { $$ = PN_AST(VALUE, PN_NUM(1)) }
     | "fileno" !utfw - "STDERR" !utfw  { $$ = PN_AST(VALUE, PN_NUM(2)) }
+    # select(FH) / select FH: a bareword is a handle (select(STDOUT) was a call of a sub STDOUT)
+    | "select" !utfw - list-start - h:selfh - list-end -
+        { $$ = PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("select"), PN_AST(LIST, PN_TUP(h))))) }
+    | "select" !utfw [ \t]+ h:selfh &(- (semi | '}' | !.))
+        { $$ = PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("select"), PN_AST(LIST, PN_TUP(h))))) }
     | o:fhfn !utfw - list-start - h:fhval - list-end -
         { $$ = PN_AST(EXPR, PN_TUP(PN_AST2(MSG, o, PN_AST(LIST, PN_TUP(h))))) }
     | o:fhfn !utfw - h:fhval !(- comma)
@@ -6989,6 +6994,8 @@ splitpat = x:regexp - { p5_re_g = 0; $$ = x }
          | e:eqs - { $$ = p5_split_awk(P, G->lineno, P->line, e) }
 fhid = < [A-Za-z_] [A-Za-z0-9_]* > !utfw { $$ = PN_STRN(yytext, yyleng) }
 fhname = i:fhid - { $$ = PN_AST(MSG, PN_STRCAT("*", PN_STR_PTR(i))) }
+selfh = !("undef" !utfw) < [A-Za-z_] [A-Za-z0-9_]* ('::' [A-Za-z_] [A-Za-z0-9_]*)* > !utfw !(- ('(' | '->' | '::'))
+        { PN nm = PN_STRN(yytext, yyleng); $$ = PN_AST(MSG, PN_STRCAT("*", PN_STR_PTR(nm))) }
 fhval = fhname | scalar
 fhfn = "fileno" { $$ = PN_STR("fileno") } | "getc" { $$ = PN_STR("getc") }
 dirop = "readdir" { $$ = PN_STR("p5readdir") } | "closedir" { $$ = PN_STR("p5closedir") } | "rewinddir" { $$ = PN_STR("p5rewinddir") }

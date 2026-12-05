@@ -10,7 +10,7 @@
 #include <string.h>
 #include "p5.h"
 
-/* ref($x): "ARRAY" (tuple), "HASH" (table), "CODE" (closure), "" otherwise.
+/* ref($x): "ARRAY" (tuple), "HASH" (table), "CODE" (closure), "GLOB" (file handle), "" otherwise.
  * Registered on each of those vtables, so 'ref $x' self-chains. */
 static PN p5_ref(Potion *P, PN cl, PN self) {
   PN cls = p5_class_of(P, self); /* blessed: the package name */
@@ -18,6 +18,7 @@ static PN p5_ref(Potion *P, PN cl, PN self) {
   if (PN_IS_TUPLE(self)) return PN_STR("ARRAY");
   if (PN_IS_PTR(self) && PN_TYPE(self) == PN_TTABLE) return PN_STR("HASH");
   if (PN_IS_PTR(self) && PN_TYPE(self) == PN_TCLOSURE) return PN_STR("CODE");
+  if (PN_IS_PTR(self) && PN_TYPE(self) == PN_TFILE) return PN_STR("GLOB"); /* open(my $fh, ..): a glob ref in perl */
   return PN_STR("");
 }
 
@@ -313,27 +314,32 @@ static PN p5_sprintf(Potion *P, PN cl, PN self, PN fmt, PN a, PN b, PN c, PN d, 
   return r;
 }
 
-/* print LIST / say LIST to STDOUT: the receiver is the joined item, returns 1 */
-static void p5_out(Potion *P, const char *s, long n) {
-  if (!p5_sel_out(P, s, n)) fwrite(s, 1, n, stdout);
+/* print LIST / say LIST to STDOUT: the receiver is the joined item, returns 1. Without a handle
+ * (sel) the output goes to the handle of select(FH); print STDOUT / say STDOUT name it explicitly */
+static void p5_out(Potion *P, const char *s, long n, int sel) {
+  if (!(sel && p5_sel_out(P, s, n))) fwrite(s, 1, n, stdout);
 }
-static PN p5_lwrite(Potion *P, PN self) {
+static PN p5_lwrite(Potion *P, PN self, int sel) {
   PN str = p5_tostr(P, self);
-  if (PN_IS_STR(str)) p5_out(P, PN_STR_PTR(str), PN_STR_LEN(str));
+  if (PN_IS_STR(str)) p5_out(P, PN_STR_PTR(str), PN_STR_LEN(str), sel);
   return PN_TRUE;
 }
-static PN p5_lprint(Potion *P, PN cl, PN self) {
+static PN p5_print_out(Potion *P, PN self, int sel) {
   PN ors;
-  p5_lwrite(P, self);
+  p5_lwrite(P, self, sel);
   ors = potion_send(P->lobby, potion_str(P, "$\\")); /* $\ : the output record separator */
-  if (PN_IS_STR(ors) && PN_STR_LEN(ors)) p5_out(P, PN_STR_PTR(ors), PN_STR_LEN(ors));
+  if (PN_IS_STR(ors) && PN_STR_LEN(ors)) p5_out(P, PN_STR_PTR(ors), PN_STR_LEN(ors), sel);
   return PN_TRUE;
 }
-static PN p5_lsay(Potion *P, PN cl, PN self) {
-  p5_lwrite(P, self);
-  p5_out(P, "\n", 1);
+static PN p5_say_out(Potion *P, PN self, int sel) {
+  p5_lwrite(P, self, sel);
+  p5_out(P, "\n", 1, sel);
   return PN_TRUE;
 }
+static PN p5_lprint(Potion *P, PN cl, PN self) { return p5_print_out(P, self, 1); }
+static PN p5_lsay(Potion *P, PN cl, PN self) { return p5_say_out(P, self, 1); }
+static PN p5_oprint(Potion *P, PN cl, PN self) { return p5_print_out(P, self, 0); }
+static PN p5_osay(Potion *P, PN cl, PN self) { return p5_say_out(P, self, 0); }
 
 /* split PATTERN, STRING [, LIMIT] (the parser passes "\001" for the awk mode ' ') */
 static PN p5_split(Potion *P, PN cl, PN self, PN pat, PN str, PN limit) {
@@ -859,6 +865,8 @@ void p5_string_init(Potion *P) {
   potion_method(P->lobby, "split", p5_split, "pat=o,str=o,limit=o");
   potion_method(P->lobby, "p5lprint", p5_lprint, 0);
   potion_method(P->lobby, "p5lsay", p5_lsay, 0);
+  potion_method(P->lobby, "p5oprint", p5_oprint, 0); /* print STDOUT: not to the select()ed handle */
+  potion_method(P->lobby, "p5osay", p5_osay, 0);
   PN str_vt = PN_VTABLE(PN_TSTRING);
   potion_method(P->lobby, "p5match", p5_match_m, "pattern=o");
   potion_method(P->lobby, "p5reset", p5_reset, "arg=o");
@@ -884,6 +892,7 @@ void p5_string_init(Potion *P) {
   potion_method(PN_VTABLE(PN_TTUPLE), "ref", p5_ref, 0);
   potion_method(PN_VTABLE(PN_TTABLE), "ref", p5_ref, 0);
   potion_method(PN_VTABLE(PN_TCLOSURE), "ref", p5_ref, 0);
+  potion_method(PN_VTABLE(PN_TFILE), "ref", p5_ref, 0);
   potion_method(PN_VTABLE(PN_TNUMBER), "ref", p5_ref, 0);
   potion_method(P->lobby, "substr", p5_substr, "str=o,off=o|len=o");
   potion_method(P->lobby, "index", p5_index, "str=o,sub=o|pos=o");

@@ -385,6 +385,7 @@ static const char *p5_reftype(PN v) {
   if (PN_IS_TUPLE(v)) return "ARRAY";
   if (PN_IS_PTR(v) && PN_TYPE(v) == PN_TTABLE) return "HASH";
   if (PN_IS_PTR(v) && PN_TYPE(v) == PN_TCLOSURE) return "CODE";
+  if (PN_IS_PTR(v) && PN_TYPE(v) == PN_TFILE) return "GLOB";
   return "";
 }
 static PN p5_u_isa(Potion *P, PN cl, PN self, PN obj, PN parent) {

@@ -490,7 +490,7 @@ static PN p5_select(Potion *P, PN cl, PN self, PN fh, PN b, PN c, PN d) {
     p5_sel_on = 0;
     potion_define_global(P, PN_STR("*P5::SELECTED"), PN_NIL);
   }
-  return PN_IS_PTR(prev) ? prev : potion_send(P->lobby, PN_STR("*STDOUT"));
+  return PN_IS_PTR(prev) ? prev : PN_STR("main::STDOUT"); /* perl: the name of a bareword handle */
 }
 
 /* $^I in-place edit: the backup name of PATH for the extension EXT ("bak.*" is a prefix, '*' the
@@ -1043,7 +1043,7 @@ void p5_file_init(Potion *P) {
   potion_define_global(P, PN_STR("$ARGV"), PN_NIL);
   potion_define_global(P, PN_STR("$P5::ARGV_LIST"), PN_NIL);
   potion_define_global(P, PN_STR("*P5::SELECTED"), PN_NIL);
-  potion_method(P->lobby, "select", p5_select, "fh=o,b=o,c=o,d=o");
+  potion_method(P->lobby, "select", p5_select, "|fh=o,b=o,c=o,d=o"); /* select: no argument (the VM checks the arity) */
   potion_method(P->lobby, "p5ftest", p5_ftest, "op=o,arg=o");
   potion_method(P->lobby, "p5data", p5_data, "text=o");
   potion_method(P->lobby, "p5argvread", p5_argv_read, "argv=o");

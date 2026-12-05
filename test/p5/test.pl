@@ -15,18 +15,18 @@ $NOPLAN = 0;
 sub plan {
     my ($a, $b) = @_;
     if ($a eq 'skip_all') {
-        print "1..0 # SKIP $b\n";
+        print STDOUT "1..0 # SKIP $b\n";
         exit 0;
     }
     if ($a eq 'no_plan') { $NOPLAN = 1; return; }   # the plan 1..N is printed at END
     if ($a eq 'tests') { $a = $b; }
     $PLANNED = $a;
-    print "1..$a\n";
+    print STDOUT "1..$a\n";
 }
 
 sub skip_all {
     my $why = shift;
-    print "1..0 # SKIP $why\n";
+    print STDOUT "1..0 # SKIP $why\n";
     exit 0;
 }
 
@@ -60,7 +60,7 @@ sub _report {
     if (!$pass) { $line = "not ok $TESTNUM"; }
     if (defined $name) { $line = "$line - $name"; }
     if (defined $::TODO && length($::TODO)) { $line = "$line # TODO $::TODO"; }  # a todo test may fail
-    print "$line\n";
+    print STDOUT "$line\n";   # STDOUT like perl's t/test.pl: not the handle of select(FH)
     return $pass;
 }
 
@@ -105,7 +105,7 @@ sub skip {
     my $i = 0;
     while ($i < $n) {
         $TESTNUM = $TESTNUM + 1;
-        print "ok $TESTNUM # skip $why\n";
+        print STDOUT "ok $TESTNUM # skip $why\n";
         $i = $i + 1;
     }
 }
@@ -157,7 +157,7 @@ sub diag {
 
 sub note {
     my $msg = shift;
-    print "# $msg\n";
+    print STDOUT "# $msg\n";
 }
 
 # the number of the next test (perl's t/test.pl: $test starts at 1)
@@ -187,7 +187,7 @@ sub object_ok {
 sub isa_ok { return object_ok(@_); }
 
 sub done_testing {
-    if ($PLANNED == 0) { print "1..$TESTNUM\n"; }
+    if ($PLANNED == 0) { print STDOUT "1..$TESTNUM\n"; }
 }
 
 sub done { done_testing(); }
