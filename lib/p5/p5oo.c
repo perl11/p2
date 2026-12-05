@@ -542,6 +542,9 @@ void p5_oo_init(Potion *P) {
   p5_globsubs = potion_table_empty(P); potion_gc_root(P, &p5_globsubs);
   p5_isa = potion_table_empty(P);     potion_gc_root(P, &p5_isa);
   p5_pkgs = potion_table_empty(P);    potion_gc_root(P, &p5_pkgs);
+  /* the class name of the running method: a collection moves the string, an unrooted copy made the next
+     1-arg bless record a dangling class (test/p5/tie-scope.t on OpenBSD) */
+  potion_gc_root(P, &p5_runtime_pkg);
   potion_method(P->lobby, "bless", p5_bless, "ref=o|cls=o");
   potion_method(P->lobby, "p5pkg", p5_pkg, "name=o");
   potion_method(P->lobby, "p5subnames", p5_subnames, 0);
