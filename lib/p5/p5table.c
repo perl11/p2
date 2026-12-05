@@ -205,7 +205,7 @@ static int p5_ff_side(Potion *P, PN v, PN konst) {
     PN ln = potion_send(P->lobby, PN_STR("$."));
     double a = PN_IS_NUM(v) ? PN_DBL(v) : PN_IS_STR(v) ? strtod(PN_STR_PTR(v), NULL) : 0;
     double b = PN_IS_NUM(ln) ? PN_DBL(ln) : PN_IS_STR(ln) ? strtod(PN_STR_PTR(ln), NULL) : 0;
-    return ln != PN_NIL && a == b;
+    return a == b; /* an undefined $. is 0: scalar(0..2) is 1 before any read, as in perl */
   }
   return p5_ff_true(p5_call_method(P, v, P->lobby, PN_NIL));
 }

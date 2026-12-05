@@ -23,3 +23,5 @@ print scalar(15..0), "|\n";            #=> 1|
 my $n = 0;
 for my $i (1 .. 4) { $n += $i }
 print "$n\n";                          #=> 10
+undef $.;
+print scalar(0..2), "|\n";                      #=> 1|
