@@ -942,8 +942,8 @@ PN potion_tuple_repeat(Potion *P, PN cl, PN self, PN count) {
 void potion_table_init(Potion *P) {
   PN tbl_vt = PN_VTABLE(PN_TTABLE);
   PN tpl_vt = PN_VTABLE(PN_TTUPLE);
-  potion_type_call_is(tbl_vt, PN_FUNC(potion_table_at, "key=o"));
-  potion_type_callset_is(tbl_vt, PN_FUNC(potion_table_put, "key=o,value=o"));
+  potion_type_call_is(P, tbl_vt, PN_FUNC(potion_table_at, "key=o"));
+  potion_type_callset_is(P, tbl_vt, PN_FUNC(potion_table_put, "key=o,value=o"));
   potion_method(tbl_vt, "at", potion_table_at, "key=o");
   potion_method(tbl_vt, "each", potion_table_each, "block=&");
   potion_method(tbl_vt, "length", potion_table_length, 0);
@@ -957,8 +957,8 @@ void potion_table_init(Potion *P) {
   potion_method(tbl_vt, "keys", potion_table_keys, 0);
   potion_method(tbl_vt, "values", potion_table_values, 0);
 
-  potion_type_call_is(tpl_vt, PN_FUNC(potion_tuple_at, "index=N"));
-  potion_type_callset_is(tpl_vt, PN_FUNC(potion_tuple_put, "index=N,value=o"));
+  potion_type_call_is(P, tpl_vt, PN_FUNC(potion_tuple_at, "index=N"));
+  potion_type_callset_is(P, tpl_vt, PN_FUNC(potion_tuple_put, "index=N,value=o"));
   potion_method(tpl_vt, "append", potion_tuple_append, "value=o");
   potion_method(tpl_vt, "at", potion_tuple_at, "index=N");
   potion_method(tpl_vt, "each", potion_tuple_each, "block=&");

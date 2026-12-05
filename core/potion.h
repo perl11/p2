@@ -1022,8 +1022,8 @@ void potion_vtable_mcache(Potion *, PN);
 #endif
 PN potion_type_new(Potion *, PNType, PN);
 PN potion_type_new2(Potion *, PNType, PN, PN);
-void potion_type_call_is(PN, PN);
-void potion_type_callset_is(PN, PN);
+void potion_type_call_is(Potion *, PN, PN);
+void potion_type_callset_is(Potion *, PN, PN);
 void potion_type_constructor_is(PN, PN);
 char potion_type_char(PNType);
 PN potion_class(Potion *, PN, PN, PN);

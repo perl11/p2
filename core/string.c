@@ -596,7 +596,7 @@ static PN potion_str_repeat(Potion *P, PN cl, PN self, PN count) {
 void potion_str_init(Potion *P) {
   PN str_vt = PN_VTABLE(PN_TSTRING);
   PN byt_vt = PN_VTABLE(PN_TBYTES);
-  potion_type_call_is(str_vt, PN_FUNC(potion_str_at, 0));
+  potion_type_call_is(P, str_vt, PN_FUNC(potion_str_at, 0));
   potion_method(str_vt, "eval", potion_str_eval, 0);
   potion_method(str_vt, "lc", potion_str_lc, 0);
   potion_method(str_vt, "ucfirst", potion_str_ucfirst, 0);
@@ -616,7 +616,7 @@ void potion_str_init(Potion *P) {
   potion_method(str_vt, "ord", potion_str_ord, "|index=N");
   potion_method(str_vt, "cmp", potion_str_cmp, "str=o");
   
-  potion_type_call_is(byt_vt, PN_FUNC(potion_bytes_at, 0));
+  potion_type_call_is(P, byt_vt, PN_FUNC(potion_bytes_at, 0));
   potion_method(byt_vt, "append", potion_bytes_append, "str=S");
   potion_method(byt_vt, "length", potion_bytes_length, 0);
   potion_method(byt_vt, "size", potion_str_size, 0);

@@ -1925,8 +1925,8 @@ void Potion_Init_aio(Potion *P) {
   aio_udp_type = potion_class_type(P, aio_udp_vt);
   potion_define_global(P, PN_STR("Aio_udp"), aio_udp_vt);
   //potion_method(aio_udp_vt, "udp", aio_udp_new, 0);
-  potion_type_call_is(aio_udp_vt, PN_FUNC(aio_udp_get, "key=S"));
-  potion_type_callset_is(aio_udp_vt, PN_FUNC(aio_udp_set, "key=S,value=o"));
+  potion_type_call_is(P, aio_udp_vt, PN_FUNC(aio_udp_get, "key=S"));
+  potion_type_callset_is(P, aio_udp_vt, PN_FUNC(aio_udp_set, "key=S,value=o"));
   potion_type_constructor_is(aio_udp_vt, PN_FUNC(aio_udp_new, "|loop=o"));
   potion_method(P->lobby, "Aio_udp", aio_udp_new, "|loop=o");
 
@@ -1944,8 +1944,8 @@ void Potion_Init_aio(Potion *P) {
   PN aio_po_vt = potion_class(P, 0, aio_vt, po_ivars);
   aio_process_options_type = potion_class_type(P, aio_po_vt);
   potion_define_global(P, PN_STR("Aio_process_options"), aio_po_vt);
-  potion_type_call_is(aio_po_vt, PN_FUNC(aio_process_options_get, "key=S"));
-  potion_type_callset_is(aio_po_vt, PN_FUNC(aio_process_options_set, "key=S,value=o"));
+  potion_type_call_is(P, aio_po_vt, PN_FUNC(aio_process_options_get, "key=S"));
+  potion_type_callset_is(P, aio_po_vt, PN_FUNC(aio_process_options_set, "key=S,value=o"));
   potion_type_constructor_is(aio_po_vt, PN_FUNC(aio_process_options, 0));
   potion_method(P->lobby, "Aio_process_options", aio_process_options, 0);
 

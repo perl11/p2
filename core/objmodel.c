@@ -234,9 +234,12 @@ PN potion_type_new2(Potion *P, PNType t, PN self, PN name) {
   vt->name = name;
   return (PN)vt;
 }
-/// sets the default call method of the PNVtable
-void potion_type_call_is(PN vt, PN cl) {
+/// sets the default call method of the PNVtable.
+/// The vtable is old, the closure usually young: the write barrier keeps a minor collection
+/// from moving the closure behind the vtable's back (libp5 and aio set them after the boot)
+void potion_type_call_is(Potion *P, PN vt, PN cl) {
   ((struct PNVtable *)vt)->call = cl;
+  PN_TOUCH(vt);
 }
 /// get the default accessor (usually "at")
 PN potion_obj_get_call(Potion *P, PN obj) {
@@ -244,9 +247,10 @@ PN potion_obj_get_call(Potion *P, PN obj) {
   if (cl == PN_NIL) cl = P->call;
   return cl;
 }
-/// set default writer
-void potion_type_callset_is(PN vt, PN cl) {
+/// set default writer (with the write barrier, see potion_type_call_is)
+void potion_type_callset_is(Potion *P, PN vt, PN cl) {
   ((struct PNVtable *)vt)->callset = cl;
+  PN_TOUCH(vt);
 }
 /// get default writer
 PN potion_obj_get_callset(Potion *P, PN obj) {
@@ -865,7 +869,7 @@ void potion_lobby_init(Potion *P) {
   P->call = P->callset = PN_FUNC(potion_no_call, 0);
   
   PN mixin_vt = PN_VTABLE(PN_TVTABLE);
-  potion_type_call_is(mixin_vt, PN_FUNC(potion_object_new, 0));
+  potion_type_call_is(P, mixin_vt, PN_FUNC(potion_object_new, 0));
   potion_method(mixin_vt, "meta",  potion_get_metaclass, 0);
   
   potion_method(P->lobby, "about", potion_about, 0);

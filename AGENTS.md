@@ -752,8 +752,12 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   (strdup, as `p5_locmsg`/`p5_synfail` already do). Fixed in the `p5_tostr` blessed CODE/ARRAY/HASH paths, `p5_readpipe`,
   and every p5 die-message site (`p5oo.c`/`p5class.c`); `p5_meth` now copies `name` to a stack buffer before `p5_find`
   (a stringification under `P2_GCSTRESS` N=10 crashed in `vsnprintf`→`strlen` before).
-  All p5 and p6 tests, and the roast5/roast6 OK lists, pass at N=1..20 (JIT; the `-B` runs were verified
-  without the `-DP2_GCSTRESS` compile flag — the env var alone is a no-op). Run the p5 tests from the tree root too
+  A stress build (`#define P2_GCSTRESS 1` prepended to core/potion.h in a copy; config.inc `DEBUGFLAGS = -g -O1` for
+  gdb) crashed at most N in libp5's init until the vtable `call`/`callset` setters got their write barrier
+  (`potion_type_call_is(P, ..)`); since then test/p5/*.t match the normal output at N=1, 7, 13 (`-B`) except
+  **OPEN: test/p5/split-misc.t at N=13 and 19**: `my @z = (@ary = split(//)); say scalar(@z), scalar(@ary)` prints
+  empty counts; it depends on the whole file's allocations (dropping any later line moves it out of N=1..30).
+  Run the p5 tests from the tree root too
   (filehandle.t uses a path relative to it). Run the p6 tests from the tree root (`libsyntax-p6` is found relative to it). `N>=1000` passes everything.
 - **ASAN**: `make ASAN=1 CC=clang` (config.mak) in a copy of the tree, run with `ASAN_OPTIONS=detect_leaks=0:detect_stack_use_after_return=0`
   (the fake stacks hide the locals from the conservative GC) and `-B`: the x86 JIT crashes under ASAN. p5/p6 tests and the roast

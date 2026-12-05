@@ -759,8 +759,8 @@ void p5_table_init(Potion *P) {
    * container; the core callset is the put that returns the container, perl wants the
    * value. (No test in any mode uses the set callset's return as the container, and the
    * p2/p6/potion element forms send "put" as a message, not through the callset.) */
-  potion_type_callset_is(tpl_vt, PN_FUNC(p5aput, "key=o,value=o"));
-  potion_type_callset_is(PN_VTABLE(PN_TTABLE), PN_FUNC(p5tput, "key=o,value=o"));
+  potion_type_callset_is(P, tpl_vt, PN_FUNC(p5aput, "key=o,value=o"));
+  potion_type_callset_is(P, PN_VTABLE(PN_TTABLE), PN_FUNC(p5tput, "key=o,value=o"));
   potion_method(PN_VTABLE(PN_TTABLE), "keys", p5_keys, 0);   /* also resets the each iterator */
   potion_method(PN_VTABLE(PN_TTABLE), "values", p5_values, 0);
   potion_method(tpl_vt, "p5map", p5_map, "block=&");

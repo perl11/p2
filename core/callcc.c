@@ -260,5 +260,5 @@ PN potion_callcc(Potion *P, PN cl, PN self) {
 // callcc is the "here" method of lobby
 void potion_cont_init(Potion *P) {
   PN cnt_vt = PN_VTABLE(PN_TCONT);
-  potion_type_call_is(cnt_vt, PN_FUNC(potion_continuation_yield, 0));
+  potion_type_call_is(P, cnt_vt, PN_FUNC(potion_continuation_yield, 0));
 }
