@@ -1076,6 +1076,13 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   Gotcha for grammar authors: an optional `x:rule?` that does not match
   leaves the previous match's value in greg's slot (fixed three times now:
   anonsub, cfor; use an explicit `'' { $$ = PN_NIL }` alternative).
+- **OPEN: `eval STRING` sees no lexicals of its site.** The string is compiled as its own program
+  (`p5evalstr`, `lib/p5/p5eval.c`): `my $x = 5; eval q{print $x}` prints nothing. The named subs of `main`
+  are visible: `p5_defsub` (`lib/p5/p5oo.c`) also defines each one as a lobby global, a copy with an empty
+  signature (a nil signature makes the message send call it as a getter, `f()` then called the result).
+  op/eval.t's `recurse($l)` through `eval '..recurse($l)'` recurses with an undef `$l` until the depth limit
+  (3000 levels of eval STRING, else the C stack overflows) dies: 12 of its tests run instead of 36.
+  op/eval.t also loses the start of its stdout in some runs (rc 0, 0..36 `ok`), already before this.
 - **`eval`/`die`:** `eval { BLOCK }` (setjmp frame in `potion_p5_eval`,
   `core/objmodel.c`) returns the block value; `die`/`warn` are lobby
   methods, `$@` is a lobby global; an uncaught `die` exits 255. `die`/`warn` without a trailing newline say ` at FILE line N.` (the line of the statement: a statement that mentions them

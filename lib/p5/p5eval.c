@@ -54,6 +54,12 @@ static PN p5_evalstr(Potion *P, PN cl, PN self) {
   volatile int sig = p5_in_sig;
   struct PNParseRoot *roots = P->parse_roots; /* a syntax error longjmps out of a running parse */
   if (!PN_IS_STR(self)) return PN_NIL;
+  if (eval_str >= 3000) { /* each level takes C stack: a runaway recursion through eval STRING
+                             is an error, not a stack overflow (op/eval.t: an eval string does
+                             not see the lexicals of its site yet, recurse($l) got undef) */
+    p5_set_errsv(P, PN_STR("Deep recursion in eval STRING (3000 levels)\n"));
+    return PN_NIL;
+  }
   frame.prev = eval_top;
   eval_top = &frame;
   eval_str++;

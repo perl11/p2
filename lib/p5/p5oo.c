@@ -19,6 +19,7 @@
 
 static PN p5_blessed; /* uniq => class name */
 static PN p5_subs;    /* "Pkg::name" => closure */
+static PN p5_globsubs; /* "name" => true: the subs of main that p5_defsub made lobby globals */
 static PN p5_isa;     /* "Pkg" => list of parent names */
 static PN p5_pkgs;    /* "Pkg" => true */
 static PN p5_runtime_pkg = PN_NIL; /* the class of the method currently executing */
@@ -80,8 +81,33 @@ static PN p5_pkgnames(Potion *P, PN cl, PN self) { return p5_keys(P, p5_pkgs); }
 static PN p5_defsub(Potion *P, PN cl, PN self, PN name, PN closure) {
   const char *n, *c;
   PN rk = potion_str(P, "$P2::repl");
-  if (PN_STR_LEN(name) > 6 && !strncmp(PN_STR_PTR(name), "main::", 6) && potion_bind(P, P->lobby, rk) != PN_NIL) /* a sub of the p2 -d loop: a lobby global, the later inputs call it */
-    potion_define_global(P, potion_str2(P, PN_STR_PTR(name) + 6, PN_STR_LEN(name) - 6), closure);
+  if (PN_STR_LEN(name) > 6 && !strncmp(PN_STR_PTR(name), "main::", 6)) {
+    /* a sub of main is a lobby global too: an eval STRING (compiled as its own program, where
+     * the sub is no local) and the later inputs of the p2 -d loop call it by name. Not when the
+     * name is an interpreter method (a builtin), unless the p2 -d loop defines it */
+    PN shortn = potion_str2(P, PN_STR_PTR(name) + 6, PN_STR_LEN(name) - 6);
+    if (PN_IS_CLOSURE(closure)
+        && (potion_bind(P, P->lobby, shortn) == PN_NIL
+            || potion_table_at(P, PN_NIL, p5_globsubs, shortn) != PN_NIL
+            || potion_bind(P, P->lobby, rk) != PN_NIL)) {
+      /* a copy with an empty, not a nil signature: the message send of a lobby method with a
+       * nil signature already calls it (a getter), `f()` then called the result ("one"() is
+       * the index 0, "o"). The copy shares the code and the upvalue boxes; def_method renames
+       * it after the key, the sub itself keeps its name */
+      PN_SIZE ex = PN_CLOSURE(closure)->extra, i;
+      PN sig0 = PN_TUP0();
+      PN g = potion_closure_new(P, PN_CLOSURE(potion_fwd(closure))->method, PN_NIL, ex);
+      vPN(Closure) src = PN_CLOSURE(potion_fwd(closure)); /* the allocations may move them */
+      vPN(Closure) dst = PN_CLOSURE(potion_fwd(g));
+      for (i = 0; i < ex; i++) dst->data[i] = src->data[i];
+      dst->name = src->name;
+      if (src->sig == PN_NIL) dst->sig = potion_fwd(sig0);
+      else { dst->sig = src->sig; dst->arity = src->arity; dst->minargs = src->minargs; }
+      PN_TOUCH(g);
+      potion_table_set(P, p5_globsubs, shortn, PN_TRUE);
+      potion_define_global(P, shortn, g);
+    }
+  }
   n = PN_STR_PTR(name); c = strrchr(n, ':');
   if (c && c > n && c[-1] == ':') /* Pkg::name: Pkg is a class */
     potion_table_set(P, p5_pkgs, potion_str2(P, (char *)n, c - 1 - n), PN_TRUE);
@@ -512,6 +538,7 @@ void p5_oo_init(Potion *P) {
   potion_method(P->lobby, "p5next", p5_next, "pkg=o,sub=o,kind=o,inv=o,args=o");
   p5_blessed = potion_table_empty(P); potion_gc_root(P, &p5_blessed);
   p5_subs = potion_table_empty(P);    potion_gc_root(P, &p5_subs);
+  p5_globsubs = potion_table_empty(P); potion_gc_root(P, &p5_globsubs);
   p5_isa = potion_table_empty(P);     potion_gc_root(P, &p5_isa);
   p5_pkgs = potion_table_empty(P);    potion_gc_root(P, &p5_pkgs);
   potion_method(P->lobby, "bless", p5_bless, "ref=o|cls=o");
