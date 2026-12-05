@@ -1,7 +1,7 @@
 #!perl
 # select: the previous handle (the name main::STDOUT, a lexical handle itself), a bareword is a
 # handle, print STDOUT is not redirected by select
-my $tmp = "/tmp/p2-select-$$.out";
+my $tmp = "p2-select-$$.tmp";                       # the working directory: no /tmp on windows
 print select, "\n";                                  #=> main::STDOUT
 open my $fh, ">", $tmp or die;
 my $p = select($fh);

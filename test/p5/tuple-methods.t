@@ -42,7 +42,9 @@ say $joined; #=> 1, 2, 3
 my @clone = @arr->clone;
 say @clone->length; #=> 3
 
-# Tuple cmp (lexicographic)
+# Tuple cmp (lexicographic), the method: the operator `@arr cmp @other` compares the
+# stringified arrays, ARRAY(0x..), i.e. their addresses
 my @other = (1, 2, 4);
-my $cmp = @arr cmp @other;
-say $cmp; #=> -1
+say @arr->cmp(\@other); #=> -1
+say @other->cmp(\@arr); #=> 1
+say @arr->cmp([1, 2, 3]); #=> 0
