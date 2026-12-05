@@ -383,6 +383,10 @@ static char p5_noargs[512][32];
 static int p5_noargs_n;
 static int p5_noargsub(const char *name, long len) {
   int i;
+  /* the compile time words take no arguments: __LINE__ + 2 is a sum */
+  if ((len == 8 && (!strncmp(name, "__LINE__", 8) || !strncmp(name, "__FILE__", 8)))
+      || (len == 11 && !strncmp(name, "__PACKAGE__", 11)))
+    return 1;
   for (i = 0; i < p5_noargs_n; i++)
     if (!strncmp(p5_noargs[i], name, len) && p5_noargs[i][len] == 0) return 1;
   return 0;
@@ -1598,12 +1602,26 @@ static PN p5_qname(Potion *P, PN n);
 static int p5_macro_call(Potion *P, long lineno, PN line, PN m, PN args);
 /* the bareword c (a one MSG tuple): a call of a known sub */
 static PN p5_pad_args(Potion *P, PN name, PN items);
+static const char *p5_cur_filename; /* the file being parsed (G->filename), for __FILE__ */
+/* __PACKAGE__, __LINE__, __FILE__ (the MSG m): their value, else nil. The actions run in source
+ * order: lineno is the line of the word */
+static PN p5_compile_word(Potion *P, long lineno, PN line, PN m) {
+  const char *w;
+  if (!PN_IS_STR(PN_S(m, 0))) return PN_NIL;
+  w = PN_STR_PTR(PN_S(m, 0));
+  if (!strcmp(w, "__PACKAGE__"))
+    return potion_source(P, AST_VALUE, potion_str(P, p5_pkg[0] ? p5_pkg : "main"), PN_NIL, PN_NIL, lineno, line);
+  if (!strcmp(w, "__LINE__"))
+    return potion_source(P, AST_VALUE, PN_NUM(lineno), PN_NIL, PN_NIL, lineno, line);
+  if (!strcmp(w, "__FILE__"))
+    return potion_source(P, AST_VALUE, potion_str(P, p5_cur_filename ? p5_cur_filename : "-"), PN_NIL, PN_NIL, lineno, line);
+  return PN_NIL;
+}
 static PN p5_bare_call(Potion *P, long lineno, PN line, PN c) {
   PN m = PN_TUPLE_AT(c, 0);
   if (PN_S(m, 1) == PN_NIL && p5_macro_call(P, lineno, line, m, PN_NIL))
     return potion_source(P, AST_EXPR, c, PN_NIL, PN_NIL, lineno, line);
-  if (PN_IS_STR(PN_S(m, 0)) && !strcmp(PN_STR_PTR(PN_S(m, 0)), "__PACKAGE__"))
-    return potion_source(P, AST_VALUE, potion_str(P, p5_pkg[0] ? p5_pkg : "main"), PN_NIL, PN_NIL, lineno, line);
+  { PN cw = p5_compile_word(P, lineno, line, m); if (cw != PN_NIL) return cw; }
   if (p5_pkg[0] && PN_S(m, 1) == PN_NIL && PN_IS_STR(PN_S(m, 0)) && !strstr(PN_STR_PTR(PN_S(m, 0)), "::")) {
     PN qn = p5_qname(P, PN_S(m, 0));
     if (p5_is_subname(PN_STR_PTR(qn), PN_STR_LEN(qn))) { PN_SRC(m)->a[0] = PN_SRC(qn); PN_TOUCH(m); }
@@ -6312,13 +6330,14 @@ expr = o:fhop - "STDERR" !utfw - l:listexprs
         { $$ = p5_call_padded(P, G->lineno, P->line, "split",
                  PN_PUSH(PN_TUP(potion_source(P, AST_VALUE, PN_STRN("\001", 1), PN_NIL, PN_NIL, G->lineno, P->line)),
                          PN_AST(MSG, PN_STR("$_")))) }
-    | "split" !utfw - list-start - c:splitpat - comma - l:listexprs - list-end -
+    # split /re/ => STR: the fat comma is a comma after a pattern (op/yadayada.t)
+    | "split" !utfw - list-start - c:splitpat - (comma | "=>") - l:listexprs - list-end -
         { $$ = p5_call_padded(P, G->lineno, P->line, "split", p5_prepend(P, c, l)) }
     | "split" !utfw - list-start - c:splitpat - list-end -
         { $$ = p5_call_padded(P, G->lineno, P->line, "split", PN_PUSH(PN_TUP(c), PN_AST(MSG, PN_STR("$_")))) }
     | "split" !utfw - c:splitpat - &(semi | '}' | ')' | !.)
         { $$ = p5_call_padded(P, G->lineno, P->line, "split", PN_PUSH(PN_TUP(c), PN_AST(MSG, PN_STR("$_")))) }
-    | "split" !utfw - c:splitpat - comma - l:listexprs
+    | "split" !utfw - c:splitpat - (comma | "=>") - l:listexprs
         { $$ = p5_call_padded(P, G->lineno, P->line, "split", p5_prepend(P, c, l)) }
     | "printf" !utfw - "STDERR" !utfw - l:listexprs  { $$ = p5_printf_fh(P, G->lineno, P->line, PN_NIL, "eprint", l) }
     | "printf" !utfw - "STDOUT" !utfw - l:listexprs  { $$ = p5_printf_fh(P, G->lineno, P->line, PN_NIL, "p5lprint", l) }
@@ -6716,7 +6735,9 @@ calllist = u:p5nunary - list-start - list-end -   # length(): the function of $_
              else { PN_SRC(m)->a[1] = PN_SRC(PN_AST(LIST, p5_pad_args(P, m, l))); PN_TOUCH(m); $$ = PN_TUP(m); } }
          # a constant (a sub with an empty prototype) without parentheses: CONST, CONST->[1], CONST->{k}
          | &( < [A-Za-z_] [A-Za-z0-9_]* > &{ p5_noargsub(yytext, (long)strlen(yytext)) } ) m:name -
-           { p5_qualify_call(P, m); PN_SRC(m)->a[1] = PN_SRC(PN_AST(LIST, PN_NIL)); PN_TOUCH(m); $$ = PN_TUP(m) }
+           { PN cw = p5_compile_word(P, G->lineno, P->line, m);
+             if (cw != PN_NIL) $$ = PN_TUP(cw);
+             else { p5_qualify_call(P, m); PN_SRC(m)->a[1] = PN_SRC(PN_AST(LIST, PN_NIL)); PN_TOUCH(m); $$ = PN_TUP(m); } }
 # perl's two evals: entertry (eval BLOCK, caught die) and entereval (eval EXPR, parsed at run time).
 # EXPR is a named unary operand: `eval "a", "b"` is (eval "a"), "b".
 blockeval  = "eval" !utfw - b:block   { $$ = PN_AST(EXPR, PN_TUP(PN_AST3(MSG, PN_STR("p5eval"), PN_NIL, b))) }
@@ -8188,6 +8209,8 @@ PN p2_parse(Potion *P, PN code, char *filename) {
 #endif
 
   G->filename = filename;
+  const char *old_cur_filename = p5_cur_filename;
+  p5_cur_filename = filename;
   root.ss = &G->ss; root.vals = &G->vals; root.nvals = &G->valslen;
   root.prev = P->parse_roots;
   root.abort = p5_parse_abort; root.parse = G;
@@ -8200,6 +8223,7 @@ PN p2_parse(Potion *P, PN code, char *filename) {
     fprintf(stderr, "%s", PN_STR_PTR(code));
   }
   p5_parse_depth--;
+  p5_cur_filename = old_cur_filename;
   P->parse_roots = root.prev;
   p5_bm_reset(NULL);
   YY_NAME(parse_free)(G);
