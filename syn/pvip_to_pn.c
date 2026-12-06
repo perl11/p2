@@ -729,10 +729,22 @@ static PN p6_multi_proto(Potion *P, PVIPNode *node, PN name, PVIPNode *params, P
       if (PN_TUPLE_LEN(names) >= P6_MULTI_MAX) continue;
       {
         PVIPNode *w = p6_param_where(pn);
+        PVIPNode *lit = pn->children.size > 1 ? pn->children.nodes[1] : NULL;
         char ab[16];
+        PN argv;
         snprintf(ab, sizeof ab, "$__m%d", (int)PN_TUPLE_LEN(names));
+        argv = potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STRN(ab, strlen(ab)), PN_NIL, PN_NIL, 1, PN_NIL)), PN_NIL, PN_NIL, 1, PN_NIL);
+        if (lit && (lit->type == PVIP_NODE_INT || lit->type == PVIP_NODE_NUMBER || lit->type == PVIP_NODE_STRING)) {
+          /* multi fib(1) { 1 }: a literal parameter matches that value; with the literal's type it is more specific
+           * than a typed parameter (Int $n), so it is tried first */
+          descs = PN_PUSH(descs, lit->type == PVIP_NODE_INT ? PN_PUSH(PN_TUP(PN_NUM('=')), PN_NUM((long)lit->iv)) : PN_NIL);
+          wheres = PN_PUSH(wheres, CALL(PN_STRN("p6_smartmatch", 13), LIST(TUP2(argv, pvip_to_pn(P, lit)))));
+          names = PN_PUSH(names, PN_STRN("$_", 2));
+          types = PN_PUSH(types, lit->type == PVIP_NODE_INT ? PN_STRN("Int", 3) : lit->type == PVIP_NODE_STRING ? PN_STRN("Str", 3) : PN_STRN("", 0));
+          continue;
+        }
         descs = PN_PUSH(descs, w ? p6_where_desc(P, w) : PN_NIL);
-        wheres = PN_PUSH(wheres, w ? p6_where_cond(P, w, potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STRN(ab, strlen(ab)), PN_NIL, PN_NIL, 1, PN_NIL)), PN_NIL, PN_NIL, 1, PN_NIL)) : PN_NIL);
+        wheres = PN_PUSH(wheres, w ? p6_where_cond(P, w, argv) : PN_NIL);
       }
       names = PN_PUSH(names, pnm != PN_NIL ? pnm : PN_STRN("$_", 2));
       types = PN_PUSH(types, ty && PVIP_node_category(ty->type) == PVIP_CATEGORY_STRING && ty->pv ? PN_STRN(ty->pv->buf, ty->pv->len) : PN_STRN("", 0));
@@ -1697,6 +1709,9 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
       /* &infix:<+>: a user operator sub if there is one, else the builtin op as a closure */
       return CALL(PN_STRN("p6_funcref", 10), LIST(TUP2(EXPR(MSG(strip_sigil(P, node), PN_NIL)),
                                                        p6_op_proto(P, node, node->pv->buf + 8, node->pv->len - 9))));
+    if (node->pv && node->pv->len > 1 && node->pv->buf[0] == '$' && node->pv->buf[1] >= '0' && node->pv->buf[1] <= '9')
+      /* $0, $1: the groups of the last regex match */
+      return CALL(PN_STRN("p6_capture", 10), LIST(PN_TUP(SRC(VALUE, PN_NUM(strtol(node->pv->buf + 1, NULL, 10))))));
     return EXPR(MSG(strip_sigil(P, node), PN_NIL));
 
   case PVIP_NODE_MY: {
@@ -2774,7 +2789,8 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
   case PVIP_NODE_END:   return p6_call(P, node, "p6_end");
 
   /* --- p6-specific (30%): emit runtime calls into libp6 --- */
-  case PVIP_NODE_RANGE:    return p6_call(P, node, "p6_range");
+  case PVIP_NODE_RANGE:    /* a ^.. b, a ..^ b, a ^..^ b: the third child says which end is excluded */
+    return p6_call(P, node, node->children.size == 3 ? "p6_range_x" : "p6_range");
   case PVIP_NODE_REDUCE:   return p6_call(P, node, "p6_reduce");
   case PVIP_NODE_INFIXREF: { /* &[op] */
     PVIPNode *on = node->children.nodes[0];

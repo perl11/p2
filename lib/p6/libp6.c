@@ -621,6 +621,32 @@ PN p6_range(Potion *P, PN cl, PN self, PN a, PN b) {
   }
   return t;
 }
+/* an end of a range equals its endpoint (a number or a string) */
+static int p6_range_at(PN v, PN end) {
+  if (PN_IS_STR(v) && PN_IS_STR(end))
+    return PN_STR_LEN(v) == PN_STR_LEN(end) && !memcmp(PN_STR_PTR(v), PN_STR_PTR(end), PN_STR_LEN(v));
+  if (PN_IS_NUM(v) && PN_IS_NUM(end)) return p6c_dbl(v) == p6c_dbl(end);
+  return 0;
+}
+/* a ^.. b (flags 1), a ..^ b (2), a ^..^ b (3): the range without the excluded endpoints */
+PN p6_range_x(Potion *P, PN cl, PN self, PN a, PN b, PN flags) {
+  PN t = p6_range(P, cl, self, a, b), r;
+  long f = PN_IS_INT(flags) ? PN_INT(flags) : 0, lo = 0, hi, i;
+  if (!PN_IS_TUPLE(t)) return t;
+  hi = (long)PN_TUPLE_LEN(t);
+  if ((f & 1) && hi > lo && p6_range_at(PN_TUPLE_AT(t, lo), a)) lo++;
+  if ((f & 2) && hi > lo && p6_range_at(PN_TUPLE_AT(t, hi - 1), b)) hi--;
+  if (lo == 0 && hi == (long)PN_TUPLE_LEN(t)) return t;
+  r = PN_TUP0();
+  for (i = lo; i < hi; i++) r = PN_PUSH(r, PN_TUPLE_AT(t, i));
+  return r;
+}
+/* $0, $1, ..: group n of the last regex match (core/regex.c publishes the groups as @^M, 0 the whole match) */
+PN p6_capture(Potion *P, PN cl, PN self, PN n) {
+  PN m = potion_send(P->lobby, potion_str(P, "@^M"));
+  long i = PN_IS_INT(n) ? PN_INT(n) + 1 : 1;
+  return PN_IS_TUPLE(m) && i < (long)PN_TUPLE_LEN(m) ? PN_TUPLE_AT(m, i) : PN_NIL;
+}
 /* %h in boolean context (p6_cond): true when it has keys */
 static PN p6_table_bool(Potion *P, PN cl, PN self) {
   PN n = potion_send(self, PN_STR("length"));
@@ -2525,6 +2551,8 @@ void Potion_Init_libp6(Potion *P) {
 
   /* 8. List / range */
   P6_METHOD(p6_range,     "a=o,b=o");
+  P6_METHOD(p6_range_x,   "a=o,b=o,f=o");
+  P6_METHOD(p6_capture,   "n=o");
   P6_METHOD(p6_subst,     "s=o,p=o,r=o,g=o");
   P6_METHOD(p6_cross,     "a=o,b=o");
   P6_METHOD(p6_reduce,    "a=o,b=o");

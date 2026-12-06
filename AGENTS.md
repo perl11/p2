@@ -323,8 +323,18 @@ to this metric — it undercounts remaining semantic bugs. Prefer `prove`
     DELIM line to end the statement (raku requires it). Test: `test/p6/heredoc.p6`.
   - POD edge cases
   - `goto` (raku's `goto` takes a Label; `goto &sub` is not spec-conformant)
+  - done (test/p6/grammar-misc.p6): `..^` / `^..` / `^..^` (a RANGE node with a third child, `p6_range_x`),
+    `$0`/`$1` (`p6_capture`: the `@^M` groups of core/regex.c), anonymous `$`/`@`/`%` parameters,
+    `{ .. } if/unless COND;`, `orelse` (as `//`), `!<` `!>` `!<=` `!>=` `!==` `!eq` `!ne` (their
+    complements), `proto`/`multi` without `sub` (`funcdef_nosub`, only after those words), literal multi
+    parameters (`multi fib(1)`: a where-condition with the literal's type, so it sorts before `Int $n`).
+    Seen and still open: `my regex/token`, `::('Name')`, `role R[::T]`, `»+«` / `-«` hypers, `==>` feeds,
+    `has ($.a, $.b)`, `BEGIN { }` as a value, `(x with $y)`, `m{..}` / `m:i/../`, `$=pod`, `--> 2` return
+    constants, `Any` type objects as undefined (`Any // 2` works, `Any orelse 2` parses too now).
   Pick one at a time via the sampling+bisect loop above; don't try to
-  find "the" fix, there isn't one.
+  find "the" fix, there isn't one. Localizing: binary-search the longest prefix of top-level
+  segments that `p2 -6 -c` accepts, then descend into the failing `{ }` block by statement chunks;
+  the 744 parse failures cut this way are a long tail (no construct in more than ~10 files).
 - **`** Invalid tuple cmp type` fatal is fixed** — it was in
   `potion_tuple_cmp` (the list's `cmp` method, core/table.c), whose
   `default:` case fataled when a list was compared with the `.cmp` method

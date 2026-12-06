@@ -20,6 +20,11 @@ v0.4
 	arguments of `use`, `use lib` with a computed directory, Map.new.
 	Fixed: anonymous `sub ($a, $b) {..}` lost its signature, and a class
 	list of a native sub or CStruct shifted its entries after a nil one.
+	* p6 grammar: `..^`, `^..`, `^..^` ranges, `$0`/`$1` match groups,
+	anonymous `$`/`@` parameters, `{ .. } if COND;`, `orelse`, negated
+	comparisons (`!<`, `!==`, `!eq`, ..), `proto`/`multi` without `sub`,
+	literal multi parameters (`multi fib(1)`). roast6: 723 of 1463 files
+	exit 0 (was 689).
 	* Perl XS modules: lib/p5/ExtUtils-ParseXS converts .xs files into C
 	for p2's emulation of the perl API (p2xs.h), bin/p2xs builds and
 	installs them, XSLoader::load and DynaLoader::bootstrap load them.
