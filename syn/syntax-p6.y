@@ -1257,7 +1257,7 @@ lambda =
         $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_LAMBDA, p, b);
     }
     | b:block { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_LAMBDA, b); }
-    | {p=NULL; } 'sub' ![-a-zA-Z0-9] - ( !'{' p:params)? - b:block {
+    | {p=NULL; } 'sub' ![-a-zA-Z0-9] - ( '(' - p:params? - ( rettype - )? ')' | !'{' p:params )? - b:block {
         if (!p) {
             p = PVIP_node_new_children(&(G->data), PVIP_NODE_PARAMS);
         }
