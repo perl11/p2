@@ -756,12 +756,20 @@ PN potion_lobby_say(Potion *P, PN cl, PN self) {
   return PN_STR0;
 }
 
+/* the vtables are old (calloc'ed), the names young: write barriers, else a minor collection leaves
+ * vt->name pointing into the freed nursery (the next major mark crashed) */
 static void potion_init_class_reference(Potion *P, PN name, PN vt) {
   char meta_str[strlen("<metaclass: >") + PN_STR_LEN(name) + 1];
+  PN mname;
+  struct PNVtable *meta;
   potion_send(P->lobby, PN_def, name, vt);
-  ((struct PNVtable *)vt)->name = name;
   sprintf(meta_str, "<metaclass: %s>", PN_STR_PTR(name));
-  ((struct PNVtable *)vt)->meta->name = potion_str(P, meta_str);
+  mname = potion_str(P, meta_str);
+  ((struct PNVtable *)vt)->name = name;
+  PN_TOUCH(vt);
+  meta = ((struct PNVtable *)vt)->meta;
+  meta->name = mname;
+  PN_TOUCH((PN)meta);
 }
 
 void potion_define_global(Potion *P, PN name, PN val) {
