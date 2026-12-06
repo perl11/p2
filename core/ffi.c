@@ -267,15 +267,14 @@ static PN potion_ffi_invoke(Potion *P, PN cl, PN self, PN a0, PN a1, PN a2, PN a
 /** a function value calling fn: a closure of as many arguments as the signature has.
     Up to 12 arguments. */
 PN potion_ffi_func(Potion *P, void *fn, const char *types, PN name) {
-  PN sig = PN_TUP0(), cl, ts;
-  int k, n = (int)strlen(types) - 1;
+  PN ts = potion_str(P, types), sig = PN_TUP0(), cl; /* types may be a GC string's bytes: copy before allocating */
+  int k, n = (int)PN_STR_LEN(ts) - 1;
   if (n > 12) n = 12;
   for (k = 0; k < n; k++) {
     char nm[8];
     snprintf(nm, sizeof nm, "a%d", k);
     sig = PN_PUSH(sig, potion_str(P, nm));
   }
-  ts = potion_str(P, types);
   cl = potion_closure_new(P, (PN_F)potion_ffi_invoke, n ? sig : PN_NIL, 2);
   PN_CLOSURE(cl)->data[0] = PN_NUM((intptr_t)fn);
   PN_CLOSURE(cl)->data[1] = ts;
