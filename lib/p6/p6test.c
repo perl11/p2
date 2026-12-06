@@ -77,32 +77,48 @@ static void p6t_diag_got(Potion *P, const char *a, const char *b, int neg) {
   if (neg) fprintf(stderr, "#   got: '%s'\n#   expected: anything else\n", a);
   else fprintf(stderr, "#   expected: '%s'\n#        got: '%s'\n", b, a);
 }
+/* the texts of two values, malloc'ed: p6t_str returns a pointer into a GC string, and the second stringification
+ * (and the report) allocates, a list is joined: a collection there moved the first one (S32-list/grep-kv.t crashed) */
+static void p6t_strs(Potion *P, PN x, PN y, char **a, char **b) {
+  char bx[64], by[64];
+  *a = strdup(p6t_str(P, x, bx, sizeof bx));
+  *b = strdup(p6t_str(P, y, by, sizeof by));
+  if (!*a || !*b) potion_allocation_error();
+}
 PN p6t_is(Potion *P, PN cl, PN self, PN got, PN expected, PN desc) {
-  char ba[64], bb[64];
-  const char *a = p6t_str(P, got, ba, sizeof ba), *b = p6t_str(P, expected, bb, sizeof bb);
-  int ok = strcmp(a, b) == 0;
+  char *a, *b;
+  int ok;
+  p6t_strs(P, got, expected, &a, &b);
+  ok = strcmp(a, b) == 0;
   p6t_report(ok, desc);
   if (!ok) p6t_diag_got(P, a, b, 0);
+  free(a); free(b);
   return ok ? PN_TRUE : PN_FALSE;
 }
 PN p6t_isnt(Potion *P, PN cl, PN self, PN got, PN expected, PN desc) {
-  char ba[64], bb[64];
-  const char *a = p6t_str(P, got, ba, sizeof ba), *b = p6t_str(P, expected, bb, sizeof bb);
-  int ok = strcmp(a, b) != 0;
+  char *a, *b;
+  int ok;
+  p6t_strs(P, got, expected, &a, &b);
+  ok = strcmp(a, b) != 0;
   p6t_report(ok, desc);
   if (!ok) p6t_diag_got(P, a, b, 1);
+  free(a); free(b);
   return ok ? PN_TRUE : PN_FALSE;
 }
 /* is-deeply / eqv: structural equality of lists, tables and scalars */
 static int p6t_deep(Potion *P, PN a, PN b) {
-  char ba[64], bb[64];
+  char *sa, *sb;
+  int eq;
   PN_SIZE i;
   if (PN_IS_TUPLE(a) || PN_IS_TUPLE(b)) {
     if (!(PN_IS_TUPLE(a) && PN_IS_TUPLE(b)) || PN_TUPLE_LEN(a) != PN_TUPLE_LEN(b)) return 0;
     for (i = 0; i < PN_TUPLE_LEN(a); i++) if (!p6t_deep(P, PN_TUPLE_AT(a, i), PN_TUPLE_AT(b, i))) return 0;
     return 1;
   }
-  return strcmp(p6t_str(P, a, ba, sizeof ba), p6t_str(P, b, bb, sizeof bb)) == 0;
+  p6t_strs(P, a, b, &sa, &sb);
+  eq = strcmp(sa, sb) == 0;
+  free(sa); free(sb);
+  return eq;
 }
 PN p6t_is_deeply(Potion *P, PN cl, PN self, PN got, PN expected, PN desc) {
   int ok = p6t_deep(P, got, expected);
