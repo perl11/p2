@@ -1,5 +1,11 @@
 v0.4
 
+	* Perl XS modules: lib/p5/ExtUtils-ParseXS converts .xs files into C
+	for p2's emulation of the perl API (p2xs.h), bin/p2xs builds and
+	installs them, XSLoader::load and DynaLoader::bootstrap load them.
+	Tested with MIME::Base64 and Digest::MD5 (make test.xs).
+	`use Module LIST` / `require Module` now load Module.pm from @INC
+	(use lib, -I) and import with Exporter semantics.
 	* Implemented the JIT method cache (vtable->mcache) for x86, AArch64
 	and PPC32: a uniq to khash bucket index map, free of GC pointers.
 	* Fixed the minor GC dropping live interned strings (method names of

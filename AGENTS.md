@@ -1334,6 +1334,31 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   `OP_TAILCALL`, constants other than ints/strings/doubles/bigints/tuples fail the emit, C protos cannot be dumped as bytecode,
   `callcc` continuations and the `-d` debugger do not see compiled frames, p5 `p5callv` packs >12 args only for `$__a0` subs.
 
+- **perl XS modules** (`lib/p5/ExtUtils-ParseXS`, `lib/p5/p5xs.c`): `perl lib/p5/ExtUtils-ParseXS/bin/p2xs [-o blib] DIST-DIR|X.xs`
+  converts with our ExtUtils::ParseXS (runs under the system perl, xsubpp-shaped C), compiles it with `-DP2` against the perl API
+  emulation `p2xs/p2xs.h` (+ `p2xs.c`, compiled into every module, hidden visibility) and libp2 into
+  `blib/arch/auto/Mod/Name/Name.so`; `XSLoader::load` / `DynaLoader::bootstrap` (natives in libp5) dlopen it and call
+  `p2xs_init(P, boot_Mod__Name)`. `make test.xs` (`test/xs.sh`, skips on Windows / without perl) builds test/xs/{XSTest,
+  MIME-Base64, Digest-MD5}. `tools/gen-perlapi.pl CORE-DIR` regenerates `p2xs_vars.[ch]` (every PL_ variable p2xs.h lacks, a
+  zero global) and `ExtUtils/ParseXS/PerlAPI.pm` (perl 5.42's API names: the converter reports what a module uses that
+  p2xs lacks). Design: an XSUB is a native with 12 optional parameters defaulting to PN_P5NOARG (`items` = the count up to
+  the sentinel); SVs are malloc'ed and refcounted, p2 aggregates/code/handles are reached through a GC rooted registry slot,
+  a blessed or magic referent is a `P2XS::Box` object (2 integer ivars: tag, SV pointer; never freed, no DESTROY); a croak
+  longjmps to the trampoline, which cleans up and dies in p2. Module loading in the parser: `use`/`require Module` inline
+  Module.pm from @INC once per program (`p5_use_module`; not found: the old no-op; p2 cannot parse it: a warning and the
+  no-op, `p5_soft_parse`), then `p5import(..)` (Exporter semantics, subs only, lib/p5/p5oo.c); a module whose source calls
+  XSLoader::load is booted at parse time (`p5_xs_preload`) so its XSUB names are known: calls in the package are qualified,
+  `\&Pkg::xsub` and >12 argument calls go through `p5subref` (an XSUB is a lobby global, its bare message would call it).
+  Open: more than 12 arguments only through p5callv (method calls, code refs, qualified calls of XSUBs known at parse time),
+  a JIT call site compiled before any XS module was known pads with nil (8 slots, a trailing undef counts as missing);
+  arguments are copies (modifying `ST(i)` writes back only for array/hash elements, globals and scalar references; growing
+  a caller's array makes a new tuple the caller does not see); a byte string result with bytes >= 0x80 is latin-1
+  characters (UTF-8), so it is not `eq` to p2's raw-byte `pack("H*")` (Digest-MD5 t/md5-aaa.t); `PerlIO_read` reads the fd,
+  not p5file.c's buffer; p2xs builds no Windows DLL; the converter lacks OUTLIST, INTERFACE, OVERLOAD, CASE, C++ XSUBs; no
+  OP/pad/regexp internals, no tie magic get/set. p5 gaps seen on the way: `f(\%h, "k")` passes 3 arguments, a list in
+  method arguments is not flattened (`->add(split //, $s)`), a top-level `open(FILE, ..)` handle is a local, so `*FILE{IO}`
+  is empty (Digest-MD5 t/files.t).
+
 ## Process notes for whoever continues this
 
 - Foreach new class or method, ensure test coverage for potion, p5 or p6 tests.

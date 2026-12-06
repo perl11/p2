@@ -7,12 +7,14 @@ It is still vaporware, only the compiler and vm and some libraries work so far.
 Not the parser, compile-time type optimizations (*so far everything is dynamic*),
 threaded coroutines, thread-safe GC, not many libraries, no ffi.
 
-Problem will arise with XS code, since the VM is different, and not
-all XS API functions can be supported. It should be much easier to
-use XS-like functionality with the new FFI, or by using extension
-libraries with native calls. See `lib/readline`. So we will loose
-40% of CPAN code, but will win on performance, expressibility and
-compile-time error checking when binding libs.
+XS code needs a conversion, since the VM is different, and not all
+XS API functions can be supported. XS modules are supported by converting them: `lib/p5/ExtUtils-ParseXS`
+(our ExtUtils::ParseXS, `bin/p2xs`) turns a `.xs` file into C for an
+emulation of the perl API (`p2xs/p2xs.h`), and `XSLoader::load` /
+`DynaLoader::bootstrap` load the result. See *XS modules* in
+`doc/p2-extensions.md`. New
+bindings are easier with the FFI or with extension libraries with
+native calls, see `lib/readline`.
 
 `use p2;` or `-E` will enable the following extended features:
 
@@ -273,3 +275,26 @@ e.g.
 
 This will work because loading a new syntax can be done at
 run-time and a block has scoped types and mixins.
+
+### XS modules
+
+Perl XS extensions are converted, not run against libperl:
+
+    perl lib/p5/ExtUtils-ParseXS/bin/p2xs -o blib MIME-Base64-3.16
+    p2 -Iblib/lib -Iblib/arch -e 'use MIME::Base64; print encode_base64("p2")'
+
+`bin/p2xs` runs our `ExtUtils::ParseXS` (under the system perl) on each
+`.xs` file, compiles the generated C with `p2xs/p2xs.h`, an emulation of
+the perl API (SV/AV/HV/CV/GV, the argument stack, mortals, croak,
+`call_sv`, PerlIO on file descriptors, typemaps), and installs
+`blib/arch/auto/Mod/Name/Name.so` plus the `.pm` files. `use Module`
+loads `Module.pm` from `@INC`; its `XSLoader::load` (or
+`DynaLoader::bootstrap`, both built into p2) loads the shared library
+and registers the XSUBs. The converter warns about perl API functions a
+module uses that p2xs does not provide (the list comes from perl's own
+headers, `tools/gen-perlapi.pl`). Tests: `make test.xs`.
+
+Not supported: DESTROY, tie magic get/set, OP/pad/regexp internals,
+OUTLIST/INTERFACE/OVERLOAD/CASE in .xs files, Windows; more than 12
+arguments only through method calls, code references or qualified
+calls; byte strings with bytes >= 0x80 come back as latin-1 characters.

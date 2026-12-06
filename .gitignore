@@ -87,3 +87,4 @@
 /*.txt
 test/p5/*.tmp
 aio-fs-event.tmp
+/test/xs/blib

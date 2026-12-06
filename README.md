@@ -196,8 +196,11 @@ However, some warnings:
 - No type checks, bounds-check elimination and type optimizations
   yet.
 
-- no XS converter yet. Should be trivial though to target the most
-  important perl5.h API's though.
+- XS modules work via a converter, `lib/p5/ExtUtils-ParseXS`: `perl
+  lib/p5/ExtUtils-ParseXS/bin/p2xs DIST-DIR` builds a perl XS dist
+  (tested: MIME::Base64, Digest::MD5) for p2, and `use Module` loads it.
+  Not all of the perl API is emulated (no DESTROY, no tie magic, no
+  OP/pad/regexp internals, no Windows build yet), see `doc/p2-extensions.md`.
 
 ## ~ compiler backends ~
 

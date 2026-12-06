@@ -1,0 +1,25 @@
+#!/usr/bin/perl
+# xsubpp for p2: compiles an XS file into C for p2's perl API emulation (see ExtUtils::ParseXS).
+#   xsubpp [-typemap FILE]... [-output FILE] [-prototypes|-noprototypes] [-nolinenumbers] FILE.xs
+use strict;
+use warnings;
+use File::Basename qw(dirname);
+use lib dirname(__FILE__) . '/../lib';
+use ExtUtils::ParseXS;
+
+my %args = (typemap => []);
+while (@ARGV && $ARGV[0] =~ /^-/) {
+  my $o = shift;
+  if ($o eq '-typemap') { push @{ $args{typemap} }, shift }
+  elsif ($o eq '-output' || $o eq '-o') { $args{output} = shift }
+  elsif ($o eq '-prototypes') { $args{prototypes} = 1 }
+  elsif ($o eq '-noprototypes') { $args{prototypes} = 0 }
+  elsif ($o eq '-nolinenumbers') { $args{linenumbers} = 0 }
+  elsif ($o =~ /^-(?:noversioncheck|versioncheck|except|noargtypes|hiertype|noinout|C\+\+|v)$/) { }
+  elsif ($o eq '-csuffix' || $o eq '-s') { shift }
+  else { die "xsubpp: unknown option $o\n" }
+}
+my $file = shift or die "usage: xsubpp [-typemap FILE]... [-output FILE] FILE.xs\n";
+my $pxs = ExtUtils::ParseXS->new;
+$pxs->process_file(%args, filename => $file);
+exit($pxs->report_error_count ? 1 : 0);

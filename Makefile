@@ -1,6 +1,6 @@
 # posix (linux, bsd, osx, solaris) + mingw with gcc/clang only
 .SUFFIXES: .y .c .i .i2 .o .obj .opic .o2 .obj2 .opic2 .html
-.PHONY: bench.summary all default bins libs pn p2 static usage config clean doc rebuild check test test.pn test.p2 test.p6 test.p5 \
+.PHONY: bench.summary all default bins libs pn p2 static usage config clean doc rebuild check test test.pn test.p2 test.p6 test.p5 test.xs \
 	examples bench tarball dist release install grammar doxygen website \
 	testable spectest_checkout spectest_init spectest_update
 .NOTPARALLEL: test test.pn test.p2 test.p6 test.p5
@@ -153,7 +153,7 @@ DYNLIBS = $(foreach m,${PLIBS},lib/potion/$m${LOADEXT}) lib/p2/aio${LOADEXT} lib
 PLIBS_OBJ = ${PLIBS_SRC:.c=.${OPIC}}
 PLIBS_OBJS = ${PLIBS_SRC:.c=.${OBJEXT}}
 PLIBS_OBJS2 = ${PLIBS_SRC:.c=.${OBJEXT}2}
-P5_SRC = lib/p5/p5.c lib/p5/p5file.c lib/p5/p5table.c lib/p5/p5string.c lib/p5/p5eval.c lib/p5/p5number.c lib/p5/p5ref.c lib/p5/p5oo.c lib/p5/p5glob.c lib/p5/p5class.c lib/p5/p5tie.c lib/p5/p5pack.c
+P5_SRC = lib/p5/p5.c lib/p5/p5file.c lib/p5/p5table.c lib/p5/p5string.c lib/p5/p5eval.c lib/p5/p5number.c lib/p5/p5ref.c lib/p5/p5oo.c lib/p5/p5glob.c lib/p5/p5class.c lib/p5/p5tie.c lib/p5/p5pack.c lib/p5/p5xs.c
 P5_OBJS2 = ${P5_SRC:.c=.${OBJEXT}2}
 OBJS = ${OBJEXT} ${OBJEXT}2
 ifneq (${OPIC},${OBJEXT})
@@ -693,7 +693,11 @@ bench: bin/gc-bench${EXE} bin/potion${EXE}
 	for e in example/*.p2; do echo $$e; time bin/p2 $$e; done
 
 check: test
-test:  test.pn test.p2 test.p6 test.p5 test.roast6 test.compile-c test.repl
+test:  test.pn test.p2 test.p6 test.p5 test.roast6 test.compile-c test.repl test.xs
+
+# perl XS modules converted by lib/p5/ExtUtils-ParseXS (needs perl to run the converter)
+test.xs: bin/p2${EXE} libs
+	CC="${CC}" test/xs.sh
 
 test.pn: pn libs testable
 	+test/runtests.sh -q -pn

@@ -1,0 +1,93 @@
+#!/usr/bin/perl
+# p2xs: build perl XS modules for p2.
+#   p2xs [-o BLIB] [-I DIR]... [-D DEF]... [-typemap FILE]... [-cc CC] [-v] DIST-DIR|FILE.xs...
+# Converts each .xs file with ExtUtils::ParseXS, compiles it with the p2 perl API emulation
+# (p2xs/p2xs.c) against libp2 into BLIB/arch/auto/Mod/Name/Name.so and copies the module's .pm
+# files to BLIB/lib, so that `p2 -IBLIB/lib -IBLIB/arch script` loads it (XSLoader::load).
+use strict;
+use warnings;
+use Cwd qw(abs_path);
+use File::Basename qw(dirname basename);
+use File::Copy qw(copy);
+use File::Find qw(find);
+use File::Path qw(make_path);
+use File::Spec;
+my $xsroot;
+BEGIN { $xsroot = abs_path(dirname(__FILE__) . '/..') }
+use lib "$xsroot/lib";
+use ExtUtils::ParseXS;
+
+my $p2root = $ENV{P2_ROOT} || abs_path("$xsroot/../../..");
+my ($blib, @inc, @def, @tm, $verbose) = ('blib');
+my $cc = $ENV{CC} || 'cc';
+while (@ARGV && $ARGV[0] =~ /^-/) {
+  my $o = shift;
+  if ($o eq '-o') { $blib = shift }
+  elsif ($o =~ /^-I(.*)/) { push @inc, length $1 ? $1 : shift }
+  elsif ($o =~ /^-D(.*)/) { push @def, length $1 ? $1 : shift }
+  elsif ($o eq '-typemap') { push @tm, shift }
+  elsif ($o eq '-cc') { $cc = shift }
+  elsif ($o eq '-v') { $verbose = 1 }
+  else { die "p2xs: unknown option $o\n" }
+}
+die "usage: p2xs [-o BLIB] [-I DIR] [-D DEF] [-typemap FILE] [-cc CC] [-v] DIST-DIR|FILE.xs...\n" unless @ARGV;
+$blib = File::Spec->rel2abs($blib);
+
+sub run { my @c = @_; print "@c\n" if $verbose; system(@c) == 0 or die "p2xs: failed: @c\n" }
+sub pm_package { # the package of a .pm file: its first package line
+  my $f = shift;
+  open my $fh, '<', $f or return;
+  while (<$fh>) { return $1 if /^\s*package\s+([\w:]+)/ }
+  return;
+}
+sub pm_version {
+  my $f = shift;
+  open my $fh, '<', $f or return;
+  while (<$fh>) { return $2 if /\$VERSION\s*=\s*(['"]?)([\w.]+)\1/ }
+  return;
+}
+
+for my $arg (@ARGV) {
+  my ($dir, @xs);
+  if (-d $arg) { $dir = abs_path($arg); @xs = sort glob("$dir/*.xs") }
+  else { $dir = abs_path(dirname($arg)); @xs = (abs_path($arg)) }
+  # the .pm files: lib/**.pm, or top level ones installed by their package name
+  my @pm;
+  if (-d "$dir/lib") { find({ wanted => sub { push @pm, [$File::Find::name, File::Spec->abs2rel($File::Find::name, "$dir/lib")] if /\.pm$/ }, no_chdir => 1 }, "$dir/lib") }
+  for my $f (glob("$dir/*.pm")) {
+    my $pkg = pm_package($f) or next;
+    (my $rel = "$pkg.pm") =~ s{::}{/}g;
+    push @pm, [$f, $rel];
+  }
+  for my $p (@pm) {
+    my $to = "$blib/lib/$p->[1]";
+    make_path(dirname($to));
+    copy($p->[0], $to) or die "p2xs: copy $p->[0]: $!\n";
+  }
+  for my $xs (@xs) {
+    open my $fh, '<', $xs or die "p2xs: $xs: $!\n";
+    my $module;
+    while (<$fh>) { if (/^MODULE\s*=\s*([\w:]+)/) { $module = $1; last } }
+    close $fh;
+    die "p2xs: $xs has no MODULE line\n" unless $module;
+    my ($pm) = grep { my $r = $_->[1]; (my $m = $module) =~ s{::}{/}g; $r eq "$m.pm" } @pm;
+    my $version = ($pm && pm_version($pm->[0])) || '0';
+    (my $path = $module) =~ s{::}{/}g;
+    my $leaf = basename($path);
+    my $build = "$blib/build";
+    make_path($build, "$blib/arch/auto/$path");
+    my $c = "$build/$leaf.c";
+    my $pxs = ExtUtils::ParseXS->new;
+    my @tms = (@tm, (-f "$dir/typemap" ? ("$dir/typemap") : ()));
+    $pxs->process_file(filename => $xs, output => $c, typemap => \@tms);
+    die "p2xs: $xs: " . $pxs->report_error_count . " errors\n" if $pxs->report_error_count;
+    my $ext = $^O eq 'darwin' ? 'bundle' : $^O =~ /MSWin32|cygwin|msys/ ? 'dll' : 'so';
+    my $so = "$blib/arch/auto/$path/$leaf.$ext";
+    my @cmd = ($cc, '-shared', '-fPIC', '-O2', '-fvisibility=hidden', '-DP2', "-DXS_VERSION=\"$version\"", "-DVERSION=\"$version\"",
+               (map { "-D$_" } @def), "-I$xsroot/p2xs", "-I$p2root/core", "-I$dir", (map { "-I$_" } @inc),
+               '-o', $so, $c, "$xsroot/p2xs/p2xs.c", "$xsroot/p2xs/p2xs_vars.c",
+               "-L$p2root/lib", '-lp2', "-Wl,-rpath,$p2root/lib", '-lm');
+    run(@cmd);
+    print "p2xs: $module -> $so\n";
+  }
+}

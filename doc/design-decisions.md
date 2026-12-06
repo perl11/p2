@@ -34,16 +34,15 @@ and some functionality might get removed, or not yet supported.
 
 ## XS
 
-Problem will arise with XS code, since the VM is different, and not
-all XS API functions can be supported. It should be much easier to
-use XS-like functionality with the new FFI, or by using extension
-libraries with native calls. See `lib/readline`. So we will loose
-40% of CPAN code, but will win on performance, expressibility and
-compile-time error checking when binding libs.
+XS code needs a conversion, since the VM is different, and not all
+XS API functions can be supported. XS modules are supported by converting them: `lib/p5/ExtUtils-ParseXS`
+(our ExtUtils::ParseXS, `bin/p2xs`) turns a `.xs` file into C for an
+emulation of the perl API (`p2xs/p2xs.h`), and `XSLoader::load` /
+`DynaLoader::bootstrap` load the result. See *XS modules* in
+`doc/p2-extensions.md`. New
+bindings are easier with the FFI or with extension libraries with
+native calls, see `lib/readline`.
 
-There should be a translator of old XS code to check the stack
-(argument + return values) handling macros and convert them to direct
-calls.
 
 ## functional programming
 

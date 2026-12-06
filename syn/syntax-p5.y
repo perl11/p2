@@ -1519,7 +1519,7 @@ static PN p5_split_scalar(Potion *P, long lineno, PN line, PN l, PN e) {
 }
 /* named subs defined so far: a bareword with such a name is a call without arguments (perl:
  * `foo;` and `$x = foo;` after `sub foo {...}`), else a plain name */
-static char p5_subnames[512][32];
+static char p5_subnames[1024][96]; /* also the qualified XSUB names of a module booted at parse time (p5_xs_preload) */
 static int p5_subnames_n;
 static int p5_is_subname(const char *name, long len) {
   int i;
@@ -1528,7 +1528,7 @@ static int p5_is_subname(const char *name, long len) {
   return 0;
 }
 static void p5_note_subc(const char *name, long len) {
-  if (len > 0 && len < 32 && p5_subnames_n < 512 && !p5_is_subname(name, len)) {
+  if (len > 0 && len < 96 && p5_subnames_n < 1024 && !p5_is_subname(name, len)) {
     memcpy(p5_subnames[p5_subnames_n], name, len);
     p5_subnames[p5_subnames_n++][len] = 0;
   }
@@ -1844,8 +1844,14 @@ static PN p5_glob_ast(Potion *P, long lineno, PN line, PN name, PN pkg) {
            potion_source(P, AST_LIST, PN_PUSH(PN_TUP(name), pkg), PN_NIL, PN_NIL, lineno, line),
            PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
 }
-/* a call of the sub NAME written in a package: the package's own sub if there is one */
+/* a call of the sub NAME written in a package: the package's own sub if there is one.
+ * A call of XSLoader::load / DynaLoader::bootstrap loads XSUBs: natives with 12 optional parameters
+ * that count their arguments up to the sentinel, so the call sites must pad with it (p5_note_args) */
+static void p5_note_args(Potion *P);
 static PN p5_qualify_call(Potion *P, PN m) {
+  if (PN_S(m, 1) == PN_NIL && PN_IS_STR(PN_S(m, 0))
+      && (!strncmp(PN_STR_PTR(PN_S(m, 0)), "XSLoader::", 10) || !strncmp(PN_STR_PTR(PN_S(m, 0)), "DynaLoader::", 12)))
+    p5_note_args(P);
   if (p5_pkg[0] && PN_S(m, 1) == PN_NIL && PN_IS_STR(PN_S(m, 0)) && !strstr(PN_STR_PTR(PN_S(m, 0)), "::")) {
     PN qn = p5_qname(P, PN_S(m, 0));
     if (p5_is_subname(PN_STR_PTR(qn), PN_STR_LEN(qn))) { PN_SRC(m)->a[0] = PN_SRC(qn); PN_TOUCH(m); }
@@ -2722,15 +2728,20 @@ static PN p5_unparen_args(Potion *P, PN items) {
   return un;
 }
 static PN p5_flatten_multi(Potion *P, long lineno, PN line, PN list_ast);
+static int p5_is_xsname(const char *name, long len);
 /* f(@a, 1) for a sub of ours: the array items are spread, so the call is f.p5callv(flat list) */
 static PN p5_spread_call(Potion *P, long lineno, PN line, PN m, PN items) {
   PN_SIZE k;
   int any = 0;
+  PN recv;
   if (!PN_IS_TUPLE(items) || !PN_IS_STR(PN_S(m, 0)) || PN_S(m, 1) != PN_NIL) return PN_NIL;
   if (!p5_is_subname(PN_STR_PTR(PN_S(m, 0)), PN_STR_LEN(PN_S(m, 0))) && !p5_is_presub(PN_STR_PTR(PN_S(m, 0)), PN_STR_LEN(PN_S(m, 0)))) return PN_NIL;
   for (k = 0; k < PN_TUPLE_LEN(items); k++) if (p5_arrayish(P, PN_TUPLE_AT(items, k)) && !p5_is_listlit(P, PN_TUPLE_AT(items, k))) any = 1;
   if (!any && PN_TUPLE_LEN(items) <= 12) return PN_NIL; /* more than P5_NARGS arguments: p5callv packs the rest */
-  return PN_PUSH(PN_TUP(potion_source(P, AST_MSG, PN_S(m, 0), PN_NIL, PN_NIL, lineno, line)),
+  recv = p5_is_xsname(PN_STR_PTR(PN_S(m, 0)), PN_STR_LEN(PN_S(m, 0))) /* an XSUB is a lobby global: its message would call it */
+    ? potion_source(P, AST_MSG, PN_STR("p5subref"), potion_source(P, AST_LIST, PN_PUSH(PN_TUP(p5_str_value(P, PN_STR(""))), p5_str_value(P, PN_S(m, 0))), PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line)
+    : potion_source(P, AST_MSG, PN_S(m, 0), PN_NIL, PN_NIL, lineno, line);
+  return PN_PUSH(PN_TUP(recv),
            potion_source(P, AST_MSG, PN_STR("p5callv"),
              potion_source(P, AST_LIST, PN_TUP(potion_source(P, AST_EXPR, PN_TUP(PN_TUPLE_LEN(items) == 1 ? PN_TUPLE_AT(items, 0) : p5_flatten_multi(P, lineno, line,
                potion_source(P, AST_LIST, items, PN_NIL, PN_NIL, lineno, line))), PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line),
@@ -3718,6 +3729,152 @@ static PN p5_modname_stmt(Potion *P, long lineno, PN line, PN name, int no) {
                         PN_NIL, lineno, line)),
                PN_NIL, PN_NIL, lineno, line);
     }
+  }
+  return PN_TUP0();
+}
+/* use Module LIST / require Module: Module.pm found in @INC (the loader path, -I, use lib) is parsed
+ * into the program at this place, once per program; a module that is not found stays a no-op
+ * (p5_modname_stmt: p2 provides strict, warnings, Config, ... natively). `use` then imports:
+ * p5import(Module, PKG, \@Module::EXPORT, \@Module::EXPORT_OK, \%Module::EXPORT_TAGS, [LIST])
+ * (lib/p5/p5oo.c, Exporter semantics or Module->import), except for `use Module ()`.
+ * A module whose source calls XSLoader::load / bootstrap is booted before it is parsed
+ * (p5xsload, lib/p5/p5xs.c), so that calls of its XSUBs in the package are qualified. */
+static char p5_mods_loaded[128][96];
+/* a module p2 cannot parse is no error: `use Module` stays the no-op it was before modules were
+ * loaded (with a warning); p5_synfail records the error instead of exiting while the module itself is
+ * parsed (p5_soft_parse is its p5_parse_depth: an eval STRING of a BEGIN block still sets $@) */
+static int p5_soft_parse, p5_soft_failed;
+static int p5_mods_n;
+/* the XSUBs booted at parse time: a lobby global each, so \&name is a registry lookup (p5_code_ref) */
+static char p5_xsnames[1024][96];
+static int p5_xsnames_n;
+static int p5_is_xsname(const char *name, long len) {
+  int i;
+  for (i = 0; i < p5_xsnames_n; i++) if (!strncmp(p5_xsnames[i], name, len) && p5_xsnames[i][len] == 0) return 1;
+  return 0;
+}
+static void p5_xs_note(PN names) {
+  PN_SIZE i;
+  for (i = 0; PN_IS_TUPLE(names) && i < PN_TUPLE_LEN(names); i++) {
+    PN nm = PN_TUPLE_AT(names, i);
+    long len = PN_STR_LEN(nm);
+    p5_note_subc(PN_STR_PTR(nm), len);
+    if (len < 96 && p5_xsnames_n < 1024 && !p5_is_xsname(PN_STR_PTR(nm), len)) {
+      memcpy(p5_xsnames[p5_xsnames_n], PN_STR_PTR(nm), len);
+      p5_xsnames[p5_xsnames_n++][len] = 0;
+    }
+  }
+}
+static void p5_xs_preload(Potion *P, const char *src, const char *mod) {
+  const char *p = src;
+  if (!strstr(src, "XSLoader") && !strstr(src, "bootstrap")) return;
+  p5_note_args(P);
+  p5_xs_note(potion_send(P->lobby, PN_STR("p5xsload"), potion_str(P, mod), PN_TRUE));
+  while ((p = strstr(p, "XSLoader::load"))) { /* XSLoader::load('Other::Module', ...) */
+    char other[96];
+    size_t n = 0;
+    p += 14;
+    while (*p == ' ' || *p == '(' || *p == '\t') p++;
+    if (*p != '\'' && *p != '"') continue;
+    p++;
+    while (n < sizeof other - 1 && (isalnum((unsigned char)*p) || *p == '_' || *p == ':')) other[n++] = *p++;
+    other[n] = 0;
+    if (!n || !strcmp(other, mod)) continue;
+    p5_xs_note(potion_send(P->lobby, PN_STR("p5xsload"), potion_str(P, other), PN_TRUE));
+  }
+}
+/* \&name: the sub itself. A sub of the file is a local, a message send would call an XSUB (a lobby
+ * global): that is the registered sub, p5subref("", name) */
+static PN p5_code_ref(Potion *P, long lineno, PN line, PN name) {
+  PN m = p5_qualify_call(P, potion_source(P, AST_MSG, name, PN_NIL, PN_NIL, lineno, line));
+  PN nm = PN_S(m, 0);
+  if (PN_IS_STR(nm) && p5_is_xsname(PN_STR_PTR(nm), PN_STR_LEN(nm)))
+    return potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5subref"),
+             potion_source(P, AST_LIST, PN_PUSH(PN_TUP(p5_str_value(P, PN_STR(""))), p5_str_value(P, nm)), PN_NIL, PN_NIL, lineno, line),
+             PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
+  return potion_source(P, AST_EXPR, PN_TUP(m), PN_NIL, PN_NIL, lineno, line);
+}
+static PN p5_use_module(Potion *P, long lineno, PN line, PN name, const char *lt, long ll, int import) {
+  char mod[96], rel[128], *path, *src, *text, *d;
+  const char *s;
+  int k, seen = 0;
+  PN stmts = PN_TUP0(), code;
+  if (!PN_IS_STR(name) || PN_STR_LEN(name) == 0 || PN_STR_LEN(name) >= (long)sizeof mod) return p5_modname_stmt(P, lineno, line, name, 0);
+  memcpy(mod, PN_STR_PTR(name), PN_STR_LEN(name) + 1);
+  for (s = mod, d = rel; *s && d < rel + sizeof rel - 4; s++) {
+    if (s[0] == ':' && s[1] == ':') { *d++ = '/'; s++; } else *d++ = *s;
+  }
+  strcpy(d, ".pm");
+  path = potion_find_require(P, rel);
+  if (!path) return p5_modname_stmt(P, lineno, line, name, 0);
+  for (k = 0; k < p5_mods_n; k++) if (!strcmp(p5_mods_loaded[k], mod)) seen = 1;
+  if (!seen) {
+    FILE *fp = fopen(path, "rb");
+    long sz;
+    if (p5_mods_n < 128) strcpy(p5_mods_loaded[p5_mods_n++], mod);
+    if (!fp) { free(path); return PN_TUP0(); }
+    fseek(fp, 0, SEEK_END); sz = ftell(fp); fseek(fp, 0, SEEK_SET);
+    src = malloc(sz + 1);
+    if (!src || fread(src, 1, sz, fp) != (size_t)sz) { fclose(fp); free(src); free(path); return PN_TUP0(); }
+    fclose(fp);
+    src[sz] = 0;
+    p5_note_args(P); /* the module's subs may read @_ and get called from anywhere */
+    p5_xs_preload(P, src, mod);
+    { int outer = p5_soft_parse;
+      p5_soft_parse = p5_parse_depth + 1;
+      p5_soft_failed = 0;
+      code = p2_parse(P, potion_str2(P, src, sz), path);
+      p5_soft_parse = outer; }
+    free(src);
+    if (p5_soft_failed) {
+      p5_soft_failed = 0;
+      fprintf(stderr, "p2: %s cannot be parsed yet, `%s %s` is ignored\n", path, import ? "use" : "require", mod);
+      free(path);
+      return PN_TUP0();
+    }
+    if (code && PN_IS_PTR(code) && potion_ptr_type(code) == PN_TSOURCE && PN_IS_TUPLE(PN_S(code, 0))) {
+      PN_SIZE i;
+      for (i = 0; i < PN_TUPLE_LEN(PN_S(code, 0)); i++) stmts = PN_PUSH(stmts, PN_TUPLE_AT(PN_S(code, 0), i));
+    }
+  }
+  free(path);
+  /* back in the package of the use statement at run time, then the import */
+  while (ll > 0 && isspace((unsigned char)lt[ll - 1])) ll--;
+  while (ll > 0 && isspace((unsigned char)*lt)) { lt++; ll--; }
+  text = malloc(4 * sizeof mod + ll + 160);
+  k = sprintf(text, "p5pkg('%s');", p5_pkg[0] ? p5_pkg : "main");
+  if (import && !(ll == 2 && lt[0] == '(' && lt[1] == ')'))
+    sprintf(text + k, "p5import('%s', '%s', \\@%s::EXPORT, \\@%s::EXPORT_OK, \\%%%s::EXPORT_TAGS, [%.*s]);",
+            mod, p5_pkg[0] ? p5_pkg : "main", mod, mod, mod, (int)ll, lt);
+  code = p2_parse(P, potion_str(P, text), "-");
+  free(text);
+  if (code && PN_IS_PTR(code) && potion_ptr_type(code) == PN_TSOURCE && PN_IS_TUPLE(PN_S(code, 0))) {
+    PN_SIZE i;
+    for (i = 0; i < PN_TUPLE_LEN(PN_S(code, 0)); i++) stmts = PN_PUSH(stmts, PN_TUPLE_AT(PN_S(code, 0), i));
+  }
+  p5_require_seen++;
+  return potion_source(P, AST_BLOCK, stmts, PN_NIL, PN_NIL, lineno, line);
+}
+/* use lib LIST: the quoted or qw() directories are added to @INC at parse time */
+static PN p5_use_lib(Potion *P, const char *lt, long ll) {
+  const char *p = lt, *e = lt + ll;
+  while (p < e) {
+    char dir[1024];
+    size_t n = 0;
+    if (*p == '\'' || *p == '"') {
+      char q = *p++;
+      while (p < e && *p != q && n < sizeof dir - 1) dir[n++] = *p++;
+      p++;
+    } else if (p + 2 < e && p[0] == 'q' && p[1] == 'w') {
+      p += 2;
+      while (p < e && isspace((unsigned char)*p)) p++;
+      if (p < e) p++; /* the delimiter */
+      continue;
+    } else if (isalnum((unsigned char)*p) || *p == '/' || *p == '.' || *p == '_') {
+      while (p < e && !isspace((unsigned char)*p) && *p != ')' && *p != ']' && *p != '}' && *p != '>' && *p != ',' && *p != ';' && n < sizeof dir - 1) dir[n++] = *p++;
+    } else { p++; continue; }
+    dir[n] = 0;
+    if (n) potion_loader_add(P, potion_str(P, dir));
   }
   return PN_TUP0();
 }
@@ -4715,15 +4872,30 @@ static PN p5_matchval(Potion *P, long lineno, PN line, PN subject,
     : call;
 }
 /* die / warn say " at FILE line N.": a statement that mentions them starts with p5setloc(FILE, LINE), which
- * records the position of the statement (perl reports the line of the statement too) */
+ * records the position of the statement (perl reports the line of the statement too). So does a statement
+ * that may call an XSUB (when a module booted XSUBs): a croak there is a die at the caller's line. */
 static PN p5_pat_die, p5_pat_warn;
+static void p5_xscall_node(Potion *P, PN node, void *ud) { /* must not allocate */
+  const char *n;
+  long l, i;
+  if (*(int *)ud || PN_PART(node) != AST_MSG || !PN_IS_STR(PN_S(node, 0))) return;
+  n = PN_STR_PTR(PN_S(node, 0));
+  l = PN_STR_LEN(PN_S(node, 0));
+  if ((l == 6 && !memcmp(n, "p5meth", 6)) || (l == 7 && !memcmp(n, "p5callv", 7)) || p5_is_xsname(n, l)) { *(int *)ud = 1; return; }
+  for (i = 0; i < p5_xsnames_n; i++) { /* an imported XSUB: its short name */
+    long xl = (long)strlen(p5_xsnames[i]);
+    if (xl > l + 2 && !memcmp(p5_xsnames[i] + xl - l, n, l) && p5_xsnames[i][xl - l - 1] == ':') { *(int *)ud = 1; return; }
+  }
+}
 static PN p5_with_loc(Potion *P, const char *file, long line, PN stmt) {
   PN caps[PN_AST_CAPS], set;
+  int xs = 0;
   if (!p5_pat_die) {
     p5_pat_die = potion_source(P, AST_MSG, PN_STR("die"), potion_ast_wild(P, -1), PN_NIL, 0, PN_NIL); potion_gc_root(P, &p5_pat_die);
     p5_pat_warn = potion_source(P, AST_MSG, PN_STR("warn"), potion_ast_wild(P, -1), PN_NIL, 0, PN_NIL); potion_gc_root(P, &p5_pat_warn);
   }
-  if (!potion_ast_find(P, p5_pat_die, stmt, caps, 0) && !potion_ast_find(P, p5_pat_warn, stmt, caps, 0)) return PN_TUP(stmt);
+  if (p5_xsnames_n && PN_IS_PTR(stmt) && PN_VTYPE(stmt) == PN_TSOURCE) potion_ast_walk(P, stmt, PN_AST_NOPROTO, p5_xscall_node, &xs);
+  if (!xs && !potion_ast_find(P, p5_pat_die, stmt, caps, 0) && !potion_ast_find(P, p5_pat_warn, stmt, caps, 0)) return PN_TUP(stmt);
   set = potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5setloc"),
           potion_source(P, AST_LIST, PN_PUSH(PN_TUP(potion_source(P, AST_VALUE, potion_str(P, file ? file : "-"), PN_NIL, PN_NIL, line, PN_NIL)),
                                              potion_source(P, AST_VALUE, PN_NUM(line), PN_NIL, PN_NIL, line, PN_NIL)), PN_NIL, PN_NIL, line, PN_NIL),
@@ -5580,6 +5752,7 @@ static PN p5_data_stmts(Potion *P, PN s) {
 }
 
 static int p5_synfail(Potion *P, int line, const char *msg) {
+  if (p5_soft_parse && p5_soft_parse == p5_parse_depth) { p5_soft_failed = 1; return 1; } /* a module of use/require: p5_use_module drops it */
   return potion_send(P->lobby, potion_str(P, "p5synfail"), potion_str(P, msg), PN_NUM(line)) == PN_TRUE;
 }
 
@@ -5634,7 +5807,7 @@ stmt = dataend
         { $$ = p5_require(P, G->lineno, P->line, yytext, yyleng) }
     | "require" !utfw - "q" "q"? '(' < [^)]* > ')' - sep?
         { $$ = p5_require(P, G->lineno, P->line, yytext, yyleng) }
-    | "require" !utfw - m:modname - sep?  { $$ = p5_modname_stmt(P, G->lineno, P->line, m, 0) }   # require Foo::Bar: not loaded (threads: dies)
+    | "require" !utfw - m:modname - sep?  { $$ = p5_use_module(P, G->lineno, P->line, m, "", 0, 0) }   # Foo/Bar.pm from @INC, else a no-op (threads: dies)
     | SUB n:id - semi -       { $$ = PN_TUP0() }   # forward declaration
     | "..." - &(semi | '}' | !.)  sep?  # the yada yada statement: dies when run
         { $$ = PN_TUP(PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("die"), PN_AST(LIST, PN_TUP(p5_str_value(P, PN_STR("Unimplemented")))))))) }
@@ -5655,9 +5828,11 @@ stmt = dataend
         { $$ = p5_use_mro(P, G->lineno, P->line, l) }
     | USE ("parent" | "base") !utfw - l:listexprs - sep?
         { $$ = p5_use_parent(P, G->lineno, P->line, l) }
-    # 'use Foo::Bar LIST;' / 'no Foo qw(..);': import lists are not evaluated yet (use threads: dies)
+    # use lib LIST: directories for @INC, at parse time
+    | USE "lib" !utfw - < (!semi utf8)* > sep?  { $$ = p5_use_lib(P, yytext, yyleng) }
+    # 'use Foo::Bar LIST;': Foo/Bar.pm from @INC and its import, else a no-op (use threads: dies)
     # before the bare-`use` no-op below: the first matching alternative wins
-    | USE m:modname - (!semi utf8)* sep?  { $$ = p5_modname_stmt(P, G->lineno, P->line, m, 0) }
+    | USE m:modname - < (!semi utf8)* > sep?  { $$ = p5_use_module(P, G->lineno, P->line, m, yytext, yyleng, 1) }
     | NO m:modname - (!semi utf8)* sep?   { $$ = PN_TUP0() }
     | u:use &(- (semi | !.)) sep?  { $$ = PN_TUP0() }
     # 'use warnings { ... }' / 'no warnings { ... }': scoped pragma, the block runs
@@ -6804,7 +6979,7 @@ opexpr = c:countasg { $$ = c }   # COND ? () = EXPR : 0
     | '\\' - b:plainscalar !'[' !'{' !arrow  { $$ = p5_scalar_ref(P, G->lineno, P->line, b) }
     | '\\' '&' &"UNIVERSAL::" i:qid -   # \&UNIVERSAL::isa: a native, the sub registry has it (a bare MSG would call it)
         { $$ = PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5subref"), PN_AST(LIST, PN_PUSH(PN_TUP(p5_str_value(P, PN_STR("main"))), p5_str_value(P, i)))))) }
-    | '\\' '&' i:qid -       { $$ = PN_AST(EXPR, PN_TUP(p5_qualify_call(P, PN_AST(MSG, i)))) }   # \&f: the sub itself (of the pac
+    | '\\' '&' i:qid -       { $$ = p5_code_ref(P, G->lineno, P->line, i) }   # \&f: the sub itself (of the package; an XSUB: the registry's)
     | '\\' '&' '{' - e:eqs - '}' - { $$ = PN_AST(EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5subref"), potion_source(P, AST_LIST, PN_PUSH(PN_TUP(p5_str_value(P, potion_str(P, p5_pkg[0] ? p5_pkg : "main"))), PN_AST(EXPR, PN_TUP(e))), PN_NIL, PN_NIL, G->lineno, P->line), PN_NIL, G->lineno, P->line))) }   # \&{"name"}: the sub a computed name refers tokage)
     | '\\' - e:expr		{ $$ = p5_is_arrvar(e) ? PN_AST(EXPR, PN_PUSH(PN_TUP(e), PN_AST(MSG, PN_STR("p5refid")))) : p5_is_rvalue(e) ? PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5mkvref"), PN_AST(LIST, PN_TUP(e))))) : PN_AST(EXPR, PN_TUP(e)) }  # \@a, \%h, \&f: the object itself (wrapped: not a count); \"str" / \f(): a reference to a copy of the value
     | "not" !utfw - e:eqs	{ $$ = PN_AST(NOT, p5_cond(P, G->lineno, P->line, e)) }   # low precedence: not $a eq $b
@@ -8364,7 +8539,7 @@ PN p2_parse(Potion *P, PN code, char *filename) {
   p5_bm_reset(G);
   if (!YY_NAME(parse)(G)) {
     YY_ERROR("** Syntax error");
-    fprintf(stderr, "%s", PN_STR_PTR(code));
+    if (!p5_soft_failed) fprintf(stderr, "%s", PN_STR_PTR(code));
   }
   p5_parse_depth--;
   p5_cur_filename = old_cur_filename;
