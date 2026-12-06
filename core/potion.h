@@ -1173,6 +1173,8 @@ void *potion_ffi_open(const char *);
 void *potion_ffi_sym(void *, const char *);
 PN potion_ffi_call(Potion *, void *, const char *, int, PN *, char *, size_t);
 PN potion_ffi_func(Potion *, void *, const char *, PN);
+void *potion_ffi_callback(Potion *, PN, const char *, char *, size_t);
+void potion_ffi_callback_release(Potion *, void *);
 #endif
 //XXX add this and the ext initializer dynamically to config.h
 #if defined(STATIC) || defined(SANDBOX)

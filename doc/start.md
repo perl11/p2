@@ -635,6 +635,17 @@ argument types `N` (int64), `S` (string), `D` (double), `F` (float) and `P` (poi
 int64. The calls need no libffi (`core/ffi.c`): up to 12 arguments, at most 8 of them floating
 point, on x86-64 (System V and Windows) and AArch64; no struct values and no variadic functions.
 
+`ffi_callback(closure, signature)` returns the address of a C function that calls the closure, for
+a function pointer argument (signature `p`); its signature has the same form, the result is
+converted back to the return type:
+
+    qsort = ffi(nil, "qsort", "vpLLp")
+    cmp = ffi_callback((a, b): 0., "ipp")
+
+Up to 8 integer and 8 floating point arguments (Windows: 12 arguments). There are 32 trampolines
+(Windows: 4 per mix of integer and floating point among the first 4 arguments); the same closure
+with the same signature reuses its trampoline, and a potion trampoline is never released.
+
 ## And That’s It?
 
 Yes, that’s the important stuff for now. But a number of new features are coming to Potion soon[^3].

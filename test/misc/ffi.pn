@@ -4,4 +4,11 @@ strlen = ffi(nil, "strlen", "Lz")
 powf = ffi(nil, "powf", "fff")
 ldexp = ffi(nil, "ldexp", "ddi")
 labs = extern labs(N)
-(sqrt(16.0), strlen("potion"), powf(2, 10), ldexp(1.5, 4), labs(-3), ffi(nil, "no_such_fn_x", "v")) #=> (4.0, 6, 1024.0, 24.0, 3, nil)
+# a closure as a C function pointer: bsearch of one element calls cmp(key, base) and returns base when it gives 0
+bsearch = ffi(nil, "bsearch", "pppLLp")
+seen = 0
+cmp = ffi_callback((k, e):
+  seen = k + e
+  e - k - 8
+., "ipp")
+(sqrt(16.0), strlen("potion"), powf(2, 10), ldexp(1.5, 4), labs(-3), ffi(nil, "no_such_fn_x", "v"), bsearch(8, 16, 1, 4, cmp), seen, bsearch(8, 24, 1, 4, cmp)) #=> (4.0, 6, 1024.0, 24.0, 3, nil, 16, 24, nil)
