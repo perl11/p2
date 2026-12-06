@@ -85,10 +85,14 @@ static PN p5_new(Potion *P, PN cl, PN self, PN cls, PN args) {
   return obj;
 }
 
-/* ref($obj): the class name of an instance of a named class, else "" */
+/* ref($obj): the package an object is blessed into (an XS object, lib/p5/ExtUtils-ParseXS), else the
+ * class name of an instance of a named class, else "" */
 static PN p5_ref_obj(Potion *P, PN cl, PN self) {
   struct PNVtable *vt;
+  PN cls;
   if (!PN_IS_PTR(self)) return PN_STR("");
+  cls = p5_class_of(P, self);
+  if (cls != PN_NIL) return cls;
   vt = (struct PNVtable *)PN_VTABLE(PN_TYPE(self));
   return vt && PN_IS_PTR(vt->name) && PN_IS_STR(vt->name) ? vt->name : PN_STR("");
 }
