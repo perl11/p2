@@ -208,6 +208,20 @@ However, some warnings:
   of p6 objects is freed by GC finalizers. p6 `use Module` loads .rakumod/.pm6 files with
   `is export` imports and `sub EXPORT`. See `doc/p6.md`.
 
+## ~ spec test status ~
+
+The perl5 (`test/roast5`) and Raku (`test/roast6`) spec test corpora, as of 2026-12-06 (x86-64
+Linux, JIT). A file "passes" when it exits 0 and every planned test prints `ok`; the planned tests
+include those of files that stop early.
+
+| corpus | files | exit 0 | files passing | tests ok / planned |
+|---|---|---|---|---|
+| roast5 (perl 5) | 482 | 420 (87.1%) | 144 (29.9%) | 25135 / 69744 (36.0%) |
+| roast6 (Raku) | 1463 | 689 (47.1%) | 80 (5.5%) | 45036 / 139964 (32.2%) |
+
+`make test.p2` / `make test.roast6` run the files that pass on every CI platform (`OK_ROAST` in
+`test/roast5.sh`, `OK_ROAST6` in `test/roast6.sh`).
+
 ## ~ compiler backends ~
 
 `--compile=BACKEND` (`potion` and `p2`) transforms the program into another form:
