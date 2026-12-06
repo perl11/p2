@@ -507,7 +507,7 @@ lib/p2/libp5${LOADEXT}: ${P5_SRC} lib/p5/p5.h ${SYN_HDRS} lib/libp2${DLL}
 	@${CC} ${DEBUGFLAGS} -o $@ $(INCS) -Ilib/p5 $(subst libpotion,p2/libp5,${LDDLLFLAGS}) ${RPATH} ${P5_SRC} ${LIBPTH} -lp2 $(LIBS)
 
 # p6 runtime
-lib/p2/libp6${LOADEXT}: lib/p6/libp6.c lib/p6/p6test.c lib/p6/p6core.c ${SYN_HDRS} lib/libp2${DLL}
+lib/p2/libp6${LOADEXT}: lib/p6/libp6.c lib/p6/p6test.c lib/p6/p6core.c lib/p6/p6native.c ${SYN_HDRS} lib/libp2${DLL}
 	@${ECHO} LD $@
 	${CC} ${DEBUGFLAGS} -o $@ $(INCS) ${LDDLLFLAGS} ${RPATH} $< ${LIBPTH} -lp2 $(LIBS)
 # 3rdparty EXTLIBS statically linked
@@ -720,7 +720,18 @@ test.roast6: bin/p2${EXE} libs
 	  test/roast6.sh; \
 	else ${ECHO} test/roast6 missing; fi
 
-test.p6: bin/p2${EXE} libs
+# the native library of test/p6/nativecall.p6, named as `is native('test/p6/nctest')` finds it
+ifeq (${WIN32},1)
+P6_NCTEST = test/p6/nctest.dll
+else ifeq (${APPLE},1)
+P6_NCTEST = test/p6/libnctest.dylib
+else
+P6_NCTEST = test/p6/libnctest.so
+endif
+${P6_NCTEST}: test/p6/nctest.c
+	${CC} -shared -fPIC -o $@ $<
+
+test.p6: bin/p2${EXE} libs ${P6_NCTEST}
 	${ECHO} "running test.p6"
 	@rc=0; for f in test/p6/*.p6; do \
 	  test/run_p6_test.sh $$f || rc=1; \

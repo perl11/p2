@@ -7,7 +7,7 @@ the "p5/roast5" section below it). TODO items only — for what's already
 been fixed, read `git log`, not this file.
 
 `python3 test/sweep5.py` runs every roast5 file and buckets the failures (pass count, top messages).
-Current state (2026-12-04): 420 of 482 roast5 files exit 0, 668 of 1463 roast6 files; about 775 roast6 files stop on a p6 parse error, a long tail of constructs (a full roast5 sweep takes ~45s since the
+Current state (2026-12-06): 420 of 482 roast5 files exit 0, 688 of 1463 roast6 files; about 750 roast6 files stop on a p6 parse error, a long tail of constructs (a full roast5 sweep takes ~45s since the
 parser memo below). `sub { $a, $b }` comma-body fix was reverted — it broke `eval "{ 'a', 1 }"` (hash ref with comma parsed as block stmt).
 The p5 grammar memoizes the `block` and `eqs` rules (packrat, `p5_bm_*` in `syn/syntax-p5.y`): without it nested blocks and
 brackets were exponential (op/do.t took 18s to parse). GOTCHA: a new parse-time state read by a predicate (`&{ }`) inside
@@ -123,6 +123,32 @@ to this metric — it undercounts remaining semantic bugs. Prefer `prove`
   S32-str/sprintf.t (`enum Str (..)`, `.FatRat`, `Pair.new`), `%g` with `-` and `0` (rakudo pads oddly).
   A bare `*` value is the string "*" (`p6_whatever`, `p6_is_whatever`: `.pick(*)`, `@a[*]`); `.roll(*)`
   gives as many elements as the list has (no lazy lists).
+- **p6 modules** (`p6_use`, `p6_load_module` in `syn/pvip_to_pn.c`, `p6_modinit`/`p6_modget` in `lib/p6/p6native.c`;
+  doc/p6.md "Modules", test/p6/modules.p6 + test/p6/lib/P2Test): the module file is parsed and translated when the
+  `use` is, as a closure returning (name, value, ..) of its exports; the first `use` site carries the closure, every
+  site assigns the imported names. The export list is collected from the parse tree (`p6_collect_exports`). Its
+  parse tree lives until the end of `syntax_parse` (`p6_mod_pvip`: class default expressions point into it). Open:
+  computed `use lib` dirs (`$?FILE.IO.parent(2).add(..)`, roast's `Test::Util`: the translation needs the path),
+  `sub EXPORT`, `require`, exported variables/constants, a later `use` site that runs before the first one at run
+  time (it gets no exports), unexported classes are visible too.
+- **NativeCall** (`p6_native_sub` and friends in `syn/pvip_to_pn.c`, runtime `lib/p6/p6native.c`, the call engine
+  `core/ffi.c`; doc/p6.md "NativeCall", test/p6/nativecall.p6 with its C library test/p6/nctest.c, built by `make
+  test.p6`). `use NativeCall` (`p6_nativecall`) makes the native type names values (`p6_ntype`); a sub with the
+  trait `is native` becomes `p6_native(lib, ver, sym, ret type, ret class, (param types), (classes), rw mask)`.
+  `is rw` call sites are rewritten by the translator (`p6_nsubs`, `p6_native_rwcall`): the native returns
+  (result, rw values..). `CArray[T].new(a, b)` is `p6_carray_new(type, (a, b))` because a native *method* cannot
+  count its optional arguments (the x86 JIT fills omitted ones of a method send with 0/garbage, not the sig
+  default). repr classes get the hidden ivar `__cptr` and `p6_repr(..)` (layout). Open: callbacks, HAS struct
+  values, CUnion writes of several fields, Buf/Blob, `CArray.allocate`, a NULL return of a class type is nil
+  (Raku: the type object), the C memory of CStruct objects/CArrays is never freed.
+  `core/ffi.c` (also `ffi(lib, name, sig)` and `extern` in potion): one call shape `R f(int64 x16, double x8)`
+  for x86-64 System V and AArch64 (separate register files; Apple arm64 packs stack arguments, so there only
+  8 integer arguments), 16 positional prototypes for the 4 Win64 register slots; a float is a double register
+  with the float's bits in the low half. Checked with a harness under wine (Win64) and qemu-aarch64; macOS
+  arm64 only by CI. Missing: struct values, variadics (except integer-only ones on x86-64), other CPUs.
+- **greg gotcha: `$$` is the global `G->ss`**: after a sub-rule call (`a:expr`) it holds that sub-rule's value, so an
+  action that pushes into `$$` after a sub-rule modifies the sub-rule's node. Build the node in the last action from
+  bound variables (`use_stmt`, `sub_traits`).
 - **p6 regex/control (done subset):** `s/pat/repl/[g]`, `s:g/../../` on a variable (`$x ~~ s///`) or `$_`
   (`p6_subst`, PCRE patterns and literal replacement, no Raku regex syntax, no `$0`/`$<n>` interpolation),
   `[op] LIST` reduce, `try`/`$!`, `X`/`Z`, `given`/`when`/`default` (desugared to `for`/`if`+`next`),

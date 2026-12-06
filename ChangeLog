@@ -1,5 +1,13 @@
 v0.4
 
+	* A builtin foreign function interface (core/ffi.c, no libffi, x86-64
+	System V and Windows, AArch64): ffi(lib, name, signature) and a
+	working `extern` in potion, NativeCall in p6 (is native, is symbol,
+	the native types, Str, Pointer, CArray, CStruct and CPointer classes,
+	is rw, nativesizeof, nativecast). p6 `use Module` / `need` load
+	.rakumod/.pm6/.pm files (use lib, RAKULIB, -I) and import the
+	`is export` subs and the classes; `unit module`, `our sub`, `constant`,
+	type-only parameters and UTF-8 colon pair and hash keys parse.
 	* Perl XS modules: lib/p5/ExtUtils-ParseXS converts .xs files into C
 	for p2's emulation of the perl API (p2xs.h), bin/p2xs builds and
 	installs them, XSLoader::load and DynaLoader::bootstrap load them.

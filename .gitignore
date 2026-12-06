@@ -88,3 +88,6 @@
 test/p5/*.tmp
 aio-fs-event.tmp
 /test/xs/blib
+/test/p6/libnctest.*
+/test/p6/nctest.dll
+/test/p6/lib/.precomp

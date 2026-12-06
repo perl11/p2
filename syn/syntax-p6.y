@@ -147,6 +147,29 @@ static PVIPNode *p6_invocant(PVIPParserContext *c, PVIPNode *params, PVIPNode *b
     return blk;
 }
 
+/* the traits of a sub (`is export(:tag)`, `is native(..)`, `is symbol(..)`): a LIST of PAIR(name, args or NOP),
+ * the 6th child of the FUNC node. Its 3rd child stays the EXPORT node (the tags as its child) or NOP. */
+static PVIPNode *p6_trait_export(PVIPParserContext *c, PVIPNode *traits) {
+    int i;
+    for (i = 0; traits && i < (int)traits->children.size; i++) {
+        PVIPNode *t = traits->children.nodes[i], *n = t->children.nodes[0];
+        if (n->pv && n->pv->len == 6 && !memcmp(n->pv->buf, "export", 6)) {
+            PVIPNode *e = PVIP_node_new_children(c, PVIP_NODE_EXPORT);
+            if (t->children.nodes[1]->type != PVIP_NODE_NOP) PVIP_node_push_child(e, t->children.nodes[1]);
+            return e;
+        }
+    }
+    return PVIP_node_new_children(c, PVIP_NODE_NOP);
+}
+
+/* sub f(int32, Str): a parameter with a type and no name gets one */
+static int p6_anon_n;
+static PVIPNode *p6_anon_param(PVIPParserContext *c) {
+    char b[32];
+    int n = snprintf(b, sizeof b, "$__anon%d", p6_anon_n++);
+    return PVIP_node_new_string(c, PVIP_NODE_VARIABLE, b, n);
+}
+
 static char PVIP_input(char *buf, YY_XTYPE D) {
     if (D.is_string) {
         if (D.str->len == D.str->pos) {
@@ -225,6 +248,8 @@ statement =
             | when_stmt
             | catch_stmt
             | unless_stmt
+            | constant_stmt
+            | unit_stmt
             | module_stmt
             | grammar_stmt
             | multi_method_stmt
@@ -274,11 +299,14 @@ last_stmt = 'last' { $$ = PVIP_node_new_children(&(G->data), PVIP_NODE_LAST); }
 next_stmt = 'next' { $$ = PVIP_node_new_children(&(G->data), PVIP_NODE_NEXT); }
 
 has_stmt =
-    {default=NULL; } 'has' ws+ ( attr_type ws+ )? v:attr_vars attr_traits ( -  '=' - default:expr )? eat_terminator {
+    {default=NULL; t=NULL; } 'has' ws+ ( t:attr_type ws+ )? v:attr_vars attr_traits ( -  '=' - default:expr )? eat_terminator {
         $$ = CHILDREN2(PVIP_NODE_HAS, v, MAYBE(default));
+        if (t) PVIP_node_push_child($$, t); /* 3rd child: the type (a CStruct field type) */
     }
-# has Int $.x / has Array[Str] $!a / has Foo::Bar:D $.b: the type is not checked
-attr_type = [A-Z] [A-Za-z0-9_]* ( '::' [A-Za-z_] [A-Za-z0-9_]* )* ( ':' [DU_] )? ( '[' [^\]]* ']' )?
+# has Int $.x / has Array[Str] $!a / has Foo::Bar:D $.b / has int32 $.n: the type is only used by CStruct classes
+attr_type = < [A-Za-z_] [A-Za-z0-9_]* ( '::' [A-Za-z_] [A-Za-z0-9_]* )* ( ':' [DU_] )? ( '[' [^\]]* ']' )? > {
+    $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, yytext, yyleng);
+}
 # has $.x is rw / is required / is default(5): the traits are accepted and ignored
 attr_traits = ( ws+ 'is' ws+ [a-z] [-a-z]* ( '(' [^)]* ')' )? )*
 
@@ -303,28 +331,52 @@ method_stmt =
 
 normal_stmt = return_stmt | last_stmt | next_stmt | expr
 
+# constant LIB = 'foo'; constant $x = 1; (also `is export`): a variable of the scope, LIB is read as an ident
+constant_stmt =
+    ( 'my' ws+ | 'our' ws+ )? 'constant' ws+ v:constant_var ( - 'is' ws+ is_item )* - ( '=' | ':=' ) - e:expr eat_terminator {
+        $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_LIST_ASSIGNMENT,
+                 PVIP_node_new_children2(&(G->data), PVIP_NODE_MY, NOP(), v), e);
+    }
+constant_var = < [$@%]? [A-Za-z_] ( [A-Za-z0-9_] | '-' [A-Za-z_] )* > {
+    $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_VARIABLE, yytext, yyleng);
+}
+
 return_stmt = 'return' ws e:expr { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_RETURN, e); }
 
 module_stmt = 'module' ws pkg:pkg_name eat_terminator { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_MODULE, pkg); }
+    | 'module' ws+ pkg:pkg_name - b:block { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_MODULE, pkg, b); }
 
-# use Perl:ver<6.*>;
+# unit module Foo; / unit class Foo; ..: the rest of the file is the body
+unit_stmt =
+    'unit' ws+ ( 'module' | 'package' ) ws+ pkg:pkg_name ( - 'is' ws+ is_item )* eat_terminator {
+        $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_MODULE, pkg);
+    }
+    | { is=NULL; s=NULL; } 'unit' ws+ 'class' ws+ i:ident - is:is_does_list? eat_terminator - s:statementlist? {
+        $$ = PVIP_node_new_children3(&(G->data), PVIP_NODE_CLASS, i, MAYBE(is),
+                 s ? PVIP_node_new_children1(&(G->data), PVIP_NODE_BLOCK, s) : PVIP_node_new_children(&(G->data), PVIP_NODE_BLOCK));
+    }
+    | { s=NULL; } 'unit' ws+ 'role' ws+ i:ident eat_terminator - s:statementlist? {
+        $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_ROLE, i,
+                 s ? PVIP_node_new_children1(&(G->data), PVIP_NODE_BLOCK, s) : PVIP_node_new_children(&(G->data), PVIP_NODE_BLOCK));
+    }
+
+# use Perl:ver<6.*>; use Foo <a b>; use Foo :ALL; use lib 'dir';
+# USE(name [, PAIR(ver, ..)] [, ARGS(import list)]). The node is made by the last action: a sub-rule
+# (pkg_name, expr) leaves its own value in $$.
 use_stmt =
-    'use '
-    - pkg:pkg_name { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_USE, pkg); } 
-    (
-        ':ver<' < [^>]+ > {
-            PVIP_node_push_child($$,
-                PVIP_node_new_children2(&(G->data), PVIP_NODE_PAIR,
-                    PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, "ver", 3),
-                    PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, yytext, yyleng)
-                )
-            );
-        } '>'
-    )?
-    eat_terminator
+    { v=NULL; a=NULL; } 'use ' - pkg:pkg_name v:use_ver? ( ws+ a:expr )? eat_terminator {
+        $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_USE, pkg);
+        if (v) PVIP_node_push_child($$, v);
+        if (a) PVIP_node_push_child($$, PVIP_node_new_children1(&(G->data), PVIP_NODE_ARGS, a));
+    }
     | 'need' ws+ pkg:pkg_name eat_terminator { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_NEED, pkg); }
+use_ver = ':ver<' < [^>]+ > '>' {
+    $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_PAIR,
+             PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, "ver", 3),
+             PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, yytext, yyleng));
+}
 
-pkg_name = < [a-zA-Z] [a-zA-Z0-9_]* ( '::' [a-zA-Z0-9_]+ )* > {
+pkg_name = < [a-zA-Z_] ( [a-zA-Z0-9_] | '-' [a-zA-Z_] )* ( '::' [a-zA-Z0-9_]+ ( '-' [a-zA-Z_] [a-zA-Z0-9_]* )* )* > {
     $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_IDENT, yytext, yyleng);
 }
 
@@ -973,7 +1025,7 @@ twvars =
     | '@*' v:varname { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_VARIABLE, yytext, yyleng); }
     | '%*' v:varname { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_VARIABLE, yytext, yyleng); }
 
-reserved = ( 'loop' | 'quasi' | 'macro' | 'True' | 'False' | 'pi' | 'my' | 'our' | 'until' | 'while' | 'unless' | 'if' | 'elsif' | 'else' | 'role' | 'class' | 'grammar' | 'token' | 'rule' | 'regex' | 'try' | 'has' | 'sub' | 'cmp' | 'enum' | 'e' | 'time' | 'now' | 'rand' | 'END' | 'BEGIN' | 'Z' | 'so' | 'not' | 'andthen' | 'and' | 'or' ) ![-A-Za-z0-9]
+reserved = ( 'loop' | 'quasi' | 'macro' | 'True' | 'False' | 'pi' | 'my' | 'our' | 'until' | 'while' | 'unless' | 'if' | 'elsif' | 'else' | 'role' | 'class' | 'grammar' | 'token' | 'rule' | 'regex' | 'try' | 'has' | 'sub' | 'cmp' | 'enum' | 'e' | 'time' | 'now' | 'rand' | 'END' | 'BEGIN' | 'Z' | 'so' | 'not' | 'andthen' | 'and' | 'or' ) ![-A-Za-z0-9_]
 
 grammar_stmt =
     'grammar' ws+ n:ident ws+ 'is' ws+ p:ident - '{' - r:grammar_rules - '}' {
@@ -1040,14 +1092,24 @@ class_declare =
 
 # XXX Bad Code
 is_does_list =
-    'is' ws+ a:ident { a=PVIP_node_new_children1(&(G->data), PVIP_NODE_LIST, PVIP_node_new_children1(&(G->data), PVIP_NODE_IS, a)); } (
-        - 'is' ws+ b:ident { PVIP_node_push_child(a, PVIP_node_new_children1(&(G->data), PVIP_NODE_IS, b)); }
+    'is' ws+ a:is_item { a=PVIP_node_new_children1(&(G->data), PVIP_NODE_LIST, a); } (
+        - 'is' ws+ b:is_item { PVIP_node_push_child(a, b); }
         | - 'does' ws+ b:ident { PVIP_node_push_child(a, PVIP_node_new_children1(&(G->data), PVIP_NODE_DOES, b)); }
     )* { $$=a; }
     | 'does' ws+ a:ident { a=PVIP_node_new_children1(&(G->data), PVIP_NODE_LIST, PVIP_node_new_children1(&(G->data), PVIP_NODE_DOES, a)); } (
-        - 'is' ws+ b:ident { PVIP_node_push_child(a, PVIP_node_new_children1(&(G->data), PVIP_NODE_IS, b)); }
+        - 'is' ws+ b:is_item { PVIP_node_push_child(a, b); }
         | - 'does' ws+ b:ident { PVIP_node_push_child(a, PVIP_node_new_children1(&(G->data), PVIP_NODE_DOES, b)); }
     )* { $$=a; }
+
+# class Foo is Base / is repr('CStruct') / is export / is rw: a parent class (IS), else a PAIR(trait, argument)
+is_item =
+    'repr' - '(' - s:string - ')' {
+        $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_PAIR, PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, "repr", 4), s);
+    }
+    | < ( 'export' | 'rw' | 'hidden' ) > ![-a-zA-Z0-9_] ( - '(' ( !')' . )* ')' )? {
+        $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_PAIR, PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, yytext, yyleng), NOP());
+    }
+    | a:ident { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_IS, a); }
 
 # .^name: the meta method of the topic
 it_method = '.^' i:ident {
@@ -1107,8 +1169,8 @@ pair =
         PVIP_node_change_type(key, PVIP_NODE_STRING);
         $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_PAIR, key, value);
     }
-    | ':' < [a-z]+ > { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_PAIR, PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, yytext, yyleng), PVIP_node_new_children(&(G->data), PVIP_NODE_TRUE)); }
-    | ':!' < [a-z]+ > { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_PAIR, PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, yytext, yyleng), PVIP_node_new_children(&(G->data), PVIP_NODE_FALSE)); }
+    | ':' < ( '_' | uni1 ) ( [a-zA-Z0-9_] | uniw | '-' ( '_' | uni1 ) )* > { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_PAIR, PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, yytext, yyleng), PVIP_node_new_children(&(G->data), PVIP_NODE_TRUE)); }
+    | ':!' < ( '_' | uni1 ) ( [a-zA-Z0-9_] | uniw | '-' ( '_' | uni1 ) )* > { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_PAIR, PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, yytext, yyleng), PVIP_node_new_children(&(G->data), PVIP_NODE_FALSE)); }
 # :$<foo> is foo => $<foo>; :$x is x => $x (the key without sigil and twigil; only a named variable has a pv)
     | ':$<' - k:atkey_key - '>' {
         $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_PAIR, PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, k->pv->buf, k->pv->len),
@@ -1121,8 +1183,9 @@ pair =
         $$ = kb ? PVIP_node_new_children2(&(G->data), PVIP_NODE_PAIR, PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, kb, kl), v) : v;
     }
 
+# a bareword key: `clé => 1`, `über-x => 2` (an identifier, also UTF-8, or digits)
 hash_key =
-    < [a-zA-Z0-9_]+ > { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, yytext, yyleng); }
+    < ( [a-zA-Z0-9_] | uniw )+ ( '-' ( '_' | uni1 ) ( [a-zA-Z0-9_] | uniw )* )* > { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, yytext, yyleng); }
     | string
 
 qw =
@@ -1143,11 +1206,13 @@ qw_item = < [^ >\n]+ > { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_STRING,
 funcdef =
     'my' ws - f:funcdef { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_MY, NOP(), f); }
     | 'our' ws - f:funcdef { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_OUR, f); }
-    | 'sub' { p=NULL; e=NULL; } ws+ i:subname - '(' - p:params? - rettype? ')' - r6:returns_type? - e:is_exportable? - t:is_traits? - b:block {
+    | 'sub' { p=NULL; rt=NULL; } ws+ i:subname - '(' - p:params? - ( rt:rettype - )? ')' - ( rt:returns_type - )? tr:sub_traits - b:block {
         if (!p) {
             p = PVIP_node_new_children(&(G->data), PVIP_NODE_PARAMS);
         }
-        $$ = PVIP_node_new_children4(&(G->data), PVIP_NODE_FUNC, i, p, e ? e : NOP(), b);
+        $$ = PVIP_node_new_children4(&(G->data), PVIP_NODE_FUNC, i, p, p6_trait_export(&(G->data), tr), b);
+        PVIP_node_push_child($$, MAYBE(rt)); /* 5th child: the return type */
+        PVIP_node_push_child($$, tr);        /* 6th child: the traits */
     }
     | 'macro' { p=NULL; } ws+ i:ident - '(' - p:params? - ')' - b:block {
         $$ = PVIP_node_new_children3(&(G->data), PVIP_NODE_MACRO, i, p ? p : PVIP_node_new_children(&(G->data), PVIP_NODE_PARAMS), b);
@@ -1155,25 +1220,34 @@ funcdef =
     | 'macro' ws+ i:ident - b:block {
         $$ = PVIP_node_new_children3(&(G->data), PVIP_NODE_MACRO, i, PVIP_node_new_children(&(G->data), PVIP_NODE_PARAMS), b);
     }
-    | 'sub' { r6=NULL; } ws+ i:ident - r6:returns_type? - t:is_traits? - b:block {
+    | 'sub' { rt=NULL; } ws+ i:ident - ( rt:returns_type - )? tr:sub_traits - b:block {
         PVIPNode* pp = PVIP_node_new_children(&(G->data), PVIP_NODE_PARAMS);
-        $$ = PVIP_node_new_children4(&(G->data), PVIP_NODE_FUNC, i, pp, NOP(), b);
+        $$ = PVIP_node_new_children4(&(G->data), PVIP_NODE_FUNC, i, pp, p6_trait_export(&(G->data), tr), b);
+        PVIP_node_push_child($$, MAYBE(rt));
+        PVIP_node_push_child($$, tr);
     }
     | 'multi' ws+ f:funcdef {
         $$ = CHILDREN1(PVIP_NODE_MULTI, f);
     }
 
-# `--> Bool` / `--> Int` and `returns Int` / `returns Str`: the return type is
-# parsed but ignored (no runtime type check, matching the existing `-->` behavior)
-rettype = '-->' - ident - ( '(' - ')' - )?
-returns_type = 'returns' ws+ ident { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, "returns", 7); }
+# `--> Bool` / `--> int32` and `returns Int`: the type node (an IDENT). Only native subs use it
+# (the conversion of the result), there is no runtime type check.
+rettype = '-->' - t:ptype - ( '(' - ')' - )? { $$ = t; }
+returns_type = 'returns' ws+ t:ptype { $$ = t; }
 
-is_exportable = 'is' ws+ 'export' { $$ = PVIP_node_new_children(&(G->data), PVIP_NODE_EXPORT); }
+# a type name with an optional parameterization: Int, Int:D, Foo::Bar, CArray[int32], Pointer[CArray[num64]]
+ptype = i:ident ( < '[' - ptype_in ( - ',' - ptype_in )* - ']' > { PVIP_string_concat(i->pv, yytext, yyleng); } )? { $$ = i; }
+ptype_in = [A-Za-z_] [A-Za-z0-9_]* ( '::' [A-Za-z_] [A-Za-z0-9_]* )* ( '[' - ptype_in ( - ',' - ptype_in )* - ']' )? | [0-9]+
 
-# a general 'is TRAIT' on a sub/method: parsed and ignored (no runtime trait
-# handling). The trait name may be hyphenated (is test-assertion) and may take
-# arguments (is deprecated(1)). is_exportable is tried first for 'is export'.
-is_traits = ( 'is' ws+ < [a-zA-Z_][-a-zA-Z0-9_:.]* > ( '(' ( !')' . )* ')' )? { $$ = PVIP_node_new_children(&(G->data), PVIP_NODE_NOP); } )*
+# the traits of a sub: is export(:tag), is native('lib', v6), is symbol('c_name'), is test-assertion, ..
+# A LIST of PAIR(name, the argument expression or NOP).
+sub_traits = { a=NULL; } ( - a:sub_trait { a = PVIP_node_new_children1(&(G->data), PVIP_NODE_LIST, a); }
+                             ( - b:sub_trait { PVIP_node_push_child(a, b); } )* )?
+    { $$ = a ? a : PVIP_node_new_children(&(G->data), PVIP_NODE_LIST); }
+sub_trait = 'is' ws+ n:trait_name { a=NULL; } ( '(' - a:expr? - ')' )? {
+    $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_PAIR, n, MAYBE(a));
+}
+trait_name = < [a-zA-Z_] [-a-zA-Z0-9_:.]* > { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, yytext, yyleng); }
 
 lambda =
     {p=NULL; } '->' - ( !'{' p:params )? - rettype? b:block {
@@ -1200,9 +1274,19 @@ params =
 
 # Str $x=""
 param =
-    { i=NULL; d=NULL; is_copy=NULL; is_rw=NULL; is_ref=NULL; wh=NULL; rq=NULL; }
+    { i=NULL; is_copy=NULL; is_rw=NULL; is_ref=NULL; }
+    # sub f(int32, Str is encoded('utf8')): a type without a name
+    i:ptype ( ':' [UDT] ![a-zA-Z0-9_] )? &( - ( ',' | ')' | '-->' | 'is' ws ) )
+    ( - 'is' ws+ ( is_copy:is_copy | is_rw:is_rw | is_ref:is_ref | param_trait ) )* {
+        int attr = 0;
+        if (is_copy) attr |= PVIP_FUNC_ATTR_IS_COPY;
+        if (is_rw) attr |= PVIP_FUNC_ATTR_IS_RW;
+        if (is_ref) attr |= PVIP_FUNC_ATTR_IS_REF;
+        $$ = CHILDREN4(PVIP_NODE_PARAM, i, p6_anon_param(&(G->data)), NOP(), PVIP_node_new_int(&(G->data), PVIP_NODE_INT, attr));
+    }
+    | { i=NULL; d=NULL; is_copy=NULL; is_rw=NULL; is_ref=NULL; wh=NULL; rq=NULL; }
     (
-        ( i:ident ( ':' [UDT] ![a-zA-Z0-9_] )? ws+ )? # type, with an optional smiley :U :D :T
+        ( i:ptype ( ':' [UDT] ![a-zA-Z0-9_] )? ws+ )? # type, with an optional smiley :U :D :T
         v:param_term
         ( rq:param_required | param_optional )?
         (
@@ -1212,6 +1296,7 @@ param =
                        is_copy:is_copy
                        | is_rw:is_rw
                        | is_ref:is_ref
+                       | param_trait
                     )
                 )
             )
@@ -1244,6 +1329,8 @@ param_term =
 is_copy = 'copy' ![-a-zA-Z0-9_] { $$ = PVIP_node_new_children(&(G->data), PVIP_NODE_IS_COPY); }
 is_rw = 'rw' ![-a-zA-Z0-9_] { $$ = PVIP_node_new_children(&(G->data), PVIP_NODE_IS_RW); }
 is_ref = 'ref' ![-a-zA-Z0-9_] { $$ = PVIP_node_new_children(&(G->data), PVIP_NODE_IS_REF); }
+# is encoded('utf8'), is raw, is readonly, ..: accepted and ignored
+param_trait = [a-z] [-a-zA-Z0-9_]* ( '(' ( !')' . )* ')' )?
 
 param_defaults =
     '=' - e:expr { $$=e; }

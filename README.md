@@ -202,6 +202,11 @@ However, some warnings:
   Not all of the perl API is emulated (no DESTROY, no tie magic, no
   OP/pad/regexp internals, no Windows build yet), see `doc/p2-extensions.md`.
 
+- C functions are called without libffi (`core/ffi.c`, x86-64 and AArch64): potion's
+  `ffi(lib, name, signature)` and `extern`, and p6's NativeCall (`is native`, CStruct,
+  CPointer, CArray, Pointer, `is rw`). p6 `use Module` loads .rakumod/.pm6 files with
+  `is export` imports. See `doc/p6.md`.
+
 ## ~ compiler backends ~
 
 `--compile=BACKEND` (`potion` and `p2`) transforms the program into another form:

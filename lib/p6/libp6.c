@@ -1721,6 +1721,7 @@ PN p6_redo(Potion *P, PN cl, PN self) {
 
 #include "p6test.c"
 #include "p6core.c"
+#include "p6native.c"
 
 /* ---- test functions for roast6 (plan,ok,is,skip,todo) ---- */
 
@@ -2453,6 +2454,7 @@ void Potion_Init_libp6(Potion *P) {
    * unrooted young string behind, which crashed the next major gc of big programs) */
   { PN syn = potion_send(P->lobby, PN_STR("Syntax")); potion_send(P->lobby, PN_def, PN_STR("Grammar"), syn); }
   P6_METHOD(p6_grammar,  "name=S,rules=u");
+  p6_native_init(P);
   /* 1. Constants */
   P6_METHOD(p6_pi,       0);
   P6_METHOD(p6_e,        0);
