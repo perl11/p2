@@ -740,6 +740,12 @@ struct PNCleanup {
   PotionCleanup fn;
   void *data;
 };
+/// a native resource of a GC object: fn(P, data) runs when a collection finds the object dead (core/gc.c)
+struct PNFinalizer {
+  PN obj;
+  PotionCleanup fn;
+  void *data;
+};
 
 struct Potion_State {
   PN_OBJECT_HEADER;        ///< PNType vt; PNUniq uniq
@@ -775,6 +781,8 @@ struct Potion_State {
   int ngc_roots, gc_roots_cap;
   struct PNCleanup *cleanups; ///< deterministic cleanup for native allocations
   int ncleanups, cleanup_cap;
+  struct PNFinalizer *fins;   ///< weak: the objects with native resources, see potion_gc_finalizer
+  int nfins, fins_cap;
   int p5args;              ///< a p5 sub reads \@_: jit call sites pad the arguments with PN_P5NOARG
 };
 
@@ -992,6 +1000,10 @@ Potion *potion_create(void *);
 void potion_destroy(Potion *);
 void potion_cleanup_register(Potion *, PotionCleanup, void *);
 void potion_cleanup_unregister(Potion *, PotionCleanup, void *);
+void potion_gc_finalizer(Potion *, PN, PotionCleanup, void *);
+int potion_gc_finalizer_update(Potion *, PN, void *, void *);
+int potion_gc_finalizer_cancel(Potion *, PN, void *);
+void potion_gc_weak(Potion *, PN *);
 PN potion_error(Potion *, PN, long, long, PN);
 void potion_fatal(char *);
 void potion_allocation_error(void);

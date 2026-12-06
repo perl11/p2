@@ -185,6 +185,69 @@ void potion_gc_unroot(Potion *P, PN *slot) {
     }
 }
 
+/// Register a native resource of the GC object obj: when a collection finds obj unreachable, fn(P, data)
+/// runs (inside the collection: fn must not allocate GC memory, it frees C memory). The list is weak, it
+/// does not keep obj alive. An object may have several finalizers.
+/// With fn NULL the entry is a weak reference: data is a PN slot outside the GC heap that holds obj; a
+/// collection updates it when obj moves and sets it to nil when obj dies (see potion_gc_weak).
+void potion_gc_finalizer(Potion *P, PN obj, PotionCleanup fn, void *data) {
+  if (P->nfins == P->fins_cap) {
+    int cap = P->fins_cap ? P->fins_cap * 2 : 64;
+    struct PNFinalizer *f = (struct PNFinalizer *)realloc(P->fins, cap * sizeof(struct PNFinalizer));
+    if (f == NULL) potion_fatal("Out of memory");
+    P->fins = f;
+    P->fins_cap = cap;
+  }
+  P->fins[P->nfins].obj = obj;
+  P->fins[P->nfins].fn = fn;
+  P->fins[P->nfins++].data = data;
+}
+
+/// a weak slot: *slot (holding obj) follows obj when it moves and becomes nil when it dies; it does not keep
+/// obj alive. Release it with potion_gc_finalizer_cancel(P, *slot, slot) while obj lives.
+void potion_gc_weak(Potion *P, PN *slot) {
+  potion_gc_finalizer(P, *slot, NULL, (void *)slot);
+}
+
+/// the resource of obj moved (realloc): its finalizer gets the new data. 1 if there was one for old
+int potion_gc_finalizer_update(Potion *P, PN obj, void *old, void *data) {
+  int i;
+  for (i = P->nfins - 1; i >= 0; i--)
+    if (P->fins[i].obj == obj && P->fins[i].data == old) { P->fins[i].data = data; return 1; }
+  return 0;
+}
+
+/// the resource data of obj was released by its owner: no finalizer for it any more. 1 if there was one
+int potion_gc_finalizer_cancel(Potion *P, PN obj, void *data) {
+  int i;
+  for (i = P->nfins - 1; i >= 0; i--)
+    if (P->fins[i].obj == obj && P->fins[i].data == data) { P->fins[i] = P->fins[--P->nfins]; return 1; }
+  return 0;
+}
+
+/* after marking: a registered object of the collected region was copied (follow it) or is dead (finalize).
+ * major: the old region is collected too. Like the weak intern table. */
+static void pngc_finalize(Potion *P, int major) {
+  struct PNMemory *M = P->mem;
+  int i = 0;
+  while (i < P->nfins) {
+    PN v = P->fins[i].obj;
+    if (!IS_GC_PROTECTED(v) && (IN_BIRTH_REGION(v) || (major && IN_OLDER_REGION(v)))) {
+      if (((struct PNFwd *)v)->fwd == POTION_COPIED) {
+        P->fins[i].obj = ((struct PNFwd *)v)->ptr;
+        if (!P->fins[i].fn) *(PN *)P->fins[i].data = P->fins[i].obj;
+      } else {
+        struct PNFinalizer f = P->fins[i];
+        P->fins[i] = P->fins[--P->nfins];
+        if (f.fn) f.fn(P, f.data);
+        else *(PN *)f.data = PN_NIL;
+        continue;
+      }
+    }
+    i++;
+  }
+}
+
 #ifdef P2_GCMAP
 /* object start maps, see struct PNMemory */
 static unsigned char *pngc_map_new(volatile void *lo, volatile void *hi) {
@@ -268,6 +331,7 @@ static int potion_gc_minor(Potion *P, int sz) {
   // list, scanned copies) is marked, else live strings reachable only from
   // the old generation are dropped and potion_str() later interns a duplicate
   GC_MINOR_STRINGS();
+  pngc_finalize(P, 0);
 
   sz += 2 * POTION_PAGESIZE;
   sz = max(sz, potion_birth_suggest(sz, M->old_lo, M->old_cur));
@@ -339,6 +403,7 @@ static int potion_gc_major(Potion *P, int siz) {
   scanptr = 0;
 
   GC_MAJOR_STRINGS();
+  pngc_finalize(P, 1);
 
   pngc_page_delete((void *)prevoldlo, (char *)prevoldhi - (char *)prevoldlo);
   prevoldlo = 0;
@@ -845,6 +910,12 @@ void potion_gc_release(Potion *P) {
   void *oldhi = (void *)M->old_hi;
 
   free(P->gc_roots);
+  while (P->nfins > 0) { /* the native resources of the objects still alive */
+    struct PNFinalizer f = P->fins[--P->nfins];
+    if (f.fn) f.fn(P, f.data);
+  }
+  free(P->fins);
+  P->fins = NULL;
   P->gc_roots = NULL;
 
 #ifdef P2_GCMAP

@@ -93,6 +93,49 @@ void gc_test_forward(CuTest *T) {
     strncmp(ptr->data, fj, 16) == 0);
 }
 
+/* finalizers: run once when the object dies, not while it lives, with the data of the last update; a weak slot
+ * follows its object and becomes nil when it dies. The dead objects are made in a function of their own, so that
+ * no pointer to them stays in the scanned stack frames (the scan is conservative: a stale word may keep one). */
+#define FIN_N 100
+static int fin_runs, fin_kept_runs, fin_cancelled_runs, fin_updated, fin_stale;
+static PN fin_kept, fin_weak_live, fin_weak_dead;
+static void fin_count(Potion *P, void *data) { fin_runs++; }
+static void fin_kept_fn(Potion *P, void *data) { fin_kept_runs++; }
+static void fin_cancelled_fn(Potion *P, void *data) { fin_cancelled_runs++; }
+static void fin_update_fn(Potion *P, void *data) { if ((intptr_t)data == 2) fin_updated++; else fin_stale++; }
+static __attribute__((noinline)) void fin_make(Potion *P) {
+  int i;
+  PN o = (PN)potion_gc_alloc(P, PN_TUSER, 16);
+  fin_weak_dead = o;
+  potion_gc_weak(P, &fin_weak_dead);
+  for (i = 0; i < FIN_N; i++) potion_gc_finalizer(P, (PN)potion_gc_alloc(P, PN_TUSER, 16), fin_count, NULL);
+  o = (PN)potion_gc_alloc(P, PN_TUSER, 16);
+  potion_gc_finalizer(P, o, fin_cancelled_fn, &fin_kept);
+  potion_gc_finalizer_cancel(P, o, &fin_kept);
+  o = (PN)potion_gc_alloc(P, PN_TUSER, 16);
+  potion_gc_finalizer(P, o, fin_update_fn, (void *)1);
+  potion_gc_finalizer_update(P, o, (void *)1, (void *)2);
+  fin_kept = (PN)potion_gc_alloc(P, PN_TUSER, 16);
+  potion_gc_finalizer(P, fin_kept, fin_kept_fn, NULL);
+  fin_weak_live = fin_kept;
+  potion_gc_weak(P, &fin_weak_live);
+}
+void gc_test_finalizer(CuTest *T) {
+  potion_gc_root(P, &fin_kept);
+  fin_make(P);
+  potion_garbagecollect(P, POTION_PAGESIZE, 0);
+  potion_garbagecollect(P, POTION_PAGESIZE, 1);
+  CuAssert(T, "the finalizers of the dead objects did not run", fin_runs >= FIN_N - 10 && fin_runs <= FIN_N);
+  CuAssertIntEquals(T, "the finalizer of a live object ran", 0, fin_kept_runs);
+  CuAssertIntEquals(T, "a cancelled finalizer ran", 0, fin_cancelled_runs);
+  CuAssert(T, "the weak slot does not follow its moved object", fin_weak_live == fin_kept);
+  CuAssert(T, "the weak slot of a dead object is not nil", fin_weak_dead == PN_NIL);
+  CuAssertIntEquals(T, "the updated finalizer ran with its old data", 0, fin_stale);
+  CuAssertIntEquals(T, "the updated finalizer did not run", 1, fin_updated);
+  potion_garbagecollect(P, POTION_PAGESIZE, 1); /* no finalizer runs twice */
+  CuAssert(T, "a finalizer ran twice", fin_runs <= FIN_N);
+}
+
 CuSuite *gc_suite() {
   CuSuite *S = CuSuiteNew();
   SUITE_ADD_TEST(S, gc_test_start);
@@ -103,6 +146,7 @@ CuSuite *gc_suite() {
   SUITE_ADD_TEST(S, gc_test_forward);
   SUITE_ADD_TEST(S, gc_test_gc_minor);
   SUITE_ADD_TEST(S, gc_test_gc_major);
+  SUITE_ADD_TEST(S, gc_test_finalizer);
   return S;
 }
 
