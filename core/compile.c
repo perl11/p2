@@ -910,56 +910,35 @@ void potion_source_asmb(Potion *P, struct PNProto * volatile f, struct PNLoop *l
         }
         PN_ASM2(OP_CLASS, reg, breg);
 #ifdef WITH_EXTERN
-      } else if (t->part == AST_MSG && PN_S(t,0) == PN_extern) { // ffi
-        //u8 breg = reg;
-	int i, arity;
+      } else if (t->part == AST_MSG && PN_S(t,0) == PN_extern) {
+        /* extern name(N, S, D, ..): a C function of the program or of a loaded library, argument types N int
+         * long (int64), S str char* (string), D double, F float, P ptr (pointer); it returns an int64. Compiled
+         * as the call ffi(nil, "name", "signature") (core/ffi.c), so bytecode files keep only strings. */
         PN msg = PN_S(t,1);
-	char *name = PN_STR_PTR(PN_S(PN_TUPLE_AT(msg,0),0));
-	//defer dlsym to run-time to see load, or require load at BEGIN time?
-	//PN_ASM2(OP_LOADPN, breg++, name);
-	PN_F sym = (PN_F)dlsym(RTLD_DEFAULT, name);
-	DBG_c("extern %s => dlsym %p\n", name, sym);
-	if (!sym) {
-	  fprintf(stderr, "* extern %s not found. You may need to load a library first\n",
-	          name);
-          PN_ASM2(OP_LOADPN, reg, PN_NIL);
-        } else {
-          // TODO: create a ffi wrapper to translate the args and return value
-          struct PNProto* cl = PN_CALLOC_N(PN_TPROTO, struct PNProto, 0);
-          cl->source = PN_NIL;
-          cl->stack = PN_NUM(1);
-          cl->protos = cl->paths = cl->locals = cl->upvals = cl->values = PN_TUP0();
-          cl->tree = (PN)t;
-          cl->asmb = (PN)potion_asm_new(P);
-          cl->name = PN_S(PN_TUPLE_AT(msg,0),0);
-          cl->jit = (PN_F)sym;
-	  PN sig = PN_TUPLE_LEN(msg) ? PN_TUPLE_AT(msg, 1) : PN_TUP0();
-	  cl->sig = sig;
-	  arity = cl->arity = potion_sig_arity(P, sig);
-          for (i=0; i < arity; i++) {
-	    if (PN_TUPLE_LEN(msg) > 1) {
-	      // TODO set argtype translators
-              PN arg = PN_TUPLE_AT(sig, i);
-              if (arg == PN_STR("N") || arg == PN_STR("int") || arg == PN_STR("long")) {
-                DBG_c("extern %s %d-th arg => PN_INT(N)\n", name, i);
-                //insert PN_INT >>1 at runtime
-                //PN_ASM2(OP_LOADPN, breg++, arg);
-              } else if (arg == PN_STR("S") || arg == PN_STR("char*")) {
-                DBG_c("extern %s %d-th arg => PN_STR_PTR(S)\n", name, i);
-                // insert call to potion_str_ptr at runtime
-                //PN_ASM2(OP_LOADPN, breg++, arg);
-              } else {
-                fprintf(stderr, "* unknown extern %s argument type qualifier\n",
-                        PN_STR_PTR(arg));
-              }
-	    }
-	    // maybe add code to check and fill in defaults?
-	  }
-          // TODO insert code to transform return values
-	  cl->asmb = (PN)potion_asm_op(P, (PNAsm *)cl->asmb, OP_RETURN, reg, 0);
-          PN_ASM2(OP_PROTO, reg, PN_PUTF(f, protos, (PN)cl));
-          //PN_ASM2(OP_EXTERN, reg, breg);
-        }
+        PN fname = PN_S(PN_TUPLE_AT(msg,0),0), args, call;
+        char types[14] = "l";
+        size_t nt = 1;
+        PN sig = PN_TUPLE_LEN(msg) > 1 ? PN_TUPLE_AT(msg, 1) : PN_NIL;
+        if (PN_IS_TUPLE(sig))
+          PN_TUPLE_EACH(sig, i, arg, {
+            if (PN_IS_STR(arg) && nt < sizeof types - 1) {
+              const char *a = PN_STR_PTR(arg);
+              char c = !strcmp(a, "S") || !strcmp(a, "str") || !strcmp(a, "char*") ? 'z'
+                     : !strcmp(a, "D") || !strcmp(a, "double") ? 'd'
+                     : !strcmp(a, "F") || !strcmp(a, "float") ? 'f'
+                     : !strcmp(a, "P") || !strcmp(a, "ptr") ? 'p'
+                     : !strcmp(a, "N") || !strcmp(a, "int") || !strcmp(a, "long") ? 'l' : 0;
+              if (!c) fprintf(stderr, "* unknown extern %s argument type %s, taken as int\n", PN_STR_PTR(fname), a);
+              types[nt++] = c ? c : 'l';
+            }
+          });
+        types[nt] = 0;
+        args = PN_TUP(PN_AST(VALUE, PN_NIL, t->loc.lineno, t->line));
+        args = PN_PUSH(args, PN_AST(VALUE, fname, t->loc.lineno, t->line));
+        args = PN_PUSH(args, PN_AST(VALUE, potion_str(P, types), t->loc.lineno, t->line));
+        call = potion_source(P, AST_MSG, PN_STR("ffi"), PN_AST(LIST, args, t->loc.lineno, t->line), PN_NIL,
+                             t->loc.lineno, t->line);
+        potion_source_asmb(P, f, loop, 0, (struct PNSource *)call, reg);
 #endif
       } else if (t->part == AST_MSG && (PN_S(t,0) == PN_while || PN_S(t,0) == PN_loop)) {
         int jmp1 = 0, jmp2 = PN_OP_LEN(f->asmb); breg++;

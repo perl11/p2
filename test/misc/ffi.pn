@@ -1,0 +1,7 @@
+# native calls by a signature (core/ffi.c): return type, then the argument types
+sqrt = ffi(nil, "sqrt", "dd")
+strlen = ffi(nil, "strlen", "Lz")
+powf = ffi(nil, "powf", "fff")
+ldexp = ffi(nil, "ldexp", "ddi")
+labs = extern labs(N)
+(sqrt(16.0), strlen("potion"), powf(2, 10), ldexp(1.5, 4), labs(-3), ffi(nil, "no_such_fn_x", "v")) #=> (4.0, 6, 1024.0, 24.0, 3, nil)

@@ -49,7 +49,7 @@ ifneq (${DISABLE_CALLCC},1)
 SRC += core/callcc.c
 endif
 ifneq (${SANDBOX},1)
-SRC += core/file.c core/load.c
+SRC += core/file.c core/load.c core/ffi.c
 else
 PLIBS = readline aio
 PLIBS_SRC = lib/aio.c lib/readline/readline.c lib/readline/linenoise.c

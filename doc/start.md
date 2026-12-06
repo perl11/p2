@@ -617,6 +617,24 @@ matching compiler/linker flags.
 p5 and p6, including closures, arguments, constants and shared module loading.
 `POTION_CC` can override the compiler used by that regression script.
 
+## Calling C Functions
+
+`ffi(library, name, signature)` returns a function that calls the C function `name` of a shared
+library (nil: the program and the libraries it has loaded), or nil when the library or the symbol
+is missing. The signature has one character for the return type, then one per argument:
+`v` void, `c C s S i I l L` signed and unsigned 8, 16, 32 and 64 bit integers, `b` bool, `f` float,
+`d` double, `p` a pointer (nil, an address or a string's bytes) and `z` a C string.
+
+    sqrt = ffi(nil, "sqrt", "dd")
+    sqrt(2.0) print
+    strlen = ffi(nil, "strlen", "Lz")
+    strlen("potion") print
+
+`extern name(N, S, D)` binds a function of the program the same way at compile time, with the
+argument types `N` (int64), `S` (string), `D` (double), `F` (float) and `P` (pointer); it returns an
+int64. The calls need no libffi (`core/ffi.c`): up to 12 arguments, at most 8 of them floating
+point, on x86-64 (System V and Windows) and AArch64; no struct values and no variadic functions.
+
 ## And That’s It?
 
 Yes, that’s the important stuff for now. But a number of new features are coming to Potion soon[^3].

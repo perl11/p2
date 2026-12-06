@@ -1154,6 +1154,13 @@ PN potion_load(Potion *, PN, PN, PN);
 char *potion_find_file(Potion *, char *str, PN_SIZE str_len);
 void *potion_dlopen_find(Potion *, char *str);
 char *potion_find_require(Potion *, const char *);
+/* core/ffi.c: native calls by a signature string (return type, then the argument types) */
+void potion_ffi_init(Potion *);
+int potion_ffi_size(char);
+void *potion_ffi_open(const char *);
+void *potion_ffi_sym(void *, const char *);
+PN potion_ffi_call(Potion *, void *, const char *, int, PN *, char *, size_t);
+PN potion_ffi_func(Potion *, void *, const char *, PN);
 #endif
 //XXX add this and the ext initializer dynamically to config.h
 #if defined(STATIC) || defined(SANDBOX)

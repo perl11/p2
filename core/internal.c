@@ -126,6 +126,7 @@ static void potion_init(Potion *P) {
 #ifndef SANDBOX
   potion_file_init(P);
   potion_loader_init(P);
+  potion_ffi_init(P);
 #endif
 
   pn_filenames = PN_TUP0();
