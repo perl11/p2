@@ -127,10 +127,14 @@ to this metric — it undercounts remaining semantic bugs. Prefer `prove`
   doc/p6.md "Modules", test/p6/modules.p6 + test/p6/lib/P2Test): the module file is parsed and translated when the
   `use` is, as a closure returning (name, value, ..) of its exports; the first `use` site carries the closure, every
   site assigns the imported names. The export list is collected from the parse tree (`p6_collect_exports`). Its
-  parse tree lives until the end of `syntax_parse` (`p6_mod_pvip`: class default expressions point into it). Open:
-  computed `use lib` dirs (`$?FILE.IO.parent(2).add(..)`, roast's `Test::Util`: the translation needs the path),
-  `sub EXPORT`, `require`, exported variables/constants, a later `use` site that runs before the first one at run
-  time (it gets no exports), unexported classes are visible too.
+  parse tree lives until the end of `syntax_parse` (`p6_mod_pvip`: class default expressions point into it).
+  `use lib EXPR` (not a literal) is run at translation time (`p2_eval` of the expression text: `$?FILE` there is
+  the file being translated). `sub EXPORT` is an export entry tagged `,__EXPORT__,` (never imported itself); each
+  use site calls `p6_modexport(__p6mod, (positional args))`, which defines the keys of the returned Map as lobby
+  globals (`&f` -> `f`); with positional args the `is export` subs need `:DEFAULT` (Rakudo). Roast's
+  `Test::Util.rakumod` is found now but does not parse yet. Open: `require`, exported variables/constants (also
+  `$x` keys of EXPORT), EXPORT names are globals instead of lexicals, a later `use` site that runs before the first
+  one at run time (it gets no exports), unexported classes are visible too.
 - **NativeCall** (`p6_native_sub` and friends in `syn/pvip_to_pn.c`, runtime `lib/p6/p6native.c`, the call engine
   `core/ffi.c`; doc/p6.md "NativeCall", test/p6/nativecall.p6 with its C library test/p6/nctest.c, built by `make
   test.p6`). `use NativeCall` (`p6_nativecall`) makes the native type names values (`p6_ntype`); a sub with the
@@ -138,9 +142,17 @@ to this metric — it undercounts remaining semantic bugs. Prefer `prove`
   `is rw` call sites are rewritten by the translator (`p6_nsubs`, `p6_native_rwcall`): the native returns
   (result, rw values..). `CArray[T].new(a, b)` is `p6_carray_new(type, (a, b))` because a native *method* cannot
   count its optional arguments (the x86 JIT fills omitted ones of a method send with 0/garbage, not the sig
-  default). repr classes get the hidden ivar `__cptr` and `p6_repr(..)` (layout). Open: callbacks, HAS struct
-  values, CUnion writes of several fields, Buf/Blob, `CArray.allocate`, a NULL return of a class type is nil
-  (Raku: the type object), the C memory of CStruct objects/CArrays is never freed.
+  default). repr classes get the hidden ivars `__cptr` (the C address) and `__cowner` (the object whose memory an
+  embedded `HAS` struct shares) and `p6_repr(..)` (layout; `HAS` fields are the type names `HAS:Inner` /
+  `HAS:int32:3`, chars 'H'/'A'). Callback params (`&f (int32 --> Str)`, type text `&(int32-->Str)`) get a
+  trampoline per closure+signature (`p6n_callback`; the entry holds the closure weakly, a finalizer releases the
+  trampoline; when all 32 are taken a full GC runs first). Memory made by p6 (struct memory, CArray/Buf buffers,
+  strings stored into fields) is freed by GC finalizers (`potion_gc_finalizer`, core/gc.c; an overwritten string
+  is freed only if `potion_gc_finalizer_cancel` finds it, i.e. p2 made it). GOTCHA: a p6 list literal drops nil
+  elements (`potion_tuple_push_skipnil`), so the class lists the translator emits use `false` for "no class"
+  (`p6_type_class`); a nil shifted every later entry. Open: CUnion writes of several fields, `CArray.allocate`, a
+  NULL return of a class type is nil (Raku: the type object), arrays of structs in place, `$obj.attr = v` (no rw
+  accessors in p2 classes at all).
   `core/ffi.c` (also `ffi(lib, name, sig)` and `extern` in potion): one call shape `R f(int64 x16, double x8)`
   for x86-64 System V and AArch64 (separate register files; Apple arm64 packs stack arguments, so there only
   8 integer arguments), 16 positional prototypes for the 4 Win64 register slots; a float is a double register

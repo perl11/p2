@@ -203,9 +203,10 @@ However, some warnings:
   OP/pad/regexp internals, no Windows build yet), see `doc/p2-extensions.md`.
 
 - C functions are called without libffi (`core/ffi.c`, x86-64 and AArch64): potion's
-  `ffi(lib, name, signature)` and `extern`, and p6's NativeCall (`is native`, CStruct,
-  CPointer, CArray, Pointer, `is rw`). p6 `use Module` loads .rakumod/.pm6 files with
-  `is export` imports. See `doc/p6.md`.
+  `ffi(lib, name, signature)`, `ffi_callback` and `extern`, and p6's NativeCall (`is native`,
+  CStruct with `HAS`, CPointer, CArray, Pointer, Buf/Blob, `is rw`, callbacks); the C memory
+  of p6 objects is freed by GC finalizers. p6 `use Module` loads .rakumod/.pm6 files with
+  `is export` imports and `sub EXPORT`. See `doc/p6.md`.
 
 ## ~ compiler backends ~
 

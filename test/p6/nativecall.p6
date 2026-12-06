@@ -101,3 +101,52 @@ say $c.get;                                   #=> 42
 sub labs(long --> long) is native { * }
 say labs(-5);                                 #=> 5
 say nativesizeof(int16), nativesizeof(num32), nativesizeof(int64); #=> 248
+
+
+# callbacks: a p6 closure for a C function pointer
+sub nc_apply(&f (int32 --> int32), int32 --> int32) is native(LIB) { * }
+say nc_apply(-> $x { $x * 10 }, 4);           #=> 90
+sub nc_applyd(&f (num64, int32, num32 --> num64), num64 --> num64) is native(LIB) { * }
+say nc_applyd(sub ($x, $i, $h) { $x * $i + $h }, 2e0); #=> 6.5
+sub nc_each3(&f (Str, int64)) is native(LIB) { * }
+nc_each3(-> $s, $n { say "$s $n" });          #=> a 1
+                                              #=> bb 2
+                                              #=> ccc 3
+sub nc_with_point(&f (Point --> num64), int32 --> num64) is native(LIB) { * }
+say nc_with_point(-> $p { $p.x + $p.y }, 7);  #=> 7.5
+sub nc_cb_strlen(&f (int32 --> Str) --> int32) is native(LIB) { * }
+say nc_cb_strlen(-> $n { "ab" x $n });        #=> 6
+# more closures than trampolines: the dead ones give theirs back
+my $t = 0;
+for ^100 -> $i { $t += nc_apply(-> $x { $x + $i }, 1) }
+say $t;                                       #=> 10200
+
+# HAS: a struct and an array in place
+class Inner is repr('CStruct') { has int32 $.a; has int32 $.b; }
+class Outer is repr('CStruct') { has int8 $.tag; HAS Inner $.in; has num64 $.d; HAS int32 @.arr[3] is CArray; }
+sub nc_outer_new(--> Outer) is native(LIB) { * }
+sub nc_outer_sum(Outer --> int32) is native(LIB) { * }
+sub nc_sizeof_outer(--> int32) is native(LIB) { * }
+my $out = nc_outer_new();
+say $out.in.a, " ", $out.in.b, " ", $out.d, " ", $out.arr[2]; #=> 2 3 1.5 6
+say nc_outer_sum($out);                       #=> 21
+say nativesizeof(Outer) == nc_sizeof_outer(); #=> True
+sub nc_outer_bump(Outer) is native(LIB) { * }
+my $in = $out.in;
+nc_outer_bump($out);
+say $in.a, " ", $out.in.a, " ", $out.arr[1];  #=> 12 12 6
+$out.arr[0] = 40;
+say nc_outer_sum($out);                       #=> 68
+
+# Buf / Blob: passed as a pointer to the bytes
+sub nc_bufsum(Buf, int32 --> int64) is native(LIB) { * }
+sub nc_bufinc(Buf, int32) is native(LIB) { * }
+my $buf = Buf.new(1, 2, 3, 250);
+say nc_bufsum($buf, 4);                       #=> 256
+nc_bufinc($buf, 4);
+say $buf;                                     #=> Buf:0x<02 03 04 FB>
+say $buf.elems, " ", $buf[3];                 #=> 4 251
+say nc_bufsum(Blob.new(10, 20), 2);           #=> 30
+say "héllo".encode;                           #=> utf8:0x<68 C3 A9 6C 6C 6F>
+say "héllo".encode.decode;                    #=> héllo
+say buf8.new(65, 66).decode;                  #=> AB

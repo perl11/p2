@@ -8,6 +8,18 @@ v0.4
 	.rakumod/.pm6/.pm files (use lib, RAKULIB, -I) and import the
 	`is export` subs and the classes; `unit module`, `our sub`, `constant`,
 	type-only parameters and UTF-8 colon pair and hash keys parse.
+	* GC finalizers: potion_gc_finalizer(P, obj, fn, data) runs fn when
+	the collector finds obj dead (_update, _cancel), potion_gc_weak(P,
+	slot) keeps a slot that follows its object and becomes nil.
+	* ffi_callback(closure, signature): a C function pointer that calls a
+	closure (32 trampolines, Win64 4 per argument class mix).
+	* p6 NativeCall: callback parameters `&f (int32 --> Str)`, `HAS`
+	(structs and arrays embedded in a CStruct), Buf/Blob/buf8/blob8 and
+	Str.encode; the C memory of CStruct objects, CArrays, Bufs and their
+	strings is freed with the object. Modules: `sub EXPORT` with the
+	arguments of `use`, `use lib` with a computed directory, Map.new.
+	Fixed: anonymous `sub ($a, $b) {..}` lost its signature, and a class
+	list of a native sub or CStruct shifted its entries after a nil one.
 	* Perl XS modules: lib/p5/ExtUtils-ParseXS converts .xs files into C
 	for p2's emulation of the perl API (p2xs.h), bin/p2xs builds and
 	installs them, XSLoader::load and DynaLoader::bootstrap load them.

@@ -1099,11 +1099,28 @@ static size_t p6_type_text(PVIPNode *t, char *b, size_t sz) {
   return n;
 }
 
-/* the class a type names (the element class of CArray[Point]), as an expression; nil for the known types */
+/* the class a type names (the element class of CArray[Point]), as an expression; false for the known types (not nil:
+ * these go into list literals, and a p6 list drops its nil elements, which shifted the later entries).
+ * A callback type "&(Point,int32-->Str)" gives the list (return class, argument classes..). */
 static PN p6_type_class(Potion *P, PVIPNode *node, const char *s, size_t n) {
   const char *lb = n ? memchr(s, '[', n) : NULL;
+  if (n > 2 && s[0] == '&' && s[1] == '(' && s[n - 1] == ')') {
+    PN args = PN_TUP0(), ret = SRC(VALUE, PN_FALSE);
+    size_t i = 2, st = 2, end = n - 1;
+    int depth = 0;
+    for (; i <= end; i++) {
+      if (i < end && s[i] == '[') depth++;
+      else if (i < end && s[i] == ']') depth--;
+      else if (i == end || (depth == 0 && (s[i] == ',' || (i + 2 < end && !memcmp(s + i, "-->", 3))))) {
+        if (i > st) args = PN_PUSH(args, p6_type_class(P, node, s + st, i - st));
+        if (i < end && s[i] == '-') { ret = p6_type_class(P, node, s + i + 3, end - i - 3); break; }
+        st = i + 1;
+      }
+    }
+    return LIST(PN_PUSH(PN_TUP(ret), EXPR(SRC(LIST, args))));
+  }
   if (lb && s[n - 1] == ']') return p6_type_class(P, node, lb + 1, n - (size_t)(lb - s) - 2);
-  if (!n || p6_known_type(s, n)) return SRC(VALUE, PN_NIL);
+  if (!n || p6_known_type(s, n) || (n == 2 && !memcmp(s, "Mu", 2))) return SRC(VALUE, PN_FALSE);
   return EXPR(MSG(PN_STRN((char *)s, n), PN_NIL));
 }
 
@@ -1218,7 +1235,7 @@ static char p6_cur_pkg[128];     /* the package of `unit module Foo;` / `module 
 static char *p6_libdir[32];      /* `use lib 'dir'`, the last one is searched first */
 static int p6_nlibdir;
 typedef struct { char name[64]; char tags[96]; int cls; } p6_exp_t;
-typedef struct { char name[128]; int failed; int nexp; p6_exp_t exp[128]; } p6_mod_t;
+typedef struct { char name[128]; int failed, has_export; int nexp; p6_exp_t exp[128]; } p6_mod_t;
 static p6_mod_t *p6_mods[128];
 static int p6_nmods;
 /* the parse trees of the modules live until the program is translated (class defaults point into them) */
@@ -1323,6 +1340,10 @@ static void p6_collect_exports(p6_mod_t *m, PVIPNode *st) {
       char tags[96] = "";
       p6_tags(f->children.nodes[2], tags, sizeof tags);
       p6_mod_add(m, f->children.nodes[0]->pv->buf, f->children.nodes[0]->pv->len, tags, 0);
+    } else if (f->type == PVIP_NODE_FUNC && f->children.size >= 3 && p6_name_is(f->children.nodes[0], "EXPORT")) {
+      /* sub EXPORT(..): called at every use site with its positional arguments, returns the symbols to import */
+      m->has_export = 1;
+      p6_mod_add(m, "EXPORT", 6, ",__EXPORT__,", 0);
     } else if ((f->type == PVIP_NODE_CLASS || f->type == PVIP_NODE_ROLE || f->type == PVIP_NODE_GRAMMAR)
                && f->children.size > 0 && PVIP_node_category(f->children.nodes[0]->type) == PVIP_CATEGORY_STRING && f->children.nodes[0]->pv)
       p6_mod_add(m, f->children.nodes[0]->pv->buf, f->children.nodes[0]->pv->len, "", 1);
@@ -1387,18 +1408,34 @@ static PN p6_use(Potion *P, PVIPNode *node, int import) {
   int i, all = 0;
   for (i = 1; i < (int)NC; i++) if (node->children.nodes[i]->type == PVIP_NODE_ARGS) args = node->children.nodes[i];
   if (PVIP_node_category(nm->type) != PVIP_CATEGORY_STRING || !nm->pv) return nop;
-  if (p6_name_is(nm, "lib")) { /* use lib 'dir', 'dir2': only literal names, the translation needs them */
+  if (p6_name_is(nm, "lib")) {
+    /* use lib 'dir', 'dir2' / use lib $*PROGRAM.parent(2).add('lib'): the translation of the following uses needs the
+     * directories now, so an expression is run here, at translation time (like a macro) */
     PVIPNode *l = args && args->children.size ? args->children.nodes[0] : NULL;
-    int n = l && l->type == PVIP_NODE_LIST ? (int)l->children.size : l ? 1 : 0;
+    int n = l && l->type == PVIP_NODE_LIST ? (int)l->children.size : l ? 1 : 0, lit = 1;
+    PN dirs = PN_TUP0();
     for (i = 0; i < n; i++) {
       PVIPNode *d = l->type == PVIP_NODE_LIST ? l->children.nodes[i] : l;
-      if (d->type == PVIP_NODE_STRING && d->pv && p6_nlibdir < 32) {
-        char *s = malloc(d->pv->len + 1);
-        if (!s) potion_allocation_error();
-        memcpy(s, d->pv->buf, d->pv->len);
-        s[d->pv->len] = 0;
-        p6_libdir[p6_nlibdir++] = s;
+      if (d->type == PVIP_NODE_STRING && d->pv) dirs = PN_PUSH(dirs, PN_STRN(d->pv->buf, d->pv->len));
+      else lit = 0;
+    }
+    if (!lit) {
+      PN v = p2_eval(P, SRC(BLOCK, PN_TUP(pvip_to_pn(P, l))));
+      PN_SIZE k;
+      dirs = PN_TUP0();
+      if (!PN_IS_TUPLE(v)) v = v == PN_NIL ? PN_TUP0() : PN_TUP(v);
+      for (k = 0; k < PN_TUPLE_LEN(v); k++) {
+        PN d = PN_TUPLE_AT(v, k);
+        if (d != PN_NIL) dirs = PN_PUSH(dirs, PN_IS_STR(d) ? d : potion_send(d, PN_string));
       }
+    }
+    for (i = 0; i < (int)PN_TUPLE_LEN(dirs) && p6_nlibdir < 32; i++) {
+      PN d = PN_TUPLE_AT(dirs, i);
+      char *s;
+      if (!PN_IS_STR(d)) continue;
+      s = strdup(PN_STR_PTR(d));
+      if (!s) potion_allocation_error();
+      p6_libdir[p6_nlibdir++] = s;
     }
     return nop;
   }
@@ -1426,12 +1463,20 @@ static PN p6_use(Potion *P, PVIPNode *node, int import) {
   stmts = PN_TUP(SRC2(ASSIGN, EXPR(MSG(t, PN_NIL)),
                       CALL(PN_STRN("p6_modinit", 10), LIST(TUP2(SRC(VALUE, PN_STRN(mod->name, strlen(mod->name))), proto)))));
   if (import) {
+    PVIPNode *al = args && args->children.size ? args->children.nodes[0] : NULL;
+    int npos = 0, defaults;
     p6_tags(args, want, sizeof want); /* use Foo :ALL / :tag */
     all = strstr(want, ",ALL,") != NULL;
+    for (i = 0; al && i < (al->type == PVIP_NODE_LIST ? (int)al->children.size : 1); i++)
+      npos += (al->type == PVIP_NODE_LIST ? al->children.nodes[i] : al)->type != PVIP_NODE_PAIR;
+    /* the positional arguments of the use go to sub EXPORT: then the `is export` subs come only with :DEFAULT */
+    defaults = want[0] ? strstr(want, ",DEFAULT,") != NULL : !(mod->has_export && npos);
     for (i = 0; i < mod->nexp; i++) {
       p6_exp_t *e = &mod->exp[i];
-      int take = e->cls || all || strstr(e->tags, ",MANDATORY,");
-      if (!take && !want[0]) take = !e->tags[0] || strstr(e->tags, ",DEFAULT,");
+      int take;
+      if (strstr(e->tags, ",__EXPORT__,")) continue;
+      take = e->cls || all || strstr(e->tags, ",MANDATORY,");
+      if (!take && defaults) take = !e->tags[0] || strstr(e->tags, ",DEFAULT,");
       if (!take && want[0]) {
         char *tg = e->tags;
         while (!take && tg && *tg) { /* any tag of the sub that was asked for */
@@ -1447,6 +1492,15 @@ static PN p6_use(Potion *P, PVIPNode *node, int import) {
         stmts = PN_PUSH(stmts, SRC2(ASSIGN, EXPR(MSG(en, PN_NIL)),
                                     CALL(PN_STRN("p6_modget", 9), LIST(TUP2(EXPR(MSG(t, PN_NIL)), SRC(VALUE, en))))));
       }
+    }
+    if (mod->has_export) { /* sub EXPORT(positional arguments of the use): its symbols become globals */
+      PN pos = PN_TUP0();
+      int n = al && al->type == PVIP_NODE_LIST ? (int)al->children.size : al ? 1 : 0;
+      for (i = 0; i < n; i++) {
+        PVIPNode *a = al->type == PVIP_NODE_LIST ? al->children.nodes[i] : al;
+        if (a->type != PVIP_NODE_PAIR) pos = PN_PUSH(pos, pvip_to_pn(P, a));
+      }
+      stmts = PN_PUSH(stmts, CALL(PN_STRN("p6_modexport", 12), LIST(TUP2(EXPR(MSG(t, PN_NIL)), EXPR(SRC(LIST, pos))))));
     }
   }
   return SRC(CODE, stmts);
@@ -1984,6 +2038,30 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
       for (i = 0; argn && i < (int)argn->children.size; i++) vals = PN_PUSH(vals, pvip_to_pn(P, argn->children.nodes[i]));
       return CALL(PN_STRN("p6_carray_new", 13), LIST(TUP2(CHILD(0), EXPR(SRC(LIST, vals)))));
     }
+    if (p6_name_is(mn, "new") && node->children.nodes[0]->type == PVIP_NODE_IDENT
+        && (p6_name_is(node->children.nodes[0], "Buf") || p6_name_is(node->children.nodes[0], "Blob")
+            || p6_name_is(node->children.nodes[0], "buf8") || p6_name_is(node->children.nodes[0], "blob8"))
+        && !p6_class_find(node->children.nodes[0]->pv->buf, node->children.nodes[0]->pv->len)) {
+      /* Buf.new(1, 2, 3) / blob8.new(..): a byte buffer (lib/p6/p6native.c), the values as one list */
+      PN vals = PN_TUP0();
+      PVIPNode *argn = NC > 2 ? node->children.nodes[2] : NULL;
+      int i;
+      for (i = 0; argn && i < (int)argn->children.size; i++) vals = PN_PUSH(vals, pvip_to_pn(P, argn->children.nodes[i]));
+      return CALL(PN_STRN("p6_buf_new", 10), LIST(TUP2(SRC(VALUE, PN_STRN(node->children.nodes[0]->pv->buf, node->children.nodes[0]->pv->len)),
+                                                    EXPR(SRC(LIST, vals)))));
+    }
+    if (p6_name_is(mn, "new") && node->children.nodes[0]->type == PVIP_NODE_IDENT
+        && (p6_name_is(node->children.nodes[0], "Map") || p6_name_is(node->children.nodes[0], "Hash"))
+        && !p6_class_find(node->children.nodes[0]->pv->buf, node->children.nodes[0]->pv->len)) {
+      /* Map.new(k => v, ..) / Map.new(k, v, ..) / Map.new(@pairs): a table (p6_tohash) */
+      PN vals = PN_TUP0();
+      PVIPNode *argn = NC > 2 ? node->children.nodes[2] : NULL;
+      int i, n = argn ? (int)argn->children.size : 0;
+      if (n == 1 && argn->children.nodes[0]->type != PVIP_NODE_PAIR)
+        return CALL(PN_STRN("p6_tohash", 9), LIST(PN_TUP(pvip_to_pn(P, argn->children.nodes[0]))));
+      for (i = 0; i < n; i++) vals = PN_PUSH(vals, pvip_to_pn(P, argn->children.nodes[i]));
+      return CALL(PN_STRN("p6_tohash", 9), LIST(PN_TUP(EXPR(SRC(LIST, vals)))));
+    }
     if (PVIP_node_category(mn->type) == PVIP_CATEGORY_STRING && mn->pv && mn->pv->len == 3 && !memcmp(mn->pv->buf, "new", 3)
         && node->children.nodes[0]->type == PVIP_NODE_IDENT) {
       /* Foo.new(args) == Foo(args): calling a class object instantiates it */
@@ -2507,8 +2585,11 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
       PN_PUSH(ctor, pvip_send(P, build, EXPR(MSG(PN_STRN("self", 4), PN_NIL)), PN_STRN("BUILD", 5), bargs));
     }
     PVIPNode *repr = is_role ? NULL : p6_class_repr(isn);
-    if (repr) /* is repr('CStruct') / 'CPointer' / 'CUnion': the C address of an object is a hidden attribute */
+    if (repr) { /* is repr('CStruct') / 'CPointer' / 'CUnion': the C address of an object is a hidden attribute, and the
+                 * object whose memory it shares (the struct of an embedded HAS field), which must stay alive */
       PN_PUSH(ctor, SRC2(ASSIGN, EXPR(SRC(PATH, PN_STRN("__cptr", 6))), SRC(VALUE, PN_NIL)));
+      PN_PUSH(ctor, SRC2(ASSIGN, EXPR(SRC(PATH, PN_STRN("__cowner", 8))), SRC(VALUE, PN_NIL)));
+    }
     PN cblk = SRC(BLOCK, ctor);
     PN cls  = SRC3(MSG, PN_class, LIST(sig), cblk);
     PN stmts = PN_TUP0();
@@ -2528,8 +2609,16 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
           PVIPNode *m = st->children.nodes[i];
           if (m->type == PVIP_NODE_HAS && m->children.size > 0 && m->children.nodes[0]->pv) {
             size_t tl = m->children.size > 2 ? p6_type_text(m->children.nodes[2], tb, sizeof tb) : 0;
+            PN tname = PN_STRN(tb, tl);
+            if (m->children.size > 3 && m->children.nodes[3]->type == PVIP_NODE_INT && m->children.nodes[3]->iv) {
+              /* HAS Inner $.in: "HAS:Inner"; HAS int32 @.a[3] is CArray: "HAS:int32:3" (embedded in the struct) */
+              long fl = (long)m->children.nodes[3]->iv;
+              char eb[200];
+              int el = fl >> 1 ? snprintf(eb, sizeof eb, "HAS:%.*s:%ld", (int)tl, tb, fl >> 1) : snprintf(eb, sizeof eb, "HAS:%.*s", (int)tl, tb);
+              tname = PN_STRN(eb, el);
+            }
             fn = PN_PUSH(fn, SRC(VALUE, ivar_name(P, m->children.nodes[0])));
-            ft = PN_PUSH(ft, SRC(VALUE, PN_STRN(tb, tl)));
+            ft = PN_PUSH(ft, SRC(VALUE, tname));
             fc = PN_PUSH(fc, p6_type_class(P, node, tb, tl));
           }
         }

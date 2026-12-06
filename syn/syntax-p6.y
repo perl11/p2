@@ -162,6 +162,26 @@ static PVIPNode *p6_trait_export(PVIPParserContext *c, PVIPNode *traits) {
     return PVIP_node_new_children(c, PVIP_NODE_NOP);
 }
 
+static int p6_has_emb; /* the has statement being parsed is a HAS (the actions run in source order) */
+
+/* &cb (int32, Str --> num64): a callback parameter, its type is the text "&(int32,Str-->num64)" */
+static PVIPNode *p6_cb_type(PVIPParserContext *c, PVIPNode *params, PVIPNode *ret) {
+    PVIPNode *t = PVIP_node_new_string(c, PVIP_NODE_IDENT, "&(", 2);
+    int i;
+    for (i = 0; params && params->type == PVIP_NODE_PARAMS && i < (int)params->children.size; i++) {
+        PVIPNode *p = params->children.nodes[i], *ty = p->children.size > 0 ? p->children.nodes[0] : NULL;
+        if (i) PVIP_string_concat(t->pv, ",", 1);
+        if (ty && PVIP_node_category(ty->type) == PVIP_CATEGORY_STRING && ty->pv) PVIP_string_concat(t->pv, ty->pv->buf, ty->pv->len);
+        else PVIP_string_concat(t->pv, "Mu", 2);
+    }
+    if (ret && PVIP_node_category(ret->type) == PVIP_CATEGORY_STRING && ret->pv) {
+        PVIP_string_concat(t->pv, "-->", 3);
+        PVIP_string_concat(t->pv, ret->pv->buf, ret->pv->len);
+    }
+    PVIP_string_concat(t->pv, ")", 1);
+    return t;
+}
+
 /* sub f(int32, Str): a parameter with a type and no name gets one */
 static int p6_anon_n;
 static PVIPNode *p6_anon_param(PVIPParserContext *c) {
@@ -299,16 +319,19 @@ last_stmt = 'last' { $$ = PVIP_node_new_children(&(G->data), PVIP_NODE_LAST); }
 next_stmt = 'next' { $$ = PVIP_node_new_children(&(G->data), PVIP_NODE_NEXT); }
 
 has_stmt =
-    {default=NULL; t=NULL; } 'has' ws+ ( t:attr_type ws+ )? v:attr_vars attr_traits ( -  '=' - default:expr )? eat_terminator {
+    {default=NULL; t=NULL; sh=NULL; p6_has_emb = 0; } ( 'has' | 'HAS' { p6_has_emb = 1; } ) ws+ ( t:attr_type ws+ )? v:attr_vars
+    ( '[' - sh:integer_int - ']' )? attr_traits ( -  '=' - default:expr )? eat_terminator {
         $$ = CHILDREN2(PVIP_NODE_HAS, v, MAYBE(default));
-        if (t) PVIP_node_push_child($$, t); /* 3rd child: the type (a CStruct field type) */
+        if (t || p6_has_emb || sh) PVIP_node_push_child($$, MAYBE(t)); /* 3rd child: the type (a CStruct field type) */
+        if (p6_has_emb || sh) /* 4th: HAS (embedded struct or array) and the shape of `@.a[4] is CArray`: shape * 2 + HAS */
+            PVIP_node_push_child($$, PVIP_node_new_int(&(G->data), PVIP_NODE_INT, (sh ? sh->iv * 2 : 0) + p6_has_emb));
     }
 # has Int $.x / has Array[Str] $!a / has Foo::Bar:D $.b / has int32 $.n: the type is only used by CStruct classes
 attr_type = < [A-Za-z_] [A-Za-z0-9_]* ( '::' [A-Za-z_] [A-Za-z0-9_]* )* ( ':' [DU_] )? ( '[' [^\]]* ']' )? > {
     $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, yytext, yyleng);
 }
-# has $.x is rw / is required / is default(5): the traits are accepted and ignored
-attr_traits = ( ws+ 'is' ws+ [a-z] [-a-z]* ( '(' [^)]* ')' )? )*
+# has $.x is rw / is required / is default(5) / is CArray: the traits are accepted and ignored
+attr_traits = ( ws+ 'is' ws+ [a-zA-Z] [-a-zA-Z]* ( '(' [^)]* ')' )? )*
 
 # $.var
 # $!var
@@ -1288,6 +1311,7 @@ param =
     (
         ( i:ptype ( ':' [UDT] ![a-zA-Z0-9_] )? ws+ )? # type, with an optional smiley :U :D :T
         v:param_term
+        ( - ':'? '(' { cs=NULL; crt=NULL; } - cs:params? - ( crt:rettype - )? ')' { i = p6_cb_type(&(G->data), cs, crt); } )?
         ( rq:param_required | param_optional )?
         (
             - (
