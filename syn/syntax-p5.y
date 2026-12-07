@@ -1463,7 +1463,8 @@ static PN p5_symvar(Potion *P, const char *sigil, PN v) {
         n = PN_TUPLE_AT(PN_S(n, 0), 0);
     }
   }
-  if (PN_IS_PTR(n) && PN_VTYPE(n) == PN_TSOURCE && PN_PART(n) == AST_VALUE && PN_IS_STR(PN_S(n, 0))) {
+  if (PN_IS_PTR(n) && PN_VTYPE(n) == PN_TSOURCE && ((PN_PART(n) == AST_VALUE && PN_IS_STR(PN_S(n, 0))) ||   /* @{"aa"} */
+      (PN_PART(n) == AST_MSG && PN_S(n, 1) == PN_NIL && PN_IS_STR(PN_S(n, 0)) && !strchr("$@%&*", PN_STR_PTR(PN_S(n, 0))[0])))) {   /* @{aa} */
     char buf[128];
     snprintf(buf, sizeof buf, "%s%s", sigil, PN_STR_PTR(PN_S(n, 0)));
     return potion_source(P, AST_MSG, potion_str(P, buf), PN_NIL, PN_NIL, 0, PN_NIL);
@@ -1480,6 +1481,29 @@ static PN p5_local_empty(Potion *P, long lineno, PN line, PN var) {
 }
 static void p5_viv_scalar(PN name);
 static PN p5_local_note_of(Potion *P, PN scalar_ast) { p5_viv_scalar(PN_S(scalar_ast, 0)); return p5_local_note(P, PN_S(scalar_ast, 0)); }
+static PN p5_str_value(Potion *P, PN s);
+/* local @a / local %h / local @{"name"} (saved, restored at the block end); local @$r / %{EXPR}: p5localref at run time
+   (a reference dies "Can't localize through a reference", a name gets a fresh global, saved by P5::syms.p5lsave) */
+static PN p5_cat2(Potion *P, long lineno, PN line, PN a, PN b);
+static PN p5_ast_copy(Potion *P, PN n);
+static PN p5_local_agg(Potion *P, long lineno, PN line, const char *sigil, PN lv) {
+  PN v = p5_symvar(P, sigil, lv), op = v;
+  if (PN_IS_PTR(v) && PN_VTYPE(v) == PN_TSOURCE && PN_PART(v) == AST_MSG && PN_S(v, 1) == PN_NIL && PN_IS_STR(PN_S(v, 0)) &&
+      PN_STR_PTR(PN_S(v, 0))[0] == sigil[0]) {
+    p5_local_note_of(P, v);
+    return p5_local_empty(P, lineno, line, v);
+  }
+  if (PN_IS_PTR(op) && PN_VTYPE(op) == PN_TSOURCE && PN_PART(op) == AST_EXPR && PN_IS_TUPLE(PN_S(op, 0)) && PN_TUPLE_LEN(PN_S(op, 0)) == 2) {
+    PN m = PN_TUPLE_AT(PN_S(op, 0), 1);   /* @$r / @{EXPR}: EXPR[r, p5aref] */
+    if (PN_IS_PTR(m) && PN_VTYPE(m) == PN_TSOURCE && PN_PART(m) == AST_MSG && PN_IS_STR(PN_S(m, 0)) && !strcmp(PN_STR_PTR(PN_S(m, 0)), "p5aref"))
+      op = PN_TUPLE_AT(PN_S(op, 0), 0);
+  }
+  p5_local_note(P, potion_source(P, AST_MSG, PN_STR("P5::syms"), potion_source(P, AST_LIST,
+    PN_TUP(p5_cat2(P, lineno, line, p5_str_value(P, potion_str(P, sigil)), p5_ast_copy(P, op))), PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line));
+  return potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5localref"),
+           potion_source(P, AST_LIST, PN_PUSH(PN_TUP(p5_str_value(P, potion_str(P, sigil))), potion_source(P, AST_EXPR, PN_TUP(op), PN_NIL, PN_NIL, lineno, line)),
+                         PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
+}
 /* is STMT 'return EXPR'? -> the LIST ast of its argument, else NIL */
 static PN p5_return_arg(PN stmt) {
   PN it;
@@ -6022,9 +6046,9 @@ stmt = dataend
         { $$ = p5_stash_slice(P, G->lineno, P->line, ssn, stk, PN_NIL, 1) }
     # local @a / %h [= LIST]: the statement is the normal list assignment, the saved name is its target
     | LOCAL &[@%] lv:hashvar - &(semi | '}' | !.) sep?
-        { lv = p5_symvar(P, "%", lv); p5_local_note_of(P, lv); $$ = p5_local_empty(P, G->lineno, P->line, lv) }
+        { $$ = p5_local_agg(P, G->lineno, P->line, "%", lv) }
     | LOCAL &[@%] lv:listvar - &(semi | '}' | !.) sep?
-        { lv = p5_symvar(P, "@", lv); p5_local_note_of(P, lv); $$ = p5_local_empty(P, G->lineno, P->line, lv) }
+        { $$ = p5_local_agg(P, G->lineno, P->line, "@", lv) }
     | LOCAL &[@%] s:stmt
         { p5_local_note_target(P, s); $$ = s }
     | LOCAL stn:stashname stk:stashkey assign &(SUB | '\\' '&') e:eqs - sep?   # local $Pkg::{name} = sub {..}: restored at the block end

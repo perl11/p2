@@ -233,6 +233,48 @@ static PN p5_symglobal(Potion *P, PN name, const char *sigil, int container) {
 }
 static PN p5_str_aref(Potion *P, PN cl, PN self) { return p5_symglobal(P, self, "@", 1); }
 static PN p5_str_href(Potion *P, PN cl, PN self) { return p5_symglobal(P, self, "%", 2); }
+/* the global NAME ("@aa", "%Pkg::h"; "main::" dropped) */
+static PN p5_symname(Potion *P, const char *sg, PN v) {
+  char buf[256];
+  const char *n = PN_STR_PTR(v);
+  snprintf(buf, sizeof buf, "%s%s", sg, !strncmp(n, "main::", 6) ? n + 6 : n);
+  return potion_str(P, buf);
+}
+/* local @{EXPR} / local %{EXPR} with a computed operand (p5localref(sigil, value)): a reference dies like perl;
+   a name gets a fresh empty global @name / %name. The block saved the old one with P5::syms.p5lsave("@name")
+   and puts it back with p5lrestore (p5_local_agg in the parser) */
+static PN p5_localref(Potion *P, PN cl, PN self, PN sigil, PN v) {
+  const char *sg = PN_IS_STR(sigil) && PN_STR_PTR(sigil)[0] == '%' ? "%" : "@";
+  PN g;
+  if (!PN_IS_STR(v)) return p5_die_msg(P, PN_STR("Can't localize through a reference"));
+  g = sg[0] == '@' ? PN_TUP0() : potion_table_empty(P);
+  potion_define_global(P, p5_symname(P, sg, v), g);
+  return g;
+}
+/* P5::syms.p5lsave("@name") / p5lrestore(KEY, saved): the global container of a computed name, (existed, value, name).
+   The restore uses the saved name: the block may change the variable the name was computed from */
+static PN p5_syms_vt;
+static PN p5_syms_key(Potion *P, PN key) {
+  char kb[256];
+  if (!PN_IS_STR(key) || PN_STR_LEN(key) < 2) return PN_NIL;
+  snprintf(kb, sizeof kb, "%s", PN_STR_PTR(key));
+  if (!strncmp(kb + 1, "main::", 6)) memmove(kb + 1, kb + 7, strlen(kb + 7) + 1);
+  return potion_str(P, kb);
+}
+static PN p5_syms_save(Potion *P, PN cl, PN self, PN key) {
+  PN k = p5_syms_key(P, key), out;
+  volatile PN ex;
+  if (k == PN_NIL) return PN_NIL;
+  ex = potion_bind(P, P->lobby, k) != PN_NIL ? PN_TRUE : PN_FALSE;
+  out = PN_PUSH(PN_TUP0(), ex);
+  out = PN_PUSH(out, ex == PN_TRUE ? potion_send(P->lobby, k) : PN_NIL);
+  return PN_PUSH(out, k);
+}
+static PN p5_syms_restore(Potion *P, PN cl, PN self, PN key, PN saved) {
+  if (PN_IS_TUPLE(saved) && PN_TUPLE_LEN(saved) == 3)
+    potion_define_global(P, PN_TUPLE_AT(saved, 2), PN_TUPLE_AT(saved, 0) == PN_TRUE ? PN_TUPLE_AT(saved, 1) : PN_NIL);
+  return PN_NIL;
+}
 static PN p5_str_callv(Potion *P, PN cl, PN self, PN args) {
   PN m = potion_table_at(P, PN_NIL, p5_subs, self);
   if (m == PN_NIL && !strstr(PN_STR_PTR(self), "::")) /* a sub of main */
@@ -654,6 +696,12 @@ void p5_oo_init(Potion *P) {
   potion_method(PN_VTABLE(PN_TSTRING), "p5href", p5_str_href, 0);
   potion_method(PN_VTABLE(PN_TSTRING), "p5callv", p5_str_callv, "args=o");
   potion_method(P->lobby, "p5subref", p5_sub_ref, "pkg=o,name=o");
+  potion_method(P->lobby, "p5localref", p5_localref, "sigil=o,v=o");
+  p5_syms_vt = potion_class(P, 0, 0, PN_TUP0());
+  potion_gc_root(P, &p5_syms_vt);
+  potion_method(p5_syms_vt, "p5lsave", p5_syms_save, "key=o");
+  potion_method(p5_syms_vt, "p5lrestore", p5_syms_restore, "key=o,saved=o");
+  potion_define_global(P, PN_STR("P5::syms"), potion_object_new(P, PN_NIL, p5_syms_vt));
   potion_method(P->lobby, "p5super", p5_super, "pkg=o,inv=o,name=o,args=o");
   potion_method(P->lobby, "UNIVERSAL::isa", p5_u_isa, "obj=o,cls=o");
   potion_method(P->lobby, "UNIVERSAL::can", p5_u_can, "obj=o,name=o");

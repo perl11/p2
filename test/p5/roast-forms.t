@@ -52,3 +52,7 @@ package main;
 { local @{"nug"}; print scalar(@nug), " "; } print "@nug\n";                       #=> 0 1 2
 $@ = "x"; { local *@; print "[$@]"; } print "[$@]\n";                              #=> [][x]
 my @w = <bar baz>; print "@w\n";                                                   #=> bar baz
+# local through a reference dies; local @{name} is @name
+@la = (1, 2); my $lr = \@la;
+eval { local @$lr; }; print $@ =~ /^Can't localize through a reference/ ? "died" : "no", "\n";   #=> died
+{ local @{la}; print scalar(@la), " "; } print "@la\n";                            #=> 0 1 2
