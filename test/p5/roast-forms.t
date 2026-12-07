@@ -56,3 +56,6 @@ my @w = <bar baz>; print "@w\n";                                                
 @la = (1, 2); my $lr = \@la;
 eval { local @$lr; }; print $@ =~ /^Can't localize through a reference/ ? "died" : "no", "\n";   #=> died
 { local @{la}; print scalar(@la), " "; } print "@la\n";                            #=> 0 1 2
+# a bareword handle opened inside a sub is the global handle
+sub openfh { open(RFH, "<", $0) || die "open: $!" }
+openfh(); my $first = <RFH>; print close(RFH) ? "closed" : "not closed", " ", length($first) > 0 ? 1 : 0, "\n";   #=> closed 1
