@@ -40,3 +40,6 @@ package Other; sub f2 { "f2" }
 { local @Other::{qw/ f1 f2 /} = (sub { "j1" }, sub { "j2" }); print f1(), f2(), "\n"; }   #=> j1j2
 print f1(), f2(), "\n";                              #=> f1f2
 package main;
+# `for my $a` ends with its loop: a later sort block reads the globals $a and $b
+for my $a ("x") { my $f = sub { $a }; print $f->() } print "\n";   #=> x
+print join(" ", sort { $a <=> $b } (3, 1, 2)), "\n"; #=> 1 2 3

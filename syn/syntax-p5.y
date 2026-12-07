@@ -1431,6 +1431,25 @@ static PN p5_state_decl(Potion *P, long lineno, PN line, const char *sigil, PN n
            potion_source(P, AST_LIST, PN_TUP(potion_source(P, AST_NOT, fv, PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line), body, lineno, line)),
          PN_NIL, PN_NIL, lineno, line);
 }
+/* `for my $a (..)` / `for my $b`: the loop variable is renamed for the loop (p5_vn maps the name until p5_forlist
+ * ends the loop, p5_for_my_end): perl's lexical ends with the loop, a later sort { $a <=> $b } reads the globals */
+static PN p5_for_my(Potion *P, PN v) {
+  char glob[48];
+  const char *nm;
+  if (!(PN_IS_PTR(v) && PN_VTYPE(v) == PN_TSOURCE && PN_PART(v) == AST_MSG && PN_IS_STR(PN_S(v, 0)))) return v;
+  nm = PN_STR_PTR(PN_S(v, 0));
+  if ((strcmp(nm, "$a") && strcmp(nm, "$b")) || p5_state_n >= 32) return v;
+  snprintf(glob, sizeof glob, "$__for_%c_%d", nm[1], p5_state_ctr++);
+  strcpy(p5_state_keys[p5_state_n], nm);
+  strcpy(p5_state_globals[p5_state_n++], glob);
+  PN_SRC(v)->a[0] = PN_SRC(potion_str(P, glob)); PN_TOUCH(v);
+  return v;
+}
+static void p5_for_my_end(PN v) {
+  if (PN_IS_PTR(v) && PN_VTYPE(v) == PN_TSOURCE && PN_PART(v) == AST_MSG && PN_IS_STR(PN_S(v, 0)) && p5_state_n > 0 &&
+      !strcmp(p5_state_globals[p5_state_n - 1], PN_STR_PTR(PN_S(v, 0))))
+    p5_state_n--;
+}
 /* local @a / local %h without a value: an empty list or hash */
 static PN p5_local_empty(Potion *P, long lineno, PN line, PN var) {
   PN init = PN_STR_PTR(PN_S(var, 0))[0] == '@'
@@ -4585,6 +4604,7 @@ static PN p5_forlist(Potion *P, long lineno, PN line, PN loopvar, PN list_ast, P
     PN sv3 = potion_source(P, AST_MSG, svname, PN_NIL, PN_NIL, lineno, line);
     stmts = PN_PUSH(stmts, potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_ASSIGN, lv3, sv3, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line));
   }
+  p5_for_my_end(loopvar);
   return potion_source(P, AST_BLOCK, stmts, PN_NIL, PN_NIL, lineno, line);
 }
 
@@ -7530,8 +7550,8 @@ lexglobal = MY t:name i:global { PN_SRC(i)->a[2] = PN_SRC(t); PN_TOUCH(i); p5_le
           | OUR i:global       { p5_lex_my = 0; $$ = i }   # for our $i (..): the package variable
           | i:global           { p5_lex_my = 0; $$ = i }
 # the variable of a foreach: `for my $i` is always a lexical, also at the top level of a p2 -d input (p5_vn)
-lexglobalf = MYFOR t:name i:global { PN_SRC(i)->a[2] = PN_SRC(t); PN_TOUCH(i); p5_lex_my = 1; $$ = i }
-          | MYFOR i:global     { p5_lex_my = 1; $$ = i }
+lexglobalf = MYFOR t:name i:global { PN_SRC(i)->a[2] = PN_SRC(t); PN_TOUCH(i); p5_lex_my = 1; $$ = p5_for_my(P, i) }
+          | MYFOR i:global     { p5_lex_my = 1; $$ = p5_for_my(P, i) }
           | OUR i:global       { p5_lex_my = 0; $$ = i }
           | i:global           { p5_lex_my = 0; $$ = i }
 
