@@ -637,17 +637,32 @@ static PN p5_sq_repl(Potion *P, const char *s, long len) {
 }
 /* split qw(...) capture text into a LIST of VALUE(string) AST nodes;
  * uses potion_source directly with an explicit lineno since the PN_AST
- * macro needs the complete GREG struct, unavailable in this prologue */
+ * macro needs the complete GREG struct, unavailable in this prologue.
+ * s[0] is the opening delimiter: `\\` and a backslashed delimiter lose the backslash. */
 static PN p5_qw_words(Potion *P, long lineno, char *s, long len) {
   PN items = PN_TUP0();
-  char *p = s, *e = s + len;
+  char od = *s++, cd = od == '(' ? ')' : od == '[' ? ']' : od == '{' ? '}' : od == '<' ? '>' : od;
+  char *p = s, *e = s + len - 1;
   while (p < e) {
     while (p < e && (*p==' '||*p=='\t'||*p=='\r'||*p=='\n'||*p=='\f'||*p=='\v')) p++;
     if (p >= e) break;
     char *w = p;
-    while (p < e && !(*p==' '||*p=='\t'||*p=='\r'||*p=='\n'||*p=='\f'||*p=='\v')) p++;
-    items = PN_PUSH(items, potion_source(P, AST_VALUE, PN_STRN(w, (long)(p - w)),
-                                         PN_NIL, PN_NIL, lineno, PN_NIL));
+    int esc = 0;
+    while (p < e && !(*p==' '||*p=='\t'||*p=='\r'||*p=='\n'||*p=='\f'||*p=='\v')) {
+      if (*p == '\\' && p + 1 < e && (p[1] == '\\' || p[1] == od || p[1] == cd)) { esc = 1; p++; }
+      p++;
+    }
+    PN word;
+    if (esc) {
+      char *b = malloc(p - w), *d = b;
+      for (char *q = w; q < p; q++) {
+        if (*q == '\\' && q + 1 < p && (q[1] == '\\' || q[1] == od || q[1] == cd)) q++;
+        *d++ = *q;
+      }
+      word = PN_STRN(b, (long)(d - b));
+      free(b);
+    } else word = PN_STRN(w, (long)(p - w));
+    items = PN_PUSH(items, potion_source(P, AST_VALUE, word, PN_NIL, PN_NIL, lineno, PN_NIL));
   }
   return potion_source(P, AST_LIST, items, PN_NIL, PN_NIL, lineno, PN_NIL);
 }
@@ -943,15 +958,18 @@ static void p5_tie_blockend(void) {
   int i;
   for (i = p5_tied_n - 1; i >= 0; i--) if (p5_tied_depth[i] > p5_local_depth) p5_tie_forget(i);
 }
-static int p5_tied_name(PN name) {
+/* the hints hash, %ENV, %Config, %INC, %SIG: lobby globals, elements go through at/put */
+static int p5_lobby_hash(PN name) {
+  return PN_IS_STR(name) && (!strcmp(PN_STR_PTR(name), "%^H") || !strcmp(PN_STR_PTR(name), "%ENV") || !strcmp(PN_STR_PTR(name), "%Config") ||
+                             !strcmp(PN_STR_PTR(name), "%INC") || !strcmp(PN_STR_PTR(name), "%SIG"));
+}
+static int p5_tie_listed(PN name) {
   int i;
-  if (PN_IS_STR(name) && (!strcmp(PN_STR_PTR(name), "%^H") || !strcmp(PN_STR_PTR(name), "%ENV") || !strcmp(PN_STR_PTR(name), "%Config") ||
-                          !strcmp(PN_STR_PTR(name), "%INC") || !strcmp(PN_STR_PTR(name), "%SIG")))
-    return 1; /* the hints hash, %ENV, %Config, %INC, %SIG: lobby globals, elements go through at/put */
   if (!p5_tied_n || !PN_IS_STR(name)) return 0;
   for (i = 0; i < p5_tied_n; i++) if (!strcmp(p5_tied_names[i], PN_STR_PTR(name))) return 1;
   return 0;
 }
+static int p5_tied_name(PN name) { return p5_lobby_hash(name) || p5_tie_listed(name); }
 /* f(args): a call of a lobby function */
 static PN p5_fcall(Potion *P, long lineno, PN line, const char *fn, PN args) {
   return potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR(fn),
@@ -1112,7 +1130,6 @@ static PN p5_while_assign_cond(Potion *P, long lineno, PN line, PN l, PN e) {
   return cnd;
 }
 /* one `target = value` of a list assignment: an element target ($h{k}, $a[i]) needs p5_fix_assign (the put message) as in `$h{k} = v` */
-static int p5_aa_target; /* p5_aa_asg is running: an element of a lobby hash (%ENV, %SIG) goes through put even when nothing is tied */
 static PN p5_aa_asg(Potion *P, long lineno, PN line, PN v, PN value) {
   PN a;
   /* a list item wraps the element read once more: EXPR[ EXPR[%ENV, at(k)] ] */
@@ -1125,9 +1142,7 @@ static PN p5_aa_asg(Potion *P, long lineno, PN line, PN v, PN value) {
   if (PN_IS_PTR(v) && PN_VTYPE(v) == PN_TSOURCE &&
       ((PN_PART(v) == AST_MSG && PN_S(v, 1) != PN_NIL) || (PN_PART(v) == AST_EXPR && PN_IS_TUPLE(PN_S(v, 0)) && PN_TUPLE_LEN(PN_S(v, 0)) >= 2) ||
        (p5_tied_n && PN_PART(v) == AST_EXPR && p5_var_msg(v) != PN_NIL && p5_var_msg(v) != v))) {   /* ($tied, $b) = ..: the p5tfetch read becomes a STORE */
-    p5_aa_target = 1;
     a = p5_fix_assign(P, lineno, line, a);
-    p5_aa_target = 0;
   }
   return a;
 }
@@ -2295,7 +2310,9 @@ static PN p5_want_void(Potion *P, long lineno, PN line, PN e) {
            potion_source(P, AST_LIST, PN_PUSH(PN_TUP(set), e), PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line);
   return potion_source(P, AST_EXPR, PN_TUP(call), PN_NIL, PN_NIL, lineno, line);
 }
+static PN p5_aref_assign(Potion *P, long lineno, PN line, PN n);
 static PN p5_fix_assign(Potion *P, long lineno, PN line, PN n) {
+  { PN a = p5_aref_assign(P, lineno, line, n); if (a != n) return a; } /* @$r = LIST */
   if (PN_IS_PTR(n) && PN_VTYPE(n) == PN_TSOURCE && PN_PART(n) == AST_ASSIGN) { /* ($x = $y) |= $z: $x = (($x = $y) | $z) */
     PN l = PN_S(n, 0);
     while (PN_IS_PTR(l) && PN_VTYPE(l) == PN_TSOURCE && (PN_PART(l) == AST_EXPR || PN_PART(l) == AST_LIST) && PN_IS_TUPLE(PN_S(l, 0)) && PN_TUPLE_LEN(PN_S(l, 0)) == 1) l = PN_TUPLE_AT(PN_S(l, 0), 0);
@@ -2316,15 +2333,21 @@ static PN p5_fix_assign(Potion *P, long lineno, PN line, PN n) {
       }
     }
   }
-  if ((p5_tied_n || p5_aa_target) && PN_IS_PTR(n) && PN_VTYPE(n) == PN_TSOURCE && PN_PART(n) == AST_ASSIGN) { /* $tied[i] = v, $tied{k} = v: put */
+  if (PN_IS_PTR(n) && PN_VTYPE(n) == PN_TSOURCE && PN_PART(n) == AST_ASSIGN) { /* $tied[i] = v, $tied{k} = v, $ENV{k} = v: put */
     PN l = PN_S(n, 0);
+    while (PN_IS_PTR(l) && PN_VTYPE(l) == PN_TSOURCE && PN_PART(l) == AST_EXPR && PN_IS_TUPLE(PN_S(l, 0)) && PN_TUPLE_LEN(PN_S(l, 0)) == 1) {
+      PN in = PN_TUPLE_AT(PN_S(l, 0), 0);   /* ($ENV{k} = v): the element read is wrapped once more */
+      if (!(PN_IS_PTR(in) && PN_VTYPE(in) == PN_TSOURCE && PN_PART(in) == AST_EXPR)) break;
+      l = in;
+    }
     if (PN_IS_PTR(l) && PN_VTYPE(l) == PN_TSOURCE && PN_PART(l) == AST_EXPR && PN_IS_TUPLE(PN_S(l, 0)) && PN_TUPLE_LEN(PN_S(l, 0)) == 2) {
       PN base = PN_TUPLE_AT(PN_S(l, 0), 0), at = PN_TUPLE_AT(PN_S(l, 0), 1);
       if (PN_IS_PTR(base) && PN_VTYPE(base) == PN_TSOURCE && PN_PART(base) == AST_MSG && PN_IS_STR(PN_S(base, 0)) && p5_tied_name(PN_S(base, 0)) &&
           PN_PART(at) == AST_MSG && PN_IS_STR(PN_S(at, 0)) && !strcmp(PN_STR_PTR(PN_S(at, 0)), "at") && PN_IS_PTR(PN_S(at, 1))) {
         PN key = PN_S(PN_S(at, 1), 0);
         PN args = PN_PUSH(PN_IS_TUPLE(key) ? key : PN_TUP(key), PN_S(n, 1));
-        return potion_source(P, AST_EXPR, PN_PUSH(PN_TUP(base), potion_source(P, AST_MSG, PN_STR("put"),
+        /* %ENV, %SIG, ..: p5put returns the stored value ($x = $ENV{k} = v); a Tie object forwards put to STORE */
+        return potion_source(P, AST_EXPR, PN_PUSH(PN_TUP(base), potion_source(P, AST_MSG, PN_STR(p5_tie_listed(PN_S(base, 0)) ? "put" : "p5put"),
                  potion_source(P, AST_LIST, args, PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
       }
     }
@@ -3946,6 +3969,17 @@ static PN p5_elem_chain(Potion *P, long lineno, PN line, PN chain, PN value) {
 /* push/unshift @a, i1, i2: EXPR[@a, push(i1), push(i2)]; every send returns
  * the array, so the chain works. unshift items go in reverse order. */
 static PN p5_flatten_multi(Potion *P, long lineno, PN line, PN list_ast);
+/* the flattened list p5_flatten_multi builds: EXPR[..[x.p5ext(y)]] */
+static int p5_is_extlist(PN n) {
+  PN st, m;
+  while (PN_IS_PTR(n) && PN_VTYPE(n) == PN_TSOURCE && PN_PART(n) == AST_EXPR && PN_IS_TUPLE(PN_S(n, 0)) && PN_TUPLE_LEN(PN_S(n, 0)) > 0) {
+    st = PN_S(n, 0);
+    m = PN_TUPLE_AT(st, PN_TUPLE_LEN(st) - 1);
+    if (PN_TUPLE_LEN(st) == 1 && PN_IS_PTR(m) && PN_VTYPE(m) == PN_TSOURCE && PN_PART(m) == AST_EXPR) { n = m; continue; }
+    return PN_IS_PTR(m) && PN_VTYPE(m) == PN_TSOURCE && PN_PART(m) == AST_MSG && PN_IS_STR(PN_S(m, 0)) && !strcmp(PN_STR_PTR(PN_S(m, 0)), "p5ext");
+  }
+  return 0;
+}
 static PN p5_unparen(Potion *P, PN e);
 static int p5_arrayish(Potion *P, PN item);
 static PN p5_push(Potion *P, long lineno, PN line, PN op, PN arr, PN items) {
@@ -3978,13 +4012,37 @@ static PN p5_push(Potion *P, long lineno, PN line, PN op, PN arr, PN items) {
     PN flat;
     if (PN_TUPLE_LEN(items) == 1) { /* the item itself when it is a list (@b, (1,2), qw()), else a one element list */
       PN it = p5_unparen(P, PN_TUPLE_AT(items, 0));
-      flat = p5_arrayish(P, it) ? it : potion_source(P, AST_LIST, PN_TUP(it), PN_NIL, PN_NIL, lineno, line);
+      flat = p5_arrayish(P, it) || p5_is_extlist(it) ? it : potion_source(P, AST_LIST, PN_TUP(it), PN_NIL, PN_NIL, lineno, line);
     } else flat = p5_flatten_multi(P, lineno, line, lst);
     PN args = potion_source(P, AST_LIST, PN_TUP(potion_source(P, AST_EXPR, PN_TUP(flat), PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
-    out = PN_PUSH(out, potion_source(P, AST_MSG, PN_STR(PN_STR_PTR(op)[0] == 'u' ? "p5unshiftall" : "p5pushall"), args, PN_NIL, lineno, line));
-  }
-  out = PN_PUSH(out, potion_source(P, AST_MSG, PN_STR("length"), PN_NIL, PN_NIL, lineno, line)); /* the value is the new number of elements */
+    out = PN_PUSH(out, potion_source(P, AST_MSG, PN_STR(PN_STR_PTR(op)[0] == 'u' ? "p5unshiftall" : PN_STR_PTR(op)[0] == 'a' ? "p5asetall" : "p5pushall"), args, PN_NIL, lineno, line));
+  } else if (PN_STR_PTR(op)[0] == 'a') /* @$r = (): no elements */
+    out = PN_PUSH(out, potion_source(P, AST_MSG, PN_STR("p5asetall"), potion_source(P, AST_LIST, PN_TUP(potion_source(P, AST_EXPR,
+            PN_TUP(potion_source(P, AST_LIST, PN_NIL, PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line));
+  if (PN_STR_PTR(op)[0] != 'a') /* the value is the new number of elements; of an assignment the array */
+    out = PN_PUSH(out, potion_source(P, AST_MSG, PN_STR("length"), PN_NIL, PN_NIL, lineno, line));
   return potion_source(P, AST_EXPR, out, PN_NIL, PN_NIL, lineno, line);
+}
+/* @$r = LIST / @{EXPR} = LIST: the elements are stored in place into the array the reference points to (an undef
+   $r or element springs to an array, as for push); any other node is returned unchanged */
+static PN p5_aref_assign(Potion *P, long lineno, PN line, PN n) {
+  PN l, m;
+  if (!(PN_IS_PTR(n) && PN_VTYPE(n) == PN_TSOURCE && PN_PART(n) == AST_ASSIGN)) return n;
+  l = PN_S(n, 0);
+  while (PN_IS_PTR(l) && PN_VTYPE(l) == PN_TSOURCE && PN_PART(l) == AST_EXPR && PN_IS_TUPLE(PN_S(l, 0)) && PN_TUPLE_LEN(PN_S(l, 0)) == 1 &&
+         PN_IS_PTR(PN_TUPLE_AT(PN_S(l, 0), 0)) && PN_VTYPE(PN_TUPLE_AT(PN_S(l, 0), 0)) == PN_TSOURCE && PN_PART(PN_TUPLE_AT(PN_S(l, 0), 0)) == AST_EXPR)
+    l = PN_TUPLE_AT(PN_S(l, 0), 0);
+  if (!(PN_IS_PTR(l) && PN_VTYPE(l) == PN_TSOURCE && PN_PART(l) == AST_EXPR && PN_IS_TUPLE(PN_S(l, 0)) && PN_TUPLE_LEN(PN_S(l, 0)) == 2)) return n;
+  m = PN_TUPLE_AT(PN_S(l, 0), 1);
+  if (!(PN_IS_PTR(m) && PN_VTYPE(m) == PN_TSOURCE && PN_PART(m) == AST_MSG && PN_S(m, 1) == PN_NIL && PN_IS_STR(PN_S(m, 0)) &&
+        !strcmp(PN_STR_PTR(PN_S(m, 0)), "p5aref"))) return n;
+  { PN r = PN_S(n, 1);   /* a list (3, 4) gives its items, () none */
+    while (PN_IS_PTR(r) && PN_VTYPE(r) == PN_TSOURCE && PN_PART(r) == AST_EXPR && PN_IS_TUPLE(PN_S(r, 0)) && PN_TUPLE_LEN(PN_S(r, 0)) == 1 &&
+           PN_IS_PTR(PN_TUPLE_AT(PN_S(r, 0), 0)) && PN_VTYPE(PN_TUPLE_AT(PN_S(r, 0), 0)) == PN_TSOURCE && PN_PART(PN_TUPLE_AT(PN_S(r, 0), 0)) == AST_LIST)
+      r = PN_TUPLE_AT(PN_S(r, 0), 0);
+    if (PN_IS_PTR(r) && PN_VTYPE(r) == PN_TSOURCE && PN_PART(r) == AST_LIST)
+      return p5_push(P, lineno, line, PN_STR("aset"), l, PN_IS_TUPLE(PN_S(r, 0)) ? PN_S(r, 0) : PN_TUP0());
+    return p5_push(P, lineno, line, PN_STR("aset"), l, PN_TUP(PN_S(n, 1))); }
 }
 
 /* splice(@a, OFF, LEN, LIST): T is (LEN, LIST-or-nil, nil) */
@@ -5020,6 +5078,24 @@ static PN p5_stash_name(Potion *P, long lineno, PN line, PN pkg, PN key) {
   snprintf(buf, sizeof buf, "%s::", PN_STR_LEN(pkg) ? PN_STR_PTR(pkg) : "main");
   return p5_cat2(P, lineno, line, potion_source(P, AST_VALUE, potion_str(P, buf), PN_NIL, PN_NIL, lineno, line), key);
 }
+/* $Pkg::{KEY} = VALUE: with a constant KEY a sub value defines the sub Pkg::KEY (as *Pkg::KEY = sub {..} does), local saves it
+   for the block end; else the glob of the computed name is set */
+static PN p5_stash_set(Potion *P, long lineno, PN line, PN pkg, PN key, PN e, int local, int issub) {
+  PN v = p5_unparen(P, e);
+  while (PN_IS_PTR(key) && PN_VTYPE(key) == PN_TSOURCE && PN_PART(key) == AST_EXPR && PN_IS_TUPLE(PN_S(key, 0)) && PN_TUPLE_LEN(PN_S(key, 0)) == 1)
+    key = PN_TUPLE_AT(PN_S(key, 0), 0);   /* {"name"} */
+  if (PN_IS_PTR(key) && PN_VTYPE(key) == PN_TSOURCE && PN_PART(key) == AST_VALUE && PN_IS_STR(PN_S(key, 0))) {
+    char buf[256];
+    PN qn;
+    snprintf(buf, sizeof buf, "%s::%s", PN_STR_LEN(pkg) ? PN_STR_PTR(pkg) : "main", PN_STR_PTR(PN_S(key, 0)));
+    qn = potion_str(P, buf);
+    if (local) p5_local_glob(P, qn);
+    return potion_source(P, AST_EXPR, PN_TUP(issub ? p5_sub_def(P, lineno, line, qn, v)
+             : p5_globset_ast(P, lineno, line, p5_str_value(P, qn), PN_STR(""), v)), PN_NIL, PN_NIL, lineno, line);
+  }
+  return potion_source(P, AST_EXPR, PN_TUP(p5_globset_ast(P, lineno, line, p5_stash_name(P, lineno, line, pkg, key),
+           potion_str(P, p5_pkg[0] ? p5_pkg : "main"), v)), PN_NIL, PN_NIL, lineno, line);
+}
 static PN p5_cat2(Potion *P, long lineno, PN line, PN a, PN b) {
   b = p5_cat_item(P, lineno, line, b);
   if (p5_is_cat(P, a)) { /* extend the chain */
@@ -5857,6 +5933,10 @@ stmt = dataend
         { p5_local_note_of(P, lv); $$ = p5_local_empty(P, G->lineno, P->line, lv) }
     | LOCAL &[@%] s:stmt
         { p5_local_note_target(P, s); $$ = s }
+    | LOCAL stn:stashname stk:stashkey assign &(SUB | '\\' '&') e:eqs - sep?   # local $Pkg::{name} = sub {..}: restored at the block end
+        { $$ = p5_stash_set(P, G->lineno, P->line, stn, stk, e, 1, 1) }
+    | LOCAL stn:stashname stk:stashkey assign e:eqs - sep?
+        { $$ = p5_stash_set(P, G->lineno, P->line, stn, stk, e, 1, 0) }
       | LOCAL '(' - '*' n:qid - ')' - assign e:eqs - sep?          # local(*F) = @_;
         { $$ = PN_AST(EXPR, PN_TUP(p5_globset_ast(P, G->lineno, P->line, p5_str_value(P, p5_qname(P, n)), PN_STR(""), p5_unparen(P, e)))) }
     | LOCAL l:list assign r:listrhs - sep?
@@ -6030,7 +6110,7 @@ rangeset = a:sets ( - d:dots - b:eqs
           { a = p5_range_note(P, PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5range"), PN_AST(LIST, PN_PUSH(PN_TUP(a), b))))), d) } )? { $$ = a }
 
 listexprs = e1:listitem      { $$ = e1 = PN_IS_TUPLE(e1) ? e1 : PN_TUP(e1) }
-        ( - (comma|fatcomma) ( - comma )* - e2:listitem   { $$ = e1 = PN_PUSH(e1, e2) } )*
+        ( - (comma|fatcomma) ( - (comma|fatcomma) )* - e2:listitem   { $$ = e1 = PN_PUSH(e1, e2) } )*   # (1,,2), ('a', => 'b')
         ( - comma - )?   # trailing comma (and the space after it: `ok f(), "x", || diag`)
 # listexprs + named args: $x=1 (i.e. assignment)
 callexprs = e1:callitem      { $$ = e1 = PN_IS_TUPLE(e1) ? e1 : PN_TUP(e1) }
@@ -6262,7 +6342,7 @@ returnstmt = RETURN !(("if" | "unless" | "for" | "foreach" | "while" | "until") 
            | RETURN -
                { $$ = PN_AST(EXPR, PN_TUP(PN_AST(MSG, PN_return))) }
 
-assigndecl = a:assigndecl0 { $$ = p5_tie_aggr(P, G->lineno, P->line, a) }
+assigndecl = a:assigndecl0 { $$ = p5_tie_aggr(P, G->lineno, P->line, p5_aref_assign(P, G->lineno, P->line, a)) }
 assigndecl0 =
         # 'my @a;' / 'my %h;' start out as an empty array / hash, not undef
         MY l:listvar d:declattrs &(- (semi | '}' | !.))
@@ -6374,8 +6454,14 @@ assigndecl0 =
             $$ = PN_AST(EXPR, PN_TUP(p5_globset_ast(P, G->lineno, P->line, p5_unparen(P, gk), potion_str(P, p5_pkg[0] ? p5_pkg : "main"), rhs))) }
       | ("local" !utfw -)? '*{' - gk:eqs - '}' - assign e:eqs -     # *{"Pkg::name"} = ..., the name is computed
           { $$ = PN_AST(EXPR, PN_TUP(p5_globset_ast(P, G->lineno, P->line, p5_unparen(P, gk), potion_str(P, p5_pkg[0] ? p5_pkg : "main"), p5_unparen(P, e)))) }
+      | MY? l:scalar assign '*{' - gk:eqs - '}' - assign e:eqs -     # $r = *{"name"} = VALUE: $r gets VALUE, then the glob is set from it
+          { PN lcopy = p5_ast_copy(P, l);
+            $$ = PN_AST(EXPR, PN_PUSH(PN_TUP(p5_fix_assign(P, G->lineno, P->line, PN_AST2(ASSIGN, l, p5_unparen(P, e)))),
+                   p5_globset_ast(P, G->lineno, P->line, p5_unparen(P, gk), potion_str(P, p5_pkg[0] ? p5_pkg : "main"), lcopy))) }
+      | ("local" !utfw -)? stn:stashname stk:stashkey assign &(SUB | '\\' '&') e:eqs -   # $Pkg::{name} = sub {..}: defines the sub
+          { $$ = p5_stash_set(P, G->lineno, P->line, stn, stk, e, 0, 1) }
       | ("local" !utfw -)? stn:stashname stk:stashkey assign e:eqs -   # ${Pkg::}{name} = CODE / *glob: the glob Pkg::name
-          { $$ = PN_AST(EXPR, PN_TUP(p5_globset_ast(P, G->lineno, P->line, p5_stash_name(P, G->lineno, P->line, stn, stk), potion_str(P, p5_pkg[0] ? p5_pkg : "main"), p5_unparen(P, e)))) }
+          { $$ = p5_stash_set(P, G->lineno, P->line, stn, stk, e, 0, 0) }
       | '$#{' &(![0-9]) r:eqs - '}' - assign e:eqs   # $#{$r} = N: resize; $#{4} = N is the symbol table, not a reference
           { $$ = PN_AST(EXPR, PN_PUSH(PN_TUP(r), PN_AST2(MSG, PN_STR("p5setlast"),
                    PN_AST(LIST, PN_TUP(PN_OP(AST_PLUS, p5_unparen(P, e), PN_AST(VALUE, PN_NUM(1)))))))) }
@@ -6492,6 +6578,7 @@ eqterm = c:cmps
       | gt x:bitors         { c = PN_OP(AST_GT, P5N(c), P5N(x)) }
       | lte x:bitors        { c = PN_OP(AST_LTE, P5N(c), P5N(x)) }
       | lt x:bitors         { c = PN_OP(AST_LT, P5N(c), P5N(x)) }
+      | dot x:product       { c = p5_cat2(P, G->lineno, P->line, P5N(c), P5N(x)) }   # $m =~ s|::|/|gr . ".pm"
       | '=~' - x:rxs -      { c = p5_subst2(P, G->lineno, c, x) }
       | '=~' - x:rxt_sp -   { c = p5_tr(P, G->lineno, c, x) }
       | '=~' - x:regexp     { c = p5_matchval(P, G->lineno, P->line, c, x, 0) }
@@ -8239,12 +8326,12 @@ qq-brace-nested = '{' { P->pbuf = potion_asm_write(P, P->pbuf, "\x7b", 1); }
 
 # qw(word list) literal, whitespace-separated words between any
 # matching delimiter pair; !utfw keeps 'qwx(...)' a normal call.
-# (No '<...>' form: '<' '>' collide with greg's capture syntax.)
+# Bracket pairs nest (qw( a (b) )), a backslash escapes the next character.
 qwa_inner = ( '\\' . | '<' qwa_inner '>' | !'<' !'>' . )*
-qw = "qw" !utfw - ( '(' < [^)]* > ')' | '[' < [^\]]* > ']' | '{' < [^}]* > '}' | '<' < qwa_inner > '>' | '/' < [^/]* > '/' | '!' < [^!]* > '!' | '|' < [^|]* > '|' | ',' < [^,]* > ',' ) - { $$ = p5_qw_words(P, G->lineno, yytext, yyleng); }
-   | "qw" !utfw - '[' < [^\]]* > ']' - { $$ = p5_qw_words(P, G->lineno, yytext, yyleng); }
-   | "qw" !utfw - '{' < [^}]* > '}' - { $$ = p5_qw_words(P, G->lineno, yytext, yyleng); }
-   | "qw" !utfw - '/' < [^/]* > '/' - { $$ = p5_qw_words(P, G->lineno, yytext, yyleng); }
+qwp_inner = ( '\\' . | '(' qwp_inner ')' | !'(' !')' . )*
+qwb_inner = ( '\\' . | '[' qwb_inner ']' | !'[' !']' . )*
+qwc_inner = ( '\\' . | '{' qwc_inner '}' | !'{' !'}' . )*
+qw = "qw" !utfw - ( < '(' qwp_inner > ')' | < '[' qwb_inner > ']' | < '{' qwc_inner > '}' | < '<' qwa_inner > '>' | < '/' ( '\\' . | [^/] )* > '/' | < '!' ( '\\' . | [^!] )* > '!' | < '|' ( '\\' . | [^|] )* > '|' | < ',' ( '\\' . | [^,] )* > ',' ) - { $$ = p5_qw_words(P, G->lineno, yytext, yyleng); }
 
 unq-char = '{' unq-char+ '}'
          | '[' unq-char+ ']'

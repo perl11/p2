@@ -511,6 +511,13 @@ static PN p5_pushall(Potion *P, PN cl, PN self, PN l) {
   for (i = 0; i < n; i++) potion_tuple_push(P, self, PN_TUPLE_AT(l, i));
   return self;
 }
+/* @$r = LIST / @{EXPR} = LIST: the array the reference points to gets the elements in place, so every holder of the
+   reference sees them (the reference is the tuple itself); l is the flattened list or a single item */
+static PN p5_asetall(Potion *P, PN cl, PN self, PN l) {
+  if (l == self) return self;          /* @$r = @$r */
+  PN_GET_TUPLE(self)->len = 0;
+  return p5_pushall(P, cl, self, l);
+}
 static PN p5_unshiftall(Potion *P, PN cl, PN self, PN l) {
   long i;
   if (!PN_IS_TUPLE(l)) { potion_tuple_unshift(P, PN_NIL, self, l); return self; }
@@ -737,6 +744,7 @@ void p5_table_init(Potion *P) {
   potion_method(P->lobby, "p5firstel", p5_firstel, "v=o");
   potion_method(tpl_vt, "p5slicedel", p5_slicedel, "cont=o");
   potion_method(tpl_vt, "p5pushall", p5_pushall, "l=o");
+  potion_method(tpl_vt, "p5asetall", p5_asetall, "l=o");
   potion_method(tpl_vt, "table", p5_tuple_table, 0);
   potion_method(PN_VTABLE(PN_TTABLE), "table", p5_table_table, 0);
   potion_method(PN_VTABLE(PN_TNIL), "p5viv", p5_viv_nil, 0); /* push @$undef, ..: the array springs to life */
