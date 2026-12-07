@@ -382,6 +382,22 @@ static PN p5_readline1(Potion *P, PN cl, PN self) {
   PN rs;
   if (f->fd < 0) return PN_NIL;
   rs = potion_send(P->lobby, potion_str(P, "$/")); /* $/ : the input record separator */
+  if (p5_is_sref(P, rs)) { /* $/ = \N: records of N bytes, \0 reads the rest */
+    PN nv = potion_send(rs, PN_STR("p5deref"));
+    long want = PN_IS_INT(nv) ? PN_INT(nv) : PN_IS_DBL(nv) ? (long)PN_DBL(nv) : PN_IS_STR(nv) ? atol(PN_STR_PTR(nv)) : 0;
+    struct p5buf *pb = p5_buf(f->fd, 0);
+    if (want <= 0) rs = PN_NIL;
+    else {
+      while (pb->len - pb->pos < want && p5_fill(f)) pb = p5_buf(f->fd, 0);
+      if (pb->len - pb->pos <= 0) return PN_NIL;
+      { long n = pb->len - pb->pos < want ? pb->len - pb->pos : want;
+        PN s = PN_STRN(pb->b + pb->pos, n);
+        pb = p5_buf(f->fd, 0);
+        pb->pos += n;
+        return s; }
+    }
+  }
+  if (PN_IS_INT(rs) || PN_IS_DBL(rs)) rs = p5_tostr(P, rs); /* $/ = 3: the separator "3" */
   if (rs == PN_NIL) slurp = 1;
   else if (PN_IS_STR(rs)) {
     if (PN_STR_LEN(rs) == 0) { para = 1; strcpy(sepb, "\n\n"); m = 2; }

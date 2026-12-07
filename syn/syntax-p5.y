@@ -2731,6 +2731,15 @@ static PN p5_predeclare(Potion *P, PN stmts) {
         if (PN_TUPLE_AT(seen, j) == names[k]) break;
       if (j < (long)PN_TUPLE_LEN(seen)) continue;
       seen = PN_PUSH(seen, names[k]);
+      { /* the lobby globals of core/compile.c ($/ $, ..., $^W, *FH, $Pkg::VERSION) are no locals: a nil there
+           would wipe their value ($/ = "\n" made every <FH> slurp) */
+        const char *nm = PN_STR_PTR(names[k]);
+        long nl = PN_STR_LEN(names[k]);
+        if ((nl == 2 && nm[0] == '$' && ispunct((unsigned char)nm[1]) && nm[1] != '_') ||
+            (nl == 3 && nm[0] == '$' && nm[1] == '^' && nm[2] != 'H') ||
+            (nl > 10 && nm[0] == '$' && !strcmp(nm + nl - 9, "::VERSION")) || (nl > 1 && nm[0] == '*'))
+          continue;
+      }
       pre = PN_PUSH(pre, potion_source(P, AST_ASSIGN,
               potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, names[k], PN_NIL, PN_NIL, 1, P->line)), PN_NIL, PN_NIL, 1, P->line),
               potion_source(P, AST_VALUE, PN_NIL, PN_NIL, PN_NIL, 1, P->line), PN_NIL, 1, P->line));
@@ -7520,7 +7529,7 @@ selfh = !("undef" !utfw) < [A-Za-z_] [A-Za-z0-9_]* ('::' [A-Za-z_] [A-Za-z0-9_]*
 fhval = fhname | scalar
 fhfn = "fileno" { $$ = PN_STR("fileno") } | "getc" { $$ = PN_STR("getc") }
 dirop = "readdir" { $$ = PN_STR("p5readdir") } | "closedir" { $$ = PN_STR("p5closedir") } | "rewinddir" { $$ = PN_STR("p5rewinddir") }
-fhtarget = MY i:scalar { $$ = i } | i:scalar { $$ = i }
+fhtarget = MY i:scalar { $$ = i } | OUR { p5_in_our = 1; } i:scalar { p5_in_our = 0; $$ = i } | i:scalar { $$ = i }
          | &( < [A-Za-z_] [A-Za-z0-9_]* > &{ p5_fh_note(yytext) } ) fhname
 # the handle of 'print FH LIST': a bareword, {$fh}, or a scalar followed by the list
 fhidup = < [A-Z_] [A-Z0-9_]* > !utfw { $$ = PN_STRN(yytext, yyleng) }

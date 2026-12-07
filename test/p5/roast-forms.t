@@ -64,3 +64,7 @@ my $ms = "ab\ncd\n"; open my $mfh, "<", \$ms or die "no"; my @ml = <$mfh>; print
 open my $mg, "<", \"xy" or die "n2"; read($mg, my $mb, 10) or die "nr"; print "$mb\n";            #=> xy
 my $mbuf = ""; open my $mo, ">", \$mbuf; print $mo "hi"; print "[$mbuf]"; print $mo " there"; close $mo; print "[$mbuf]\n";   #=> [hi][hi there]
 open $mo, ">>", \$mbuf; print $mo "!"; close $mo; print "$mbuf\n";                               #=> hi there!
+# $/ = 3 (a number), $/ = \2 (records); open(our $fh, ..)
+my $rsd = "1\n123\n4567"; open our $rfh, "<", \$rsd or die "rs"; my @rsr;
+{ local $/ = 3; push @rsr, scalar <$rfh>; local $/ = \2; push @rsr, scalar <$rfh>; }
+print join("|", map { s/\n/N/gr } @rsr), "\n";      #=> 1N123|N4

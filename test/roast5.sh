@@ -24,6 +24,7 @@ io/iprefix.t io/errno.t
 base/cond.t
 base/if.t
 base/pat.t
+base/rs.t
 base/while.t
 cmd/elsif.t
 cmd/mod.t
