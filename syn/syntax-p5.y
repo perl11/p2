@@ -1450,6 +1450,26 @@ static void p5_for_my_end(PN v) {
       !strcmp(p5_state_globals[p5_state_n - 1], PN_STR_PTR(PN_S(v, 0))))
     p5_state_n--;
 }
+/* @{"name"} / %{"name"} with a constant name: the global @name / %name (local of a symbolic name) */
+static PN p5_symvar(Potion *P, const char *sigil, PN v) {
+  PN n = v;
+  while (PN_IS_PTR(n) && PN_VTYPE(n) == PN_TSOURCE && PN_PART(n) == AST_EXPR && PN_IS_TUPLE(PN_S(n, 0)) && PN_TUPLE_LEN(PN_S(n, 0)) == 1)
+    n = PN_TUPLE_AT(PN_S(n, 0), 0);
+  if (PN_IS_PTR(n) && PN_VTYPE(n) == PN_TSOURCE && PN_PART(n) == AST_EXPR && PN_IS_TUPLE(PN_S(n, 0)) && PN_TUPLE_LEN(PN_S(n, 0)) == 2) {
+    PN m = PN_TUPLE_AT(PN_S(n, 0), 1);   /* @{EXPR}: EXPR[EXPR, p5aref] */
+    if (PN_IS_PTR(m) && PN_VTYPE(m) == PN_TSOURCE && PN_PART(m) == AST_MSG && PN_IS_STR(PN_S(m, 0)) && !strcmp(PN_STR_PTR(PN_S(m, 0)), "p5aref")) {
+      n = PN_TUPLE_AT(PN_S(n, 0), 0);
+      while (PN_IS_PTR(n) && PN_VTYPE(n) == PN_TSOURCE && PN_PART(n) == AST_EXPR && PN_IS_TUPLE(PN_S(n, 0)) && PN_TUPLE_LEN(PN_S(n, 0)) == 1)
+        n = PN_TUPLE_AT(PN_S(n, 0), 0);
+    }
+  }
+  if (PN_IS_PTR(n) && PN_VTYPE(n) == PN_TSOURCE && PN_PART(n) == AST_VALUE && PN_IS_STR(PN_S(n, 0))) {
+    char buf[128];
+    snprintf(buf, sizeof buf, "%s%s", sigil, PN_STR_PTR(PN_S(n, 0)));
+    return potion_source(P, AST_MSG, potion_str(P, buf), PN_NIL, PN_NIL, 0, PN_NIL);
+  }
+  return v;
+}
 /* local @a / local %h without a value: an empty list or hash */
 static PN p5_local_empty(Potion *P, long lineno, PN line, PN var) {
   PN init = PN_STR_PTR(PN_S(var, 0))[0] == '@'
@@ -5104,9 +5124,14 @@ static PN p5_stash_name(Potion *P, long lineno, PN line, PN pkg, PN key) {
   return p5_cat2(P, lineno, line, potion_source(P, AST_VALUE, potion_str(P, buf), PN_NIL, PN_NIL, lineno, line), key);
 }
 /* $Pkg::{KEY} = VALUE: with a constant KEY a sub value defines the sub Pkg::KEY (as *Pkg::KEY = sub {..} does), local saves it
-   for the block end; else the glob of the computed name is set */
+   for the block end; else the glob of the computed name is set. No VALUE (E is nil, `local $Pkg::{KEY};`): the glob is undefined */
+static PN p5_stash_undef(Potion *P, long lineno, PN line, PN name, PN pkg) {
+  return potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5globundef"),
+           potion_source(P, AST_LIST, PN_PUSH(PN_TUP(name), p5_str_value(P, pkg)), PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line)),
+           PN_NIL, PN_NIL, lineno, line);
+}
 static PN p5_stash_set(Potion *P, long lineno, PN line, PN pkg, PN key, PN e, int local, int issub) {
-  PN v = p5_unparen(P, e);
+  PN v = e == PN_NIL ? PN_NIL : p5_unparen(P, e);
   while (PN_IS_PTR(key) && PN_VTYPE(key) == PN_TSOURCE && PN_PART(key) == AST_EXPR && PN_IS_TUPLE(PN_S(key, 0)) && PN_TUPLE_LEN(PN_S(key, 0)) == 1)
     key = PN_TUPLE_AT(PN_S(key, 0), 0);   /* {"name"} */
   if (PN_IS_PTR(key) && PN_VTYPE(key) == PN_TSOURCE && PN_PART(key) == AST_VALUE && PN_IS_STR(PN_S(key, 0))) {
@@ -5115,9 +5140,11 @@ static PN p5_stash_set(Potion *P, long lineno, PN line, PN pkg, PN key, PN e, in
     snprintf(buf, sizeof buf, "%s::%s", PN_STR_LEN(pkg) ? PN_STR_PTR(pkg) : "main", PN_STR_PTR(PN_S(key, 0)));
     qn = potion_str(P, buf);
     if (local) p5_local_glob(P, qn);
+    if (v == PN_NIL) return p5_stash_undef(P, lineno, line, p5_str_value(P, qn), PN_STR(""));
     return potion_source(P, AST_EXPR, PN_TUP(issub ? p5_sub_def(P, lineno, line, qn, v)
              : p5_globset_ast(P, lineno, line, p5_str_value(P, qn), PN_STR(""), v)), PN_NIL, PN_NIL, lineno, line);
   }
+  if (v == PN_NIL) return p5_stash_undef(P, lineno, line, p5_stash_name(P, lineno, line, pkg, key), potion_str(P, p5_pkg[0] ? p5_pkg : "main"));
   return potion_source(P, AST_EXPR, PN_TUP(p5_globset_ast(P, lineno, line, p5_stash_name(P, lineno, line, pkg, key),
            potion_str(P, p5_pkg[0] ? p5_pkg : "main"), v)), PN_NIL, PN_NIL, lineno, line);
 }
@@ -5130,6 +5157,7 @@ static PN p5_stash_slice(Potion *P, long lineno, PN line, PN pkg, PN keys, PN va
     ks = PN_TUPLE_AT(PN_S(ks, 0), 0);
   kt = PN_IS_PTR(ks) && PN_VTYPE(ks) == PN_TSOURCE && PN_PART(ks) == AST_LIST ? PN_S(ks, 0) : PN_NIL;
   vt = PN_IS_PTR(vals) && PN_VTYPE(vals) == PN_TSOURCE && PN_PART(vals) == AST_LIST ? PN_S(vals, 0) : PN_NIL;
+  if (vals == PN_NIL) vt = PN_TUP0();   /* local @Pkg::{NAMES}; */
   if (PN_IS_TUPLE(kt) && PN_IS_TUPLE(vt)) {
     for (i = 0; i < PN_TUPLE_LEN(kt); i++) {
       PN k = PN_TUPLE_AT(kt, i);
@@ -5137,7 +5165,7 @@ static PN p5_stash_slice(Potion *P, long lineno, PN line, PN pkg, PN keys, PN va
     }
     if (i == PN_TUPLE_LEN(kt)) {
       for (i = 0; i < PN_TUPLE_LEN(kt); i++) {
-        PN v = i < PN_TUPLE_LEN(vt) ? PN_TUPLE_AT(vt, i) : potion_source(P, AST_VALUE, PN_NIL, PN_NIL, PN_NIL, lineno, line), u = v;
+        PN v = vals == PN_NIL ? PN_NIL : i < PN_TUPLE_LEN(vt) ? PN_TUPLE_AT(vt, i) : potion_source(P, AST_VALUE, PN_NIL, PN_NIL, PN_NIL, lineno, line), u = v;
         int issub;
         while (PN_IS_PTR(u) && PN_VTYPE(u) == PN_TSOURCE && PN_PART(u) == AST_EXPR && PN_IS_TUPLE(PN_S(u, 0)) && PN_TUPLE_LEN(PN_S(u, 0)) == 1)
           u = PN_TUPLE_AT(PN_S(u, 0), 0);
@@ -5150,7 +5178,8 @@ static PN p5_stash_slice(Potion *P, long lineno, PN line, PN pkg, PN keys, PN va
   }
   return potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5globsetall"),
            potion_source(P, AST_LIST, PN_PUSH(PN_PUSH(PN_TUP(potion_source(P, AST_EXPR, PN_TUP(keys), PN_NIL, PN_NIL, lineno, line)),
-               p5_str_value(P, PN_STR_LEN(pkg) ? pkg : PN_STR("main"))), potion_source(P, AST_EXPR, PN_TUP(vals), PN_NIL, PN_NIL, lineno, line)),
+               p5_str_value(P, PN_STR_LEN(pkg) ? pkg : PN_STR("main"))),
+               vals == PN_NIL ? potion_source(P, AST_VALUE, PN_NIL, PN_NIL, PN_NIL, lineno, line) : potion_source(P, AST_EXPR, PN_TUP(vals), PN_NIL, PN_NIL, lineno, line)),
              PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
 }
 static PN p5_cat2(Potion *P, long lineno, PN line, PN a, PN b) {
@@ -5983,13 +6012,19 @@ stmt = dataend
     | OUR { p5_in_our = 1; } l:scalar &(- (semi | '}' | !.)) sep?   # our $x;  (in a sub: the global, see p5_our_decl)
         { p5_in_our = 0; $$ = p5_our_decl(P, l) }
     | OUR { p5_in_our = 1; } s:stmt                 { p5_in_our = 0; $$ = s }
+    | LOCAL ssn:stashslice stk:stashkey - &(semi | '}' | !.) sep?   # local @Pkg::{NAMES};: the globs are gone until the block end
+        { $$ = p5_stash_slice(P, G->lineno, P->line, ssn, stk, PN_NIL, 1) }
+    | LOCAL stn:stashname stk:stashkey - &(semi | '}' | !.) sep?    # local $Pkg::{name};
+        { $$ = p5_stash_set(P, G->lineno, P->line, stn, stk, PN_NIL, 1, 0) }
     | LOCAL ssn:stashslice stk:stashkey assign r:listrhs - sep?   # local @Pkg::{qw(a b)} = (sub {..}, sub {..})
         { $$ = p5_stash_slice(P, G->lineno, P->line, ssn, stk, r, 1) }
+    | "delete" !utfw - LOCAL ssn:stashslice stk:stashkey - &(semi | '}' | !.) sep?   # delete local @Pkg::{NAMES}: as local @Pkg::{NAMES}
+        { $$ = p5_stash_slice(P, G->lineno, P->line, ssn, stk, PN_NIL, 1) }
     # local @a / %h [= LIST]: the statement is the normal list assignment, the saved name is its target
     | LOCAL &[@%] lv:hashvar - &(semi | '}' | !.) sep?
-        { p5_local_note_of(P, lv); $$ = p5_local_empty(P, G->lineno, P->line, lv) }
+        { lv = p5_symvar(P, "%", lv); p5_local_note_of(P, lv); $$ = p5_local_empty(P, G->lineno, P->line, lv) }
     | LOCAL &[@%] lv:listvar - &(semi | '}' | !.) sep?
-        { p5_local_note_of(P, lv); $$ = p5_local_empty(P, G->lineno, P->line, lv) }
+        { lv = p5_symvar(P, "@", lv); p5_local_note_of(P, lv); $$ = p5_local_empty(P, G->lineno, P->line, lv) }
     | LOCAL &[@%] s:stmt
         { p5_local_note_target(P, s); $$ = s }
     | LOCAL stn:stashname stk:stashkey assign &(SUB | '\\' '&') e:eqs - sep?   # local $Pkg::{name} = sub {..}: restored at the block end
@@ -6020,6 +6055,8 @@ stmt = dataend
         { p5_local_note_of(P, l); $$ = PN_AST2(ASSIGN, l, p5_each_scalar(P, G->lineno, P->line, p5_unparen(P, e))) }
     | LOCAL l:scalar - sep?
         { p5_local_note_of(P, l); $$ = PN_AST2(ASSIGN, l, PN_AST(VALUE, PN_NIL)) }
+    | LOCAL '*' < [@!/\\,;.] > - &(semi | '}' | !.) sep?   # local *@: the scalar slot of a punctuation glob ($@) is saved and undef
+        { PN punct_v = PN_AST(MSG, PN_STRCAT("$", yytext)); p5_local_note_of(P, punct_v); $$ = PN_AST2(ASSIGN, punct_v, PN_AST(VALUE, PN_NIL)) }
     # local $h{k} = v / local $a[i] = v: the element is saved and restored at the end of the
     # block (a key that did not exist is deleted again)
     | LOCAL l:hashel assign e:sets - sep?
@@ -8930,4 +8967,4 @@ static int p5_bm_done(struct _GREG *G, int ok) {
 
 
 /* does the text of <...> look like a file glob (a wildcard, a path or a brace) and not a handle name */
-static int p5_globchars(const char *s) { return strpbrk(s, "*?[/.~{") != NULL; }
+static int p5_globchars(const char *s) { return strpbrk(s, "*?[/.~{ ") != NULL; }   /* <a b>: a list of words is a glob too, never a handle */

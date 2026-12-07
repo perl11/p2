@@ -105,12 +105,15 @@ static PN p5_globset(Potion *P, PN cl, PN self, PN name, PN pkg, PN v) {
   (void)t;
   return g;
 }
-/* @Pkg::{NAMES} = VALUES: p5globsetall(NAMES, pkg, VALUES), each glob as *NAME = VALUE */
+static PN p5_globundef(Potion *P, PN cl, PN self, PN name, PN pkg);
+/* @Pkg::{NAMES} = VALUES: p5globsetall(NAMES, pkg, VALUES), each glob as *NAME = VALUE; VALUES undef
+   (`local @Pkg::{NAMES};`): each glob is undefined */
 static PN p5_globsetall(Potion *P, PN cl, PN self, PN names, PN pkg, PN vals) {
   PN_SIZE i;
   if (!PN_IS_TUPLE(names)) names = PN_TUP(names);
   for (i = 0; i < PN_TUPLE_LEN(names); i++)
-    p5_globset(P, cl, self, PN_TUPLE_AT(names, i), pkg, PN_IS_TUPLE(vals) ? (i < PN_TUPLE_LEN(vals) ? PN_TUPLE_AT(vals, i) : PN_NIL) : i ? PN_NIL : vals);
+    if (vals == PN_NIL) p5_globundef(P, cl, self, PN_TUPLE_AT(names, i), pkg);
+    else p5_globset(P, cl, self, PN_TUPLE_AT(names, i), pkg, PN_IS_TUPLE(vals) ? (i < PN_TUPLE_LEN(vals) ? PN_TUPLE_AT(vals, i) : PN_NIL) : i ? PN_NIL : vals);
   return vals;
 }
 /* *NAME{SLOT} / *{$glob}{SLOT} */

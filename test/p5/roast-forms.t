@@ -43,3 +43,12 @@ package main;
 # `for my $a` ends with its loop: a later sort block reads the globals $a and $b
 for my $a ("x") { my $f = sub { $a }; print $f->() } print "\n";   #=> x
 print join(" ", sort { $a <=> $b } (3, 1, 2)), "\n"; #=> 1 2 3
+# local $Pkg::{name}; / local @Pkg::{NAMES};, local @{"name"}, local *@, <a b> word globs
+package F; sub foo { 1 } sub bar { 2 }
+{ local $F::{foo}; print defined(&F::foo) ? "d" : "u"; } print foo(), "\n";        #=> u1
+{ local @F::{qw(bar)}; print defined(&F::bar) ? "d" : "u"; } print bar(), "\n";    #=> u2
+package main;
+@nug = (1, 2);
+{ local @{"nug"}; print scalar(@nug), " "; } print "@nug\n";                       #=> 0 1 2
+$@ = "x"; { local *@; print "[$@]"; } print "[$@]\n";                              #=> [][x]
+my @w = <bar baz>; print "@w\n";                                                   #=> bar baz
