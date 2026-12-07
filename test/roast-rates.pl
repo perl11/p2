@@ -43,11 +43,23 @@ sub score {
 
 sub pct { my ($n, $d) = @_; $d ? sprintf("%.1f%%", 100 * $n / $d) : '-' }
 
+# the tests write temporary files into their working directory (test/roast5, the root for roast6) and do not
+# always remove them: the untracked files that are new after the run are removed
+sub untracked {
+  my ($dir, $top) = @_;
+  local $/ = "\0";
+  open my $g, '-|', 'git', '-C', $dir, 'ls-files', '--others', '--exclude-standard', '-z', '.' or return ();
+  my @f = map { chomp; "$dir/$_" } <$g>;
+  close $g;
+  @f = grep { !m{^\Q$dir\E/.*/} } @f if $top; # the root: only its own files, not those of the tree below
+  return grep { -f $_ || -l $_ } @f;
+}
+my %before = map { $_ => 1 } untracked('test/roast5'), untracked('.', 1);
 my @links;
 sub cleanup {
   unlink @links;
   @links = ();
-  unlink grep { -f $_ || -l $_ } 'foo', 'undef', 'symlink-nonexisting', 'test/roast5/foo', glob('tempfile_*');
+  unlink grep { !$before{$_} } untracked('test/roast5'), untracked('.', 1);
 }
 $SIG{INT} = $SIG{TERM} = sub { cleanup(); exit 1 };
 
