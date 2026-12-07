@@ -110,8 +110,8 @@ static __attribute__((noinline)) void fin_make(Potion *P) {
   potion_gc_weak(P, &fin_weak_dead);
   for (i = 0; i < FIN_N; i++) potion_gc_finalizer(P, (PN)potion_gc_alloc(P, PN_TUSER, 16), fin_count, NULL);
   o = (PN)potion_gc_alloc(P, PN_TUSER, 16);
-  potion_gc_finalizer(P, o, fin_cancelled_fn, &fin_kept);
-  potion_gc_finalizer_cancel(P, o, &fin_kept);
+  potion_gc_finalizer(P, o, fin_cancelled_fn, (void *)&fin_kept);
+  potion_gc_finalizer_cancel(P, o, (void *)&fin_kept);
   o = (PN)potion_gc_alloc(P, PN_TUSER, 16);
   potion_gc_finalizer(P, o, fin_update_fn, (void *)1);
   potion_gc_finalizer_update(P, o, (void *)1, (void *)2);

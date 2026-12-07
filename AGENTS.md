@@ -845,6 +845,11 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   start maps (`P2_GCMAP`) are on in every build (stale integers collide with the small Windows heap addresses), closure upvalue barrier
   in the JIT. Debug with the CI temp-branch technique: a workflow that builds with `#define P2_GCSTRESS 1` prepended to
   core/potion.h and loops over N, plus `gdb -batch -ex run -ex bt`.
+- **OPEN: flaky segfault in `make test.compile-c` on the Ubuntu gcc CI job.** Run 47762555739 (ec13fc80): the crash
+  came right after `ok - sanitized source basename initializer`, i.e. in the p5/p6 "shared module runtime
+  initialization" step of test/compile-c.sh (a `--compile=c` module dlopen'ed by a plain embedding host); the
+  rerun of the same job passed, and 8 local `make CC=gcc test.compile-c` runs pass. Not reproduced: next time
+  print the step and run it under `gdb -batch -ex run -ex bt` in the CI job.
 - **OPEN: flaky Windows-only failure of test/p5/cmdline-shebang.t.** Since 8e67c54 (after green 6e23152 and 2ef858e,
   same day, same MSYS2 image/packages; the code diff is p6-only and this path is unreachable — the tuple-cmp default
   it changed fataled before, so no p5 run can reach it), the Windows CI child of the `-n -a -l` shebang test prints
