@@ -126,12 +126,12 @@ PN p6t_is_deeply(Potion *P, PN cl, PN self, PN got, PN expected, PN desc) {
   return ok ? PN_TRUE : PN_FALSE;
 }
 PN p6t_like(Potion *P, PN cl, PN self, PN got, PN rx, PN desc) {
-  int ok = p6_smartmatch(P, cl, self, got, rx) == PN_TRUE;
+  int ok = p6_sm_true(p6_smartmatch(P, cl, self, got, rx));
   p6t_report(ok, desc);
   return ok ? PN_TRUE : PN_FALSE;
 }
 PN p6t_unlike(Potion *P, PN cl, PN self, PN got, PN rx, PN desc) {
-  int ok = p6_smartmatch(P, cl, self, got, rx) != PN_TRUE;
+  int ok = !p6_sm_true(p6_smartmatch(P, cl, self, got, rx));
   p6t_report(ok, desc);
   return ok ? PN_TRUE : PN_FALSE;
 }
@@ -164,7 +164,7 @@ PN p6t_is_approx(Potion *P, PN cl, PN self, PN got, PN expected, PN desc) {
   return ok ? PN_TRUE : PN_FALSE;
 }
 PN p6t_isa_ok(Potion *P, PN cl, PN self, PN obj, PN type, PN desc) {
-  int ok = p6_smartmatch(P, cl, self, obj, type) == PN_TRUE;
+  int ok = p6_sm_true(p6_smartmatch(P, cl, self, obj, type));
   p6t_report(ok, PN_IS_STR(desc) ? desc : PN_STR("The object is-a type"));
   return ok ? PN_TRUE : PN_FALSE;
 }

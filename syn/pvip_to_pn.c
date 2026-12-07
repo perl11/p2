@@ -20,6 +20,7 @@
 #include <sys/stat.h>
 #include <stdlib.h>
 #include <stdio.h>
+#include <ctype.h>
 
 #define DBG_Pv(p) \
     if (P->flags & DEBUG_VERBOSE) \
@@ -347,16 +348,186 @@ static PN p6_cond(Potion *P, PVIPNode *node) {
 }
 #define COND(i) p6_cond(P, node->children.nodes[i])
 
-/* target = target.subst(pat, repl, g) for s/pat/repl/flags */
+/* p6 source text inside a regex (an interpolated variable, a code block, the replacement of s///) as the PN of its
+ * first statement, nil on a parse error. The parse trees stay alive until syntax_parse ends (their strings are
+ * referenced by the PN) */
+static pvip_t **p6_snips;
+static int p6_nsnips, p6_snips_cap;
+static PN p6_snippet(Potion *P, const char *src, size_t n) {
+  pvip_t *pv = pvip_new();
+  PVIPString *err = NULL;
+  PVIPNode *t = PVIP_parse_string(pv, src, (int)n, 0, &err);
+  if (!t) { pvip_free(pv); return PN_NIL; }
+  if (p6_nsnips == p6_snips_cap) {
+    int c = p6_snips_cap ? p6_snips_cap * 2 : 16;
+    pvip_t **nb = realloc(p6_snips, c * sizeof *nb);
+    if (!nb) potion_allocation_error();
+    p6_snips = nb;
+    p6_snips_cap = c;
+  }
+  p6_snips[p6_nsnips++] = pv;
+  if (t->type == PVIP_NODE_STATEMENTS && t->children.size > 0) t = t->children.nodes[0];
+  return pvip_to_pn(P, t);
+}
+static PN p6_snippetf(Potion *P, const char *fmt, const char *a, size_t al) {
+  size_t n = strlen(fmt) + al + 1;
+  char *b = malloc(n);
+  PN r;
+  int l;
+  if (!b) potion_allocation_error();
+  l = snprintf(b, n, fmt, (int)al, a);
+  r = p6_snippet(P, b, (size_t)l);
+  free(b);
+  return r;
+}
+
+/* the source of a regex with its interpolations replaced by \001 K N \001 placeholders (lib/p6/p6regex.c): $x
+ * and @a (K v, a), <$x> <@a> <{ expr }> (r, A, r: as regex source), the code blocks { .. } <?{ .. }> <!{ .. }>
+ * (c, q, n: closures called during the match). *vals gets the expressions of the values, a list */
+static PN p6_rx_scan(Potion *P, PVIPNode *node, const char *s, size_t n, PN *vals) {
+  PN out = PN_STR(""), v = PN_TUP0();
+  char *b = malloc(n * 2 + 64);
+  size_t i = 0, o = 0;
+  int nv = 0;
+  if (!b) potion_allocation_error();
+#define RXPUT(c) (b[o++] = (c))
+#define RXPH(kind) do { o += (size_t)sprintf(b + o, "\001%c%d\001", kind, nv++); } while (0)
+  while (i < n) {
+    char c = s[i];
+    if (c == '\\' && i + 1 < n) { RXPUT(c); RXPUT(s[i + 1]); i += 2; continue; }
+    if (c == '\'' || c == '"') { /* quoted text */
+      RXPUT(c); i++;
+      while (i < n && s[i] != c) { if (s[i] == '\\' && i + 1 < n) RXPUT(s[i++]); RXPUT(s[i++]); }
+      if (i < n) RXPUT(s[i++]);
+      continue;
+    }
+    if (c == '#') { while (i < n && s[i] != '\n') RXPUT(s[i++]); continue; }
+    if (c == '<' && i + 1 < n && s[i + 1] == '[') { /* a class: no interpolation */
+      while (i < n && s[i] != ']') { if (s[i] == '\\' && i + 1 < n) RXPUT(s[i++]); RXPUT(s[i++]); }
+      continue;
+    }
+    if (c == '{' || (c == '<' && i + 2 < n && (s[i + 1] == '{' || ((s[i + 1] == '?' || s[i + 1] == '!') && s[i + 2] == '{')))) {
+      /* a code block: { .. } <{ .. }> <?{ .. }> <!{ .. }> */
+      int kind = c == '{' ? 'c' : s[i + 1] == '{' ? 'r' : s[i + 1] == '?' ? 'q' : 'n', d = 0;
+      size_t st, en;
+      if (c == '<') i += kind == 'r' ? 1 : 2;
+      st = i + 1;
+      do {
+        if (s[i] == '{') d++;
+        else if (s[i] == '}') d--;
+        else if (s[i] == '\'' || s[i] == '"') { char q = s[i++]; while (i < n && s[i] != q) { if (s[i] == '\\') i++; i++; } }
+        i++;
+      } while (i < n && d);
+      en = i - 1;
+      if (c == '<' && i < n && s[i] == '>') i++;
+      {
+        PN sn = kind == 'r' ? p6_snippetf(P, "(%.*s)", s + st, en - st) : p6_snippetf(P, "sub { %.*s }", s + st, en - st);
+        v = PN_PUSH(v, sn == PN_NIL ? SRC(VALUE, PN_NIL) : sn); /* p2 cannot parse it: no value */
+      }
+      RXPH(kind);
+      continue;
+    }
+    if ((c == '$' || c == '@' || (c == '<' && i + 2 < n && (s[i + 1] == '$' || s[i + 1] == '@'))) ) {
+      size_t j = c == '<' ? i + 2 : i + 1, st = c == '<' ? i + 1 : i;
+      int sig = c == '<' ? s[i + 1] : c;
+      if (j < n && (s[j] == '*' || s[j] == '!' || s[j] == '.') && j + 1 < n && (isalpha((unsigned char)s[j + 1]) || s[j + 1] == '_')) j++;
+      if (j < n && (isalpha((unsigned char)s[j]) || s[j] == '_')) {
+        while (j < n && (isalnum((unsigned char)s[j]) || s[j] == '_' || ((s[j] == '-' || s[j] == '\'') && j + 1 < n && isalpha((unsigned char)s[j + 1]))
+                         || (s[j] == ':' && j + 2 < n && s[j + 1] == ':' && isalpha((unsigned char)s[j + 2])))) j += s[j] == ':' ? 2 : 1;
+        if (c == '<' && (j >= n || s[j] != '>')) { RXPUT(s[i++]); continue; } /* <$x ..>: not one variable */
+        {
+          PN sn = p6_snippetf(P, "%.*s", s + st, j - st);
+          v = PN_PUSH(v, CALL(PN_STRN("p6_rxv", 6), LIST(PN_TUP(sn == PN_NIL ? SRC(VALUE, PN_NIL) : sn))));
+        }
+        RXPH(c == '<' ? (sig == '@' ? 'A' : 'r') : (sig == '@' ? 'a' : 'v'));
+        i = c == '<' ? j + 1 : j;
+        continue;
+      }
+    }
+    RXPUT(c);
+    i++;
+  }
+#undef RXPUT
+#undef RXPH
+  out = PN_STRN(b, o);
+  free(b);
+  *vals = v;
+  return out;
+}
+/* a regex value: p6_regexp(source) or, with interpolations, p6_regexpv(source, (values)) */
+static PN p6_rx_literal(Potion *P, PVIPNode *node, const char *s, size_t n) {
+  PN vals, src = p6_rx_scan(P, node, s, n, &vals);
+  if (!PN_TUPLE_LEN(vals)) return CALL(PN_STRN("p6_regexp", 9), LIST(PN_TUP(SRC(VALUE, src))));
+  return CALL(PN_STRN("p6_regexpv", 10), LIST(TUP2(SRC(VALUE, src), EXPR(SRC(LIST, vals)))));
+}
+
+/* s/pat/repl/, s:g:i{pat} = expr, S/../../ (the new string, the target is not changed), tr/abc/xyz/: the flags child
+ * holds the adverbs (":g :i "), :__S and :__tr / :__TR mark the forms */
 static PN p6_subst(Potion *P, PVIPNode *node, PVIPNode *target) {
-  PN t = pvip_to_pn(P, target), args = PN_TUP0();
-  PVIPNode *pat = node->children.nodes[1], *rep = node->children.nodes[2], *fl = node->children.nodes[3];
-  int g = fl->pv && memchr(fl->pv->buf, 'g', fl->pv->len) != NULL, ic = fl->pv && memchr(fl->pv->buf, 'i', fl->pv->len) != NULL;
+  PN t = pvip_to_pn(P, target), args = PN_TUP0(), call, repl, vals = PN_TUP0(), pat;
+  PVIPNode *pn = node->children.nodes[1], *rep = node->children.nodes[2], *fl = node->children.nodes[3];
+  const char *f = fl->pv ? fl->pv->buf : "";
+  size_t fn = fl->pv ? fl->pv->len : 0, k;
+  int p5 = 0, nondestr = 0, tr = 0;
+  char adv[256];
+  size_t al = 0;
+  for (k = 0; k < fn; ) { /* the adverbs: :name or :name(..), the markers */
+    size_t st = k, e;
+    if (f[k] != ':') { /* old style trailing flags: gi */
+      if (isalpha((unsigned char)f[k]) && al + 4 < sizeof adv) { adv[al++] = ':'; adv[al++] = f[k]; adv[al++] = ' '; }
+      k++;
+      continue;
+    }
+    for (e = k + 1; e < fn && f[e] != ':' && f[e] != ' '; e++) if (f[e] == '(') { while (e < fn && f[e] != ')') e++; }
+    k = e;
+    while (k < fn && f[k] == ' ') k++;
+    if ((e - st == 3 && !memcmp(f + st, ":P5", 3)) || (e - st == 6 && !memcmp(f + st, ":Perl5", 6))) p5 = 1;
+    else if (e - st == 4 && !memcmp(f + st, ":__S", 4)) nondestr = 1;
+    else if (e - st >= 5 && !memcmp(f + st, ":__", 3) && (f[st + 3] == 't' || f[st + 3] == 'T')) tr = f[st + 3];
+    else if (al + (e - st) + 2 < sizeof adv) { memcpy(adv + al, f + st, e - st); al += e - st; adv[al++] = ' '; }
+  }
+  if (tr) { /* tr/from/to/: the characters of from become those of to; TR/// is the new string only */
+    call = CALL(PN_STRN("p6_trans", 8), LIST(PN_PUSH(TUP2(t, SRC(VALUE, PN_STRN(pn->pv->buf, pn->pv->len))),
+                                                     SRC(VALUE, PN_STRN(rep->pv->buf, rep->pv->len)))));
+    return tr == 'T' ? call : SRC2(ASSIGN, t, call);
+  }
+  if (p5) pat = PN_STRN(pn->pv->buf, pn->pv->len);
+  else {
+    char *full = malloc(al + pn->pv->len + 1);
+    if (!full) potion_allocation_error();
+    memcpy(full, adv, al);
+    memcpy(full + al, pn->pv->buf, pn->pv->len);
+    pat = p6_rx_scan(P, node, full, al + pn->pv->len, &vals);
+    free(full);
+  }
+  /* the replacement: s/../text/ is a double quoted string, s{..} = expr an expression; both per match */
+  if (rep->type == PVIP_NODE_STRING && rep->pv) {
+    char *e = malloc(rep->pv->len * 2 + 1);
+    size_t i, o = 0;
+    int depth = 0;
+    if (!e) potion_allocation_error();
+    for (i = 0; i < rep->pv->len; i++) { /* a double quoted string: its " escaped, not those inside { code } */
+      if (rep->pv->buf[i] == '\\' && i + 1 < rep->pv->len) { e[o++] = rep->pv->buf[i++]; e[o++] = rep->pv->buf[i]; continue; }
+      if (rep->pv->buf[i] == '{') depth++;
+      else if (rep->pv->buf[i] == '}' && depth) depth--;
+      else if (rep->pv->buf[i] == '"' && !depth) e[o++] = '\\';
+      e[o++] = rep->pv->buf[i];
+    }
+    repl = p6_snippetf(P, "sub { \"%.*s\" }", e, o);
+    free(e);
+    if (repl == PN_NIL) repl = SRC(VALUE, PN_STRN(rep->pv->buf, rep->pv->len));
+  } else repl = SRC2(PROTO, LIST(PN_NIL), SRC(BLOCK, PN_TUP(pvip_to_pn(P, rep))));
   args = PN_PUSH(args, t);
-  args = PN_PUSH(args, SRC(VALUE, PN_STRN(pat->pv->buf, pat->pv->len)));
-  args = PN_PUSH(args, SRC(VALUE, PN_STRN(rep->pv->buf, rep->pv->len)));
-  args = PN_PUSH(args, SRC(VALUE, PN_NUM(g | (ic << 1)))); /* 1: :g, 2: :i */
-  return SRC2(ASSIGN, t, CALL(PN_STRN("p6_subst", 8), LIST(args)));
+  args = PN_PUSH(args, SRC(VALUE, pat));
+  args = PN_PUSH(args, EXPR(SRC(LIST, vals)));
+  args = PN_PUSH(args, repl);
+  args = PN_PUSH(args, SRC(VALUE, PN_NUM(p5)));
+  call = CALL(PN_STRN("p6_subst", 8), LIST(args));
+  if (nondestr) return call;
+  if (target->type == PVIP_NODE_STRING || target->type == PVIP_NODE_INT || target->type == PVIP_NODE_NUMBER)
+    return CALL(PN_STRN("p6_substret", 11), LIST(PN_TUP(call))); /* a literal cannot be changed (raku: an error) */
+  /* the value of s///: its match (the list of them for :g), after the assignment of the new string */
+  return CALL(PN_STRN("p6_substret", 11), LIST(PN_TUP(EXPR(SRC2(ASSIGN, t, call)))));
 }
 
 /* a variable or constant: safe to evaluate twice */
@@ -2077,14 +2248,20 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
       for (i = 0; i < n; i++) vals = PN_PUSH(vals, pvip_to_pn(P, argn->children.nodes[i]));
       return CALL(PN_STRN("p6_tohash", 9), LIST(PN_TUP(EXPR(SRC(LIST, vals)))));
     }
-    if ((p6_name_is(mn, "subst") || p6_name_is(mn, "match")) && NC > 2 && node->children.nodes[2]->children.size >= 1) {
-      /* $s.subst(/re/ or 'text', $repl, :g) / $s.match(/re/): the arguments as one list (lib/p6/p6regex.c) */
+    if (NC > 2 && node->children.nodes[2]->children.size >= 1
+        && (p6_name_is(mn, "subst") || p6_name_is(mn, "match") || p6_name_is(mn, "comb") || p6_name_is(mn, "trans") || p6_name_is(mn, "splice")
+            || (p6_name_is(mn, "split") && (node->children.nodes[2]->children.nodes[0]->type == PVIP_NODE_REGEXP
+                                            || node->children.nodes[2]->children.nodes[0]->type == PVIP_NODE_PERL5_REGEXP)))) {
+      /* $s.subst(/re/ or 'text', $repl, :g), .match, .comb, .split(/re/), .trans: the arguments as one list
+       * (lib/p6/p6regex.c) */
       PN vals = PN_TUP0();
       PVIPNode *argn = node->children.nodes[2];
       int i;
+      const char *fn = p6_name_is(mn, "subst") ? "p6_substm" : p6_name_is(mn, "match") ? "p6_matchm"
+                     : p6_name_is(mn, "comb") ? "p6_combm" : p6_name_is(mn, "split") ? "p6_splitm"
+                     : p6_name_is(mn, "splice") ? "p6_splicem" : "p6_transm";
       for (i = 0; i < (int)argn->children.size; i++) vals = PN_PUSH(vals, pvip_to_pn(P, argn->children.nodes[i]));
-      return CALL(PN_STRN(p6_name_is(mn, "subst") ? "p6_substm" : "p6_matchm", 9),
-                  LIST(TUP2(pvip_to_pn(P, node->children.nodes[0]), EXPR(SRC(LIST, vals)))));
+      return CALL(PN_STRN((char *)fn, strlen(fn)), LIST(TUP2(pvip_to_pn(P, node->children.nodes[0]), EXPR(SRC(LIST, vals)))));
     }
     if (PVIP_node_category(mn->type) == PVIP_CATEGORY_STRING && mn->pv && mn->pv->len == 3 && !memcmp(mn->pv->buf, "new", 3)
         && node->children.nodes[0]->type == PVIP_NODE_IDENT) {
@@ -2885,13 +3062,15 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
       return CALL(PN_STRN("p6_isa", 6), LIST(TUP2(CHILD(0), SRC(VALUE, PN_STRN(node->children.nodes[1]->pv->buf, node->children.nodes[1]->pv->len)))));
     return p6_call(P, node, "p6_smartmatch");
   case PVIP_NODE_NOT_SMART_MATCH: return p6_call(P, node, "p6_not_smartmatch");
-  case PVIP_NODE_REGEXP:          return p6_call_str(P, node, "p6_regexp");
+  case PVIP_NODE_REGEXP:          return p6_rx_literal(P, node, node->pv ? node->pv->buf : "", node->pv ? node->pv->len : 0);
   case PVIP_NODE_GRAMMAR_RULE: /* my regex name { .. } outside a grammar (also token, rule) */
-    if (NC == 3 && node->children.nodes[0]->pv && node->children.nodes[1]->pv && node->children.nodes[2]->pv)
-      return CALL(PN_STRN("p6_rx_decl", 10), LIST(PN_PUSH(PN_PUSH(PN_TUP(
+    if (NC == 3 && node->children.nodes[0]->pv && node->children.nodes[1]->pv && node->children.nodes[2]->pv) {
+      PN vals, body = p6_rx_scan(P, node, node->children.nodes[2]->pv->buf, node->children.nodes[2]->pv->len, &vals);
+      return CALL(PN_STRN("p6_rx_decl", 10), LIST(PN_PUSH(PN_PUSH(PN_PUSH(PN_TUP(
         SRC(VALUE, PN_STRN(node->children.nodes[0]->pv->buf, node->children.nodes[0]->pv->len))),
         SRC(VALUE, PN_STRN(node->children.nodes[1]->pv->buf, node->children.nodes[1]->pv->len))),
-        SRC(VALUE, PN_STRN(node->children.nodes[2]->pv->buf, node->children.nodes[2]->pv->len)))));
+        SRC(VALUE, body)), EXPR(SRC(LIST, vals)))));
+    }
     return SRC(VALUE, PN_NIL);
   case PVIP_NODE_PERL5_REGEXP:    return p6_call_str(P, node, "p6_rx_p5");
 
@@ -3274,6 +3453,7 @@ PN syntax_parse(Potion *P, PN src, const char *filename) {
     pvip_free(p6_mod_pvip[p6_nmod_pvip]);
     free(p6_mod_path[p6_nmod_pvip]);
   }
+  while (p6_nsnips > 0) pvip_free(p6_snips[--p6_nsnips]); /* the trees of the regex snippets */
   DBG_Pvi(result);
   return result;
 }

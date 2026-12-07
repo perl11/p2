@@ -171,9 +171,16 @@ to this metric — it undercounts remaining semantic bugs. Prefer `prove`
   translator to `p6_substm`/`p6_matchm` with one argument list (`:g`/`:i` arrive as pairs); `s///` maps Raku's
   `$0` in the replacement to PCRE's `${1}`. GOTCHA: a helper group that opens before groups already recorded
   (the `%` separator's subroutine target) must be inserted at its position (`rx_insert_group`), PCRE numbers
-  groups by their opening parenthesis. Open: variable interpolation (`$x`, `<$x>`, `<@a>`), `<{..}>`, `&`
-  conjunctions, LTM (`|` is the first match), `:g`/`:ov`/`:ex` match lists, `$0` as a list for quantified
-  captures, a replacement closure called per match, grammar rules still use the greg path (`p6_grammar`).
+  groups by their opening parenthesis. Interpolation: the translator (`p6_rx_scan` in `syn/pvip_to_pn.c`) replaces
+  `$x`, `@a`, `<$x>`, `<@a>`, `<{..}>` and the code blocks `{..}`, `<?{..}>`, `<!{..}>` by `\001K N\001` placeholders
+  and passes their values (parsed from the text with `p6_snippet`, a failed parse is undef) as a list:
+  `p6_regexpv(src, vals)`; code blocks are PCRE2 callouts (`(?C"q3")`, `potion_regex_exec` in core/regex.c, which
+  matches a malloc'ed copy of the subject because a callout allocates and the GC moves strings). The adverbs
+  `:g :ov :x(N) :nth(N) :c(N) :p(N)` (`rx_adverb` in lib/p6/p6regex.c), `s:g:2nd///`, `s{..} = EXPR`, `ss///`,
+  `S///`, `tr///`, `TR///`, `.trans`, `.comb(/re/)`, `.split(/re/)` (only with a regex literal argument) work, a
+  replacement closure gets the match. A Match is a table: a few Cool methods (`uc`, `Int`, ..) forward to its
+  text (`p6_match_fwd`). Open: `&` conjunctions, LTM (`|` is the first match), `:ex` (= `:ov`), `$0` as a list
+  for quantified captures, `\c[NAME]` knows only a few names, grammar rules still use the greg path (`p6_grammar`).
 - **p6 control (done subset):** `[op] LIST` reduce, `try`/`$!`, `X`/`Z`, `given`/`when`/`default` (desugared to `for`/`if`+`next`),
   `repeat {} while/until`, `$*PROGRAM-NAME` (the running script's full path or -e/-E: `PVIP_NODE_TW_PROGRAM_NAME`, a lobby global stored by front/p2.c at parse time, read by `p6_program_name`; `my $*PROGRAM-NAME` in a block shadows it — test/p6/progname.p6).
   `test/p6/given-when.p6` and `when-for.p6` are separate files because one combined file failed only
@@ -387,7 +394,9 @@ to this metric — it undercounts remaining semantic bugs. Prefer `prove`
   and p6 code can load and run the p5 syntax dynamically.
 - `make test.roast6` runs `OK_ROAST6` (in test/roast6.sh) with `prove` via `test/roast6.sh`; `python3 test/newok6.py [--write]` lists/adds the
   roast6 files that really pass (plan met, no failure). The Test functions (plan ok is isnt is-deeply like cmp-ok skip todo lives-ok
-  dies-ok ...) are natives in `lib/p6/p6test.c` (`use Test` itself is a no-op). 72 of 1463 files pass (`OK_ROAST6`).
+  dies-ok ...) are natives in `lib/p6/p6test.c` (`use Test` itself is a no-op). 71 of 1463 files pass (`OK_ROAST6`).
+  `S24-testing/line-numbers.t` passed only because the old regex translation matched undef: p6 has no `run`
+  (a Proc with `:out`/`:err` capture) and no `$*EXECUTABLE`, so its child's stderr is always undef. Open.
   Gotcha: `OK_ROAST6` must only list files that pass on **every** CI platform
   (Linux/macOS/NetBSD/OpenBSD), not just the local one. `S32-list/are.t`
   (`.are`/`is-deeply`) and `integration/advent2012-day24.t` pass on Linux but

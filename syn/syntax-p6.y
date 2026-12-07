@@ -311,6 +311,9 @@ normal_or_postfix_stmt =
           ( modsp 'if' - cond_if:expr - eat_terminator ) { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_IF, cond_if, n); }
         | ( modsp 'unless' - cond_unless:expr - eat_terminator ) { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_UNLESS, cond_unless, n); }
         | ( modsp 'for' - cond_for:expr - eat_terminator ) { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_FOR, cond_for, n); }
+        # STMT given EXPR: STMT with EXPR as $_ (a loop over the one value)
+        | ( modsp 'given' ![-a-zA-Z0-9_] - cond_for:expr - eat_terminator ) {
+            $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_FOR, PVIP_node_new_children1(&(G->data), PVIP_NODE_LIST, cond_for), n); }
         | ( modsp 'while' - cond_for:expr - eat_terminator ) { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_WHILE, cond_for, n); }
         | ( modsp 'until' - cond_for:expr - eat_terminator ) { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_UNTIL, cond_for, n); }
         | ( - eat_terminator ) { $$=n; }
@@ -1107,7 +1110,7 @@ grammar_rule =
     }
 
 grammar_rule_name =
-    < [A-Za-z_] [-A-Za-z0-9_]* ( ':sym<' ( !'>' . )* '>' )? > {
+    < [A-Za-z_] ( [-A-Za-z0-9_] | "'" [A-Za-z] )* ( ':sym<' ( !'>' . )* '>' )? > {
         $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_IDENT, yytext, yyleng);
     }
 
@@ -1560,12 +1563,9 @@ dq_string_inner =
         | esc 'c' < [0-9] [0-9] > {
             APPEND_DEC(yytext, yyleng);
         }
-        | ( esc 'x' (
-                    '0'? < ( [a-fA-F0-9] [a-fA-F0-9] ) >
-            | '[' '0'? < ( [a-fA-F0-9] [a-fA-F0-9] ) > ']' )
-        ) {
-            APPEND_HEX(yytext, yyleng);
-        }
+        # \x41, \x263A, \x[41], \x[41,42]: characters by code point
+        | esc 'x' '[' - < [a-fA-F0-9]+ > - { APPEND_HEX(yytext, yyleng); } ( ',' - < [a-fA-F0-9]+ > - { APPEND_HEX(yytext, yyleng); } )* ']'
+        | esc 'x' < [a-fA-F0-9]+ > { APPEND_HEX(yytext, yyleng); }
         | esc 'o' < ( [0-7] [0-7] | '0' [0-7] [0-7] ) > {
             APPEND_OCT(yytext, yyleng);
         }
@@ -1582,13 +1582,35 @@ dq_string_inner =
         | esc < [^a-zA-Z0-9_ \t\n] > { APPEND_S(yytext, yyleng); }
     )
 
+# s/../../, s:g:i/../../, s{..} = expr, ss/../../ (sigspace), S/../../ (the new string), tr/../../, TR/../../: the
+# flags child is the adverb text (":g :i "), with :__S / :__tr / :__TR for the forms (syn/pvip_to_pn.c p6_subst)
 subst_lit =
-    's' ad:subst_adv '/' sp:subst_part '/' sr:subst_part '/' fl:subst_flags {
+    's' a:subst_advs '/' sp:subst_part '/' sr:subst_part '/' fl:subst_flags {
         $$ = PVIP_node_new_children4(&(G->data), PVIP_NODE_SUBST,
-            PVIP_node_new_string(&(G->data), PVIP_NODE_VARIABLE, "$_", 2), sp, sr, ad->pv->len ? ad : fl);
+            PVIP_node_new_string(&(G->data), PVIP_NODE_VARIABLE, "$_", 2), sp, sr, PVIP_node_append_string(&(G->data), a, fl->pv->buf, fl->pv->len));
+    }
+    | 's' a:subst_advs - < [{[] > &{ p6_rx_push(G, yytext[0]) } sp:rx_qbody qq_close &{ p6_qq_pop() } - '=' ![=>] - e:item_assignment_expr {
+        $$ = PVIP_node_new_children4(&(G->data), PVIP_NODE_SUBST, PVIP_node_new_string(&(G->data), PVIP_NODE_VARIABLE, "$_", 2), sp, e, a);
+    }
+    | &{ p6_qq_drop(G) }
+    | 'ss' a:subst_advs '/' sp:subst_part '/' sr:subst_part '/' {
+        $$ = PVIP_node_new_children4(&(G->data), PVIP_NODE_SUBST,
+            PVIP_node_new_string(&(G->data), PVIP_NODE_VARIABLE, "$_", 2), sp, sr, PVIP_node_append_string(&(G->data), a, ":s ", 3));
+    }
+    | 'S' a:subst_advs '/' sp:subst_part '/' sr:subst_part '/' {
+        $$ = PVIP_node_new_children4(&(G->data), PVIP_NODE_SUBST,
+            PVIP_node_new_string(&(G->data), PVIP_NODE_VARIABLE, "$_", 2), sp, sr, PVIP_node_append_string(&(G->data), a, ":__S ", 5));
+    }
+    | fl:tr_kw '/' sp:subst_part '/' sr:subst_part '/' {
+        $$ = PVIP_node_new_children4(&(G->data), PVIP_NODE_SUBST, PVIP_node_new_string(&(G->data), PVIP_NODE_VARIABLE, "$_", 2), sp, sr, fl);
     }
 
-subst_adv = ( ':' < [a-z]+ > { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, yytext, yyleng); } | '' { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, "", 0); } )
+tr_kw = < ( 'tr' | 'TR' ) > &'/' { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, yytext[0] == 't' ? ":__tr " : ":__TR ", 6); }
+
+subst_advs = a:subst_empty ( ':' < '!'? [a-zA-Z0-9]+ ( '(' [^)]* ')' )? > {
+        a = PVIP_node_append_string(&(G->data), a, ":", 1); a = PVIP_node_append_string(&(G->data), a, yytext, yyleng);
+        a = PVIP_node_append_string(&(G->data), a, " ", 1); } )* { $$ = a; }
+subst_empty = '' { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, "", 0); }
 
 subst_part = < ( [^/\\] | '\\' . )* > { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, yytext, yyleng); }
 
@@ -1605,7 +1627,7 @@ perl5_regexp =
 # m:i{..}, rx[..], m!..!, m :g/../: adverbs, then a delimiter (a bracket may follow whitespace); the body is taken
 # as it is (balanced brackets and quoted text skipped) and translated by libp6
 regexp_q =
-    a:rx_kw ( ':' < '!'? [a-zA-Z] [a-zA-Z0-9]* ( '(' [^)]* ')' )? > {
+    a:rx_kw ( ':' < '!'? [a-zA-Z0-9]+ ( '(' [^)]* ')' )? > {
         a = PVIP_node_append_string(&(G->data), a, ":", 1); a = PVIP_node_append_string(&(G->data), a, yytext, yyleng);
         a = PVIP_node_append_string(&(G->data), a, " ", 1); } )*
     ( - &[{[(] )? < [/{[(!|] > &{ p6_rx_push(G, yytext[0]) } b:rx_qbody qq_close &{ p6_qq_pop() } { $$ = p6_rx_node(&(G->data), a, b); }
@@ -1615,10 +1637,12 @@ regexp_q =
         $$ = p6_rx_node(&(G->data), PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, k->pv->len == 4 && !memcmp(k->pv->buf, "rule", 4) ? ":s " : "", k->pv->len == 4 && !memcmp(k->pv->buf, "rule", 4) ? 3 : 0), b);
     }
 
-rx_kw = ( 'rx' | 'm' ) ![-a-zA-Z0-9_'] { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, "", 0); }
+rx_kw = 'ms' ![-a-zA-Z0-9_'] { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, ":s ", 3); }
+    | ( 'rx' | 'm' ) ![-a-zA-Z0-9_'] { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, "", 0); }
 
 rx_qbody = < ( !qq_close rxq_unit )* > { int k; for (k = 0; k < yyleng; k++) if (yytext[k] == '\n') G->data.line_number++; $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, yytext, yyleng); }
-rxq_unit = esc . | "'" ( esc . | !"'" . )* "'" | '"' ( esc . | !'"' . )* '"' | qq_nest ( !qq_close rxq_unit )* qq_close | .
+rxq_unit = esc . | "'" ( esc . | !"'" . )* "'" | '"' ( esc . | !'"' . )* '"' | '‘' ( !'’' . )* '’' | '“' ( !'”' . )* '”'
+    | qq_nest ( !qq_close rxq_unit )* qq_close | .
 
 # the body of `regex name { .. }`: balanced braces (code blocks), quoted text
 rx_body = < rx_bpart* > { int k; for (k = 0; k < yyleng; k++) if (yytext[k] == '\n') G->data.line_number++; $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, yytext, yyleng); }

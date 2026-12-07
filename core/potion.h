@@ -1147,6 +1147,9 @@ void potion_str_hash_init(Potion *);
 void potion_str_init(Potion *);
 void potion_regex_init(Potion *);
 PN potion_regex_match(Potion *, PN, PN, PN);
+/// a callout of a pattern, (?C"tag"): the match start and position and the byte ovector so far; 0 continues
+typedef int (*potion_regex_callout_fn)(Potion *, void *, const char *, long, long, const size_t *, int);
+PN potion_regex_exec(Potion *, PN, PN, long, potion_regex_callout_fn, void *);
 extern long potion_regex_nsubst; ///< substitutions made by the last subst
 extern int potion_regex_prepost; ///< publish $` and $' after a match (p5 clears it when no source mentions them)
 PN potion_regex_captures(Potion *, PN, PN, PN);

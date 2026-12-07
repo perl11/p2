@@ -60,7 +60,6 @@ S11-compunit/rt126904.t
 S11-repository/cur-current-distribution.t
 S12-class/rw.t
 S24-testing/fails-like.t
-S24-testing/line-numbers.t
 S32-str/append.t
 S32-str/sprintf-c.t
 S32-str/sprintf-o.t

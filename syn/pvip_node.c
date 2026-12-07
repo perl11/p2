@@ -180,16 +180,21 @@ PVIPNode* PVIP_node_append_string(PVIPParserContext *parser, PVIPNode *node, con
     return node;
 }
 
+/* \x41, \x[263A]: the character of that code point, UTF-8 encoded */
 PVIPNode* PVIP_node_append_string_from_hex(PVIPParserContext *parser, PVIPNode *node, const char* str, size_t len) {
+    char buf[16], u[4];
+    unsigned long cp;
+    int n;
     assert(PVIP_node_category(node->type) == PVIP_CATEGORY_STRING);
-    assert(len==2);
-
-    char buf[3];
-    buf[0] = str[0];
-    buf[1] = str[1];
-    buf[2] = '\0';
-    char c = strtol(buf, NULL, 16);
-    return PVIP_node_append_string(parser, node, &c, 1);
+    if (len >= sizeof buf) len = sizeof buf - 1;
+    memcpy(buf, str, len);
+    buf[len] = '\0';
+    cp = strtoul(buf, NULL, 16);
+    if (cp < 0x80) { u[0] = (char)cp; n = 1; }
+    else if (cp < 0x800) { u[0] = (char)(0xC0 | (cp >> 6)); u[1] = (char)(0x80 | (cp & 0x3F)); n = 2; }
+    else if (cp < 0x10000) { u[0] = (char)(0xE0 | (cp >> 12)); u[1] = (char)(0x80 | ((cp >> 6) & 0x3F)); u[2] = (char)(0x80 | (cp & 0x3F)); n = 3; }
+    else { u[0] = (char)(0xF0 | ((cp >> 18) & 0x07)); u[1] = (char)(0x80 | ((cp >> 12) & 0x3F)); u[2] = (char)(0x80 | ((cp >> 6) & 0x3F)); u[3] = (char)(0x80 | (cp & 0x3F)); n = 4; }
+    return PVIP_node_append_string(parser, node, u, (size_t)n);
 }
 
 PVIPNode* PVIP_node_append_string_from_dec(PVIPParserContext *parser, PVIPNode *node, const char* str, size_t len) {

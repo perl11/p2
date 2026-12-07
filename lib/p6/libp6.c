@@ -289,11 +289,17 @@ PN p6_strge(Potion *P, PN cl, PN self, PN a, PN b) {
   return p6_str_cmp_val(P, a, b) >= 0 ? PN_TRUE : PN_FALSE;
 }
 
-/* +$m: a grammar match numifies by its text, everything else is unchanged */
+/* +$m: a grammar match numifies by its text, a list by its number of elements (a counting range by its count),
+ * everything else is unchanged */
 PN p6_matchstr(Potion *P, PN cl, PN self, PN a) {
   if (PN_IS_TABLE(a)) {
     PN t = potion_table_at(P, PN_NIL, a, potion_str(P, "$text"));
     if (PN_IS_STR(t)) return t;
+  }
+  if (PN_IS_TUPLE(a)) {
+    PN m = PN_TUPLE_LEN(a) == 3 ? PN_TUPLE_AT(a, 0) : PN_NIL;
+    if (PN_IS_STR(m) && PN_STR_LEN(m) == 8 && !memcmp(PN_STR_PTR(m), "\001p6range", 8)) return PN_TUPLE_AT(a, 2);
+    return PN_NUM((long)PN_TUPLE_LEN(a));
   }
   return a;
 }
@@ -475,6 +481,7 @@ PN p6_cmp(Potion *P, PN cl, PN self, PN a, PN b) {
 /* 10. Smartmatch */
 
 static PN p6_regex_apply(Potion *, PN, PN, PN);
+static int p6_sm_true(PN r);
 
 PN p6_smartmatch(Potion *P, PN cl, PN self, PN a, PN b) {
   /* ~~ smartmatch: table-driven; basic fallback is eqv */
@@ -500,7 +507,7 @@ PN p6_smartmatch(Potion *P, PN cl, PN self, PN a, PN b) {
   if (PN_IS_TUPLE(b)) { /* a range or list: any element matches */
     PN_SIZE i;
     for (i = 0; i < PN_TUPLE_LEN(b); i++)
-      if (p6_smartmatch(P, cl, self, a, PN_TUPLE_AT(b, i)) == PN_TRUE) return PN_TRUE;
+      if (p6_sm_true(p6_smartmatch(P, cl, self, a, PN_TUPLE_AT(b, i)))) return PN_TRUE;
     return PN_FALSE;
   }
   if (b == PN_TRUE || b == PN_FALSE) {
@@ -509,18 +516,25 @@ PN p6_smartmatch(Potion *P, PN cl, PN self, PN a, PN b) {
   }
   if (PN_IS_CLOSURE(b)) {
     PN r;
-    if (PN_CLOSURE(b)->method == (PN_F)p6_regex_apply)
-      r = p6_regex_apply(P, b, P->lobby, a);
-    else
-      r = potion_send(b, PN_call, a);
+    if (PN_CLOSURE(b)->method == (PN_F)p6_regex_apply) { /* a regex: the match ($/), or false */
+      if (p6_regex_apply(P, b, P->lobby, a) != PN_TRUE) return PN_FALSE;
+      if (PN_CLOSURE(b)->data[1] == PN_FALSE) return PN_TRUE; /* a perl regex has no $/ */
+      r = potion_send(P->lobby, potion_str(P, "$*MATCH"));
+      return r == PN_NIL ? PN_TRUE : r;
+    }
+    r = potion_send(b, PN_call, a);
     return PN_TEST(r) ? PN_TRUE : PN_FALSE;
   }
   return PN_FALSE; /* conservative fallback */
 }
 
+/* a smartmatch result is true: true, a match, a non-empty list of matches */
+static int p6_sm_true(PN r) {
+  return r != PN_NIL && r != PN_FALSE && !(PN_IS_TUPLE(r) && PN_TUPLE_LEN(r) == 0) && PN_TEST(r);
+}
+
 PN p6_not_smartmatch(Potion *P, PN cl, PN self, PN a, PN b) {
-  PN r = p6_smartmatch(P, cl, self, a, b);
-  return r == PN_TRUE ? PN_FALSE : PN_TRUE;
+  return p6_sm_true(p6_smartmatch(P, cl, self, a, b)) ? PN_FALSE : PN_TRUE;
 }
 
 /* ------------------------------------------------------------------ */
@@ -928,6 +942,35 @@ PN p6_pair(Potion *P, PN cl, PN self, PN key, PN val) {
   PN_PUSH(t, key);
   PN_PUSH(t, val);
   return t;
+}
+
+/* @a.splice(start = 0, count = rest, replacement..): the removed elements; @a changes in place (the translator
+ * passes the arguments as one list). The new contents are built in a new list, which keeps the elements alive
+ * while @a is emptied and filled again (a push keeps the identity of @a: the GC forwards a grown tuple) */
+PN p6_splicem(Potion *P, PN cl, PN self, PN a, PN args) {
+  PN removed = PN_TUP0(), nt = PN_TUP0();
+  long n, start = 0, cnt, k, na = PN_IS_TUPLE(args) ? (long)PN_TUPLE_LEN(args) : 0;
+  if (!PN_IS_TUPLE(a)) return removed;
+  n = (long)PN_TUPLE_LEN(a);
+  if (na > 0 && PN_IS_NUM(PN_TUPLE_AT(args, 0))) start = (long)p6c_dbl(PN_TUPLE_AT(args, 0));
+  if (start < 0) start += n;
+  if (start < 0) start = 0;
+  if (start > n) start = n;
+  cnt = na > 1 && PN_IS_NUM(PN_TUPLE_AT(args, 1)) ? (long)p6c_dbl(PN_TUPLE_AT(args, 1)) : n - start;
+  if (cnt < 0) cnt = 0;
+  if (start + cnt > n) cnt = n - start;
+  for (k = 0; k < start; k++) nt = PN_PUSH(nt, PN_TUPLE_AT(a, k));
+  for (k = start; k < start + cnt; k++) removed = PN_PUSH(removed, PN_TUPLE_AT(a, k));
+  for (k = 2; k < na; k++) { /* the replacement: one list argument is flattened */
+    PN r = PN_TUPLE_AT(args, k);
+    if (na == 3 && PN_IS_TUPLE(r)) { PN_SIZE q; for (q = 0; q < PN_TUPLE_LEN(r); q++) nt = PN_PUSH(nt, PN_TUPLE_AT(r, q)); }
+    else nt = PN_PUSH(nt, r);
+  }
+  for (k = start + cnt; k < n; k++) nt = PN_PUSH(nt, PN_TUPLE_AT(a, k));
+  PN_GET_TUPLE(a)->len = 0;
+  for (k = 0; k < (long)PN_TUPLE_LEN(nt); k++) potion_tuple_push(P, a, PN_TUPLE_AT(nt, k));
+  PN_TOUCH(a);
+  return removed;
 }
 
 /* OBJ[IDX]: a list of indexes (a range, 1,2) is a slice */
@@ -1793,14 +1836,6 @@ PN p6_end(Potion *P, PN cl, PN self, PN a, PN b) {
 
 #include "p6regex.c"
 
-/* s/pat/repl/[g]: the new string; flags: 1 global, 2 ignore case */
-PN p6_subst(Potion *P, PN cl, PN self, PN s, PN pat, PN repl, PN flags) {
-  long f = PN_IS_INT(flags) ? PN_INT(flags) : flags == PN_TRUE;
-  if (!PN_IS_STR(s)) s = p6c_str(P, s);
-  pat = p6_rx_subst_pat(P, pat, (f & 2) != 0);
-  repl = p6_rx_subst_repl(P, PN_IS_STR(repl) ? repl : p6_strval(P, repl));
-  return potion_send(s, potion_str(P, "subst"), pat, repl, (f & 1) ? PN_TRUE : PN_FALSE);
-}
 
 /* ------------------------------------------------------------------ */
 /* 20. Object system (OO) - stubs for now */
@@ -2559,7 +2594,7 @@ void Potion_Init_libp6(Potion *P) {
   P6_METHOD(p6_range,     "a=o,b=o");
   P6_METHOD(p6_range_x,   "a=o,b=o,f=o");
   P6_METHOD(p6_capture,   "n=o");
-  P6_METHOD(p6_subst,     "s=o,p=o,r=o,g=o");
+  P6_METHOD(p6_splicem,   "a=o,args=o");
   P6_METHOD(p6_cross,     "a=o,b=o");
   P6_METHOD(p6_reduce,    "a=o,b=o");
   P6_METHOD(p6_chain,     "a=o,b=o");
@@ -2694,11 +2729,7 @@ void Potion_Init_libp6(Potion *P) {
   P6_METHOD(p6_end,     "a=o|b=o");
 
   /* 15. Regex */
-  P6_METHOD(p6_regexp,  "a=o");
-  P6_METHOD(p6_rx_p5,   "a=o");
-  P6_METHOD(p6_rx_decl, "kind=o,name=o,body=o");
-  P6_METHOD(p6_substm,  "s=o,args=o");
-  P6_METHOD(p6_matchm,  "s=o,args=o");
+  p6_regex_init(P); /* last: it overrides methods of the table vtable */
 
   /* 16. OO - stubs */
   P6_METHOD(p6_compose,    "a=o,b=o,c=o");

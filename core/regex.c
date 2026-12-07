@@ -493,6 +493,70 @@ PN potion_regex_match_at(Potion *P, PN cl, PN subject, PN pattern, PN off) {
   return rec;
 }
 
+struct rx_callout_ctx { Potion *P; potion_regex_callout_fn fn; void *data; };
+static int rx_callout_tramp(pcre2_callout_block *b, void *d) {
+  struct rx_callout_ctx *c = (struct rx_callout_ctx *)d;
+  return c->fn(c->P, c->data, b->callout_string ? (const char *)b->callout_string : "", (long)b->start_match,
+               (long)b->current_position, (const size_t *)b->offset_vector, (int)b->capture_top);
+}
+
+/** a match of pattern in subject from byte offset off: the byte offsets (start, end, start1, end1, ..; nil for an
+    unset group), nil when there is none, or an error. A successful match publishes the match variables like
+    the other matches. fn (may be NULL) is called for the callouts of the pattern, (?C"tag"): 0 continues the
+    match, 1 fails at that point. A callout may allocate and the collector move the subject, so with fn the
+    subject is matched as a copy (the offsets are the same). */
+PN potion_regex_exec(Potion *P, PN subject, PN pattern, long off, potion_regex_callout_fn fn, void *fndata) {
+  PN error = PN_NIL, rec = PN_NIL;
+  pcre2_code *regex;
+  pcre2_match_data *data;
+  pcre2_match_context *mctx = NULL;
+  struct rx_callout_ctx ctx;
+  PCRE2_SIZE *ovector, len;
+  char *copy = NULL;
+  int rc, i;
+
+  if (!PN_IS_STR(subject) && subject != PN_NIL) subject = potion_send(subject, PN_string);
+  if (!PN_IS_STR(subject))
+    return potion_type_error(P, subject);
+  len = PN_STR_LEN(subject);
+  if (off < 0 || (PCRE2_SIZE)off > len) return PN_NIL;
+  regex = potion_regex_compile_code(P, pattern, 0, &error);
+  if (regex == NULL)
+    return error;
+  data = pcre2_match_data_create_from_pattern(regex, NULL);
+  if (data == NULL) {
+    pcre2_code_free(regex);
+    return potion_error(P, potion_str(P, "Unable to allocate regex match data"), 0, 0, PN_NIL);
+  }
+  if (fn) {
+    copy = malloc(len + 1);
+    if (!copy) potion_allocation_error();
+    memcpy(copy, PN_STR_PTR(subject), len + 1);
+    ctx.P = P; ctx.fn = fn; ctx.data = fndata;
+    mctx = pcre2_match_context_create(NULL);
+    pcre2_set_callout(mctx, rx_callout_tramp, &ctx);
+  }
+  rc = pcre2_match(regex, (PCRE2_SPTR)(copy ? copy : PN_STR_PTR(subject)), len, (PCRE2_SIZE)off, 0, data, mctx);
+  if (rc >= 0) {
+    int n;
+    ovector = pcre2_get_ovector_pointer(data);
+    n = (int)pcre2_get_ovector_count(data);
+    potion_regex_publish(P, subject, regex, data, rc);
+    rec = PN_TUP0();
+    for (i = 0; i < n; i++) {
+      if (i >= rc || ovector[2 * i] == PCRE2_UNSET) rec = PN_PUSH(PN_PUSH(rec, PN_NIL), PN_NIL);
+      else rec = PN_PUSH(PN_PUSH(rec, PN_NUM((long)ovector[2 * i])), PN_NUM((long)ovector[2 * i + 1]));
+    }
+  } else if (rc != PCRE2_ERROR_NOMATCH) {
+    rec = potion_regex_runtime_error(P, rc);
+  }
+  if (mctx) pcre2_match_context_free(mctx);
+  free(copy);
+  pcre2_match_data_free(data);
+  pcre2_code_free(regex);
+  return rec;
+}
+
 void potion_regex_init(Potion *P) {
   potion_gc_root(P, &rx_cnt_subj); /* kept alive, so its address is not reused by another string */
   potion_gc_root(P, &rx_valid_subj);

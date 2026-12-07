@@ -30,6 +30,13 @@ v0.4
 	`**`/`%` quantifiers; m:i{..}, rx[..], regex/token/rule {..}, `my regex`
 	declarations, `$/` match objects with nested captures, `.subst` and
 	`.match`, `s:i///`. roast6: 753 of 1463 files exit 0 (was 723).
+	* More p6 regex features: interpolation of `$x`, `@a`, `<$x>`, `<@a>`,
+	`<{..}>`; `{ code }` blocks and `<?{..}>`/`<!{..}>` assertions (PCRE2
+	callouts, potion_regex_exec); the adverbs :g :ov :x :nth :c :p :s,
+	ms//, s{..} = EXPR, ss///, S///, tr///, TR///, .trans, .comb(/re/),
+	.split(/re/), `{ code }` and closures in replacements, `+s:g///`.
+	Also `\x[263A,41]` in strings, `+@list`, `@a.splice`, `STMT given
+	EXPR`. roast6: 780 of 1463 files exit 0 (was 753).
 	* Perl XS modules: lib/p5/ExtUtils-ParseXS converts .xs files into C
 	for p2's emulation of the perl API (p2xs.h), bin/p2xs builds and
 	installs them, XSLoader::load and DynaLoader::bootstrap load them.
