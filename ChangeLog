@@ -25,6 +25,11 @@ v0.4
 	comparisons (`!<`, `!==`, `!eq`, ..), `proto`/`multi` without `sub`,
 	literal multi parameters (`multi fib(1)`). roast6: 723 of 1463 files
 	exit 0 (was 689).
+	* p6 regexes are translated from Raku syntax to PCRE (lib/p6/p6regex.c):
+	whitespace, quotes, groups, classes, builtin rules, lookarounds,
+	`**`/`%` quantifiers; m:i{..}, rx[..], regex/token/rule {..}, `my regex`
+	declarations, `$/` match objects with nested captures, `.subst` and
+	`.match`, `s:i///`. roast6: 753 of 1463 files exit 0 (was 723).
 	* Perl XS modules: lib/p5/ExtUtils-ParseXS converts .xs files into C
 	for p2's emulation of the perl API (p2xs.h), bin/p2xs builds and
 	installs them, XSLoader::load and DynaLoader::bootstrap load them.

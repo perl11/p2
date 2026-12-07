@@ -507,7 +507,7 @@ lib/p2/libp5${LOADEXT}: ${P5_SRC} lib/p5/p5.h ${SYN_HDRS} lib/libp2${DLL}
 	@${CC} ${DEBUGFLAGS} -o $@ $(INCS) -Ilib/p5 $(subst libpotion,p2/libp5,${LDDLLFLAGS}) ${RPATH} ${P5_SRC} ${LIBPTH} -lp2 $(LIBS)
 
 # p6 runtime
-lib/p2/libp6${LOADEXT}: lib/p6/libp6.c lib/p6/p6test.c lib/p6/p6core.c lib/p6/p6native.c ${SYN_HDRS} lib/libp2${DLL}
+lib/p2/libp6${LOADEXT}: lib/p6/libp6.c lib/p6/p6test.c lib/p6/p6core.c lib/p6/p6native.c lib/p6/p6regex.c ${SYN_HDRS} lib/libp2${DLL}
 	@${ECHO} LD $@
 	${CC} ${DEBUGFLAGS} -o $@ $(INCS) ${LDDLLFLAGS} ${RPATH} $< ${LIBPTH} -lp2 $(LIBS)
 # 3rdparty EXTLIBS statically linked

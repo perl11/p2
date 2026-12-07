@@ -351,11 +351,11 @@ static PN p6_cond(Potion *P, PVIPNode *node) {
 static PN p6_subst(Potion *P, PVIPNode *node, PVIPNode *target) {
   PN t = pvip_to_pn(P, target), args = PN_TUP0();
   PVIPNode *pat = node->children.nodes[1], *rep = node->children.nodes[2], *fl = node->children.nodes[3];
-  int g = fl->pv && memchr(fl->pv->buf, 'g', fl->pv->len) != NULL;
+  int g = fl->pv && memchr(fl->pv->buf, 'g', fl->pv->len) != NULL, ic = fl->pv && memchr(fl->pv->buf, 'i', fl->pv->len) != NULL;
   args = PN_PUSH(args, t);
   args = PN_PUSH(args, SRC(VALUE, PN_STRN(pat->pv->buf, pat->pv->len)));
   args = PN_PUSH(args, SRC(VALUE, PN_STRN(rep->pv->buf, rep->pv->len)));
-  args = PN_PUSH(args, SRC(VALUE, g ? PN_TRUE : PN_FALSE));
+  args = PN_PUSH(args, SRC(VALUE, PN_NUM(g | (ic << 1)))); /* 1: :g, 2: :i */
   return SRC2(ASSIGN, t, CALL(PN_STRN("p6_subst", 8), LIST(args)));
 }
 
@@ -2077,6 +2077,15 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
       for (i = 0; i < n; i++) vals = PN_PUSH(vals, pvip_to_pn(P, argn->children.nodes[i]));
       return CALL(PN_STRN("p6_tohash", 9), LIST(PN_TUP(EXPR(SRC(LIST, vals)))));
     }
+    if ((p6_name_is(mn, "subst") || p6_name_is(mn, "match")) && NC > 2 && node->children.nodes[2]->children.size >= 1) {
+      /* $s.subst(/re/ or 'text', $repl, :g) / $s.match(/re/): the arguments as one list (lib/p6/p6regex.c) */
+      PN vals = PN_TUP0();
+      PVIPNode *argn = node->children.nodes[2];
+      int i;
+      for (i = 0; i < (int)argn->children.size; i++) vals = PN_PUSH(vals, pvip_to_pn(P, argn->children.nodes[i]));
+      return CALL(PN_STRN(p6_name_is(mn, "subst") ? "p6_substm" : "p6_matchm", 9),
+                  LIST(TUP2(pvip_to_pn(P, node->children.nodes[0]), EXPR(SRC(LIST, vals)))));
+    }
     if (PVIP_node_category(mn->type) == PVIP_CATEGORY_STRING && mn->pv && mn->pv->len == 3 && !memcmp(mn->pv->buf, "new", 3)
         && node->children.nodes[0]->type == PVIP_NODE_IDENT) {
       /* Foo.new(args) == Foo(args): calling a class object instantiates it */
@@ -2877,6 +2886,13 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
     return p6_call(P, node, "p6_smartmatch");
   case PVIP_NODE_NOT_SMART_MATCH: return p6_call(P, node, "p6_not_smartmatch");
   case PVIP_NODE_REGEXP:          return p6_call_str(P, node, "p6_regexp");
+  case PVIP_NODE_GRAMMAR_RULE: /* my regex name { .. } outside a grammar (also token, rule) */
+    if (NC == 3 && node->children.nodes[0]->pv && node->children.nodes[1]->pv && node->children.nodes[2]->pv)
+      return CALL(PN_STRN("p6_rx_decl", 10), LIST(PN_PUSH(PN_PUSH(PN_TUP(
+        SRC(VALUE, PN_STRN(node->children.nodes[0]->pv->buf, node->children.nodes[0]->pv->len))),
+        SRC(VALUE, PN_STRN(node->children.nodes[1]->pv->buf, node->children.nodes[1]->pv->len))),
+        SRC(VALUE, PN_STRN(node->children.nodes[2]->pv->buf, node->children.nodes[2]->pv->len)))));
+    return SRC(VALUE, PN_NIL);
   case PVIP_NODE_PERL5_REGEXP:    return p6_call_str(P, node, "p6_rx_p5");
 
   case PVIP_NODE_WHATEVER:

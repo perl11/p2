@@ -18,6 +18,7 @@ static int p6_qq_push(struct _GREG *G, char open);
 static int p6_qq_isclose(char c);
 static int p6_qq_isnestc(char c);
 static int p6_qq_pop(void);
+static int p6_rx_push(struct _GREG *G, char open);
 static int p6_qq_drop(struct _GREG *G);
 static int p6_not_after_brace(struct _GREG *G);
 static struct { char text[32]; int kind; } p6_uops[32]; /* kind 0 prefix, 1 postfix, 2 infix */
@@ -27,6 +28,7 @@ static int yy_uni(struct _GREG *G, int first);
 
 #include "pvip.h"
 #include "pvip_private.h"
+static PVIPNode *p6_rx_node(PVIPParserContext *c, PVIPNode *adv, PVIPNode *body);
 #include <assert.h>
 #include <ctype.h>
 /* the key of a :$x / :@x / :$.x colon pair: the variable name without sigil and twigil (Raku's key);
@@ -288,6 +290,7 @@ statement =
             | 'proto' ws+ f:funcdef - ';'* { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_NOP, f); } # the merged dispatcher of the multi candidates is the proto
             | 'proto' ws+ f:funcdef_nosub - ';'* { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_NOP, f); }
             | 'only' ws+ f:funcdef - ';'* { $$ = f; }
+            | regex_decl
             | funcdef - ';'*
             | bl:block modsp 'if' - c:expr - eat_terminator { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_IF, c, bl); } # { .. } if COND;
             | bl:block modsp 'unless' - c:expr - eat_terminator { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_UNLESS, c, bl); }
@@ -1004,6 +1007,7 @@ term =
     | subst_lit
     | perl5_regexp
     | 'm:P5/./' { $$ = PVIP_node_new_children(&(G->data), PVIP_NODE_NOP); }
+    | regexp_q
     | regexp
     | 'True' ![-a-zA-Z0-9] { $$ = PVIP_node_new_children(&(G->data), PVIP_NODE_TRUE); }
     | 'False' ![-a-zA-Z0-9] { $$ = PVIP_node_new_children(&(G->data), PVIP_NODE_FALSE); }
@@ -1598,6 +1602,33 @@ perl5_regexp =
        | esc '/' { r=PVIP_node_append_string(&(G->data), r, "/", 1); }
     )+ '/' { $$=r; }
 
+# m:i{..}, rx[..], m!..!, m :g/../: adverbs, then a delimiter (a bracket may follow whitespace); the body is taken
+# as it is (balanced brackets and quoted text skipped) and translated by libp6
+regexp_q =
+    a:rx_kw ( ':' < '!'? [a-zA-Z] [a-zA-Z0-9]* ( '(' [^)]* ')' )? > {
+        a = PVIP_node_append_string(&(G->data), a, ":", 1); a = PVIP_node_append_string(&(G->data), a, yytext, yyleng);
+        a = PVIP_node_append_string(&(G->data), a, " ", 1); } )*
+    ( - &[{[(] )? < [/{[(!|] > &{ p6_rx_push(G, yytext[0]) } b:rx_qbody qq_close &{ p6_qq_pop() } { $$ = p6_rx_node(&(G->data), a, b); }
+    | &{ p6_qq_drop(G) }
+    # regex { .. } / token { .. } / rule { .. }: an anonymous regex (rule: whitespace is significant)
+    | k:grammar_rule_kind - '{' b:rx_body '}' {
+        $$ = p6_rx_node(&(G->data), PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, k->pv->len == 4 && !memcmp(k->pv->buf, "rule", 4) ? ":s " : "", k->pv->len == 4 && !memcmp(k->pv->buf, "rule", 4) ? 3 : 0), b);
+    }
+
+rx_kw = ( 'rx' | 'm' ) ![-a-zA-Z0-9_'] { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, "", 0); }
+
+rx_qbody = < ( !qq_close rxq_unit )* > { int k; for (k = 0; k < yyleng; k++) if (yytext[k] == '\n') G->data.line_number++; $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, yytext, yyleng); }
+rxq_unit = esc . | "'" ( esc . | !"'" . )* "'" | '"' ( esc . | !'"' . )* '"' | qq_nest ( !qq_close rxq_unit )* qq_close | .
+
+# the body of `regex name { .. }`: balanced braces (code blocks), quoted text
+rx_body = < rx_bpart* > { int k; for (k = 0; k < yyleng; k++) if (yytext[k] == '\n') G->data.line_number++; $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, yytext, yyleng); }
+rx_bpart = '{' rx_bpart* '}' | "'" ( esc . | !"'" . )* "'" | '"' ( esc . | !'"' . )* '"' | esc . | !'}' .
+
+# my regex name { .. } / token / rule outside a grammar: a named regex for <name> in later regexes
+regex_decl = ( ( 'my' | 'our' ) ws+ )? k:grammar_rule_kind ws+ n:grammar_rule_name - '{' b:rx_body '}' - ';'* {
+        $$ = PVIP_node_new_children3(&(G->data), PVIP_NODE_GRAMMAR_RULE, k, n, b);
+    }
+
 regexp_start = ( 'm/' | 'rx/' | '/' ) { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_REGEXP, "", 0); }
 
 regexp =
@@ -1743,6 +1774,25 @@ static int p6_qq_push(GREG *G, char open) {
   p6_qq_close[p6_qq_depth] = open == '[' ? ']' : open == '(' ? ')' : open == '{' ? '}' : open;
   p6_qq_start[p6_qq_depth++] = G->pos - 3; /* before the 'qq' and the delimiter */
   return 1;
+}
+/* m{..} / rx[..] / m!..!: the same stack as qq; the entry starts at the delimiter */
+static int p6_rx_push(GREG *G, char open) {
+  if (p6_qq_depth >= 32) return 0;
+  p6_qq_close[p6_qq_depth] = open == '[' ? ']' : open == '(' ? ')' : open == '{' ? '}' : open;
+  p6_qq_start[p6_qq_depth++] = G->pos - 1;
+  return 1;
+}
+/* a regex literal: the adverbs (":i :g ") in front of the body, which libp6 translates (lib/p6/p6regex.c);
+ * :P5 / :Perl5 make it a perl regex, the body as it is */
+static PVIPNode *p6_rx_node(PVIPParserContext *c, PVIPNode *adv, PVIPNode *body) {
+  PVIPNode *r;
+  const char *a = adv && adv->pv ? adv->pv->buf : "";
+  size_t al = adv && adv->pv ? adv->pv->len : 0, k;
+  for (k = 0; k + 3 <= al; k++)
+    if (!memcmp(a + k, ":P5", 3) || (k + 6 <= al && !memcmp(a + k, ":Perl5", 6)))
+      return PVIP_node_new_string(c, PVIP_NODE_PERL5_REGEXP, body->pv->buf, body->pv->len);
+  r = PVIP_node_new_string(c, PVIP_NODE_REGEXP, a, al);
+  return PVIP_node_append_string(c, r, body->pv->buf, body->pv->len);
 }
 static int p6_qq_isclose(char c) { return p6_qq_depth > 0 && p6_qq_close[p6_qq_depth - 1] == c; }
 /* the open bracket of a qq[..] / qq(..) / qq{..} delimiter: a nested pair inside is text (in qq{..} not a closure) */

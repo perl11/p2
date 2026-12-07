@@ -249,6 +249,10 @@ static const char *p6_coerce_str(Potion *P, PN v, char *buf, size_t bufsz) {
   if (v == PN_TRUE)  return "1";
   if (v == PN_FALSE) return "0";
   if (v == PN_NIL)   return "";
+  if (PN_IS_TABLE(v)) { /* a match: its text ("$text" is interned once, the lookup does not allocate after that) */
+    PN t = potion_table_at(P, PN_NIL, v, potion_str(P, "$text"));
+    if (PN_IS_STR(t)) return PN_STR_PTR(t);
+  }
   return "";
 }
 
@@ -641,11 +645,19 @@ PN p6_range_x(Potion *P, PN cl, PN self, PN a, PN b, PN flags) {
   for (i = lo; i < hi; i++) r = PN_PUSH(r, PN_TUPLE_AT(t, i));
   return r;
 }
-/* $0, $1, ..: group n of the last regex match (core/regex.c publishes the groups as @^M, 0 the whole match) */
+/* $0, $1, ..: the text of the positional capture n of $/ (a match of a p5 regex: group n+1 of @^M) */
 PN p6_capture(Potion *P, PN cl, PN self, PN n) {
-  PN m = potion_send(P->lobby, potion_str(P, "@^M"));
-  long i = PN_IS_INT(n) ? PN_INT(n) + 1 : 1;
-  return PN_IS_TUPLE(m) && i < (long)PN_TUPLE_LEN(m) ? PN_TUPLE_AT(m, i) : PN_NIL;
+  PN m = potion_send(P->lobby, potion_str(P, "$*MATCH"));
+  long i = PN_IS_INT(n) ? PN_INT(n) : 0;
+  if (PN_IS_TABLE(m)) {
+    PN c = potion_table_at(P, PN_NIL, m, PN_NUM(i));
+    /* the text, so that it works as a string and a number; a capture with captures of its own stays the match ($0[1]) */
+    if (PN_IS_TABLE(c) && potion_table_at(P, PN_NIL, c, PN_NUM(0)) == PN_NIL)
+      return potion_table_at(P, PN_NIL, c, potion_str(P, "$text"));
+    return c;
+  }
+  m = potion_send(P->lobby, potion_str(P, "@^M"));
+  return PN_IS_TUPLE(m) && i + 1 < (long)PN_TUPLE_LEN(m) ? PN_TUPLE_AT(m, i + 1) : PN_NIL;
 }
 /* %h in boolean context (p6_cond): true when it has keys */
 static PN p6_table_bool(Potion *P, PN cl, PN self) {
@@ -1631,6 +1643,10 @@ static PN p6_to(Potion *P, PN cl, PN self) {
 static PN p6_made(Potion *P, PN cl, PN self) {
   return PN_IS_TABLE(self) ? potion_table_at(P, PN_NIL, self, potion_str(P, "$made")) : PN_NIL;
 }
+/* .Str of a match: the matched text; of another hash its string */
+static PN p6_table_str(Potion *P, PN cl, PN self) {
+  return p6_strval(P, self);
+}
 
 /* {k => v, ...}: the pairs (two element lists, other items are skipped) as a table */
 PN p6_hash(Potion *P, PN cl, PN self, PN args) {
@@ -1775,25 +1791,15 @@ PN p6_end(Potion *P, PN cl, PN self, PN a, PN b) {
 /* ------------------------------------------------------------------ */
 /* 19. Regex */
 
-static PN p6_regex_apply(Potion *P, PN cl, PN self, PN subject) {
-  return potion_regex_match(P, cl, subject, PN_CLOSURE(cl)->data[0]);
-}
+#include "p6regex.c"
 
-PN p6_regexp(Potion *P, PN cl, PN self, PN pat) {
-  PN regex = potion_closure_new(P, (PN_F)p6_regex_apply,
-                                potion_sig(P, "subject=o"), 1);
-  PN_CLOSURE(regex)->data[0] = pat;
-  return regex;
-}
-
-/* s/pat/repl/[g]: the new string */
-PN p6_subst(Potion *P, PN cl, PN self, PN s, PN pat, PN repl, PN g) {
+/* s/pat/repl/[g]: the new string; flags: 1 global, 2 ignore case */
+PN p6_subst(Potion *P, PN cl, PN self, PN s, PN pat, PN repl, PN flags) {
+  long f = PN_IS_INT(flags) ? PN_INT(flags) : flags == PN_TRUE;
   if (!PN_IS_STR(s)) s = p6c_str(P, s);
-  return potion_send(s, potion_str(P, "subst"), pat, repl, g);
-}
-
-PN p6_rx_p5(Potion *P, PN cl, PN self, PN pat) {
-  return p6_regexp(P, cl, self, pat);
+  pat = p6_rx_subst_pat(P, pat, (f & 2) != 0);
+  repl = p6_rx_subst_repl(P, PN_IS_STR(repl) ? repl : p6_strval(P, repl));
+  return potion_send(s, potion_str(P, "subst"), pat, repl, (f & 1) ? PN_TRUE : PN_FALSE);
 }
 
 /* ------------------------------------------------------------------ */
@@ -2668,6 +2674,7 @@ void Potion_Init_libp6(Potion *P) {
   potion_method(PN_VTABLE(PN_TTABLE), "made", p6_made, 0);
   potion_method(PN_VTABLE(PN_TTABLE), "from", p6_from, 0);
   potion_method(PN_VTABLE(PN_TTABLE), "to", p6_to, 0);
+  potion_method(PN_VTABLE(PN_TTABLE), "Str", p6_table_str, 0);
   potion_method(PN_VTABLE(PN_TTABLE), "Bool", p6_table_bool, 0);
   P6_METHOD(p6_putkey,  "a=o,b=o,c=o");
 
@@ -2689,6 +2696,9 @@ void Potion_Init_libp6(Potion *P) {
   /* 15. Regex */
   P6_METHOD(p6_regexp,  "a=o");
   P6_METHOD(p6_rx_p5,   "a=o");
+  P6_METHOD(p6_rx_decl, "kind=o,name=o,body=o");
+  P6_METHOD(p6_substm,  "s=o,args=o");
+  P6_METHOD(p6_matchm,  "s=o,args=o");
 
   /* 16. OO - stubs */
   P6_METHOD(p6_compose,    "a=o,b=o,c=o");

@@ -161,10 +161,21 @@ to this metric — it undercounts remaining semantic bugs. Prefer `prove`
 - **greg gotcha: `$$` is the global `G->ss`**: after a sub-rule call (`a:expr`) it holds that sub-rule's value, so an
   action that pushes into `$$` after a sub-rule modifies the sub-rule's node. Build the node in the last action from
   bound variables (`use_stmt`, `sub_traits`).
-- **p6 regex/control (done subset):** `s/pat/repl/[g]`, `s:g/../../` on a variable (`$x ~~ s///`) or `$_`
-  (`p6_subst`, PCRE patterns and literal replacement, no Raku regex syntax, no `$0`/`$<n>` interpolation),
-  `[op] LIST` reduce, `try`/`$!`, `X`/`Z`, `given`/`when`/`default` (desugared to `for`/`if`+`next`),
-  `repeat {} while/until`, `$*PROGRAM-NAME` (the running script's full path or -e/-E: `PVIP_NODE_TW_PROGRAM_NAME`, a lobby global stored by front/p2.c at parse time, read by `p6_program_name`; `my $*PROGRAM-NAME` in a block shadows it — test/p6/progname.p6). Open: `.subst`/`.match` methods, `$/` after a match.
+- **p6 regexes** (`lib/p6/p6regex.c`, test/p6/regex-raku.p6): a regex literal (`/../`, `m:i{..}`, `rx[..]`, `regex {..}`;
+  the grammar takes the body as raw text, `regexp_q`) is translated from Raku syntax to PCRE when it is evaluated
+  (`p6_rx_translate`, the list of supported syntax is the file comment). Each PCRE group the translation makes
+  is recorded as (parent group, key: positional index per nesting level, a name, or nil for a helper group);
+  after a match `p6_rx_match` builds `$/` (`$*MATCH`) from `@^M`/`@-`/`@+` as nested tables ("$text", "$from",
+  "$to", integer keys, names). `$0` is the text unless the capture has captures itself. `my regex/token/rule
+  NAME {..}` (`p6_rx_decl`) is inlined into later regexes as `<NAME>`. `.subst`/`.match` are rewritten by the
+  translator to `p6_substm`/`p6_matchm` with one argument list (`:g`/`:i` arrive as pairs); `s///` maps Raku's
+  `$0` in the replacement to PCRE's `${1}`. GOTCHA: a helper group that opens before groups already recorded
+  (the `%` separator's subroutine target) must be inserted at its position (`rx_insert_group`), PCRE numbers
+  groups by their opening parenthesis. Open: variable interpolation (`$x`, `<$x>`, `<@a>`), `<{..}>`, `&`
+  conjunctions, LTM (`|` is the first match), `:g`/`:ov`/`:ex` match lists, `$0` as a list for quantified
+  captures, a replacement closure called per match, grammar rules still use the greg path (`p6_grammar`).
+- **p6 control (done subset):** `[op] LIST` reduce, `try`/`$!`, `X`/`Z`, `given`/`when`/`default` (desugared to `for`/`if`+`next`),
+  `repeat {} while/until`, `$*PROGRAM-NAME` (the running script's full path or -e/-E: `PVIP_NODE_TW_PROGRAM_NAME`, a lobby global stored by front/p2.c at parse time, read by `p6_program_name`; `my $*PROGRAM-NAME` in a block shadows it — test/p6/progname.p6).
   `test/p6/given-when.p6` and `when-for.p6` are separate files because one combined file failed only
   in the Windows CI run (not reproducible, cause unknown).
 - **Class gaps** (`class`/`has`/`method`/`Foo.new(k => v)`/`$.x`, multiple
@@ -328,8 +339,8 @@ to this metric — it undercounts remaining semantic bugs. Prefer `prove`
     `{ .. } if/unless COND;`, `orelse` (as `//`), `!<` `!>` `!<=` `!>=` `!==` `!eq` `!ne` (their
     complements), `proto`/`multi` without `sub` (`funcdef_nosub`, only after those words), literal multi
     parameters (`multi fib(1)`: a where-condition with the literal's type, so it sorts before `Int $n`).
-    Seen and still open: `my regex/token`, `::('Name')`, `role R[::T]`, `»+«` / `-«` hypers, `==>` feeds,
-    `has ($.a, $.b)`, `BEGIN { }` as a value, `(x with $y)`, `m{..}` / `m:i/../`, `$=pod`, `--> 2` return
+    Seen and still open: `::('Name')`, `role R[::T]`, `»+«` / `-«` hypers, `==>` feeds,
+    `has ($.a, $.b)`, `BEGIN { }` as a value, `(x with $y)`, `$=pod`, `--> 2` return
     constants, `Any` type objects as undefined (`Any // 2` works, `Any orelse 2` parses too now).
   Pick one at a time via the sampling+bisect loop above; don't try to
   find "the" fix, there isn't one. Localizing: binary-search the longest prefix of top-level
