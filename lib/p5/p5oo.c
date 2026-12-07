@@ -81,11 +81,13 @@ static PN p5_pkgnames(Potion *P, PN cl, PN self) { return p5_keys(P, p5_pkgs); }
 static PN p5_defsub(Potion *P, PN cl, PN self, PN name, PN closure) {
   const char *n, *c;
   PN rk = potion_str(P, "$P2::repl");
-  if (PN_STR_LEN(name) > 6 && !strncmp(PN_STR_PTR(name), "main::", 6)) {
-    /* a sub of main is a lobby global too: an eval STRING (compiled as its own program, where
-     * the sub is no local) and the later inputs of the p2 -d loop call it by name. Not when the
-     * name is an interpreter method (a builtin), unless the p2 -d loop defines it */
-    PN shortn = potion_str2(P, PN_STR_PTR(name) + 6, PN_STR_LEN(name) - 6);
+  if (PN_STR_LEN(name) > 2 && strstr(PN_STR_PTR(name), "::")) {
+    /* a sub is a lobby global too: an eval STRING (compiled as its own program, where the sub is no
+     * local), the later inputs of the p2 -d loop and other subs call it by name (`*X::y = sub {..}`
+     * inside a sub assigns a local of that sub). A sub of main is called without the `main::`.
+     * Not when the name is an interpreter method (a builtin), unless the p2 -d loop defines it */
+    int ismain = PN_STR_LEN(name) > 6 && !strncmp(PN_STR_PTR(name), "main::", 6);
+    PN shortn = ismain ? potion_str2(P, PN_STR_PTR(name) + 6, PN_STR_LEN(name) - 6) : name;
     if (PN_IS_CLOSURE(closure)
         && (potion_bind(P, P->lobby, shortn) == PN_NIL
             || potion_table_at(P, PN_NIL, p5_globsubs, shortn) != PN_NIL

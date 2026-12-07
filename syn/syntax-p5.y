@@ -2205,7 +2205,8 @@ static int p5_is_callish(PN e) {
 /* \EXPR of a value that is no variable: a string/number constant, a sub call, do { } or a string builtin.
  * Such a reference points to a copy (perl: \"x" / \f() are SCALAR or REF refs to a temporary) */
 static int p5_is_rvalue(PN e) {
-  static const char *const fns[] = { "p5do", "uc", "lc", "ucfirst", "lcfirst", "join", "p5sprintf", "sprintf", "p5substr", "substr", "p5join", "select", 0 };
+  static const char *const fns[] = { "p5do", "uc", "lc", "ucfirst", "lcfirst", "join", "p5sprintf", "sprintf", "p5substr", "substr", "p5join", "select",
+                                     "p5subref", 0 };   /* \\&f: a REF to the code */
   PN n = e;
   int i;
   while (PN_IS_PTR(n) && PN_VTYPE(n) == PN_TSOURCE && PN_PART(n) == AST_EXPR && PN_IS_TUPLE(PN_S(n, 0)) && PN_TUPLE_LEN(PN_S(n, 0)) == 1)
@@ -2602,6 +2603,11 @@ static void p5_scan(PN n, PN name, int *mention, int *assigned) {
   }
   if (potion_ptr_type(n) != PN_TSOURCE) return;
   if (PN_PART(n) == AST_MSG && PN_S(n, 0) == name) *mention = 1;
+  if (PN_PART(n) == AST_MSG && PN_IS_STR(PN_S(n, 0)) && !strcmp(PN_STR_PTR(PN_S(n, 0)), "p5subref") &&   /* \&name: p5subref(pkg, "name") */
+      PN_IS_PTR(PN_S(n, 1)) && PN_IS_TUPLE(PN_S(PN_S(n, 1), 0)) && PN_TUPLE_LEN(PN_S(PN_S(n, 1), 0)) == 2) {
+    PN v = PN_TUPLE_AT(PN_S(PN_S(n, 1), 0), 1);
+    if (PN_IS_PTR(v) && potion_ptr_type(v) == PN_TSOURCE && PN_PART(v) == AST_VALUE && PN_S(v, 0) == name) *mention = 1;
+  }
   if (PN_PART(n) == AST_ASSIGN && p5_assign_name(n) == name) *assigned = 1;
   for (i = 0; i < 3; i++) p5_scan(PN_S(n, i), name, mention, assigned);
 }
@@ -3806,16 +3812,15 @@ static void p5_xs_preload(Potion *P, const char *src, const char *mod) {
     p5_xs_note(potion_send(P->lobby, PN_STR("p5xsload"), potion_str(P, other), PN_TRUE));
   }
 }
-/* \&name: the sub itself. A sub of the file is a local, a message send would call an XSUB (a lobby
- * global): that is the registered sub, p5subref("", name) */
+/* \&name: the sub itself, from the registry (p5subref): a sub defined inside another sub (`*X::y = sub {..}`
+ * assigns a local of that sub), an XSUB or a sub that is a lobby global (a bare message send would call it)
+ * are found by name too */
 static PN p5_code_ref(Potion *P, long lineno, PN line, PN name) {
   PN m = p5_qualify_call(P, potion_source(P, AST_MSG, name, PN_NIL, PN_NIL, lineno, line));
-  PN nm = PN_S(m, 0);
-  if (PN_IS_STR(nm) && p5_is_xsname(PN_STR_PTR(nm), PN_STR_LEN(nm)))
-    return potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5subref"),
-             potion_source(P, AST_LIST, PN_PUSH(PN_TUP(p5_str_value(P, PN_STR(""))), p5_str_value(P, nm)), PN_NIL, PN_NIL, lineno, line),
-             PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
-  return potion_source(P, AST_EXPR, PN_TUP(m), PN_NIL, PN_NIL, lineno, line);
+  return potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5subref"),
+           potion_source(P, AST_LIST, PN_PUSH(PN_TUP(p5_str_value(P, potion_str(P, p5_pkg[0] ? p5_pkg : "main"))), p5_str_value(P, PN_S(m, 0))),
+                         PN_NIL, PN_NIL, lineno, line),
+           PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
 }
 static PN p5_use_module(Potion *P, long lineno, PN line, PN name, const char *lt, long ll, int import) {
   char mod[96], rel[128], *path, *src, *text, *d;

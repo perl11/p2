@@ -29,3 +29,10 @@ print awk(), "\n";                                   #=> 7
 package Other; sub f1 { "f1" } package main;
 { local $Other::{"f1"} = sub { "h1" }; print Other::f1(), "\n"; }   #=> h1
 print Other::f1(), "\n";                             #=> f1
+# a sub defined by a glob assignment inside a sub is seen by other subs; \\&f before f's definition
+sub defy { *X::y = sub { 9 + ($_[0] || 0) } }
+sub usey { my $r = \&X::y; print X::y(), " ", $r->(1), " ", ref($r), "\n" }
+defy(); usey();                                      #=> 9 10 CODE
+my $rr = \\&late;
+print ref($rr), " ", $$rr->("GOOD"), "\n";           #=> REF good
+sub late { lc shift }
