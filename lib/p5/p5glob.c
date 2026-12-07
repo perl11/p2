@@ -105,6 +105,14 @@ static PN p5_globset(Potion *P, PN cl, PN self, PN name, PN pkg, PN v) {
   (void)t;
   return g;
 }
+/* @Pkg::{NAMES} = VALUES: p5globsetall(NAMES, pkg, VALUES), each glob as *NAME = VALUE */
+static PN p5_globsetall(Potion *P, PN cl, PN self, PN names, PN pkg, PN vals) {
+  PN_SIZE i;
+  if (!PN_IS_TUPLE(names)) names = PN_TUP(names);
+  for (i = 0; i < PN_TUPLE_LEN(names); i++)
+    p5_globset(P, cl, self, PN_TUPLE_AT(names, i), pkg, PN_IS_TUPLE(vals) ? (i < PN_TUPLE_LEN(vals) ? PN_TUPLE_AT(vals, i) : PN_NIL) : i ? PN_NIL : vals);
+  return vals;
+}
 /* *NAME{SLOT} / *{$glob}{SLOT} */
 static PN p5_globslot(Potion *P, PN cl, PN self, PN name, PN pkg, PN slot) {
   PN qn = (PN_IS_PTR(name) && PN_TYPE(name) == potion_class_type(P, p5_glob_vt)) ? ((struct PNObject *)name)->ivars[0]
@@ -173,6 +181,7 @@ void p5_glob_init(Potion *P) {
   potion_method(p5_glob_vt, "p5say", p5_glob_say, "str=o");
   potion_method(P->lobby, "p5glob", p5_glob_new, "name=o,pkg=o");
   potion_method(P->lobby, "p5globset", p5_globset, "name=o,pkg=o,v=o");
+  potion_method(P->lobby, "p5globsetall", p5_globsetall, "names=o,pkg=o,vals=o");
   potion_method(P->lobby, "p5globslot", p5_globslot, "name=o,pkg=o,slot=o");
   potion_method(P->lobby, "p5globundef", p5_globundef, "name=o,pkg=o");
   potion_method(P->lobby, "p5globrestore", p5_globrestore, "name=o,pkg=o,code=o");

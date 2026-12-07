@@ -5101,6 +5101,38 @@ static PN p5_stash_set(Potion *P, long lineno, PN line, PN pkg, PN key, PN e, in
   return potion_source(P, AST_EXPR, PN_TUP(p5_globset_ast(P, lineno, line, p5_stash_name(P, lineno, line, pkg, key),
            potion_str(P, p5_pkg[0] ? p5_pkg : "main"), v)), PN_NIL, PN_NIL, lineno, line);
 }
+/* @Pkg::{qw(a b)} = (sub {..}, \&f) (local: restored at the block end): constant names and a list literal are
+   assigned name by name as $Pkg::{name} = VALUE; else p5globsetall(NAMES, "Pkg", VALUES) at run time */
+static PN p5_stash_slice(Potion *P, long lineno, PN line, PN pkg, PN keys, PN vals, int local) {
+  PN ks = keys, kt, vt, out = PN_TUP0();
+  PN_SIZE i;
+  while (PN_IS_PTR(ks) && PN_VTYPE(ks) == PN_TSOURCE && PN_PART(ks) == AST_EXPR && PN_IS_TUPLE(PN_S(ks, 0)) && PN_TUPLE_LEN(PN_S(ks, 0)) == 1)
+    ks = PN_TUPLE_AT(PN_S(ks, 0), 0);
+  kt = PN_IS_PTR(ks) && PN_VTYPE(ks) == PN_TSOURCE && PN_PART(ks) == AST_LIST ? PN_S(ks, 0) : PN_NIL;
+  vt = PN_IS_PTR(vals) && PN_VTYPE(vals) == PN_TSOURCE && PN_PART(vals) == AST_LIST ? PN_S(vals, 0) : PN_NIL;
+  if (PN_IS_TUPLE(kt) && PN_IS_TUPLE(vt)) {
+    for (i = 0; i < PN_TUPLE_LEN(kt); i++) {
+      PN k = PN_TUPLE_AT(kt, i);
+      if (!(PN_IS_PTR(k) && PN_VTYPE(k) == PN_TSOURCE && PN_PART(k) == AST_VALUE && PN_IS_STR(PN_S(k, 0)))) break;
+    }
+    if (i == PN_TUPLE_LEN(kt)) {
+      for (i = 0; i < PN_TUPLE_LEN(kt); i++) {
+        PN v = i < PN_TUPLE_LEN(vt) ? PN_TUPLE_AT(vt, i) : potion_source(P, AST_VALUE, PN_NIL, PN_NIL, PN_NIL, lineno, line), u = v;
+        int issub;
+        while (PN_IS_PTR(u) && PN_VTYPE(u) == PN_TSOURCE && PN_PART(u) == AST_EXPR && PN_IS_TUPLE(PN_S(u, 0)) && PN_TUPLE_LEN(PN_S(u, 0)) == 1)
+          u = PN_TUPLE_AT(PN_S(u, 0), 0);
+        issub = PN_IS_PTR(u) && PN_VTYPE(u) == PN_TSOURCE && (PN_PART(u) == AST_PROTO ||
+                (PN_PART(u) == AST_MSG && PN_IS_STR(PN_S(u, 0)) && !strcmp(PN_STR_PTR(PN_S(u, 0)), "p5subref")));
+        out = PN_PUSH(out, p5_stash_set(P, lineno, line, pkg, PN_TUPLE_AT(kt, i), v, local, issub));
+      }
+      return potion_source(P, AST_EXPR, out, PN_NIL, PN_NIL, lineno, line);
+    }
+  }
+  return potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5globsetall"),
+           potion_source(P, AST_LIST, PN_PUSH(PN_PUSH(PN_TUP(potion_source(P, AST_EXPR, PN_TUP(keys), PN_NIL, PN_NIL, lineno, line)),
+               p5_str_value(P, PN_STR_LEN(pkg) ? pkg : PN_STR("main"))), potion_source(P, AST_EXPR, PN_TUP(vals), PN_NIL, PN_NIL, lineno, line)),
+             PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
+}
 static PN p5_cat2(Potion *P, long lineno, PN line, PN a, PN b) {
   b = p5_cat_item(P, lineno, line, b);
   if (p5_is_cat(P, a)) { /* extend the chain */
@@ -5931,6 +5963,8 @@ stmt = dataend
     | OUR { p5_in_our = 1; } l:scalar &(- (semi | '}' | !.)) sep?   # our $x;  (in a sub: the global, see p5_our_decl)
         { p5_in_our = 0; $$ = p5_our_decl(P, l) }
     | OUR { p5_in_our = 1; } s:stmt                 { p5_in_our = 0; $$ = s }
+    | LOCAL ssn:stashslice stk:stashkey assign r:listrhs - sep?   # local @Pkg::{qw(a b)} = (sub {..}, sub {..})
+        { $$ = p5_stash_slice(P, G->lineno, P->line, ssn, stk, r, 1) }
     # local @a / %h [= LIST]: the statement is the normal list assignment, the saved name is its target
     | LOCAL &[@%] lv:hashvar - &(semi | '}' | !.) sep?
         { p5_local_note_of(P, lv); $$ = p5_local_empty(P, G->lineno, P->line, lv) }
@@ -6467,6 +6501,8 @@ assigndecl0 =
           { $$ = p5_stash_set(P, G->lineno, P->line, stn, stk, e, 0, 1) }
       | ("local" !utfw -)? stn:stashname stk:stashkey assign e:eqs -   # ${Pkg::}{name} = CODE / *glob: the glob Pkg::name
           { $$ = p5_stash_set(P, G->lineno, P->line, stn, stk, e, 0, 0) }
+      | ("local" !utfw -)? ssn:stashslice stk:stashkey assign r:listrhs -   # @Pkg::{qw(a b)} = LIST: the globs Pkg::a, Pkg::b
+          { $$ = p5_stash_slice(P, G->lineno, P->line, ssn, stk, r, 0) }
       | '$#{' &(![0-9]) r:eqs - '}' - assign e:eqs   # $#{$r} = N: resize; $#{4} = N is the symbol table, not a reference
           { $$ = PN_AST(EXPR, PN_PUSH(PN_TUP(r), PN_AST2(MSG, PN_STR("p5setlast"),
                    PN_AST(LIST, PN_TUP(PN_OP(AST_PLUS, p5_unparen(P, e), PN_AST(VALUE, PN_NUM(1)))))))) }
@@ -7523,6 +7559,8 @@ specialscalar = < '$' ( [[@%!"$()0<>&`'+|/,.;?\\\]~=] | ':' !':' | '-' | special
 # the symbol table hash of a package: $Pkg::{k}, $::{k}, ${Pkg::}{k} (the package name, "" for main)
 stashname = '${' - < ( IDFIRST utfw* ( '::' IDFIRST utfw* )* )? > '::' - '}' - { $$ = PN_STRN(yytext, yyleng) }
           | '$' < ( IDFIRST utfw* ( '::' IDFIRST utfw* )* )? > '::' &'{' { $$ = PN_STRN(yytext, yyleng) }
+stashslice = '@{' - < ( IDFIRST utfw* ( '::' IDFIRST utfw* )* )? > '::' - '}' - { $$ = PN_STRN(yytext, yyleng) }
+           | '@' < ( IDFIRST utfw* ( '::' IDFIRST utfw* )* )? > '::' &'{' { $$ = PN_STRN(yytext, yyleng) }
 stashkey = '{' - k:id - '}' - { $$ = PN_AST(VALUE, k) }
          | '{' - k:eqs - '}' - { $$ = p5_unparen(P, k) }
 scalar  = s:stashname k:stashkey !(assign)   # $Pkg::{name} / ${Pkg::}{name}: the glob of Pkg::name

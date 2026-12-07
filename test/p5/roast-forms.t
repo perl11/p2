@@ -36,3 +36,7 @@ defy(); usey();                                      #=> 9 10 CODE
 my $rr = \\&late;
 print ref($rr), " ", $$rr->("GOOD"), "\n";           #=> REF good
 sub late { lc shift }
+package Other; sub f2 { "f2" }
+{ local @Other::{qw/ f1 f2 /} = (sub { "j1" }, sub { "j2" }); print f1(), f2(), "\n"; }   #=> j1j2
+print f1(), f2(), "\n";                              #=> f1f2
+package main;
