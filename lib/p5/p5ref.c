@@ -50,6 +50,8 @@ static PN p5_sref_ref(Potion *P, PN cl, PN self) {
 static PN p5_sref_string(Potion *P, PN cl, PN self) {
   return potion_str_format(P, "SCALAR(0x%lx)", (unsigned long)((struct PNObject *)self)->uniq);
 }
+/* is V a scalar reference (\$x, \"str")? */
+int p5_is_sref(Potion *P, PN v) { return PN_IS_PTR(v) && PN_TYPE(v) == potion_class_type(P, p5_sref_vt); }
 
 /* The one place that turns a p5 value into its string: print/say, join, '.', interpolation,
  * regex subjects, hash keys, file names, sort. Not a `string` method on the core types, that

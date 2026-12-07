@@ -59,3 +59,8 @@ eval { local @$lr; }; print $@ =~ /^Can't localize through a reference/ ? "died"
 # a bareword handle opened inside a sub is the global handle
 sub openfh { open(RFH, "<", $0) || die "open: $!" }
 openfh(); my $first = <RFH>; print close(RFH) ? "closed" : "not closed", " ", length($first) > 0 ? 1 : 0, "\n";   #=> closed 1
+# in-memory files: open(FH, MODE, \$buf); read(FH, my $buf, N)
+my $ms = "ab\ncd\n"; open my $mfh, "<", \$ms or die "no"; my @ml = <$mfh>; print scalar(@ml), "\n";   #=> 2
+open my $mg, "<", \"xy" or die "n2"; read($mg, my $mb, 10) or die "nr"; print "$mb\n";            #=> xy
+my $mbuf = ""; open my $mo, ">", \$mbuf; print $mo "hi"; print "[$mbuf]"; print $mo " there"; close $mo; print "[$mbuf]\n";   #=> [hi][hi there]
+open $mo, ">>", \$mbuf; print $mo "!"; close $mo; print "$mbuf\n";                               #=> hi there!

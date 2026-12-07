@@ -61,6 +61,10 @@
 struct p5buf { char *b; long len, pos, lines; };
 static struct p5buf *p5bufs;
 static int p5nbufs;
+/* open(FH, MODE, \$buf) for writing: the scalar reference of the in-memory file at fd (rooted, cleared when the fd is
+   reopened); p5_memsync copies the file back into the scalar */
+#define P5_MEMFDS 64
+static PN p5_memrefs[P5_MEMFDS];
 
 /* the (cleared) read buffer of fd */
 static struct p5buf *p5_buf(int fd, int clear) {
@@ -74,8 +78,59 @@ static struct p5buf *p5_buf(int fd, int clear) {
   if (clear) {
     free(p5bufs[fd].b);
     memset(&p5bufs[fd], 0, sizeof p5bufs[fd]);
+    if (fd < P5_MEMFDS) p5_memrefs[fd] = PN_NIL;
   }
   return &p5bufs[fd];
+}
+/* the contents of the in-memory file at fd into its scalar (after every write and at close) */
+static void p5_memsync(Potion *P, int fd) {
+  PN ref;
+  off_t pos, end;
+  char *b;
+  long n = 0;
+  if (fd < 0 || fd >= P5_MEMFDS || (ref = p5_memrefs[fd]) == PN_NIL) return;
+  pos = lseek(fd, 0, SEEK_CUR);
+  end = lseek(fd, 0, SEEK_END);
+  if (pos == -1 || end == -1) return;
+  b = malloc(end + 1);
+  if (!b) potion_allocation_error();
+  lseek(fd, 0, SEEK_SET);
+  while (n < end) {
+    ssize_t r = read(fd, b + n, end - n);
+    if (r == -1 && errno == EINTR) continue;
+    if (r <= 0) break;
+    n += r;
+  }
+  lseek(fd, pos, SEEK_SET);
+  potion_send(ref, PN_STR("p5assign"), PN_STRN(b, n));
+  free(b);
+}
+/* open(FH, MODE, \$buf): an in-memory file. The contents live in an unlinked temporary file (like DATA), a handle
+   for writing copies them back into the scalar (p5_memsync) */
+static PN p5_memopen(Potion *P, int flags, PN ref) {
+  struct PNFile *file;
+  FILE *tmp = tmpfile();
+  int fd;
+  if (!tmp) { potion_define_global(P, PN_STR("$!"), PN_STR(strerror(errno))); return PN_NIL; }
+  fd = dup(fileno(tmp));
+  if (!(flags & O_TRUNC)) {
+    PN s = p5_tostr(P, potion_send(ref, PN_STR("p5deref")));
+    if (fwrite(PN_STR_PTR(s), 1, PN_STR_LEN(s), tmp) != (size_t)PN_STR_LEN(s)) { fclose(tmp); close(fd); return PN_NIL; }
+    fflush(tmp);
+  }
+  fclose(tmp);
+  lseek(fd, 0, (flags & O_APPEND) ? SEEK_END : SEEK_SET);
+  p5_buf(fd, 1);
+  if ((flags & (O_WRONLY | O_RDWR)) && fd < P5_MEMFDS) {
+    p5_memrefs[fd] = ref;
+    if (flags & O_TRUNC) potion_send(ref, PN_STR("p5assign"), PN_STR0);
+  }
+  file = (struct PNFile *)potion_object_new(P, PN_NIL, PN_VTABLE(PN_TFILE));
+  file->fd = fd;
+  file->path = PN_STR("SCALAR");
+  PN_TOUCH(file);
+  file->mode = flags;
+  return (PN)file;
 }
 
 /**\memberof Lobby
@@ -167,6 +222,7 @@ static PN p5_open3(Potion *P, PN cl, PN self, PN mode, PN path) {
   else if (*m == '>') flags = O_WRONLY | O_CREAT | O_TRUNC;
   else if (*m == '<') flags = O_RDONLY;
   else return PN_NIL;
+  if (p5_is_sref(P, path)) return p5_memopen(P, flags, path); /* open(FH, "<", \$buf): an in-memory file */
   path = p5_tostr(P, path);
   if (PN_IS_STR(path) && PN_STR_LEN(path) == 1 && PN_STR_PTR(path)[0] == '-') { /* open(FH, ">-") is STDOUT, "<-" is STDIN */
     if (flags == O_RDONLY) return p5_dupopen(P, flags, PN_NUM(0));
@@ -421,6 +477,7 @@ static PN p5_write(Potion *P, PN self, PN str) {
     if (r == -1) { if (errno == EINTR) continue; return PN_FALSE; }
     p += r; left -= r;
   }
+  p5_memsync(P, f->fd); /* an in-memory file: its scalar sees the bytes at once */
   return PN_TRUE;
 }
 static PN p5_print(Potion *P, PN cl, PN self, PN str) {
@@ -1038,6 +1095,7 @@ static PN p5_globall(Potion *P, PN cl, PN self, PN pat) {
 static PN p5_eof_nil(Potion *P, PN cl, PN self) { return PN_TRUE; } /* eof on a handle that was never opened */
 
 void p5_file_init(Potion *P) {
+  { int i; for (i = 0; i < P5_MEMFDS; i++) { p5_memrefs[i] = PN_NIL; potion_gc_root(P, &p5_memrefs[i]); } }
   potion_define_global(P, PN_STR("$/"), PN_STR("\n")); /* the input record separator */
   potion_define_global(P, PN_STR("*ARGV"), PN_NIL);
   potion_define_global(P, PN_STR("$ARGV"), PN_NIL);

@@ -6909,9 +6909,9 @@ expr = o:fhop - "STDERR" !utfw - l:listexprs
         { $$ = PN_AST(EXPR, PN_PUSH(PN_TUP(h), PN_AST(MSG, PN_STR("p5binmode")))) }
     | "binmode" !utfw - h:fhval !(- comma)
         { $$ = PN_AST(EXPR, PN_PUSH(PN_TUP(h), PN_AST(MSG, PN_STR("p5binmode")))) }
-    | ("read" | "sysread") !utfw - list-start - h:fhval - comma - v:scalar - comma - n:eqs - comma - o:eqs - list-end -
+    | ("read" | "sysread") !utfw - list-start - h:fhval - comma - MY? v:scalar - comma - n:eqs - comma - o:eqs - list-end -   # read(FH, my $buf, N)
         { $$ = p5_read_ast(P, G->lineno, P->line, h, v, n, o) }
-    | ("read" | "sysread") !utfw - list-start - h:fhval - comma - v:scalar - comma - n:eqs - list-end -
+    | ("read" | "sysread") !utfw - list-start - h:fhval - comma - MY? v:scalar - comma - n:eqs - list-end -
         { $$ = p5_read_ast(P, G->lineno, P->line, h, v, n, PN_NIL) }
     | ("seek" | "sysseek") !utfw - list-start - h:fhval - comma - p:eqs - comma - w:eqs - list-end -
         { $$ = PN_AST(EXPR, PN_PUSH(PN_TUP(h), PN_AST2(MSG, PN_STR("p5seek"), PN_AST(LIST, PN_PUSH(PN_TUP(p5_unparen(P, p)), p5_unparen(P, w)))))) }
