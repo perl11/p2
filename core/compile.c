@@ -69,6 +69,41 @@ static int potion_has_proto(Potion *P, PN tree) {
  * a last/next whose target loop is not statically visible is compiled differently there, see
  * the break/continue cases (perl resolves the label at run time against the dynamic loop stack) */
 static int c_compile_depth = 0;
+/* goto LABEL (p5): the parser marks a labeled statement with the message `__glabel_NAME` and a goto with
+ * `__goto_NAME`; both are resolved inside one proto (the compile depth tells the protos apart): a goto
+ * to a label seen before jumps back, a later one is patched when the label comes, an unknown one dies */
+#define C_GOTO_MAX 256
+static struct { int depth; int pc; char name[64]; } c_glabels[C_GOTO_MAX], c_gotos[C_GOTO_MAX];
+static int c_glabeln, c_goton;
+static void potion_goto_label(Potion *P, struct PNProto *f, const char *name) {
+  int i, pc = PN_OP_LEN(f->asmb);
+  for (i = 0; i < c_goton; i++)
+    if (c_gotos[i].depth == c_compile_depth && !strcmp(c_gotos[i].name, name)) {
+      PN_OP_AT(f->asmb, c_gotos[i].pc).a = (pc - c_gotos[i].pc) - 1;
+      c_gotos[i--] = c_gotos[--c_goton];
+    }
+  if (c_glabeln < C_GOTO_MAX) {
+    c_glabels[c_glabeln].depth = c_compile_depth; c_glabels[c_glabeln].pc = pc;
+    snprintf(c_glabels[c_glabeln].name, sizeof c_glabels[0].name, "%s", name);
+    c_glabeln++;
+  }
+}
+/* emits the jump; returns 0 when the label is behind (the jump is complete) */
+static int potion_goto_jump(Potion *P, struct PNProto *f, const char *name) {
+  int i, pc = PN_OP_LEN(f->asmb);
+  for (i = c_glabeln - 1; i >= 0; i--)
+    if (c_glabels[i].depth == c_compile_depth && !strcmp(c_glabels[i].name, name)) {
+      PN_ASM1(OP_JMP, (c_glabels[i].pc - pc) - 1);
+      return 0;
+    }
+  if (c_goton < C_GOTO_MAX) {
+    c_gotos[c_goton].depth = c_compile_depth; c_gotos[c_goton].pc = pc;
+    snprintf(c_gotos[c_goton].name, sizeof c_gotos[0].name, "%s", name);
+    c_goton++;
+  }
+  PN_ASM1(OP_JMP, 0);
+  return 1;
+}
 
 ///\memberof PNProto
 /// tree method of PNProto
@@ -1070,6 +1105,14 @@ void potion_source_asmb(Potion *P, struct PNProto * volatile f, struct PNLoop *l
       } else if (t->part == AST_MSG && PN_IS_STR(PN_S(t,0)) && PN_STR_LEN(PN_S(t,0)) > 8 &&
                  !memcmp(PN_STR_PTR(PN_S(t,0)), "__label_", 8)) {
         PN_ASM2(OP_LOADPN, reg, PN_NIL); /* the label marker of a loop body: no code */
+      } else if (t->part == AST_MSG && PN_IS_STR(PN_S(t,0)) && PN_STR_LEN(PN_S(t,0)) > 9 &&
+                 !memcmp(PN_STR_PTR(PN_S(t,0)), "__glabel_", 9)) {
+        potion_goto_label(P, f, PN_STR_PTR(PN_S(t,0)) + 9); /* goto LABEL target: the next statement */
+        PN_ASM2(OP_LOADPN, reg, PN_NIL);
+      } else if (t->part == AST_MSG && PN_IS_STR(PN_S(t,0)) && PN_STR_LEN(PN_S(t,0)) > 7 &&
+                 !memcmp(PN_STR_PTR(PN_S(t,0)), "__goto_", 7)) {
+        potion_goto_jump(P, f, PN_STR_PTR(PN_S(t,0)) + 7);
+        PN_ASM2(OP_LOADPN, reg, PN_NIL);
       } else if (t->part == AST_MSG && PN_S(t,0) == PN_self) {
         PN_ASM1(OP_SELF, reg);
       } else {
@@ -1402,6 +1445,22 @@ PN potion_source_compile(Potion *P, PN cl, PN self, PN source, PN sig) {
 
   potion_source_asmb(P, f, NULL, 0, t, 0);
   PN_ASM1(OP_RETURN, 0);
+  { /* goto to a label this proto does not have: perl dies at run time */
+    int i;
+    for (i = 0; i < c_goton; i++)
+      if (c_gotos[i].depth == c_compile_depth) {
+        PN msg = potion_str_format(P, "Can't find label %s", c_gotos[i].name);
+        PN die = potion_source(P, AST_MSG, PN_STR("die"),
+                   potion_source(P, AST_LIST, PN_TUP(potion_source(P, AST_VALUE, msg, PN_NIL, PN_NIL, 0, PN_NIL)), PN_NIL, PN_NIL, 0, PN_NIL),
+                   PN_NIL, 0, PN_NIL);
+        PN_OP_AT(f->asmb, c_gotos[i].pc).a = ((int)PN_OP_LEN(f->asmb) - c_gotos[i].pc) - 1;
+        potion_source_asmb(P, f, NULL, 0, (struct PNSource *)die, 0);
+        PN_ASM1(OP_RETURN, 0);
+        c_gotos[i--] = c_gotos[--c_goton];
+      }
+    for (i = 0; i < c_glabeln; i++)
+      if (c_glabels[i].depth >= c_compile_depth) c_glabels[i--] = c_glabels[--c_glabeln];
+  }
 
   f->localsize = PN_TUPLE_LEN(f->locals);
   f->upvalsize = PN_TUPLE_LEN(f->upvals);

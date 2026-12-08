@@ -1078,9 +1078,15 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   a void statement (`x:rangeonly sep?`): the action must be `$$ = x`, NOT
   `PN_AST(EXPR, x)` — rangeonly is already an EXPR and the double wrap
   segfaults in potion_source_asmb (op/smartmatch.t `eval "21..30"`).
-  `when` is NOT a p5 keyword here: given/when are barewords, postfix
-  `X when C;` parses as the statement `X` plus the command call `when(C)`
-  (no semantics, rc=0 is the metric).
+  `given (E) BLOCK` is a once-loop over `$_ = E` (p5_forlist), `when (E) BLOCK` / `default BLOCK` are
+  `if (COND) { BLOCK; next }` (`p5_when`): a comparison/match/defined/!/&&/|| E is the condition itself,
+  anything else is `p5smartmatch($_, E)` (lib/p5/p5table.c, also `~~`). Open: postfix `X when C;` still
+  parses as `X` plus a call `when(C)`, `continue` (fall through) in a when block, qr// values match as
+  strings (p2 has no regex values), `given (@a)` iterates the array.
+- **`goto LABEL`** (`__goto_NAME` / `__glabel_NAME` markers, `potion_goto_label`/`potion_goto_jump` in
+  core/compile.c; the markers only exist when the source mentions `goto`, `p5_goto_used`): a jump inside
+  one proto (sub, eval block and closures are separate protos); a label the proto does not have dies
+  "Can't find label NAME" (perl searches the dynamic scope outwards). No computed `goto EXPR`.
 - **`continue` blocks** (`while`/`until`: run at the loop test, so `next` runs them; `foreach`: appended to the
   body, `next` skips them) and **bare blocks with `last`/`next`** (a one-shot `while`, `p5_bare_block`) work.
 - **`redo`** (plain and labeled) works for foreach/while/until/C-style for and labeled bare blocks

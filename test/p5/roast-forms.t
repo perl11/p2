@@ -144,3 +144,9 @@ my $gvx = *main::gvfoo; *$gvx = sub { 42 }; my $gvn = "gvbar"; *$gvn = sub { 41 
 my $dsr = 5; my $dsq = \$dsr; my @dsa = (\$dsq); $${$dsa[0]} = 7; print $${$dsa[0]}, $dsr, "\n";   #=> 77
 my $dsym = "DSYM1"; print defined &{$dsym} ? 1 : 0; *{$dsym} = sub { 1 }; print defined &{$dsym} ? 1 : 0, defined &$gvx ? 1 : 0, "\n";   #=> 011
 my $rrx = 5; my $rrr = \\$rrx; print ref($rrr), " ", $$$rrr, "\n";   #=> REF 5
+my $gti = 0; GTAGAIN: $gti++; goto GTAGAIN if $gti < 3; goto GTSKIP; print "not reached\n"; GTSKIP: print "gt$gti\n";   #=> gt3
+sub gtf { my $n = shift; goto GTDONE if $n; print "body "; GTDONE: return "f$n"; } print gtf(0), " ", gtf(1), "\n";   #=> body f0 f1
+use feature "switch"; no warnings;
+for my $gwv (1, "two", 3, "x") { $_ = $gwv; given ($gwv) { when ("two") { print "two " } when ([1, 3]) { print "in$_ " } default { print "def$_ " } } } print "\n";   #=> in1 two in3 defx 
+given ("abc") { when (/b/) { print "b" } default { print "no" } } given (5) { when ($_ > 3) { print "gt3" } } print "\n";   #=> bgt3
+my %smh = (k => 1); print 3 ~~ [1, 2, 3] ? 1 : 0, "a" ~~ "b" ? 1 : 0, "k" ~~ %smh ? 1 : 0, undef ~~ undef ? 1 : 0, "\n";   #=> 1011

@@ -5317,6 +5317,52 @@ static PN p5_forlist(Potion *P, long lineno, PN line, PN loopvar, PN list_ast, P
   p5_for_my_end(loopvar);
   return potion_source(P, AST_BLOCK, stmts, PN_NIL, PN_NIL, lineno, line);
 }
+/* when (EXPR): an expression that already is a truth value (a comparison, a match, defined, !, &&, ||) is the
+ * condition itself, anything else is smartmatched against $_ (p5smartmatch, lib/p5/p5table.c) */
+static int p5_when_bool(PN e) {
+  static const char *bools[] = { "p5match", "p5matchg", "p5numeq", "p5numne", "defined", "exists", "p5exists", "eof", 0 };
+  PN_SIZE i;
+  int k;
+  while (PN_IS_PTR(e) && PN_VTYPE(e) == PN_TSOURCE && PN_PART(e) == AST_EXPR && PN_IS_TUPLE(PN_S(e, 0)) && PN_TUPLE_LEN(PN_S(e, 0)) == 1)
+    e = PN_TUPLE_AT(PN_S(e, 0), 0);
+  if (!(PN_IS_PTR(e) && PN_VTYPE(e) == PN_TSOURCE)) return 0;
+  switch (PN_PART(e)) {
+    case AST_EQ: case AST_NEQ: case AST_LT: case AST_LTE: case AST_GT: case AST_GTE: case AST_NOT: case AST_AND: case AST_OR:
+      return 1;
+    case AST_EXPR:
+      if (!PN_IS_TUPLE(PN_S(e, 0))) return 0;
+      for (i = 0; i < PN_TUPLE_LEN(PN_S(e, 0)); i++) {
+        PN m = PN_TUPLE_AT(PN_S(e, 0), i);
+        if (PN_IS_PTR(m) && PN_VTYPE(m) == PN_TSOURCE && PN_PART(m) == AST_MSG && PN_IS_STR(PN_S(m, 0)))
+          for (k = 0; bools[k]; k++) if (!strcmp(PN_STR_PTR(PN_S(m, 0)), bools[k])) return 1;
+      }
+      return 0;
+    case AST_MSG:
+      if (PN_IS_STR(PN_S(e, 0)))
+        for (k = 0; bools[k]; k++) if (!strcmp(PN_STR_PTR(PN_S(e, 0)), bools[k])) return 1;
+      return 0;
+    default: return 0;
+  }
+}
+/* when (EXPR) BLOCK / default BLOCK: if (COND) { BLOCK; next } (given is a once-loop over its topic, so the
+ * next leaves it; in a for loop it goes on with the next element) */
+static PN p5_when(Potion *P, long lineno, PN line, PN cond_list, PN block) {
+  PN stmts = PN_IS_PTR(block) && PN_VTYPE(block) == PN_TSOURCE && PN_IS_TUPLE(PN_S(block, 0)) ? PN_S(block, 0) : PN_TUP0(), ns = PN_TUP0();
+  PN body, cond;
+  PN_SIZE i;
+  for (i = 0; i < PN_TUPLE_LEN(stmts); i++) ns = PN_PUSH(ns, PN_TUPLE_AT(stmts, i));
+  ns = PN_PUSH(ns, potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_continue, PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line));
+  body = potion_source(P, AST_BLOCK, ns, PN_NIL, PN_NIL, lineno, line);
+  if (cond_list == PN_NIL) cond = potion_source(P, AST_VALUE, PN_TRUE, PN_NIL, PN_NIL, lineno, line);
+  else {
+    PN e = p5_unparen(P, cond_list);
+    cond = p5_when_bool(e) ? e
+      : potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5smartmatch"),
+          potion_source(P, AST_LIST, PN_PUSH(PN_TUP(potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("$_"), PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line)), e),
+            PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
+  }
+  return PN_TUP(potion_source(P, AST_MSG, PN_if, potion_source(P, AST_LIST, PN_TUP(cond), PN_NIL, PN_NIL, lineno, line), body, lineno, line));
+}
 
 /* Perl's 'eq'/'ne' are STRING comparison operators, distinct from
  * '=='/'!=' (numeric) -- unlike Potion's native AST_EQ/AST_NEQ,
@@ -5450,7 +5496,21 @@ static PN p5_skip_walk(Potion *P, long lineno, PN line, PN n, PN label) {
 }
 /* LABEL: loop => the loop body starts with a `__label_LABEL` marker message that the
  * compiler turns into the loop's label (last/next LABEL) */
+static int p5_goto_used; /* the source has `goto LABEL`: labeled statements get a `__glabel_NAME` marker */
+static PN p5_label_stmt1(Potion *P, long lineno, PN line, PN label, PN stmt);
 static PN p5_label_stmt(Potion *P, long lineno, PN line, PN label, PN stmt) {
+  PN mk, out;
+  PN_SIZE i;
+  stmt = p5_label_stmt1(P, lineno, line, label, stmt);
+  if (!p5_goto_used) return stmt;
+  mk = potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STRCAT("__glabel_", PN_STR_PTR(label)),
+         PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
+  out = PN_TUP(mk); /* the goto target, then the statement(s) */
+  if (!PN_IS_TUPLE(stmt)) return PN_PUSH(out, stmt);
+  for (i = 0; i < PN_TUPLE_LEN(stmt); i++) out = PN_PUSH(out, PN_TUPLE_AT(stmt, i));
+  return out;
+}
+static PN p5_label_stmt1(Potion *P, long lineno, PN line, PN label, PN stmt) {
   PN w = p5_find_while(stmt), body, stmts, marker, ns;
   PN_SIZE i;
   if (w == PN_NIL) return stmt; /* a label on a non loop statement */
@@ -6625,7 +6685,7 @@ perl5 = vivstart -- repl-mark s:statements end-of-file
 stmt-line = '' { $$ = PN_NUM(G->lineno) }
 statements =
     l1:stmt-line s1:stmt    { $$ = s1 = PN_IS_TUPLE(s1) ? s1 : p5_with_loc(P, G->filename, PN_INT(l1), p5_voidctx(P, s1)) }
-        (sep? l2:stmt-line s2:stmt { PN w = p5_with_loc(P, G->filename, PN_INT(l2), p5_voidctx(P, s2)); PN_SIZE wi; for (wi = 0; wi < PN_TUPLE_LEN(w); wi++) s1 = PN_PUSH(s1, PN_TUPLE_AT(w, wi)); $$ = s1 } )* sep?
+        (sep? l2:stmt-line s2:stmt { PN w = PN_IS_TUPLE(s2) ? s2 : p5_with_loc(P, G->filename, PN_INT(l2), p5_voidctx(P, s2)); PN_SIZE wi; for (wi = 0; wi < PN_TUPLE_LEN(w); wi++) s1 = PN_PUSH(s1, PN_TUPLE_AT(w, wi)); $$ = s1 } )* sep?
     | ''              { $$ = PN_NIL }
 begin-mark = '' { p5_begin_start(); }
 vivstart = '' { p5_viv_begin(P); }
@@ -6655,7 +6715,7 @@ stmt = dataend
     | "CHECK" !utfw - b:block   { p5_check_add(P, b); $$ = PN_TUP0(); }
     | "INIT" !utfw - b:block    { p5_init_add(P, b); $$ = PN_TUP0(); }
     | lb:label s:stmt         { $$ = p5_label_stmt(P, G->lineno, P->line, lb, s) }
-    | lb:label &(semi | '}') sep? { $$ = PN_TUP0() }   # a label on an empty statement: `FOO: ;` / `_: }` (attrs.t)
+    | lb:label &(semi | '}') sep? { $$ = p5_label_stmt(P, G->lineno, P->line, lb, PN_TUP0()) }   # a label on an empty statement: `FOO: ;` / `_: }` (attrs.t)
     | semi - sep? { $$ = PN_TUP0() }   # a bare ';' is an empty statement (perl allows it; re/pat.t)
     | "require" !utfw - ['"] < [^'"]* > ['"] - sep?
         { $$ = p5_require(P, G->lineno, P->line, yytext, yyleng) }
@@ -6774,6 +6834,12 @@ stmt = dataend
         { $$ = p5_forlist(P, G->lineno, P->line, i, l, p5_block_cat(P, G->lineno, P->line, b, cb)) }
     | (FOR | FOREACH) l:list b:block - "continue" !utfw - cb:block sep?
         { $$ = p5_forlist(P, G->lineno, P->line, PN_AST(MSG, PN_STR("$_")), l, p5_block_cat(P, G->lineno, P->line, b, cb)) }
+    | "given" !utfw - l:list b:block sep?     # given (EXPR) BLOCK: a once-loop with $_ = EXPR (break/next leave it)
+      { $$ = p5_forlist(P, G->lineno, P->line, PN_AST(MSG, PN_STR("$_")), l, b) }
+    | "when" !utfw - l:list b:block sep?      # when (EXPR) BLOCK: if ($_ ~~ EXPR) { BLOCK; next }
+      { $$ = p5_when(P, G->lineno, P->line, l, b) }
+    | "default" !utfw - b:block sep?
+      { $$ = p5_when(P, G->lineno, P->line, PN_NIL, b) }
     | cforstmt
     | (FOR | FOREACH) l:list b:block     # for (LIST) {...}: the loop variable is $_
       { $$ = p5_forlist(P, G->lineno, P->line, PN_AST(MSG, PN_STR("$_")), l, b) }
@@ -7117,6 +7183,8 @@ returnstmt = RETURN !(("if" | "unless" | "for" | "foreach" | "while" | "until") 
                  }
                  PN_TOUCH(m);
                  $$ = PN_AST(EXPR, PN_TUP(m)) }
+           | "goto" !utfw - !'&' n:lcname - &(semi | '}' | !. | IF | UNLESS)   # goto LABEL: a jump to the labeled statement of the same sub (core/compile.c)
+               { $$ = PN_AST(EXPR, PN_TUP(PN_AST(MSG, PN_STRCAT("__goto_", PN_STR_PTR(n))))) }
            | "goto" !utfw - '&' !("next::" | "maybe::next::") i:qid - &(semi | '}' | !. | IF | UNLESS)   # goto &sub / &Pkg::sub: the sub is called with the current @_ and its value returned
                { PN m = PN_AST(MSG, PN_return), call = PN_PUSH(PN_TUP(PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5subcode"),   /* the sub NAME of the package (a message would call it) */
                        PN_AST(LIST, PN_PUSH(PN_TUP(p5_str_value(P, potion_str(P, p5_pkg[0] ? p5_pkg : "main"))), p5_str_value(P, i))))))),
@@ -7366,7 +7434,7 @@ eqterm = c:cmps
       | streq x:cmps        { c = P5N(c); x = P5N(x); c = PN_OP(AST_EQ, p5_strval(P, G->lineno, P->line, c),
                                               p5_strval(P, G->lineno, P->line, x)) }
       | numneq x:cmps       { c = P5N(c); x = P5N(x); c = PN_AST(NOT, p5_numeq(P, G->lineno, P->line, c, x)) }
-      | smartmatch x:cmps   { c = p5_opmacro(P, G->lineno, P->line, "~~", c, x, p5_numeq(P, G->lineno, P->line, P5N(c), P5N(x))) }
+      | smartmatch x:cmps   { c = p5_opmacro(P, G->lineno, P->line, "~~", c, x, PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5smartmatch"), PN_AST(LIST, PN_PUSH(PN_TUP(c), x)))))) }
       | strneq x:cmps       { c = P5N(c); x = P5N(x); c = PN_OP(AST_NEQ, p5_strval(P, G->lineno, P->line, c),
                                                p5_strval(P, G->lineno, P->line, x)) }
       # `$s =~ s/x/y/g > 1`: =~ binds tighter than the relational operators; after a cmps operand they were
@@ -9425,7 +9493,7 @@ PN p2_parse(Potion *P, PN code, char *filename) {
   p5_prescan_subs(PN_STR_PTR(code), PN_STR_LEN(code));
   /* a required file or eval string parses while the actions of the outer parse run: the flags of the outer source come back after it */
   int old_ofs = p5_ofs_used, old_want = p5_want_used, old_pos = p5_pos_used, old_lsep = p5_lsep_used;
-  int old_repl = p5_repl, old_in_my = p5_in_my, old_rdecl_n = p5_rdecl_n; long old_cursub_line = p5_cursub_line;
+  int old_repl = p5_repl, old_in_my = p5_in_my, old_rdecl_n = p5_rdecl_n, old_goto = p5_goto_used; long old_cursub_line = p5_cursub_line;
   p5_repl = 0; p5_in_my = 0;
   if (filename && !strcmp(filename, "<eval>")) { /* the loop of p2 -d sets $P2::repl: see p5_vn */
     PN fk = potion_str(P, "$P2::repl"), rv = potion_bind(P, P->lobby, fk) == PN_NIL ? PN_NIL : potion_send(P->lobby, fk);
@@ -9437,6 +9505,7 @@ PN p2_parse(Potion *P, PN code, char *filename) {
   p5_want_used = strstr(PN_STR_PTR(code), "wantarray") != NULL;
   p5_pos_used = p5_mentions_pos(PN_STR_PTR(code));
   p5_lsep_used = strstr(PN_STR_PTR(code), "$\"") != NULL;
+  p5_goto_used = strstr(PN_STR_PTR(code), "goto") != NULL;
   p5_cursub_line = p5_cursub_feature(PN_STR_PTR(code));
   { /* $` and $' cost a copy of the subject per match: published only once a source mentions them */
     static int first = 1;
@@ -9469,7 +9538,7 @@ PN p2_parse(Potion *P, PN code, char *filename) {
   P->parse_roots = root.prev;
   p5_bm_reset(NULL);
   YY_NAME(parse_free)(G);
-  p5_ofs_used = old_ofs; p5_want_used = old_want; p5_pos_used = old_pos; p5_lsep_used = old_lsep; p5_cursub_line = old_cursub_line;
+  p5_ofs_used = old_ofs; p5_want_used = old_want; p5_pos_used = old_pos; p5_lsep_used = old_lsep; p5_cursub_line = old_cursub_line; p5_goto_used = old_goto;
   p5_repl = old_repl; p5_in_my = old_in_my; p5_rdecl_n = old_rdecl_n;
 
   code = P->source;

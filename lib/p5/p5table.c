@@ -710,10 +710,59 @@ static PN p5_adelete(Potion *P, PN cl, PN self, PN idx) {
     while (PN_TUPLE_LEN(self) && PN_TUPLE_AT(self, PN_TUPLE_LEN(self) - 1) == PN_NIL) potion_tuple_pop(P, PN_NIL, self);
   return old;
 }
+/* a string that is a number (perl's looks_like_number, roughly) */
+static int p5_sm_numish(PN v) {
+  const char *s;
+  char *end;
+  if (PN_IS_INT(v) || PN_IS_DBL(v) || PN_IS_BIG(v)) return 1;
+  if (!PN_IS_STR(v)) return 0;
+  s = PN_STR_PTR(v);
+  while (*s == ' ' || *s == '\t' || *s == '\n') s++;
+  if (!*s) return 0;
+  strtod(s, &end);
+  if (end == s) return 0;
+  while (*end == ' ' || *end == '\t' || *end == '\n') end++;
+  return *end == 0;
+}
+/* p5smartmatch(A, B): A ~~ B and when (B) with A = $_ (perl 5.10..5.40 rules, the common ones): a boolean B
+ * is itself, undef tests definedness, code is called with A, an array matches any element (two arrays
+ * element by element), a hash tests the key, a number compares numerically, anything else as strings.
+ * qr// values are strings in p2: a regex B compares as a string (a literal /re/ was a match already). */
+static PN p5_smartmatch(Potion *P, PN cl, PN self, PN a, PN b) {
+  PN_SIZE i;
+  if (b == PN_TRUE || b == PN_FALSE) return b; /* (PN_IS_BOOL is true for tagged integers too) */
+  if (b == PN_NIL) return PN_BOOL(a == PN_NIL);
+  if (PN_IS_PTR(b) && PN_TYPE(b) == PN_TCLOSURE) return PN_BOOL(PN_TEST(potion_send(b, PN_STR("p5callv"), PN_TUP(a))));
+  if (PN_IS_TUPLE(b)) {
+    if (PN_IS_TUPLE(a)) {
+      if (PN_TUPLE_LEN(a) != PN_TUPLE_LEN(b)) return PN_FALSE;
+      for (i = 0; i < PN_TUPLE_LEN(b); i++)
+        if (!PN_TEST(p5_smartmatch(P, cl, self, PN_TUPLE_AT(a, i), PN_TUPLE_AT(b, i)))) return PN_FALSE;
+      return PN_TRUE;
+    }
+    for (i = 0; i < PN_TUPLE_LEN(b); i++)
+      if (PN_TEST(p5_smartmatch(P, cl, self, a, PN_TUPLE_AT(b, i)))) return PN_TRUE;
+    return PN_FALSE;
+  }
+  if (PN_IS_TABLE(b)) {
+    if (PN_IS_TUPLE(a)) {
+      for (i = 0; i < PN_TUPLE_LEN(a); i++)
+        if (PN_TEST(potion_send(b, PN_STR("p5exists"), p5_tostr(P, PN_TUPLE_AT(a, i))))) return PN_TRUE;
+      return PN_FALSE;
+    }
+    return a == PN_NIL ? PN_FALSE : PN_BOOL(PN_TEST(potion_send(b, PN_STR("p5exists"), p5_tostr(P, a))));
+  }
+  if (a == PN_NIL) return PN_FALSE;
+  if ((PN_IS_INT(b) || PN_IS_DBL(b) || PN_IS_BIG(b)) || (p5_sm_numish(b) && (PN_IS_INT(a) || PN_IS_DBL(a) || PN_IS_BIG(a))))
+    return p5_sm_numish(a) ? PN_BOOL(PN_TEST(potion_send(P->lobby, PN_STR("p5numeq"), a, b))) : PN_FALSE;
+  { PN sa = p5_tostr(P, a), sb = p5_tostr(P, b);
+    return PN_BOOL(PN_STR_LEN(sa) == PN_STR_LEN(sb) && !memcmp(PN_STR_PTR(sa), PN_STR_PTR(sb), PN_STR_LEN(sa))); }
+}
 
 void p5_table_init(Potion *P) {
   potion_method(PN_VTABLE(PN_TTUPLE), "p5exists", p5_aexists, "key=o");
   potion_method(PN_VTABLE(PN_TTUPLE), "p5delete", p5_adelete, "key=o");
+  potion_method(P->lobby, "p5smartmatch", p5_smartmatch, "a=o,b=o");
   potion_method(PN_VTABLE(PN_TTABLE), "p5exists", potion_table_exists, "key=o");
   potion_method(PN_VTABLE(PN_TTABLE), "p5delete", potion_table_delete, "key=o");
   potion_method(PN_VTABLE(PN_TOBJECT), "p5rest", p5_rest, "from=o");
