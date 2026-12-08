@@ -298,6 +298,17 @@ PN p2_load(Potion *P, PN cl, PN self, PN file) {
 void potion_loader_add(Potion *P, PN path) {
   PN_PUSH(pn_loader_path, path);
 }
+/* insert PATH at position IDX of the search path: p2 -Idir dirs come first, in their order, like perl's */
+void potion_loader_insert(Potion *P, long idx, PN path) {
+  vPN(Tuple) t;
+  long i;
+  PN_PUSH(pn_loader_path, path);
+  t = PN_GET_TUPLE(pn_loader_path);
+  if (idx < 0 || idx >= (long)t->len) return;
+  for (i = (long)t->len - 1; i > idx; i--) t->set[i] = t->set[i - 1];
+  t->set[idx] = path;
+  PN_TOUCH(pn_loader_path);
+}
 
 #ifdef P2
 static const char *potion_argv0;

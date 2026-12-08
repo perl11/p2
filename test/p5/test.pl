@@ -244,7 +244,8 @@ sub runperl {
     return readpipe($cmd);
 }
 
-# fresh_perl($prog, $opt): run $prog in a fresh interpreter ($^X -e), return its output.
+# fresh_perl($prog, $opt): run $prog in a fresh interpreter, return its output. Like perl's t/test.pl
+# the program is a temporary file ($^X SWITCHES FILE): a BOM or a #! line at its start is the file's.
 # $opt: { stderr => 1, stdin => TEXT, switches => [...] } (all optional)
 sub fresh_perl {
     my ($prog, $opt) = @_;
@@ -252,12 +253,18 @@ sub fresh_perl {
     my $stdin  = (ref($opt) eq 'HASH') ? $opt->{stdin} : undef;
     my $sw = "";
     if (ref($opt) eq 'HASH' && defined $opt->{switches}) { $sw = join ' ', @{$opt->{switches}}; }
-    $prog =~ s/'/'\\''/g;
-    my $cmd = $^X . " -e '" . $prog . "'";
-    if (length($sw)) { $cmd = $sw . " " . $cmd; }
+    my $tmp = "tmp_fresh_perl_$$";
+    open(my $pf, ">", $tmp) or die "fresh_perl: can't write $tmp: $!";
+    print $pf $prog;
+    close $pf;
+    my $cmd = $^X;
+    if (length($sw)) { $cmd = $cmd . " " . $sw; }
+    $cmd = $cmd . " " . $tmp;
     if ($stderr) { $cmd = $cmd . " 2>&1"; }
     if (defined $stdin) { $stdin =~ s/'/'\\''/g; $cmd = "printf '%s' '" . $stdin . "' | " . $cmd; }
-    return readpipe($cmd);
+    my $out = readpipe($cmd);
+    unlink $tmp;
+    return $out;
 }
 # fresh_perl_is($prog, $expected, $opt_or_label, $name): run $prog fresh, output must equal $expected
 # fresh_perl_like($prog, $re, $opt_or_label, $name): run $prog fresh, output must match the regex $re

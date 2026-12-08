@@ -8714,6 +8714,9 @@ PN p2_parse(Potion *P, PN code, char *filename) {
   PN oldinput = P->input;
   PN oldsource = P->source;
   struct PNParseRoot root;
+  if ((PN_IS_STR(code) || (PN_IS_PTR(code) && PN_TYPE(code) == PN_TBYTES)) && PN_STR_LEN(code) >= 3 &&
+      !memcmp(PN_STR_PTR(code), "\xEF\xBB\xBF", 3)) /* a UTF-8 byte order mark */
+    code = potion_str2(P, PN_STR_PTR(code) + 3, PN_STR_LEN(code) - 3);
   code = p5_expand_heredocs(P, code);
   code = p5_expand_constants(P, code);
   P->yypos = 0;

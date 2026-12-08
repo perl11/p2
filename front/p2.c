@@ -604,7 +604,7 @@ int main(int argc, char *argv[]) {
   POTION_INIT_STACK(sp);
   potion_set_argv0(argv[0]);
   Potion *P = potion_create(sp);
-  int i, exec = POTION_JIT ? EXEC_JIT : EXEC_VM;
+  int i, ninc = 0, exec = POTION_JIT ? EXEC_JIT : EXEC_VM;
   PN buf = PN_NIL;
   char *compile = NULL;
   char *fn = NULL;
@@ -633,13 +633,13 @@ int main(int argc, char *argv[]) {
 #else
       char *extra_path = &argv[i][2]; // todo: flexible
       if (*extra_path)
-	potion_loader_add(P, potion_str(P, extra_path));
+	potion_loader_insert(P, ninc++, potion_str(P, extra_path)); /* -I dirs come first, like perl's */
       else {
 	if (i == argc) {
 	    fprintf(stderr, "-I missing directory\n");
 	    goto END;
 	}
-	potion_loader_add(P, potion_str(P, argv[i+1]));
+	potion_loader_insert(P, ninc++, potion_str(P, argv[i+1]));
 	i++;
       }
       continue;

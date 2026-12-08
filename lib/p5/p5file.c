@@ -1135,6 +1135,12 @@ void p5_file_init(Potion *P) {
   potion_method(file_vt, "p5seek", p5_seek, "pos=o,whence=o");
   potion_method(file_vt, "p5tell", p5_tell, 0);
   potion_method(file_vt, "p5binmode", p5_binmode, "layer=o");
+  /* $fh->seek(..) / ->tell / ->eof / ->binmode / ->getline (IO::Handle methods; the core has close/read/write/print) */
+  potion_method(file_vt, "seek", p5_seek, "pos=o,whence=o");
+  potion_method(file_vt, "tell", p5_tell, 0);
+  potion_method(file_vt, "eof", p5_eof, 0);
+  potion_method(file_vt, "binmode", p5_binmode, "layer=o");
+  potion_method(file_vt, "getline", p5_readline, 0);
   potion_method(file_vt, "p5readbuf", p5_readbuf, "buf=o,len=o,off=o");
   potion_method(P->lobby, "p5readn", p5_readn, "x=o");
   potion_method(P->lobby, "glob", p5_glob, "pat=o");
