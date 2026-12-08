@@ -17,6 +17,10 @@ include config.inc
 ifneq (,$(findstring -fsanitize=address,${DEBUGFLAGS}))
 export ASAN_OPTIONS := $(if ${ASAN_OPTIONS},${ASAN_OPTIONS}:)detect_stack_use_after_return=0
 endif
+# compiler and test temporaries stay in the tree, not in a shared /tmp (clang writes the .o of a
+# one-step compile+link there; the test scripts take their mktemp dirs from TMPDIR)
+export TMPDIR := $(CURDIR)/.tmp
+$(shell mkdir -p "$(CURDIR)/.tmp")
 PCRE2_DIR = 3rd/pcre/src
 PCRE2_CONFIG = ${PCRE2_DIR}/pcre2.h
 PCRE2_INTERNAL_CONFIG = ${PCRE2_DIR}/config.h
@@ -903,6 +907,7 @@ clean:
 	@rm -f $(foreach ext,${OBJEXT} ${OBJEXT}2 opic opic2 i gcda gcno,$(foreach dir,core syn front lib test/api lib/* 3rd/libtommath,${dir}/*.${ext}))
 	@rm -f bin/* lib/libpotion.* lib/potion/*${DLL} lib/*/*${LOADEXT} lib/*/*.${OBJEXT} front/*.${OBJEXT}s
 	@rm -rf lib/*/*.bundle.dSYM
+	@rm -rf .tmp
 	@rm -f lib/libp2.* lib/p2/*${DLL}
 	@rm -f lib/potion/*.pnb lib/potion/*/*.pnb
 	@rm -f lib/p2/*.plc lib/p2/*/*.plc

@@ -91,3 +91,4 @@ aio-fs-event.tmp
 /test/p6/libnctest.*
 /test/p6/nctest.dll
 /test/p6/lib/.precomp
+/.tmp/
