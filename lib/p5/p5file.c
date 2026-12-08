@@ -315,6 +315,15 @@ static PN p5_seek(Potion *P, PN cl, PN self, PN pos, PN whence) {
   pb->pos = pb->len = 0;
   return r == (off_t)-1 ? PN_FALSE : PN_TRUE;
 }
+/* sysseek(FH, POS, WHENCE): the new position ("0 but true" for 0), undef at an error */
+static PN p5_sysseek(Potion *P, PN cl, PN self, PN pos, PN whence) {
+  struct PNFile *f = (struct PNFile *)self;
+  off_t r;
+  PN ok = p5_seek(P, cl, self, pos, whence); /* (PN_TEST evaluates its argument twice) */
+  if (!PN_TEST(ok)) return PN_NIL;
+  r = lseek(f->fd, 0, SEEK_CUR);
+  return r == 0 ? PN_STR("0 but true") : PN_NUM((long)r);
+}
 static PN p5_tell(Potion *P, PN cl, PN self) {
   struct PNFile *f = (struct PNFile *)self;
   struct p5buf *pb;
@@ -342,7 +351,8 @@ static PN p5_readbuf(Potion *P, PN cl, PN self, PN buf, PN len, PN off) {
   char *out, *old = NULL;
   PN r;
   p5_read_n = -1;
-  if (f->fd < 0 || want < 0) return buf;
+  if (want < 0) return potion_send(P->lobby, PN_STR("die"), PN_STR("Negative length"));
+  if (f->fd < 0) return buf;
   if (PN_IS_STR(buf)) {
     blen = (long)PN_STR_LEN(buf);
     old = malloc(blen + 1);
@@ -350,7 +360,10 @@ static PN p5_readbuf(Potion *P, PN cl, PN self, PN buf, PN len, PN off) {
       potion_allocation_error();
     memcpy(old, PN_STR_PTR(buf), blen);
   }
-  if (o < 0) { o += blen; if (o < 0) o = 0; }
+  if (o < 0) {
+    if (-o > blen) { free(old); return potion_send(P->lobby, PN_STR("die"), PN_STR("Offset outside string")); }
+    o += blen;
+  }
   pb = p5_buf(f->fd, 0);
   while (pb->len - pb->pos < want && p5_fill(f)) pb = p5_buf(f->fd, 0);
   have = pb->len - pb->pos;
@@ -369,6 +382,27 @@ static PN p5_readbuf(Potion *P, PN cl, PN self, PN buf, PN len, PN off) {
 
 static PN p5_readn(Potion *P, PN cl, PN self, PN assigned) {
   return p5_read_n < 0 ? PN_NIL : PN_NUM(p5_read_n);
+}
+/* syswrite(FH, SCALAR [, LENGTH [, OFFSET]]): write LENGTH bytes of SCALAR from OFFSET (a negative one counts
+ * from the end) unbuffered; the byte count, undef at an error */
+static PN p5_syswrite(Potion *P, PN cl, PN self, PN data, PN len, PN off) {
+  struct PNFile *f = (struct PNFile *)self;
+  PN s = p5_tostr(P, data);
+  long blen = PN_IS_STR(s) ? (long)PN_STR_LEN(s) : 0;
+  long o = PN_IS_NUM(off) ? (long)PN_DBL(off) : 0, n = PN_IS_NUM(len) ? (long)PN_DBL(len) : blen, w;
+  char *copy;
+  if (n < 0) return potion_send(P->lobby, PN_STR("die"), PN_STR("Negative length"));
+  if (o < 0) { if (-o > blen) return potion_send(P->lobby, PN_STR("die"), PN_STR("Offset outside string")); o += blen; }
+  else if (o > blen) return potion_send(P->lobby, PN_STR("die"), PN_STR("Offset outside string"));
+  if (n > blen - o) n = blen - o;
+  if (f->fd < 0) return PN_NIL;
+  copy = malloc((size_t)n + 1);
+  if (!copy) potion_allocation_error();
+  memcpy(copy, PN_STR_PTR(s) + o, (size_t)n);
+  w = n ? (long)write(f->fd, copy, (size_t)n) : 0;
+  free(copy);
+  if (w < 0) { potion_define_global(P, PN_STR("$!"), PN_STR(strerror(errno))); return PN_NIL; }
+  return PN_NUM(w);
 }
 
 /**\memberof PNFile
@@ -1200,6 +1234,7 @@ void p5_file_init(Potion *P) {
   potion_method(file_vt, "p5say", p5_say, "str=o");
   potion_method(file_vt, "p5close", p5_close, 0);
   potion_method(file_vt, "p5seek", p5_seek, "pos=o,whence=o");
+  potion_method(file_vt, "p5sysseek", p5_sysseek, "pos=o,whence=o");
   potion_method(file_vt, "p5tell", p5_tell, 0);
   potion_method(file_vt, "p5binmode", p5_binmode, "layer=o");
   /* $fh->seek(..) / ->tell / ->eof / ->binmode / ->getline (IO::Handle methods; the core has close/read/write/print) */
@@ -1209,6 +1244,7 @@ void p5_file_init(Potion *P) {
   potion_method(file_vt, "binmode", p5_binmode, "layer=o");
   potion_method(file_vt, "getline", p5_readline, 0);
   potion_method(file_vt, "p5readbuf", p5_readbuf, "buf=o,len=o,off=o");
+  potion_method(file_vt, "p5syswrite", p5_syswrite, "data=o,len=o,off=o");
   potion_method(P->lobby, "p5readn", p5_readn, "x=o");
   potion_method(P->lobby, "glob", p5_glob, "pat=o");
   potion_method(P->lobby, "p5globall", p5_globall, "pat=o");   /* list context: all the matches */

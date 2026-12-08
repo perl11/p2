@@ -160,6 +160,8 @@ struct PNSyntax;
 
 #define PN_FINTEGER     1
 #define PN_FBOOLEAN     2
+/* PN_TEST evaluates its argument once: callers pass calls (PN_TEST(potion_send(..))) */
+static inline int potion_test(PN v) { return v != PN_FALSE && v != PN_NIL; }
 #ifdef P2
 // in perl there is a lot more false: undef, 0, "0", "", (), 0.0, 0E0 (the NUMBERS are
 // false, potion_double normalizes them to PN_ZERO); the STRINGS "00", "0.0" and "0E0"
@@ -168,12 +170,12 @@ struct PNSyntax;
 // Every tuple is true, also the empty one, as in the JIT: an array is its own reference ([] is true
 // in perl), `if (@a)` is turned into a length test by the p5 grammar (p5_cond).
 //Beware: TEST1(PN_NUM(0)) vs TEST(0<1) i.e. test1(1) vs test(1)
-#define PN_TEST(v)      ((PN)(v) != PN_FALSE && (PN)(v) != PN_NIL)
+#define PN_TEST(v)      potion_test((PN)(v))
 #define PN_TEST1(v)     ((PN)(v) != PN_FALSE && (PN)(v) != PN_NIL \
                          && (PN)(v) != PN_ZERO && (PN)(v) != PN_STR0 \
                          && (PN)(v) != PN_STR_ZERO)
 #else
-#define PN_TEST(v)      ((PN)(v) != PN_FALSE && (PN)(v) != PN_NIL)
+#define PN_TEST(v)      potion_test((PN)(v))
 #define PN_TEST1(v)     ((PN)(v) != PN_FALSE && (PN)(v) != PN_NIL)
 #endif
 ///\class PNBoolean

@@ -7709,7 +7709,15 @@ expr = o:fhop - "STDERR" !utfw - l:listexprs
         { $$ = p5_read_ast(P, G->lineno, P->line, h, v, n, o) }
     | ("read" | "sysread") !utfw - list-start - h:fhval - comma - MY? v:scalar - comma - n:eqs - list-end -
         { $$ = p5_read_ast(P, G->lineno, P->line, h, v, n, PN_NIL) }
-    | ("seek" | "sysseek") !utfw - list-start - h:fhval - comma - p:eqs - comma - w:eqs - list-end -
+    | "syswrite" !utfw - list-start - h:fhval - comma - d:eqs - comma - n:eqs - comma - o:eqs - list-end -   # syswrite(FH, $buf, LEN, OFFSET)
+        { $$ = PN_AST(EXPR, PN_PUSH(PN_TUP(h), PN_AST2(MSG, PN_STR("p5syswrite"), PN_AST(LIST, PN_PUSH(PN_PUSH(PN_TUP(p5_unparen(P, d)), p5_unparen(P, n)), p5_unparen(P, o)))))) }
+    | "syswrite" !utfw - list-start - h:fhval - comma - d:eqs - comma - n:eqs - list-end -
+        { $$ = PN_AST(EXPR, PN_PUSH(PN_TUP(h), PN_AST2(MSG, PN_STR("p5syswrite"), PN_AST(LIST, PN_PUSH(PN_PUSH(PN_TUP(p5_unparen(P, d)), p5_unparen(P, n)), PN_AST(VALUE, PN_NIL)))))) }
+    | "syswrite" !utfw - list-start - h:fhval - comma - d:eqs - list-end -
+        { $$ = PN_AST(EXPR, PN_PUSH(PN_TUP(h), PN_AST2(MSG, PN_STR("p5syswrite"), PN_AST(LIST, PN_PUSH(PN_PUSH(PN_TUP(p5_unparen(P, d)), PN_AST(VALUE, PN_NIL)), PN_AST(VALUE, PN_NIL)))))) }
+    | "sysseek" !utfw - list-start - h:fhval - comma - p:eqs - comma - w:eqs - list-end -
+        { $$ = PN_AST(EXPR, PN_PUSH(PN_TUP(h), PN_AST2(MSG, PN_STR("p5sysseek"), PN_AST(LIST, PN_PUSH(PN_TUP(p5_unparen(P, p)), p5_unparen(P, w)))))) }
+    | "seek" !utfw - list-start - h:fhval - comma - p:eqs - comma - w:eqs - list-end -
         { $$ = PN_AST(EXPR, PN_PUSH(PN_TUP(h), PN_AST2(MSG, PN_STR("p5seek"), PN_AST(LIST, PN_PUSH(PN_TUP(p5_unparen(P, p)), p5_unparen(P, w)))))) }
     | "tell" !utfw - list-start - h:fhval - list-end -
         { $$ = PN_AST(EXPR, PN_PUSH(PN_TUP(h), PN_AST(MSG, PN_STR("p5tell")))) }
