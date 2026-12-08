@@ -152,3 +152,7 @@ given ("abc") { when (/b/) { print "b" } default { print "no" } } given (5) { wh
 my %smh = (k => 1); print 3 ~~ [1, 2, 3] ? 1 : 0, "a" ~~ "b" ? 1 : 0, "k" ~~ %smh ? 1 : 0, undef ~~ undef ? 1 : 0, "\n";   #=> 1011
 my @acall = (sub { "a@_" }); my $fcall = sub { sub { "in@_" } }; my %hcall = (x => sub { "h@_" }); my $rcall = {a => [sub { "q@_" }]};
 print $acall[0](1), $fcall->()(2), $hcall{x}(3), $rcall->{a}[0](4), "\n";   #=> a1in2h3q4
+print v5.5.640 eq "\x{5}\x{5}\x{280}" ? 1 : 0, 5.5.1 gt v5.5 ? 1 : 0, length(v1.22.333), "\n";   #=> 113
+eval { require 10.0.2; }; print $@ =~ /^Perl v10\.0\.2 required/ ? "rv1" : "rv0"; my $rqv = 10.2; eval { require $rqv; }; print $@ =~ /^Perl v10\.200\.0 required/ ? "rv1" : "rv0"; eval { require 5.005 }; print $@ ? "rv0\n" : "rv1\n";   #=> rv1rv1rv1
+open(my $rqf, ">", "./rqtest_$$.pm"); print $rqf "1;\n"; close $rqf; require "./rqtest_$$.pm"; print exists $INC{"./rqtest_$$.pm"} ? "inc" : "noinc"; open($rqf, ">", "./rqfalse_$$.pm"); print $rqf "0;\n"; close $rqf; eval { require "./rqfalse_$$.pm" }; print $@ =~ /did not return a true value/ ? " false\n" : " nf\n"; unlink "./rqtest_$$.pm", "./rqfalse_$$.pm";   #=> inc false
+print sprintf("%vd", 1.22.333.4444), " ", sprintf("%vd", v1.2_3), "\n";   #=> 1.22.333.4444 1.23

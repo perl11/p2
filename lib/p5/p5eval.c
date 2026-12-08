@@ -158,6 +158,8 @@ static PN p5_hook_source(Potion *P, PN r) {
 /* do FILE: the file (a relative name that does not start with ./ or ../ is searched in @INC) compiled and
  * run like an eval STRING; its last value, undef with $! when it cannot be read. A handle, a sub or [sub, state]
  * goes to the code hooks of @INC (`do $fh`) */
+static int p5_dofile_missing; /* the last do FILE found no file */
+static char p5_dofile_path[4096]; /* the path the last do FILE read */
 static PN p5_dofile(Potion *P, PN cl, PN self, PN file) {
   char path[4096], *src;
   FILE *fp = NULL;
@@ -187,7 +189,9 @@ static PN p5_dofile(Potion *P, PN cl, PN self, PN file) {
     }
     if (!fp && !explicit) { snprintf(path, sizeof path, "%s", rel); fp = fopen(path, "rb"); }
   } }
+  p5_dofile_missing = !fp;
   if (!fp) { potion_define_global(P, PN_STR("$!"), PN_STR(strerror(errno))); return PN_NIL; }
+  snprintf(p5_dofile_path, sizeof p5_dofile_path, "%s", path);
   fseek(fp, 0, SEEK_END); sz = ftell(fp); fseek(fp, 0, SEEK_SET);
   src = malloc(sz + 1);
   if (!src || fread(src, 1, sz, fp) != (size_t)sz) { fclose(fp); free(src); return PN_NIL; }
@@ -195,6 +199,133 @@ static PN p5_dofile(Potion *P, PN cl, PN self, PN file) {
   code = potion_str2(P, src, sz);
   free(src);
   return p5_evalstr(P, cl, code);
+}
+static PN p5_die(Potion *P, PN cl, PN self, PN msg);
+/* *CORE::GLOBAL::require = sub {..}: every run-time require calls it instead (with the file or version) */
+static int p5_require_override(Potion *P, PN arg, PN *out) {
+  PN code = p5_sub_get(P, PN_STR("CORE::GLOBAL::require"));
+  if (!PN_IS_PTR(code) || PN_TYPE(code) != PN_TCLOSURE) return 0;
+  *out = potion_send(code, PN_STR("p5callv"), PN_TUP(arg));
+  return 1;
+}
+/* require FILE at run time (the parser inlines a file it finds; one that does not exist yet comes here):
+ * once per name (%INC), a missing file, an error and a false value die like perl */
+static PN p5_requirefile(Potion *P, PN cl, PN self, PN file) {
+  PN inc, key, r, err;
+  if (p5_require_override(P, file, &r)) return r;
+  inc = potion_send(P->lobby, PN_STR("%INC")); key = p5_tostr(P, file);
+  char name[512];
+  snprintf(name, sizeof name, "%s", PN_IS_STR(key) ? PN_STR_PTR(key) : "");
+  if (PN_IS_TABLE(inc) && PN_TEST(potion_send(inc, PN_STR("p5exists"), key))) {
+    if (potion_table_at(P, PN_NIL, inc, key) != PN_NIL) return PN_NUM(1);
+    return p5_die(P, cl, P->lobby, potion_str_format(P, "Attempt to reload %s aborted.\nCompilation failed in require", name));
+  }
+  potion_define_global(P, PN_STR("$@"), PN_STR(""));
+  p5_dofile_missing = 0;
+  r = p5_dofile(P, cl, self, file);
+  if (p5_dofile_missing) {
+    PN incs = potion_send(P->lobby, PN_STR("@INC"));
+    char dirs[1024] = "";
+    PN_SIZE i;
+    for (i = 0; PN_IS_TUPLE(incs) && i < PN_TUPLE_LEN(incs); i++)
+      if (PN_IS_STR(PN_TUPLE_AT(incs, i)) && strlen(dirs) + PN_STR_LEN(PN_TUPLE_AT(incs, i)) + 2 < sizeof dirs) {
+        if (dirs[0]) strcat(dirs, " ");
+        strcat(dirs, PN_STR_PTR(PN_TUPLE_AT(incs, i)));
+      }
+    return p5_die(P, cl, P->lobby, potion_str_format(P, "Can't locate %s in @INC (@INC entries checked: %s)", name, dirs));
+  }
+  err = potion_send(P->lobby, PN_STR("$@"));
+  if (PN_TEST(err) && PN_IS_STR(err) && PN_STR_LEN(err)) {
+    char eb[1024];
+    snprintf(eb, sizeof eb, "%s", PN_STR_PTR(err));
+    if (PN_IS_TABLE(inc)) potion_table_put(P, PN_NIL, inc, key, PN_NIL);
+    return p5_die(P, cl, P->lobby, potion_str_format(P, "%sCompilation failed in require", eb));
+  }
+  if (!PN_TEST(r) || (PN_IS_INT(r) && PN_INT(r) == 0) || (PN_IS_STR(r) && (PN_STR_LEN(r) == 0 || !strcmp(PN_STR_PTR(r), "0")))) {
+    if (PN_IS_TABLE(inc)) potion_send(inc, PN_STR("p5delete"), key);
+    return p5_die(P, cl, P->lobby, potion_str_format(P, "%s did not return a true value", name));
+  }
+  if (PN_IS_TABLE(inc)) potion_table_put(P, PN_NIL, inc, key, potion_str(P, p5_dofile_path));
+  return r;
+}
+/* require VERSION: TEXT is a decimal version (5.005_63: 5.5.630) or, with VSTR, a v-string (v5.10.1 / 5.10.1);
+ * a version above the one p2 emulates ($] 5.042003) dies like perl */
+static PN p5_require_version(Potion *P, PN cl, const char *text, int vstr) {
+  long v[3] = { 0, 0, 0 };
+  const char *s = text;
+  int k;
+  if (*s == 'v') { s++; vstr = 1; }
+  if (vstr) {
+    for (k = 0; k < 3 && *s; k++) {
+      v[k] = strtol(s, (char **)&s, 10);
+      if (*s == '.') s++; else break;
+    }
+  } else {
+    char frac[32] = "";
+    int n = 0;
+    v[0] = strtol(s, (char **)&s, 10);
+    if (*s == '.') for (s++; *s && n < 30; s++) if (*s != '_') frac[n++] = *s;
+    while (n < 6) frac[n++] = '0';
+    frac[n] = 0;
+    for (k = 0; k < 2; k++) { char t[4] = { frac[k * 3], frac[k * 3 + 1], frac[k * 3 + 2], 0 }; v[k + 1] = strtol(t, NULL, 10); }
+  }
+  if (v[0] > 5 || (v[0] == 5 && (v[1] > 42 || (v[1] == 42 && v[2] > 3))))
+    return p5_die(P, cl, P->lobby, potion_str_format(P, "Perl v%ld.%ld.%ld required--this is only v5.42.3, stopped", v[0], v[1], v[2]));
+  return PN_NUM(1);
+}
+static PN p5_requirever(Potion *P, PN cl, PN self, PN text, PN vstr) {
+  char b[128];
+  PN s = p5_tostr(P, text), r;
+  int isv = PN_TEST(vstr) && !(PN_IS_INT(vstr) && PN_INT(vstr) == 0);
+  snprintf(b, sizeof b, "%s", PN_IS_STR(s) ? PN_STR_PTR(s) : "0");
+  if (isv || b[0] == 'v') { /* the override gets the v-string itself */
+    char vs[128];
+    int n = 0;
+    const char *p = b[0] == 'v' ? b + 1 : b;
+    while (*p && n < 120) { long c = strtol(p, (char **)&p, 10); vs[n++] = (char)(c < 0x80 ? c : '?'); if (*p == '.') p++; else break; }
+    if (p5_require_override(P, potion_str2(P, vs, n), &r)) return r;
+  } else if (p5_require_override(P, s, &r)) return r;
+  return p5_require_version(P, cl, b, isv);
+}
+/* require EXPR at run time: a number is a version, anything else a file */
+static PN p5_require(Potion *P, PN cl, PN self, PN x) {
+  if (PN_IS_INT(x) || PN_IS_DBL(x)) return p5_requirever(P, cl, self, x, PN_NUM(0));
+  return p5_requirefile(P, cl, self, x);
+}
+/* require Module of a module the parser did not find: loaded if the file exists now, else the no-op */
+static PN p5_requiresoft(Potion *P, PN cl, PN self, PN file) {
+  PN inc = potion_send(P->lobby, PN_STR("@INC")), key = p5_tostr(P, file), r;
+  if (p5_require_override(P, key, &r)) return r;
+  PN_SIZE i;
+  char path[4096];
+  for (i = 0; PN_IS_TUPLE(inc) && i < PN_TUPLE_LEN(inc); i++) {
+    PN d = PN_TUPLE_AT(inc, i);
+    if (!PN_IS_STR(d)) continue;
+    snprintf(path, sizeof path, "%s/%s", PN_STR_PTR(d), PN_STR_PTR(key));
+    if (access(path, R_OK) == 0) return p5_requirefile(P, cl, self, key);
+  }
+  return PN_NUM(1);
+}
+/* require "file" whose file was not there at parse time: loaded if it is there now; still missing, it is the
+ * note on stderr the parse-time require prints (the roast copy lacks some support files of perl's t/) */
+static PN p5_requirestatic(Potion *P, PN cl, PN self, PN file) {
+  PN key = p5_tostr(P, file), r;
+  if (p5_require_override(P, key, &r)) return r;
+  char path[4096];
+  snprintf(path, sizeof path, "%s", PN_STR_PTR(key));
+  if (access(path, R_OK) != 0) {
+    PN inc = potion_send(P->lobby, PN_STR("@INC"));
+    PN_SIZE i;
+    int found = 0;
+    for (i = 0; PN_IS_TUPLE(inc) && i < PN_TUPLE_LEN(inc) && !found; i++) {
+      PN d = PN_TUPLE_AT(inc, i);
+      if (!PN_IS_STR(d)) continue;
+      snprintf(path, sizeof path, "%s/%s", PN_STR_PTR(d), PN_STR_PTR(key));
+      found = access(path, R_OK) == 0;
+    }
+    if (!found) { fprintf(stderr, "** Can't locate %s\n", PN_STR_PTR(key)); return PN_NIL; }
+  }
+  return p5_requirefile(P, cl, self, key);
 }
 
 /* the position of the statement being run (p5setloc is the first part of a statement that calls die or warn) */
@@ -413,7 +544,7 @@ static void p5_config_init(Potion *P) {
     "d_readlink", "define", "d_fchmod", "define", "d_fchown", "define", "i_pwd", "define",
 #endif
     "useperlio", "define", "intsize", "4", "longsize", "8", "ivsize", "8", "uvsize", "8", "shortsize", "2", "ptrsize", "8", "nvsize", "8",
-    "cc", "cc", "ccflags", "", "extensions", "", "osvers", "", "myuname", "", "d_truncate", "define", "d_ftruncate", "define",
+    "cc", "cc", "ccflags", "-DPERL_DISABLE_PMC", "extensions", "", "osvers", "", "myuname", "", "d_truncate", "define", "d_ftruncate", "define",
     "version", "5.42.0", "PERL_VERSION", "42", "PERL_REVISION", "5", "perl_patchlevel", "", "sig_name", "ZERO HUP INT QUIT ILL TRAP ABRT BUS FPE KILL USR1 SEGV USR2 PIPE ALRM TERM",
     0, 0 };
   potion_define_global(P, PN_STR("%Config"), p5_pairs_table(P, kv));
@@ -477,6 +608,11 @@ void p5_eval_init(Potion *P) {
   potion_method(P->lobby, "p5synfail", p5_synfail, "msg=o,line=o");
   potion_method(P->lobby, "p5do", p5_do, "block=&");
   potion_method(P->lobby, "do", p5_dofile, "file=o");
+  potion_method(P->lobby, "p5requirefile", p5_requirefile, "file=o");
+  potion_method(P->lobby, "p5requirever", p5_requirever, "text=o,vstr=o");
+  potion_method(P->lobby, "require", p5_require, "x=o");
+  potion_method(P->lobby, "p5requiresoft", p5_requiresoft, "file=o");
+  potion_method(P->lobby, "p5requirestatic", p5_requirestatic, "file=o");
   potion_method(P->lobby, "caller", p5_caller, 0);
   potion_method(P->lobby, "die",  p5_die, "|msg=o");
   potion_method(P->lobby, "p5setloc", p5_setloc, "file=o,line=o");

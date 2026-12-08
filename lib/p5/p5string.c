@@ -182,6 +182,19 @@ static void p5_fmt_pad(p5buf *out, const char *prefix, const char *body, size_t 
   p5buf_add(out, body, blen);
   if (left) while (fill-- > 0) p5buf_add(out, " ", 1);
 }
+/* the code point of the UTF-8 character at p[*i] (an invalid byte is its value), *i moves past it */
+static unsigned long long p5_utf8_next(const char *p, size_t len, size_t *i) {
+  const unsigned char *s = (const unsigned char *)p + *i;
+  size_t n = len - *i;
+  int k, need = s[0] >= 0xf0 && s[0] < 0xf8 ? 3 : s[0] >= 0xe0 ? 2 : s[0] >= 0xc0 ? 1 : 0;
+  unsigned long long c;
+  if (s[0] < 0x80 || need == 0 || (size_t)need >= n) { (*i)++; return s[0]; }
+  for (k = 1; k <= need; k++) if ((s[k] & 0xc0) != 0x80) { (*i)++; return s[0]; }
+  c = s[0] & (0x3f >> need);
+  for (k = 1; k <= need; k++) c = (c << 6) | (s[k] & 0x3f);
+  *i += need + 1;
+  return c;
+}
 /* sprintf(fmt, a, b, ...): %% %c %s %d %i %u %o %x %X %e %E %f %F %g %G %b %B, flags - + space # 0, vector flag,
  * width / precision (also *), explicit argument index %N$, size letters ignored */
 static PN p5_sprintf(Potion *P, PN cl, PN self, PN fmt, PN a, PN b, PN c, PN d, PN e, PN f) {
@@ -258,8 +271,8 @@ static PN p5_sprintf(Potion *P, PN cl, PN self, PN fmt, PN a, PN b, PN c, PN d, 
       PN vs = PN_NIL;
       const char *vp = NULL; size_t vlen = 0, vi = 0;
       if (vec) { vs = p5_tostr(P, v); if (PN_IS_STR(vs)) { vp = PN_STR_PTR(vs); vlen = PN_STR_LEN(vs); } ni = vlen ? vlen : 1; }
-      for (ki = 0; ki < ni; ki++) {
-        unsigned long long u = vec ? (vlen ? (unsigned char)vp[vi++] : 0) : p5_fmt_int(v);
+      for (ki = 0; ki < ni && (!vec || !vlen || vi < vlen); ki++) {
+        unsigned long long u = vec ? (vlen ? p5_utf8_next(vp, vlen, &vi) : 0) : p5_fmt_int(v); /* %vd: one number per character */
         char digits[80], prefix[4]; int dn = 0, pn = 0;
         int neg = 0;
         if (vec && ki) p5buf_add(&out, ".", 1);

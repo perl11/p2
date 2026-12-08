@@ -2170,6 +2170,7 @@ static PN p5_vn(Potion *P, const char *sigil, PN name) {
   const char *nm;
   int len;
   /* the lobby tables are built on first use; they allocate, so the name pointer is taken after it */
+  if (sigil[0] == '%' && !strcmp(PN_STR_PTR(name), "Config::Config")) name = PN_STR("Config"); /* Config.pm's %Config::Config */
   if (sigil[0] == '%' && (!strcmp(PN_STR_PTR(name), "ENV") || !strcmp(PN_STR_PTR(name), "Config") || !strcmp(PN_STR_PTR(name), "SIG"))) p5_env_touch(P);
   nm = PN_STR_PTR(name);
   p5_my_last[0] = 0;
@@ -3477,6 +3478,23 @@ static PN p5_cursub_anon(Potion *P, long lineno, PN line, PN proto) {
   return potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5do"), PN_NIL, blk, lineno, line)), PN_NIL, PN_NIL, lineno, line);
 }
 
+/* the v-string v5.10.1 / 5.10.1: the characters with these code points (UTF-8) */
+static PN p5_vstring(Potion *P, const char *s, long len) {
+  char out[512];
+  long o = 0;
+  const char *e = s + len;
+  if (*s == 'v') s++;
+  while (s < e && o < (long)sizeof out - 5) {
+    unsigned long c = 0;
+    for (; s < e && ((*s >= '0' && *s <= '9') || *s == '_'); s++) if (*s != '_') c = c * 10 + (unsigned long)(*s - '0');
+    if (c < 0x80) out[o++] = (char)c;
+    else if (c < 0x800) { out[o++] = (char)(0xc0 | (c >> 6)); out[o++] = (char)(0x80 | (c & 0x3f)); }
+    else if (c < 0x10000) { out[o++] = (char)(0xe0 | (c >> 12)); out[o++] = (char)(0x80 | ((c >> 6) & 0x3f)); out[o++] = (char)(0x80 | (c & 0x3f)); }
+    else { out[o++] = (char)(0xf0 | ((c >> 18) & 7)); out[o++] = (char)(0x80 | ((c >> 12) & 0x3f)); out[o++] = (char)(0x80 | ((c >> 6) & 0x3f)); out[o++] = (char)(0x80 | (c & 0x3f)); }
+    if (s < e && *s == '.') s++; else break;
+  }
+  return potion_str2(P, out, o);
+}
 PN p2_parse(Potion *, PN, char *);
 
 /* 'require "file";' is expanded at parse time: the file is parsed and its
@@ -3492,10 +3510,10 @@ static PN p5_require(Potion *P, long lineno, PN line, const char *name, long len
   memcpy(buf, name, len);
   buf[len] = 0;
   path = potion_find_require(P, buf);
-  if (!path) {
-    fprintf(stderr, "** Can't locate %s\n", buf);
-    return PN_TUP0();
-  }
+  if (!path) /* not there yet (written by the program) or missing: required at run time, which dies like perl */
+    return potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5requirestatic"),
+             potion_source(P, AST_LIST, PN_TUP(potion_source(P, AST_VALUE, potion_str(P, buf), PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line),
+             PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
   fp = fopen(path, "rb");
   if (!fp) { free(path); return PN_TUP0(); }
   fseek(fp, 0, SEEK_END); sz = ftell(fp); fseek(fp, 0, SEEK_SET);
@@ -4559,7 +4577,15 @@ static PN p5_use_module(Potion *P, long lineno, PN line, PN name, const char *lt
   path = potion_find_require(P, rel);
   bsrc = path ? NULL : p5_builtin_module(rel);
   if (bsrc) { path = malloc(strlen(rel) + 9); sprintf(path, "builtin:%s", rel); }
-  if (!path) return p5_modname_stmt(P, lineno, line, name, 0);
+  if (!path) {
+    PN st = p5_modname_stmt(P, lineno, line, name, 0);
+    if (import || (PN_IS_PTR(st) && PN_VTYPE(st) == PN_TSOURCE)) return st;
+    /* require Module of a file the program writes first: loaded at run time if it is there then (p2 provides
+       many core modules natively, a missing one stays the no-op) */
+    return potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5requiresoft"),
+             potion_source(P, AST_LIST, PN_TUP(potion_source(P, AST_VALUE, potion_str(P, rel), PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line),
+             PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
+  }
   for (k = 0; k < p5_mods_n; k++) if (!strcmp(p5_mods_loaded[k], mod)) seen = 1;
   if (!seen) {
     FILE *fp = bsrc ? NULL : fopen(path, "rb");
@@ -6717,11 +6743,15 @@ stmt = dataend
     | lb:label s:stmt         { $$ = p5_label_stmt(P, G->lineno, P->line, lb, s) }
     | lb:label &(semi | '}') sep? { $$ = p5_label_stmt(P, G->lineno, P->line, lb, PN_TUP0()) }   # a label on an empty statement: `FOO: ;` / `_: }` (attrs.t)
     | semi - sep? { $$ = PN_TUP0() }   # a bare ';' is an empty statement (perl allows it; re/pat.t)
-    | "require" !utfw - ['"] < [^'"]* > ['"] - sep?
+    | "require" !utfw - < ( 'v' [0-9]+ ('.' [0-9_]+)* | [0-9]+ ('.' [0-9_]+)* ) > !utfw - &(semi | '}' | !.) sep?   # require 5.006 / v5.10 / 5.10.1
+        { int dots = 0, di; for (di = 0; di < yyleng; di++) if (yytext[di] == '.') dots++;
+          $$ = PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5requirever"), PN_AST(LIST, PN_PUSH(PN_TUP(p5_str_value(P, PN_STRN(yytext, yyleng))),
+                 PN_AST(VALUE, PN_NUM(yytext[0] == 'v' || dots > 1))))))) }
+    | "CORE::"? "require" !utfw - ( ['] < [^']* > ['] | ["] < [^"$@]* > ["] ) - sep?   # "file$x.pm" interpolates: the run-time require call
         { $$ = p5_require(P, G->lineno, P->line, yytext, yyleng) }
     | "require" !utfw - "q" "q"? '(' < [^)]* > ')' - sep?
         { $$ = p5_require(P, G->lineno, P->line, yytext, yyleng) }
-    | "require" !utfw - m:modname - sep?  { $$ = p5_use_module(P, G->lineno, P->line, m, "", 0, 0) }   # Foo/Bar.pm from @INC, else a no-op (threads: dies)
+    | "CORE::"? "require" !utfw - m:modname - sep?  { $$ = p5_use_module(P, G->lineno, P->line, m, "", 0, 0) }   # Foo/Bar.pm from @INC, else a no-op (threads: dies)
     | SUB n:id - semi -       { $$ = PN_TUP0() }   # forward declaration
     | "..." - &(semi | '}' | !.)  sep?  # the yada yada statement: dies when run
         { $$ = PN_TUP(PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("die"), PN_AST(LIST, PN_TUP(p5_str_value(P, PN_STR("Unimplemented")))))))) }
@@ -8239,7 +8269,7 @@ method = v:methlhs - st:methstep
            $$ = v = nw != PN_NIL ? PN_TUP(nw) : p5_meth_step(P, PN_TUPIF(p5_meth_recv(P, v)), st) }
          ( - st2:methstep { $$ = v = p5_meth_step(P, v, st2) } )*
 
-name = !keyword m:qid -      { $$ = PN_AST(MSG, m) }
+name = !keyword !('v' [0-9]+ '.' [0-9]) m:qid -      { $$ = PN_AST(MSG, m) }   # v5.10: a v-string, not the call v5 .10
     | "::" !':' m:qid -     { $$ = PN_AST(MSG, m) }  # ::name is main::name; main-package subs are registered unqualified, so the plain name (a current-package sub of the same name, if any, still wins via p5_qualify_call)
      # &foo(...) / &foo: a call of the sub foo (subs are defined without the sigil)
      | !keyword '&' m:qid -  { $$ = PN_AST(MSG, m) }
@@ -8352,7 +8382,10 @@ methlhs = &(listref - "->") b:listref   { $$ = b }   # [1,2]->clone: the anonymo
 # Foo::Bar:: is the string "Foo::Bar" (a package name that cannot be mistaken for a sub call)
 pkgword = !keyword < IDFIRST utfw* ('::' IDFIRST utfw*)* > '::' ![A-Za-z_0-9:] -  { $$ = p5_str_value(P, PN_STRN(yytext, yyleng)) }
 
-value = i:immed - { $$ = PN_AST(VALUE, i) }
+vstring = < ( 'v' [0-9]+ ('.' [0-9_]+)+ | [0-9]+ '.' [0-9]+ ('.' [0-9]+)+ ) > !utfw !'.'   # v5.10.1 / 5.10.1: a v-string, one character per number (v1.2_3: underscores are ignored)
+          { $$ = PN_AST(VALUE, p5_vstring(P, yytext, yyleng)) }
+value = e:vstring - { $$ = e }
+      | i:immed - { $$ = PN_AST(VALUE, i) }
       | e:str2 -   { $$ = e }
       | e:pkgword  { $$ = e }
       | e:qq -     { $$ = e }
