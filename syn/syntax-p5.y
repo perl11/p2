@@ -4162,7 +4162,8 @@ static int p5_arrayish(Potion *P, PN item) {
     PN sigil = potion_ast_alt(P, PN_PUSH(PN_PUSH(PN_TUP0(), PN_STR("@*")), PN_STR("%*")));
     PN names = PN_TUP0();
     static const char *ops[] = { "p5aref", "p5slice", "p5sliceof", "p5matchall", "p5matchl", "p5range", "p5map", "p5grep", "p5sort", "keys",
-                                 "values", "reverse", "p5lreverse", "split", "p5each", "p5lrepeat", "p5splice", "glob", "p5unpack", "p5unpackl", 0 };
+                                 "values", "reverse", "p5lreverse", "split", "p5each", "p5lrepeat", "p5splice", "glob", "p5unpack", "p5unpackl",
+                                 "p5gmtimel", "p5localtimel", "p5readdirall", "p5globall", "p5times", 0 };
     int k;
     for (k = 0; ops[k]; k++) names = PN_PUSH(names, PN_STR(ops[k]));
     p5_pat_array_bare = potion_source(P, AST_MSG, sigil, PN_NIL, potion_ast_wild(P, -1), 0, PN_NIL); potion_gc_root(P, &p5_pat_array_bare);
@@ -4729,10 +4730,12 @@ static PN p5_index(Potion *P, PN i) {
   }
   return i;
 }
-/* the elements of [ ITEMS ]: array items (@a, qw(..), a slice, (list)) are spread */
+/* the elements of [ ITEMS ]: array items (@a, qw(..), a slice, (list), gmtime(..)) are spread; the items are in
+   list context ([gmtime($t)] is the 9 elements) */
 static PN p5_list_items(Potion *P, long lineno, PN line, PN items) {
   PN lst = potion_source(P, AST_LIST, items, PN_NIL, PN_NIL, lineno, line);
   PN f;
+  if (PN_IS_TUPLE(items)) { PN_SIZE i; for (i = 0; i < PN_TUPLE_LEN(items); i++) p5_listctx(P, PN_TUPLE_AT(items, i)); }
   if (PN_IS_TUPLE(items) && PN_TUPLE_LEN(items) == 1 && p5_arrayish(P, PN_TUPLE_AT(items, 0))) return PN_TUPLE_AT(items, 0);
   f = p5_flatten_multi(P, lineno, line, lst);
   return f;

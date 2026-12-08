@@ -73,3 +73,5 @@ my ($ra, @rb) = 1..4; my ($rx) = (5..9); print "$ra @rb $rx\n";               #=
 sub rcall { $_[0] } my $rv = 3; my $rr2 = [\&rcall(\$rv)]; print ref($rr2->[0]), " ", ref(\&rcall), "\n";   #=> REF CODE
 # times: four CPU second counts (also in a program with @_ subs, where call sites are padded)
 my @tms = times; print scalar(@tms), " ", ($tms[0] >= 0 ? "ok" : "no"), "\n";   #=> 4 ok
+# [gmtime(T)] is the 9 element list; [f()] of a sub returning an array reference keeps the reference
+my $gt = [gmtime(0)]; sub aref2 { [1, 2] } my $ag = [aref2()]; print scalar(@$gt), " ", ref($ag->[0]), "\n";   #=> 9 ARRAY
