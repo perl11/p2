@@ -34,8 +34,15 @@ static int p5_nw_word_ok(struct _GREG *G);
 #include "khash.h"
 #include "table.h"
 /* a syntax error inside eval "string" is caught (sets $@, p5synfail in lib/p5/p5eval.c) */
-static int p5_synfail(Potion *P, int line, const char *msg);
-#define YY_ERROR(message) do { if (!p5_synfail(P, G->lineno, message)) yyerror(G, message); } while (0)
+static int p5_synfail(Potion *P, int line, const char *msg, const char *file, int eof);
+/* the error is in the last line of the source: perl says "at EOF" */
+static int p5_at_eof(const char *s, long n) {
+  long i = 0;
+  while (i < n && s[i] != '\n') i++;
+  for (; i < n; i++) if (s[i] != '\n' && s[i] != ' ' && s[i] != '\t' && s[i] != '\r' && s[i] != 0) return 0;
+  return 1;
+}
+#define YY_ERROR(message) do { if (!p5_synfail(P, G->lineno, message, G->filename, p5_at_eof(G->buf + G->pos, G->limit - G->pos))) yyerror(G, message); } while (0)
 #include "asm.h"
 #include "ast.h"
 
@@ -2165,8 +2172,12 @@ static void p5_env_touch(Potion *P) {
  * and a sub's `my` are real lexicals. */
 static int p5_repl;
 static int p5_in_my; /* 1: a name follows `my`, 2: `my (`: the names up to the = or ;, 3: `for my`: always a lexical */
-static char p5_rdecl[128][64];
+static char p5_rdecl[4096][64];
 static int p5_rdecl_n;
+static void p5_decl_note(PN sigil, PN name) { /* a signature parameter is a lexical like a `my` */
+  if (p5_repl && p5_rdecl_n < 4096 && PN_IS_STR(sigil) && PN_IS_STR(name))
+    snprintf(p5_rdecl[p5_rdecl_n++], sizeof p5_rdecl[0], "%s%s", PN_STR_PTR(sigil), PN_STR_PTR(name));
+}
 static void p5_see(const char *name, long len);
 static int p5_is_session(PN name) {
   return PN_IS_STR(name) && PN_STR_LEN(name) > 7 && !strncmp(PN_STR_PTR(name) + 1, "REPL::", 6);
@@ -2176,6 +2187,7 @@ static int p5_repl_special(const char *sigil, const char *nm) {
   static const char *skip[] = { "_", "ENV", "ARGV", "INC", "SIG", "STDIN", "STDOUT", "STDERR", "ARGVOUT", "Config", "0", NULL };
   int i;
   if (!(isalpha((unsigned char)nm[0]) || nm[0] == '_')) return 1; /* $1, $&, the punctuation variables */
+  if (nm[0] == '_' && nm[1] == '_') return 1; /* the parser's own temporaries ($__dor1, @__for_arr_2, ..) */
   for (i = 0; skip[i]; i++) if (!strcmp(nm, skip[i])) return 1;
   return sigil[0] == '$' && nm[1] == '\0' && (nm[0] == 'a' || nm[0] == 'b');
 }
@@ -2214,7 +2226,7 @@ static PN p5_vn(Potion *P, const char *sigil, PN name) {
     if (kl < 64) {
       if (p5_in_my) { /* the name after `my`: a lexical in a block, the session variable at the top level of the input */
         if (p5_in_my == 3 || p5_local_depth > 1) { /* depth 1 is the input itself (repl-mark) */
-          if (p5_rdecl_n < 128) strcpy(p5_rdecl[p5_rdecl_n++], key);
+          if (p5_rdecl_n < 4096) strcpy(p5_rdecl[p5_rdecl_n++], key);
           decl = 1;
         }
         if (p5_in_my != 2) p5_in_my = 0;
@@ -3891,7 +3903,7 @@ static PN p5_shift_stmt(Potion *P, PN st) {
         potion_source(P, AST_MSG, PN_STR("@_"), PN_NIL, PN_NIL, 0, PN_NIL)),
         potion_source(P, AST_MSG, PN_STR("shift"), PN_NIL, PN_NIL, 0, PN_NIL)), PN_NIL, PN_NIL, 0, PN_NIL),
     PN_NIL, 0, PN_NIL);
-  if (!potion_ast_match(P, pat, st, caps, PN_AST_PEEL) || !PN_IS_STR(caps[0]) || PN_STR_PTR(caps[0])[0] != '$')
+  if (!potion_ast_match(P, pat, st, caps, PN_AST_PEEL) || !PN_IS_STR(caps[0]) || PN_STR_PTR(caps[0])[0] != '$' || p5_is_session(caps[0]))
     return PN_NIL;
   return caps[0];
 }
@@ -3920,7 +3932,7 @@ static PN p5_myargs_stmt(Potion *P, PN st) {
   list = PN_S(st, 0);
   for (i = 0; i < PN_TUPLE_LEN(list); i++) {
     if (!potion_ast_match(P, elem, PN_TUPLE_AT(list, i), caps, PN_AST_PEEL) ||
-        !PN_IS_STR(caps[0]) || PN_STR_PTR(caps[0])[0] != '$' || caps[1] != PN_NUM(i))
+        !PN_IS_STR(caps[0]) || PN_STR_PTR(caps[0])[0] != '$' || caps[1] != PN_NUM(i) || p5_is_session(caps[0]))
       return PN_NIL;
     names = PN_PUSH(names, caps[0]);
   }
@@ -6711,9 +6723,10 @@ static PN p5_data_stmts(Potion *P, PN s) {
   return out;
 }
 
-static int p5_synfail(Potion *P, int line, const char *msg) {
+static int p5_synfail(Potion *P, int line, const char *msg, const char *file, int eof) {
   if (p5_soft_parse && p5_soft_parse == p5_parse_depth) { p5_soft_failed = 1; return 1; } /* a module of use/require: p5_use_module drops it */
-  return potion_send(P->lobby, potion_str(P, "p5synfail"), potion_str(P, msg), PN_NUM(line)) == PN_TRUE;
+  return potion_send(P->lobby, potion_str(P, "p5synfail"), potion_str(P, msg), PN_NUM(line),
+                     potion_str(P, file ? file : "-"), PN_NUM(eof)) == PN_TRUE;
 }
 
 %}
@@ -9398,7 +9411,7 @@ arg2-list = arg2-set (optional arg2-set)?
 arg2-set = arg2 (comma - arg2)*
 
 arg2-sigil = < [$@%] >          { $$ = PN_STRN(yytext, yyleng) }
-arg2-name = s:arg2-sigil i:id - { $$ = potion_str_add(P, 0, s, i) }
+arg2-name = s:arg2-sigil i:id - { p5_decl_note(s, i); $$ = potion_str_add(P, 0, s, i) }
 # types are classes
 arg2-type = !'$' i:id space+  { $$ = potion_class_find(P, i); if (!$$) yyerror(G,"Invalid signature type") }
 arg2 = !arg2-sigil t:arg2-type m:arg-modifier n:arg2-name { SRC_TPL3(n,t,m) }

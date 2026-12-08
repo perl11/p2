@@ -90,10 +90,19 @@ static PN p5_evalstrh(Potion *P, PN cl, PN self, PN idx) {
   return r;
 }
 
-static PN p5_synfail(Potion *P, PN cl, PN self, PN msg, PN line) {
+static int p5_sig_call(Potion *P, const char *name, PN text);
+static PN p5_synfail(Potion *P, PN cl, PN self, PN msg, PN line, PN file, PN eof) {
   PN text;
   char *cm;
-  if (!eval_str || !eval_top) return PN_FALSE;
+  if (!eval_str || !eval_top) { /* the program itself: a $SIG{__DIE__} of a BEGIN block sees perl's message, then the error exits */
+    char fb[512];
+    snprintf(fb, sizeof fb, "%s", PN_IS_STR(file) ? PN_STR_PTR(file) : "-");
+    if (PN_IS_INT(eof) && PN_INT(eof))
+      p5_sig_call(P, "__DIE__", potion_str_format(P, "syntax error at %s line %d, at EOF\n", fb, (int)PN_INT(line)));
+    else
+      p5_sig_call(P, "__DIE__", potion_str_format(P, "syntax error at %s line %d\n", fb, (int)PN_INT(line)));
+    return PN_FALSE;
+  }
   cm = strdup(PN_STR_PTR(msg) + (strncmp(PN_STR_PTR(msg), "** ", 3) == 0 ? 3 : 0)); /* the format allocates: a GC string may move */
   if (!cm) potion_allocation_error();
   text = potion_str_format(P, "%s at (eval) line %d.\n", cm, (int)PN_INT(line));
@@ -605,7 +614,7 @@ void p5_eval_init(Potion *P) {
   potion_define_global(P, PN_STR("$$"), PN_NUM((long)getpid()));
   potion_method(P->lobby, "p5eval", p5_eval, "block=&");
   potion_method(P->lobby, "p5evalstr", p5_evalstr, 0);
-  potion_method(P->lobby, "p5synfail", p5_synfail, "msg=o,line=o");
+  potion_method(P->lobby, "p5synfail", p5_synfail, "msg=o,line=o,file=o,eof=o");
   potion_method(P->lobby, "p5do", p5_do, "block=&");
   potion_method(P->lobby, "do", p5_dofile, "file=o");
   potion_method(P->lobby, "p5requirefile", p5_requirefile, "file=o");
