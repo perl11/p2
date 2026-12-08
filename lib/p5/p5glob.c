@@ -21,6 +21,7 @@ static PN p5_globs; /* qualified name => the glob object */
 /* NAME qualified in package PKG ("" or main: plain), "main::x" is "x" */
 static PN p5_glob_qname(Potion *P, PN name, PN pkg) {
   const char *n = PN_STR_PTR(name);
+  if (n[0] == '*' && n[1]) { name = potion_str(P, n + 1); n = PN_STR_PTR(name); } /* *{$glob} / *$glob: its name "*main::x" */
   if (!strncmp(n, "main::", 6)) return potion_str(P, n + 6);
   if (!strncmp(n, "::", 2)) return potion_str(P, n + 2);
   if (!strstr(n, "::") && PN_IS_STR(pkg) && PN_STR_LEN(pkg) && strcmp(PN_STR_PTR(pkg), "main")) {

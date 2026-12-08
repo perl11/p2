@@ -7245,8 +7245,10 @@ assigndecl0 =
       | ("local" !utfw -)? '*{' - gk:eqs - '}' - assign '*{' - gs:eqs - '}' -   # *{"name"} = *{"name"}: glob aliasing
           { PN rhs = PN_AST(MSG, PN_STRCAT("*", PN_STR_PTR(p5_str_value(P, p5_unparen(P, gs)))));
             $$ = PN_AST(EXPR, PN_TUP(p5_globset_ast(P, G->lineno, P->line, p5_unparen(P, gk), potion_str(P, p5_pkg[0] ? p5_pkg : "main"), rhs))) }
-      | ("local" !utfw -)? '*{' - gk:eqs - '}' - assign e:eqs -     # *{"Pkg::name"} = ..., the name is computed
+      | ("local" !utfw -)? '*{' - (';' -)? gk:eqs - '}' - assign e:eqs -     # *{"Pkg::name"} = ..., the name is computed
           { $$ = PN_AST(EXPR, PN_TUP(p5_globset_ast(P, G->lineno, P->line, p5_unparen(P, gk), potion_str(P, p5_pkg[0] ? p5_pkg : "main"), p5_unparen(P, e)))) }
+      | ("local" !utfw -)? '*' gk:plainscalar - assign e:eqs -     # *$x = ..: $x holds a name or a glob
+          { $$ = PN_AST(EXPR, PN_TUP(p5_globset_ast(P, G->lineno, P->line, gk, potion_str(P, p5_pkg[0] ? p5_pkg : "main"), p5_unparen(P, e)))) }
       | MY? l:scalar assign '*{' - gk:eqs - '}' - assign e:eqs -     # $r = *{"name"} = VALUE: $r gets VALUE, then the glob is set from it
           { PN lcopy = p5_ast_copy(P, l);
             $$ = PN_AST(EXPR, PN_PUSH(PN_TUP(p5_fix_assign(P, G->lineno, P->line, PN_AST2(ASSIGN, l, p5_unparen(P, e)))),
@@ -7797,6 +7799,9 @@ expr = o:fhop - "STDERR" !utfw - l:listexprs
         { $$ = PN_AST(EXPR, PN_TUP(p5_sub_exists(P, G->lineno, P->line, p5_qname(P, dn)))) }
     | "defined" !utfw - '&' dn:qid -
         { $$ = PN_AST(EXPR, PN_TUP(p5_sub_exists(P, G->lineno, P->line, p5_qname(P, dn)))) }
+    | "defined" !utfw - (list-start '&' ( '{' - e:eqs - '}' | e:plainscalar ) - list-end | '&' ( '{' - e:eqs - '}' | e:plainscalar )) - !'('
+        { $$ = PN_OP(AST_NEQ, PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5subref"), PN_AST(LIST, PN_PUSH(PN_TUP(p5_str_value(P, potion_str(P, p5_pkg[0] ? p5_pkg : "main"))), p5_unparen(P, e)))))),
+                     PN_AST(VALUE, PN_NIL)) }   # defined &{"name"} / defined &$ref: the sub exists, it is not called
     | "defined" !utfw - list-start e:myassign list-end -    # defined(my $x = EXPR): eqs would read `my` as a function name
         { e = p5_defined_arg(P, G->lineno, P->line, e);
           $$ = PN_OP(AST_NEQ, e, PN_AST(VALUE, PN_NIL)) }
@@ -7878,6 +7883,7 @@ opexpr = c:countasg { $$ = c }   # COND ? () = EXPR : 0
         { $$ = PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5subref"), PN_AST(LIST, PN_PUSH(PN_TUP(p5_str_value(P, PN_STR("main"))), p5_str_value(P, i)))))) }
     | '\\' '&' i:qid - !'('  { $$ = p5_code_ref(P, G->lineno, P->line, i) }   # \&f: the sub itself (of the package; an XSUB: the registry's); \&f(..) is a reference to the call's value
     | '\\' '&' '{' - e:eqs - '}' - { $$ = PN_AST(EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5subref"), potion_source(P, AST_LIST, PN_PUSH(PN_TUP(p5_str_value(P, potion_str(P, p5_pkg[0] ? p5_pkg : "main"))), PN_AST(EXPR, PN_TUP(e))), PN_NIL, PN_NIL, G->lineno, P->line), PN_NIL, G->lineno, P->line))) }   # \&{"name"}: the sub a computed name refers tokage)
+    | '\\' - &'\\' e:expr		{ $$ = PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5mkvref"), PN_AST(LIST, PN_TUP(e))))) }   # \\$x: a reference to the reference
     | '\\' - e:expr		{ $$ = p5_is_arrvar(e) ? PN_AST(EXPR, PN_PUSH(PN_TUP(e), PN_AST(MSG, PN_STR("p5refid")))) : p5_is_rvalue(e) ? PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5mkvref"), PN_AST(LIST, PN_TUP(e))))) : PN_AST(EXPR, PN_TUP(e)) }  # \@a, \%h, \&f: the object itself (wrapped: not a count); \"str" / \f(): a reference to a copy of the value
     | "not" !utfw - e:eqs	{ $$ = PN_AST(NOT, p5_cond(P, G->lineno, P->line, e)) }   # low precedence: not $a eq $b
     | not e:expr		{ $$ = PN_AST(NOT, p5_cond(P, G->lineno, P->line, e)) }
@@ -7993,6 +7999,7 @@ elemchain = b:scalar k:elemstep1 { $$ = k = PN_PUSH(PN_TUP(b), k) }
             ( k2:elemstep { $$ = k = PN_PUSH(k, k2) } )*
 dscalar = '$' b:plainscalar { $$ = p5_deref(P, G->lineno, P->line, b) }
         | '$' d:dscalar { $$ = p5_deref(P, G->lineno, P->line, d) }
+        | '$' '${' - e:eqs - '}' - !'[' !'{' { $$ = p5_deref(P, G->lineno, P->line, p5_deref(P, G->lineno, P->line, e)) }   # $${ $r }: ${ ${ $r } }
 plainscalar = < '$' i:gid > - { $$ = PN_AST(MSG, p5_vn(P, "$", i)) }
 elemstep1 = arrow k:elemkey { $$ = k }
 elemstep = arrow? k:elemkey { $$ = k }

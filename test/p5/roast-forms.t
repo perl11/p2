@@ -140,3 +140,7 @@ sub cursf { return 7 if @_; __SUB__ } print ref(cursf()), " ", (cursf() == \&cur
 my @cursubs; for my $x (1..3) { push @cursubs, sub { return $x if @_; __SUB__ } } print $cursubs[0]->()->(0), $cursubs[2]->()->(0), "\n";   #=> 13
 sub cursg { my @r = sort { print CORE::__SUB__ == \&cursg ? "s" : "n"; 0 } 1, 2; } cursg(); print "\n";   #=> s
 my @grs = (1, 0, 3); my $grn = grep { $_ } @grs; my $mpn = map { ($_, $_) } @grs; print "$grn $mpn ", join(",", map { $_ * 2 } 4), "\n";   #=> 2 6 8
+my $gvx = *main::gvfoo; *$gvx = sub { 42 }; my $gvn = "gvbar"; *$gvn = sub { 41 }; print gvfoo(), gvbar(), "\n";   #=> 4241
+my $dsr = 5; my $dsq = \$dsr; my @dsa = (\$dsq); $${$dsa[0]} = 7; print $${$dsa[0]}, $dsr, "\n";   #=> 77
+my $dsym = "DSYM1"; print defined &{$dsym} ? 1 : 0; *{$dsym} = sub { 1 }; print defined &{$dsym} ? 1 : 0, defined &$gvx ? 1 : 0, "\n";   #=> 011
+my $rrx = 5; my $rrr = \\$rrx; print ref($rrr), " ", $$$rrr, "\n";   #=> REF 5

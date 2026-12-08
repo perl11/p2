@@ -287,7 +287,10 @@ static PN p5_str_callv(Potion *P, PN cl, PN self, PN args) {
 
 /* p5subref(PKG, NAME): \&{"name"}: the sub the (computed) name refers to */
 static PN p5_sub_ref(Potion *P, PN cl, PN self, PN pkg, PN name) {
+  if (PN_IS_PTR(name) && PN_TYPE(name) == PN_TCLOSURE) return name; /* \&$coderef, defined &$coderef */
+  if (name == PN_NIL) return PN_NIL;
   if (!PN_IS_STR(name)) name = p5_tostr(P, name);
+  if (PN_STR_PTR(name)[0] == '*') name = potion_str(P, PN_STR_PTR(name) + 1); /* a glob "*main::f": its CODE slot */
   PN m = potion_table_at(P, PN_NIL, p5_subs, name);
   if (m == PN_NIL && !strstr(PN_STR_PTR(name), "::")) {
     /* build "pkg::name": the stack prefix is GC-safe; PN_STRCAT copies its raw
@@ -297,6 +300,8 @@ static PN p5_sub_ref(Potion *P, PN cl, PN self, PN pkg, PN name) {
     if (!pkb[0] || !strcmp(pkb, "::")) snprintf(pkb, sizeof pkb, "main::");
     m = potion_table_at(P, PN_NIL, p5_subs, PN_STRCAT(pkb, PN_STR_PTR(name)));
   }
+  if (m == PN_NIL && !strncmp(PN_STR_PTR(name), "main::", 6)) /* the subs of main are registered by their plain name */
+    m = potion_table_at(P, PN_NIL, p5_subs, potion_str(P, PN_STR_PTR(name) + 6));
   return (m == PN_NIL || !PN_IS_PTR(m) || PN_TYPE(m) != PN_TCLOSURE) ? PN_NIL : m;
 }
 /* p5subcode(PKG, X): goto &$x: a code reference is itself, a name is the sub of PKG (or main), else the name (the
