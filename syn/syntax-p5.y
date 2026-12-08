@@ -7779,7 +7779,7 @@ expr = o:fhop - "STDERR" !utfw - l:listexprs
     | "chomp" !utfw - s:plainscalar               { $$ = p5_chomp(P, G->lineno, P->line, s) }
     | e:blockeval              { $$ = e }
     | e:stringeval             { $$ = e }
-    | c:elemchain !(- '->' - '(') !(- (pplus | mminus))    { $$ = p5_elem_chain(P, G->lineno, P->line, c, PN_NIL) }
+    | c:elemchain !(- '->' - '(') !'(' !(- (pplus | mminus))    { $$ = p5_elem_chain(P, G->lineno, P->line, c, PN_NIL) }
     | c:p5exists       { $$ = PN_AST(EXPR, c) }
     | c:p5push         { $$ = c }
     | d:p5delslice     { $$ = PN_AST(EXPR, d) }
@@ -8081,13 +8081,13 @@ anonhash = !('{' - '{') '{' - s:listexprs - '}' -  { $$ = p5_anonhash(P, G->line
 # (MSG "$cb" with an arg LIST), which compile.c turns into
 # getlocal/self/args/call.
 p5coderef = k:p5coderef0 { $$ = k }
-            ( arrow l2:list - { $$ = k = PN_TUP(p5_callv_node(P, G->lineno, P->line, PN_AST(EXPR, k), l2)); } )*
+            ( arrow? l2:list - { $$ = k = PN_TUP(p5_callv_node(P, G->lineno, P->line, PN_AST(EXPR, k), l2)); } )*   # $f->()(2): the arrow is optional between subscripts
 p5coderef0 = s:scalar arrow l:list -
             { if (PN_PART(s) == AST_MSG) { PN_SRC(s)->a[1] = PN_SRC(l); PN_TOUCH(s); $$ = PN_TUP(s); }
               else $$ = PN_TUP(p5_callv_node(P, G->lineno, P->line, s, l)) }
-          | s:hashel arrow l:list -
+          | s:hashel (arrow | &'(') l:list -     # $h{cb}->(..) / $h{cb}(..)
             { $$ = PN_TUP(p5_callv_node(P, G->lineno, P->line, PN_AST(EXPR, PN_TUP(s)), l)); }
-          | s:listel arrow l:list -
+          | s:listel (arrow | &'(') l:list -
             { $$ = PN_TUP(p5_callv_node(P, G->lineno, P->line, PN_AST(EXPR, PN_TUP(s)), l)); }
           # &$c(ARGS) / &{$c}(ARGS) / &$c: call the code reference
           | '&' s:plainscalar l:list -
@@ -8100,7 +8100,7 @@ p5coderef0 = s:scalar arrow l:list -
             { $$ = PN_PUSH(PN_TUP(e), PN_AST2(MSG, PN_STR("p5callv"), PN_AST(LIST, PN_TUP(PN_AST(EXPR, PN_TUP(PN_AST(MSG, PN_STR("@_")))))))) }
           | s:anonsub - arrow l:list -     # sub { ... }->(ARGS)
             { $$ = PN_TUP(p5_callv_node(P, G->lineno, P->line, s, l)) }
-          | c:elemchain - '->' - l:list -
+          | c:elemchain - ('->' -)? l:list -
             { $$ = PN_TUP(p5_callv_node(P, G->lineno, P->line, p5_elem_chain(P, G->lineno, P->line, c, PN_NIL), l)) }
           | &(balparen - '[') l:list - '[' - i:listexprs - ']' - arrow? - ca:list -   # (sub {..})[0](ARGS) / ->(ARGS): call the element of a list slice
             { $$ = PN_TUP(p5_callv_node(P, G->lineno, P->line, p5_list_slice(P, G->lineno, P->line, l, i), ca)) }

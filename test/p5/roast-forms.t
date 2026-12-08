@@ -150,3 +150,5 @@ use feature "switch"; no warnings;
 for my $gwv (1, "two", 3, "x") { $_ = $gwv; given ($gwv) { when ("two") { print "two " } when ([1, 3]) { print "in$_ " } default { print "def$_ " } } } print "\n";   #=> in1 two in3 defx 
 given ("abc") { when (/b/) { print "b" } default { print "no" } } given (5) { when ($_ > 3) { print "gt3" } } print "\n";   #=> bgt3
 my %smh = (k => 1); print 3 ~~ [1, 2, 3] ? 1 : 0, "a" ~~ "b" ? 1 : 0, "k" ~~ %smh ? 1 : 0, undef ~~ undef ? 1 : 0, "\n";   #=> 1011
+my @acall = (sub { "a@_" }); my $fcall = sub { sub { "in@_" } }; my %hcall = (x => sub { "h@_" }); my $rcall = {a => [sub { "q@_" }]};
+print $acall[0](1), $fcall->()(2), $hcall{x}(3), $rcall->{a}[0](4), "\n";   #=> a1in2h3q4
