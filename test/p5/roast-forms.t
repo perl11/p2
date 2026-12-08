@@ -156,3 +156,12 @@ print v5.5.640 eq "\x{5}\x{5}\x{280}" ? 1 : 0, 5.5.1 gt v5.5 ? 1 : 0, length(v1.
 eval { require 10.0.2; }; print $@ =~ /^Perl v10\.0\.2 required/ ? "rv1" : "rv0"; my $rqv = 10.2; eval { require $rqv; }; print $@ =~ /^Perl v10\.200\.0 required/ ? "rv1" : "rv0"; eval { require 5.005 }; print $@ ? "rv0\n" : "rv1\n";   #=> rv1rv1rv1
 open(my $rqf, ">", "./rqtest_$$.pm"); print $rqf "1;\n"; close $rqf; require "./rqtest_$$.pm"; print exists $INC{"./rqtest_$$.pm"} ? "inc" : "noinc"; open($rqf, ">", "./rqfalse_$$.pm"); print $rqf "0;\n"; close $rqf; eval { require "./rqfalse_$$.pm" }; print $@ =~ /did not return a true value/ ? " false\n" : " nf\n"; unlink "./rqtest_$$.pm", "./rqfalse_$$.pm";   #=> inc false
 print sprintf("%vd", 1.22.333.4444), " ", sprintf("%vd", v1.2_3), "\n";   #=> 1.22.333.4444 1.23
+print <<HDE1 eq "foo\n\n" ? "hd1 " : "hd0 ";
+@{[ <<HDE2 ]}
+foo
+HDE2
+HDE1
+print <<HDE3;   #=> hd1 xy
+@{[ "x" . "y" ]}
+HDE3
+my %dqfoo = (BAR => "BAZ"); my $dqbar = "BAR"; my @dqary = ("ABC"); print "${dqfoo{$dqbar}}|${dqary[0]}\n";   #=> BAZ|ABC

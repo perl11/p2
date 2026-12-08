@@ -322,6 +322,7 @@ static int p5_find_heredoc_body(const char *input, long len, long *cursor,
   return 0;
 }
 
+static PN p5_expand_heredocs(Potion *P, PN code);
 static PNAsm *p5_write_heredoc(Potion *P, PNAsm * volatile out, const char *input,
                                const P5Heredoc *h) {
   long i;
@@ -358,14 +359,32 @@ static PNAsm *p5_write_heredoc(Potion *P, PNAsm * volatile out, const char *inpu
     }
   }
   const char *src = stripped ? stripped : input;
+  char *nested = NULL;
+  int inexpr = 0; /* inside @{[ .. ]} / ${\ .. }: code, its quotes stay */
+  if (h->interpolate && !h->backtick) { /* @{[ <<E2 ]}: the heredoc of the expression is in the lines after it */
+    const char *b = src + body_start, *at = NULL;
+    long k;
+    for (k = 0; k + 2 < body_len; k++) if (b[k] == '@' && b[k + 1] == '{' && b[k + 2] == '[') { at = b + k; break; }
+    for (k = at ? (long)(at - b) : body_len; k + 1 < body_len; k++)
+      if (b[k] == '<' && b[k + 1] == '<') {
+        PN ex = p5_expand_heredocs(P, potion_str2(P, (char *)b, body_len));
+        nested = malloc((size_t)PN_STR_LEN(ex) + 1);
+        if (nested) { memcpy(nested, PN_STR_PTR(ex), (size_t)PN_STR_LEN(ex) + 1); src = nested; body_start = 0; body_len = PN_STR_LEN(ex); }
+        break;
+      }
+  }
   out = potion_asm_write(P, out, (char *)&quote, 1);
   for (i = 0; i < body_len; i++) {
     char c = src[body_start + i];
+    if (h->interpolate && !h->backtick) {
+      if (c == '@' && i + 2 < body_len && src[body_start + i + 1] == '{' && src[body_start + i + 2] == '[' && (i == 0 || src[body_start + i - 1] != '\\')) inexpr++;
+      else if (inexpr && c == ']' && i + 1 < body_len && src[body_start + i + 1] == '}') inexpr--;
+    }
     if (h->backtick && c == '`')
       out = potion_asm_write(P, out, "\\", 1);
     else if (!h->interpolate && (c == '\'' || c == '\\'))
       out = potion_asm_write(P, out, "\\", 1);
-    else if (h->interpolate && c == '"') {
+    else if (h->interpolate && c == '"' && !inexpr) {
       long j = i;
       while (j > 0 && src[body_start + j - 1] == '\\') j--;
       if ((i - j) % 2 == 0)
@@ -373,6 +392,7 @@ static PNAsm *p5_write_heredoc(Potion *P, PNAsm * volatile out, const char *inpu
     }
     out = potion_asm_write(P, out, &c, 1);
   }
+  free(nested);
   free(stripped);
   return potion_asm_write(P, out, (char *)&quote, 1);
 }
@@ -8840,6 +8860,17 @@ dqel = '$' n:dqid '[' - i:mvalue - ']' {
   P->dqpieces = PN_PUSH(P->dqpieces, p5_tel(P, G->lineno, P->line, p5_vn(P, "%", n), PN_AST(LIST, PN_TUP(k))));
   P->pbuf = potion_asm_clear(P, P->pbuf);
 }
+     | '${' n:dqid '{' - k:dqkeyin - '}' '}' {
+  P->dqpieces = PN_PUSH(P->dqpieces, PN_AST(VALUE, potion_bytes_string(P, PN_NIL, (PN)P->pbuf)));
+  P->dqpieces = PN_PUSH(P->dqpieces, p5_tel(P, G->lineno, P->line, p5_vn(P, "%", n), PN_AST(LIST, PN_TUP(k))));
+  P->pbuf = potion_asm_clear(P, P->pbuf);
+}
+     | '${' n:dqid '[' - i:dqidx - ']' '}' {
+  P->dqpieces = PN_PUSH(P->dqpieces, PN_AST(VALUE, potion_bytes_string(P, PN_NIL, (PN)P->pbuf)));
+  P->dqpieces = PN_PUSH(P->dqpieces, p5_tel(P, G->lineno, P->line, p5_vn(P, "@", n), PN_AST(LIST, PN_TUP(i))));
+  P->pbuf = potion_asm_clear(P, P->pbuf);
+}
+# "${foo{$bar}}" / "${ary[0]}": the element $foo{$bar} / $ary[0]
 # "$r->{k}", "$r->[0]", "$r->{a}{b}[1]", "$h{a}{b}", "$a[0][1]": element chains in a string
 # (no whitespace skipping, a literal space after the } stays)
 dqkey = '[' i:eqs ']' { $$ = i }
