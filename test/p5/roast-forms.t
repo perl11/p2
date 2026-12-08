@@ -123,3 +123,4 @@ b @<<
 $^A = ''; *FMTC = *FMTB{FORMAT}; { local $~ = 'FMTC'; write; }   #=> b ok
 # a NUL byte in program text (an eval of "q(a\0b)")
 my $nulb = "\0"; my $nulv = eval "q(a${nulb}b)"; print length($nulv), "\n";   #=> 3
+my $lax; my @lal = (1, $lax = 5); print "$lax @lal\n";   #=> 5 1 5

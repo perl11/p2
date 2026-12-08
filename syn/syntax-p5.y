@@ -7001,10 +7001,11 @@ assigndecl0 =
       | p:slicepair assign r:list !(- [\[?])           # @a[1,2] = LIST; @h{qw(a b)} = LIST
           { PN f = p5_flatten_multi(P, G->lineno, P->line, r); PN rhs = f != r ? f : p5_flatten1(P, r);
             $$ = p5_slice_op(P, G->lineno, P->line, PN_TUPLE_AT(p, 0), PN_TUPLE_AT(p, 1), rhs) }
-      | MY? l:listvar d:declattrs assign r:list !(- [\[?])       { PN f = p5_flatten_multi(P, G->lineno, P->line, r); PN rhs = p5_copy_rhs(P, l, f != r ? f : p5_flatten1(P, r)); $$ = p5_isa_assign(P, G->lineno, P->line, l, rhs, PN_AST2(ASSIGN, l, rhs)) }   # not `@a = (COND) ? X : Y`
+      | MY? l:listvar d:declattrs assign r:list !(- [\[?])       { PN f, rhs; p5_list_assigns(P, PN_S(r, 0)); f = p5_flatten_multi(P, G->lineno, P->line, r); rhs = p5_copy_rhs(P, l, f != r ? f : p5_flatten1(P, r)); $$ = p5_isa_assign(P, G->lineno, P->line, l, rhs, PN_AST2(ASSIGN, l, rhs)) }   # not `@a = (COND) ? X : Y`; @a = (1, $x = 5): the item assigns
       | MY? l:hashvar d:declattrs assign r:list !(- [\[?])
-          { PN m = PN_AST(MSG, PN_STR("table"));
-            PN fm = p5_flatten_multi(P, G->lineno, P->line, r);
+          { PN m = PN_AST(MSG, PN_STR("table")), fm;
+            p5_list_assigns(P, PN_S(r, 0));
+            fm = p5_flatten_multi(P, G->lineno, P->line, r);
             PN call = PN_AST(EXPR, PN_PUSH(PN_TUP(fm != r ? fm : p5_flatten1(P, r)), m));
             $$ = PN_AST2(ASSIGN, l, call) }
       | MY? l:hashvar assign e:eqs      # %h = @_ / %h = f(): the list's pairs
