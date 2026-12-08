@@ -108,3 +108,6 @@ print $hd;   #=> it's
   my $dv = do "./$df"; unlink $df; print "$dv\n"; }   #=> 42
 { my $hc = '40 + 2'; local @INC = (sub { return unless $_[1] eq 'Virt/X.pl'; open my $hfh, '<', \$hc; $hfh }, @INC);
   print do('Virt/X.pl'), "\n"; }   #=> 42
+# open "NAME", ..: a string names the handle; do $fh through an @INC hook that returns the handle
+{ open "RF12", "<", \"line12\n" or die; my $l = <RF12>; print $l; }   #=> line12
+{ local @INC = (sub { ref $_[1] ? $_[1] : () }, @INC); open my $dfh2, "<", \'5 + 5;'; print do($dfh2), "\n"; }   #=> 10

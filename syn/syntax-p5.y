@@ -7987,6 +7987,8 @@ fhfn = "fileno" { $$ = PN_STR("fileno") } | "getc" { $$ = PN_STR("getc") }
 dirop = "readdir" { $$ = PN_STR("p5readdir") } | "closedir" { $$ = PN_STR("p5closedir") } | "rewinddir" { $$ = PN_STR("p5rewinddir") }
 fhtarget = MY i:scalar { $$ = i } | OUR { p5_in_our = 1; } i:scalar { p5_in_our = 0; $$ = i } | i:scalar { $$ = i }
          | &( < [A-Za-z_] [A-Za-z0-9_]* ('::' [A-Za-z_] [A-Za-z0-9_]*)* > &{ p5_fh_note(yytext) } ) fhname
+         | ['"] < [A-Za-z0-9_]+ ('::' [A-Za-z0-9_]+)* > ['"] - &comma   # open "12", ..: a string names the handle
+           { $$ = PN_AST(MSG, PN_STRCAT("*", PN_STR_PTR(PN_STRN(yytext, yyleng)))) }
 # the handle of 'print FH LIST': a bareword, {$fh}, or a scalar followed by the list
 fhidup = < [A-Z_] [A-Z0-9_]* > !utfw { $$ = PN_STRN(yytext, yyleng) }
 fhprint = i:fhidup &(space+ ([\"'$@\\(] | !(("if" | "unless" | "for" | "foreach" | "while" | "until" | "and" | "or" | "xor" | "x" | "eq" | "ne" | "lt" | "gt" | "le" | "ge" | "cmp") !utfw) [a-zA-Z_]))

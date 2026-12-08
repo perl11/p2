@@ -792,8 +792,8 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
 - **`f LIST and X`**: `and`/`or`/`xor` end the arguments of a call without parentheses (`p5_nw_push`/`p5_nw_word_ok`: the start of
   the argument list is on a stack, a word operator is taken only inside brackets of the list; the stack top is part of the packrat
   memo key, `p5_bm_qd`). Only the user sub call form (`c:call - listexprs`); builtins without parens still take them inside.
-  Exposed bugs that the old precedence hid: `do FILE` (now `p5_dofile` in lib/p5/p5eval.c, @INC dirs and code hooks),
-  `open "12", ..` (a string as handle name: open), `do $fh` (op/incfilter.t: open).
+  Exposed by the old precedence: `do FILE` (now `p5_dofile` in lib/p5/p5eval.c: @INC dirs, code hooks returning a handle, `do $fh`;
+  open: generator subs, whose `$_` is a local of the sub in p2, and Filter::Util::Call source filters, op/incfilter.t).
 - **Strings and blocks (p5):** `"\Q..\E"`, `\U`, `\L` wrap the pieces of a double quoted string in quotemeta/uc/lc (markers in
   `P->dqpieces`, `p5_dq_finish`); `\u`/`\l` (one character, also before `\L..\E`) work; `@{[ EXPR ]}` interpolates (text up to the first `]}`). `map`/`grep` blocks get `$_` as a closure parameter. `{ BODY } continue { CB }`
   on a bare block is a once-loop (`p5_bare_cont`); the continue block is inlined into the loop test, so a `return` in it leaves the sub. `sub NAME(&@)` is noted by the line pre-scan (`p5_blocksubs`) and `NAME BLOCK LIST` becomes
