@@ -6853,6 +6853,8 @@ expr = o:fhop - "STDERR" !utfw - l:listexprs
                                     PN_AST(MSG, PN_STR(PN_STR_LEN(o) == 8 ? "p5lsay" : "p5lprint")))) }
     | "wantarray" !utfw - ( '(' - ')' )?
         { $$ = PN_AST(EXPR, PN_TUP(PN_AST(MSG, PN_STR("$__wa")))) }
+    | "times" !utfw - ( '(' - ')' - )?   # (user, system, child user, child system) CPU seconds
+        { $$ = PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5times"), PN_AST(LIST, PN_TUP0())))) }
     | "time" !utfw - !'(' !'=>'   # a term without arguments: `time - $start` is a subtraction
         { $$ = PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("time"), PN_AST(LIST, PN_TUP0())))) }
     | "split" !utfw - &(semi | '}' | ')' | !.)

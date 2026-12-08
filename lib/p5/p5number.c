@@ -15,6 +15,9 @@
 #include <limits.h>
 #include <time.h>
 #include <unistd.h>
+#ifndef _WIN32
+# include <sys/times.h>
+#endif
 #include "p5.h"
 
 /* $^H, perl's compile time hints (HINT_INTEGER = 0x1, see perl.h). The p5 parser
@@ -469,6 +472,19 @@ static PN p5_oct(Potion *P, PN cl, PN self) {
 
 /* time and sleep */
 static PN p5_time(Potion *P, PN cl, PN self) { return PN_NUM((intptr_t)time(NULL)); }
+/* times: (user, system, child user, child system) CPU seconds */
+static PN p5_times(Potion *P, PN cl, PN self, PN x) {
+  double u, s, cu = 0, cs = 0;
+#ifdef _WIN32
+  u = (double)clock() / CLOCKS_PER_SEC; s = 0;
+#else
+  struct tms t;
+  double tck = (double)sysconf(_SC_CLK_TCK);
+  times(&t);
+  u = t.tms_utime / tck; s = t.tms_stime / tck; cu = t.tms_cutime / tck; cs = t.tms_cstime / tck;
+#endif
+  return PN_PUSH(PN_PUSH(PN_PUSH(PN_TUP(potion_double(P, u)), potion_double(P, s)), potion_double(P, cu)), potion_double(P, cs));
+}
 /* localtime(T) / gmtime(T): the 9 element list (sec min hour mday mon year wday yday isdst) in list context
  * (the p5..l names, picked by p5_listctx), else the ctime-like string "Thu Jan  1 00:00:00 1970" */
 static int p5_tm(PN t, int local, struct tm *tm) {
@@ -544,6 +560,9 @@ void p5_number_init(Potion *P) {
   potion_method(PN_VTABLE(PN_TOBJECT), "p5undef0", p5_undef0, 0);
   potion_method(PN_VTABLE(PN_TNIL), "p5undef0", p5_undef0, 0);
   potion_method(P->lobby, "time", p5_time, 0);
+  /* an (unused) parameter: a lobby method with a nil signature is a getter, the message send then calls its
+     value (the tuple) with the padded arguments of a program with @_ subs, which indexes it (undef) */
+  potion_method(P->lobby, "p5times", p5_times, "x=o");
   potion_method(P->lobby, "localtime", p5_localtime, "t=o");
   potion_method(P->lobby, "gmtime", p5_gmtime, "t=o");
   potion_method(P->lobby, "p5localtimes", p5_localtime, "t=o"); /* scalar(localtime(..)): shielded from the list context rename */

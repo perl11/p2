@@ -71,3 +71,5 @@ print join("|", map { s/\n/N/gr } @rsr), "\n";      #=> 1N123|N4
 # ($a, @b) = 1..N, my ($x) = (5..9), \&f(ARGS) is a reference to the value of the call
 my ($ra, @rb) = 1..4; my ($rx) = (5..9); print "$ra @rb $rx\n";               #=> 1 2 3 4 5
 sub rcall { $_[0] } my $rv = 3; my $rr2 = [\&rcall(\$rv)]; print ref($rr2->[0]), " ", ref(\&rcall), "\n";   #=> REF CODE
+# times: four CPU second counts (also in a program with @_ subs, where call sites are padded)
+my @tms = times; print scalar(@tms), " ", ($tms[0] >= 0 ? "ok" : "no"), "\n";   #=> 4 ok
