@@ -285,6 +285,23 @@ sub fresh_perl_like {
     else { $name = $a4; }
     like(fresh_perl($prog, $opt), $re, $name);
 }
+# warning_is(CODE, EXPECTED, NAME): CODE warns exactly EXPECTED (undef: no warning at all)
+# warning_like(CODE, RE, NAME): the warning of CODE matches RE
+sub warning_is {
+    my ($code, $expect, $name) = @_;
+    my @w = ();
+    local $SIG{__WARN__} = sub { push @w, $_[0] };
+    $code->();
+    if (!defined $expect) { return ok(scalar(@w) == 0, $name); }
+    return is(scalar(@w) == 1 ? $w[0] : join('', @w), $expect, $name);
+}
+sub warning_like {
+    my ($code, $re, $name) = @_;
+    my @w = ();
+    local $SIG{__WARN__} = sub { push @w, $_[0] };
+    $code->();
+    return like(join('', @w), $re, $name);
+}
 
 END { if ($NOPLAN) { done_testing(); } }
 

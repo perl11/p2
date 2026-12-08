@@ -500,19 +500,40 @@ static int p5_tm(PN t, int local, struct tm *tm) {
   return (local ? localtime_r(&tt, tm) : gmtime_r(&tt, tm)) != NULL;
 #endif
 }
+/* gmtime/localtime of a time beyond perl's TIME_UPPER_BOUND / TIME_LOWER_BOUND: the "too large" / "too small"
+   warning, then undef. localtime sees changes to $ENV{TZ} (%ENV -> environ, tzset) */
+static int p5_tmprep(Potion *P, PN t, int local) {
+  double d = PN_IS_INT(t) ? (double)PN_INT(t) : PN_IS_DBL(t) ? PN_DBL(t) : PN_IS_BIG(t) ? strtod(PN_STR_PTR(potion_big_string(P, t, 10)), NULL) : 0;
+  const char *how = d > 67767976233316800.0 ? "large" : d < -67768100567755200.0 ? "small" : NULL;
+  if (how) { /* the warning only under -w / $^W = 1 (use warnings is not tracked) */
+    PN w = potion_send(P->lobby, PN_STR("$^W"));
+    if (w != PN_NIL && w != PN_ZERO && w != PN_FALSE)
+      potion_send(P->lobby, PN_STR("warn"), potion_str_format(P, "%s(%.0f) too %s", local ? "localtime" : "gmtime", d, how));
+    return 0;
+  }
+  if (local) {
+    p5_env_sync(P);
+#ifndef _WIN32
+    tzset();
+#else
+    _tzset();
+#endif
+  }
+  return 1;
+}
 static PN p5_tmstr(Potion *P, PN t, int local) {
   static const char *wd[] = { "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat" };
   static const char *mn[] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
   struct tm tm;
   char buf[64];
-  if (!p5_tm(t, local, &tm)) return PN_NIL;
+  if (!p5_tmprep(P, t, local) || !p5_tm(t, local, &tm)) return PN_NIL;
   snprintf(buf, sizeof buf, "%s %s %2d %02d:%02d:%02d %d", wd[tm.tm_wday], mn[tm.tm_mon], tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec, tm.tm_year + 1900);
   return potion_str(P, buf);
 }
 static PN p5_tmlist(Potion *P, PN t, int local) {
   struct tm tm;
   PN out = PN_TUP0();
-  if (!p5_tm(t, local, &tm)) return PN_NIL; /* out of range: undef (an empty list in perl, which is(.., undef) cannot tell apart here) */
+  if (!p5_tmprep(P, t, local) || !p5_tm(t, local, &tm)) return PN_NIL; /* out of range: undef (an empty list in perl, which is(.., undef) cannot tell apart here) */
   out = PN_PUSH(out, PN_NUM(tm.tm_sec)); out = PN_PUSH(out, PN_NUM(tm.tm_min)); out = PN_PUSH(out, PN_NUM(tm.tm_hour));
   out = PN_PUSH(out, PN_NUM(tm.tm_mday)); out = PN_PUSH(out, PN_NUM(tm.tm_mon)); out = PN_PUSH(out, PN_NUM(tm.tm_year));
   out = PN_PUSH(out, PN_NUM(tm.tm_wday)); out = PN_PUSH(out, PN_NUM(tm.tm_yday)); out = PN_PUSH(out, PN_NUM(tm.tm_isdst > 0 ? 1 : 0));

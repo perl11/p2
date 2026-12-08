@@ -511,7 +511,8 @@ static char *p2_switches(Potion *P, char *a, struct p2sw *sw, int *bad) {
     case 'n': sw->loop = 1; a++; break;
     case 'p': sw->loop = 2; a++; break;
     case 'a': sw->autosplit = 1; if (!sw->loop) sw->loop = 1; a++; break;
-    case 'w': case 'W': case 'X': a++; break; /* warnings: accepted and ignored */
+    case 'w': case 'W': potion_define_global(P, PN_STR("$^W"), PN_NUM(1)); a++; break; /* warnings: $^W, read by the warning natives */
+    case 'X': potion_define_global(P, PN_STR("$^W"), PN_ZERO); a++; break;
     case 'F': /* -Fpattern: split on it, implies -a -n */
       sw->autosplit = 1; if (!sw->loop) sw->loop = 1;
       sw->fsplit = a + 1;

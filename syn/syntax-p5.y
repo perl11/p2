@@ -2231,6 +2231,7 @@ static void p5_viv_begin(Potion *P) {
   p5_pkg_save(); p5_hh_save(P, 1); p5_pkg[0] = 0; /* a file starts in main */ if (p5_viv_depth < 16) { p5_viv_subs[p5_viv_depth] = p5_sub_defs; p5_viv_base[p5_viv_depth++] = p5_viv_n; } }
 /* `%h = {}` / `@a = ()` statements for the containers first mentioned by an element assignment
  * in this parse, in front of the program */
+static int p5_parse_depth;
 static PN p5_viv_prologue(Potion *P, PN stmts) {
   PN pre = PN_TUP0();
   p5_pkg_restore(); p5_hh_restore(P);
@@ -2246,7 +2247,8 @@ static PN p5_viv_prologue(Potion *P, PN stmts) {
     pre = PN_PUSH(pre, potion_source(P, AST_ASSIGN, lhs, init, PN_NIL, 1, P->line));
   }
   p5_viv_n = base;
-  if (p5_env_used) /* %ENV and %Config exist when the (maybe compiled) program starts */
+  if (p5_env_used && p5_parse_depth <= 1) /* %ENV and %Config exist when the (maybe compiled) program starts; not in a nested parse
+                                             ("@{[ .. ]}", s///e): its value is its first statement */
     pre = PN_PUSH(pre, potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5envinit"),
             potion_source(P, AST_LIST, PN_TUP0(), PN_NIL, PN_NIL, 1, P->line), PN_NIL, 1, P->line)), PN_NIL, PN_NIL, 1, P->line));
   if (PN_TUPLE_LEN(pre) == 0) return stmts;

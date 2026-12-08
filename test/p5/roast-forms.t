@@ -75,3 +75,5 @@ sub rcall { $_[0] } my $rv = 3; my $rr2 = [\&rcall(\$rv)]; print ref($rr2->[0]),
 my @tms = times; print scalar(@tms), " ", ($tms[0] >= 0 ? "ok" : "no"), "\n";   #=> 4 ok
 # [gmtime(T)] is the 9 element list; [f()] of a sub returning an array reference keeps the reference
 my $gt = [gmtime(0)]; sub aref2 { [1, 2] } my $ag = [aref2()]; print scalar(@$gt), " ", ref($ag->[0]), "\n";   #=> 9 ARRAY
+# "@{[ LIST ]}" in a program that mentions %ENV / %SIG
+my $envh = $ENV{HOME}; print "@{[ 1, 2 ]}\n";        #=> 1 2
