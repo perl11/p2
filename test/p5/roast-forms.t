@@ -68,3 +68,6 @@ open $mo, ">>", \$mbuf; print $mo "!"; close $mo; print "$mbuf\n";              
 my $rsd = "1\n123\n4567"; open our $rfh, "<", \$rsd or die "rs"; my @rsr;
 { local $/ = 3; push @rsr, scalar <$rfh>; local $/ = \2; push @rsr, scalar <$rfh>; }
 print join("|", map { s/\n/N/gr } @rsr), "\n";      #=> 1N123|N4
+# ($a, @b) = 1..N, my ($x) = (5..9), \&f(ARGS) is a reference to the value of the call
+my ($ra, @rb) = 1..4; my ($rx) = (5..9); print "$ra @rb $rx\n";               #=> 1 2 3 4 5
+sub rcall { $_[0] } my $rv = 3; my $rr2 = [\&rcall(\$rv)]; print ref($rr2->[0]), " ", ref(\&rcall), "\n";   #=> REF CODE

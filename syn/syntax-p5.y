@@ -481,7 +481,8 @@ static PN p5_expand_constants(Potion *P, PN code) {
     while (e < len && in[e] != '\n') e++;
     if (in[pos] == '=' && isalpha((unsigned char)in[pos + 1])) in_pod = strncmp(in + pos, "=cut", 4) != 0;
     else if (in_pod && e - pos >= 4 && !strncmp(in + pos, "=cut", 4)) in_pod = 0;
-    if (!in_pod && (!strncmp(in + pos, "__END__", 7) || !strncmp(in + pos, "__DATA__", 8))) break;
+    if (!in_pod && (!strncmp(in + pos, "__END__", 7) || !strncmp(in + pos, "__DATA__", 8) ||
+                    !strncmp(in + pos, "CORE::__END__", 13) || !strncmp(in + pos, "CORE::__DATA__", 14))) break;
     while (k < e && (in[k] == ' ' || in[k] == '\t')) k++;
     if (!in_pod && strncmp(in + k, "use constant", 12)) { /* a statement start inside the line: after ; { or } */
       long j;
@@ -1158,6 +1159,7 @@ static PN p5_hash_pairs(Potion *P, PN item) {
            PN_NIL, PN_NIL, 0, PN_NIL);
 }
 static int p5_is_callish(PN e);
+static int p5_is_range(PN u);
 static PN p5_aasign(Potion *P, long lineno, PN line, PN lhs, PN r) {
   static int ctr = 0;
   if (PN_IS_TUPLE(PN_S(lhs, 0)) && PN_TUPLE_LEN(PN_S(lhs, 0)) == 1 && PN_IS_TUPLE(PN_S(r, 0)) && PN_TUPLE_LEN(PN_S(r, 0)) == 1) {
@@ -1219,7 +1221,8 @@ static PN p5_aasign(Potion *P, long lineno, PN line, PN lhs, PN r) {
     if (hp != PN_NIL) { r = hp; goto pairs; } }   /* ($k, $v) = %h */
   if (!PN_IS_TUPLE(items) || PN_TUPLE_LEN(items) < 2) {
     PN_SIZE nt = PN_IS_TUPLE(PN_S(lhs, 0)) ? PN_TUPLE_LEN(PN_S(lhs, 0)) : 0;
-    int firstel = nt == 1 && PN_IS_TUPLE(items) && PN_TUPLE_LEN(items) == 1 && p5_is_callish(PN_TUPLE_AT(items, 0));
+    int firstel = nt == 1 && PN_IS_TUPLE(items) && PN_TUPLE_LEN(items) == 1 &&
+                  (p5_is_callish(PN_TUPLE_AT(items, 0)) || p5_is_range(PN_TUPLE_AT(items, 0)));   /* my ($x) = (5..9) */
     PN_TUPLE_EACH(PN_S(lhs, 0), i, v, {
     if (p5_undef_target(P, v)) continue;
       PN el = p5_list_elem(P, lineno, line, r, i);
@@ -5972,7 +5975,7 @@ begin-mark = '' { p5_begin_start(); }
 vivstart = '' { p5_viv_begin(P); }
 
 # __END__ / __DATA__: the rest of the file is the handle DATA
-dataend = ("__END__" | "__DATA__") !utfw [ \t]* '\r'? '\n'? < .* >
+dataend = "CORE::"? ("__END__" | "__DATA__") !utfw [ \t]* '\r'? '\n'? < .* >
     { if (!p5_data_text) { p5_data_text = PN_NIL; potion_gc_root(P, &p5_data_text); }
       p5_data_text = PN_STRN(yytext, yyleng); $$ = PN_TUP0() }
 stmt = dataend
@@ -6555,6 +6558,8 @@ assigndecl0 =
             $$ = PN_AST(EXPR, PN_PUSH(PN_TUP(in), out)) }
       | MY? l:list assign r:listrhs !(- '[') !(- ("=~" | "!~"))      # aasign; `() = (EXPR) =~ /re/` is a match, the next alternative
           { $$ = p5_aasign(P, G->lineno, P->line, l, r) }
+      | MY? l:list assign x:rangeonly -   # ($a, @b) = 1..10: the range is the list
+          { $$ = p5_aasign(P, G->lineno, P->line, l, PN_AST(LIST, PN_TUP(p5_listctx(P, x)))) }
       | MY? l:list d:declattrs assign e:eqs -   # my ($a, $b) :attr = split ...; = f(); = "str"
           { $$ = p5_aasign(P, G->lineno, P->line, l, PN_AST(LIST, PN_TUP(p5_listctx(P, e)))) }
       | lo:localkw '*' n:qid - assign '*' gs:qid -          # *a = *b: every slot
@@ -7197,7 +7202,7 @@ opexpr = c:countasg { $$ = c }   # COND ? () = EXPR : 0
     | '\\' - b:plainscalar !'[' !'{' !arrow  { $$ = p5_scalar_ref(P, G->lineno, P->line, b) }
     | '\\' '&' &"UNIVERSAL::" i:qid -   # \&UNIVERSAL::isa: a native, the sub registry has it (a bare MSG would call it)
         { $$ = PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5subref"), PN_AST(LIST, PN_PUSH(PN_TUP(p5_str_value(P, PN_STR("main"))), p5_str_value(P, i)))))) }
-    | '\\' '&' i:qid -       { $$ = p5_code_ref(P, G->lineno, P->line, i) }   # \&f: the sub itself (of the package; an XSUB: the registry's)
+    | '\\' '&' i:qid - !'('  { $$ = p5_code_ref(P, G->lineno, P->line, i) }   # \&f: the sub itself (of the package; an XSUB: the registry's); \&f(..) is a reference to the call's value
     | '\\' '&' '{' - e:eqs - '}' - { $$ = PN_AST(EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5subref"), potion_source(P, AST_LIST, PN_PUSH(PN_TUP(p5_str_value(P, potion_str(P, p5_pkg[0] ? p5_pkg : "main"))), PN_AST(EXPR, PN_TUP(e))), PN_NIL, PN_NIL, G->lineno, P->line), PN_NIL, G->lineno, P->line))) }   # \&{"name"}: the sub a computed name refers tokage)
     | '\\' - e:expr		{ $$ = p5_is_arrvar(e) ? PN_AST(EXPR, PN_PUSH(PN_TUP(e), PN_AST(MSG, PN_STR("p5refid")))) : p5_is_rvalue(e) ? PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5mkvref"), PN_AST(LIST, PN_TUP(e))))) : PN_AST(EXPR, PN_TUP(e)) }  # \@a, \%h, \&f: the object itself (wrapped: not a count); \"str" / \f(): a reference to a copy of the value
     | "not" !utfw - e:eqs	{ $$ = PN_AST(NOT, p5_cond(P, G->lineno, P->line, e)) }   # low precedence: not $a eq $b
