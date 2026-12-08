@@ -1477,6 +1477,7 @@ PN potion_proto_clone(Potion *P, PN cl, PN self) {
 
 #define READ_TUPLE(ptr) \
   long i = 0, count = READ_U8(ptr); \
+  if (count == 255) count = (long)READ_PN(PN_BC_WORD, ptr); /* 255: the count follows as a word */ \
   PN tup = potion_tuple_with_size(P, (PN_SIZE)count); \
   for (; i < count; i++)
 #define READ_VALUES(pn, ptr) ({ \
@@ -1598,7 +1599,8 @@ PN potion_source_load(Potion *P, PN cl, PN buf) {
   })
 #define WRITE_TUPLE(tup, ptr) \
   long i = 0, count = PN_TUPLE_LEN(tup); \
-  WRITE_U8(count, ptr); \
+  if (count < 255) WRITE_U8(count, ptr); /* a larger count (a program with many constants): 255 and the word */ \
+  else { WRITE_U8(255, ptr); WRITE_PN((PN)count, ptr); } \
   for (; i < count; i++)
 #define WRITE_VALUES(tup, ptr) ({ \
     WRITE_TUPLE(tup, ptr) WRITE_CONST(PN_TUPLE_AT(tup, i), ptr); \

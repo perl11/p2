@@ -299,6 +299,14 @@ static PN p5_sub_ref(Potion *P, PN cl, PN self, PN pkg, PN name) {
   }
   return (m == PN_NIL || !PN_IS_PTR(m) || PN_TYPE(m) != PN_TCLOSURE) ? PN_NIL : m;
 }
+/* p5subcode(PKG, X): goto &$x: a code reference is itself, a name is the sub of PKG (or main), else the name (the
+ * call reports the undefined sub) */
+static PN p5_sub_code(Potion *P, PN cl, PN self, PN pkg, PN x) {
+  PN m;
+  if (PN_IS_PTR(x) && PN_TYPE(x) == PN_TCLOSURE) return x;
+  m = p5_sub_ref(P, cl, self, pkg, x);
+  return m != PN_NIL ? m : x;
+}
 
 /* the registry of named subs for the typeglobs (p5glob.c) */
 PN p5_sub_get(Potion *P, PN name) { return potion_table_at(P, PN_NIL, p5_subs, name); }
@@ -696,6 +704,7 @@ void p5_oo_init(Potion *P) {
   potion_method(PN_VTABLE(PN_TSTRING), "p5href", p5_str_href, 0);
   potion_method(PN_VTABLE(PN_TSTRING), "p5callv", p5_str_callv, "args=o");
   potion_method(P->lobby, "p5subref", p5_sub_ref, "pkg=o,name=o");
+  potion_method(P->lobby, "p5subcode", p5_sub_code, "pkg=o,x=o");
   potion_method(P->lobby, "p5localref", p5_localref, "sigil=o,v=o");
   p5_syms_vt = potion_class(P, 0, 0, PN_TUP0());
   potion_gc_root(P, &p5_syms_vt);

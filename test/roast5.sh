@@ -86,6 +86,7 @@ op/filehandle.t
 run/switchI.t
 op/time.t
 io/argv.t
+op/goto_xs.t
 "
 
 # some tests (cmd/mod.t) read perl's t/TEST, any file of 50..1000 lines will do

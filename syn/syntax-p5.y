@@ -3219,10 +3219,11 @@ static PN p5_pad_args(Potion *P, PN name, PN items) {
   PN nm = PN_S(name, 0);
   if (!PN_IS_STR(nm) || !PN_IS_TUPLE(items)) return items;
   items = p5_unparen_args(P, items);
-  if (((PN_STR_LEN(nm) == 3 && !memcmp(PN_STR_PTR(nm), "die", 3)) || (PN_STR_LEN(nm) == 4 && !memcmp(PN_STR_PTR(nm), "warn", 4))) && PN_TUPLE_LEN(items) > 1) {
-    /* die LIST / warn LIST: the items are joined into the one message */
+  if (((PN_STR_LEN(nm) == 3 && !memcmp(PN_STR_PTR(nm), "die", 3)) || (PN_STR_LEN(nm) == 4 && !memcmp(PN_STR_PTR(nm), "warn", 4))) &&
+      (PN_TUPLE_LEN(items) > 1 || (PN_TUPLE_LEN(items) == 1 && p5_arrayish(P, PN_TUPLE_AT(items, 0))))) {
+    /* die LIST / warn LIST / die @_: the items are joined into the one message */
     PN lst = potion_source(P, AST_LIST, items, PN_NIL, PN_NIL, 0, PN_NIL);
-    return PN_TUP(potion_source(P, AST_EXPR, PN_PUSH(PN_TUP(p5_flatten_multi(P, 0, PN_NIL, lst)),
+    return PN_TUP(potion_source(P, AST_EXPR, PN_PUSH(PN_TUP(PN_TUPLE_LEN(items) == 1 ? PN_TUPLE_AT(items, 0) : p5_flatten_multi(P, 0, PN_NIL, lst)),
              potion_source(P, AST_MSG, PN_STR("p5joins"), potion_source(P, AST_LIST, PN_TUP(potion_source(P, AST_VALUE, PN_STR(""), PN_NIL, PN_NIL, 0, PN_NIL)), PN_NIL, PN_NIL, 0, PN_NIL), PN_NIL, 0, PN_NIL)),
              PN_NIL, PN_NIL, 0, PN_NIL));
   }
@@ -4380,6 +4381,92 @@ static const struct { const char *rel, *src; } p5_builtin_mods[] = {
     "    }\n"
     "    return $self->catdir($base, $path);\n"
     "}\n"
+    "1;\n" },
+  { "Fcntl.pm",
+    "package Fcntl;\n"
+    "our @EXPORT = qw(FD_CLOEXEC F_DUPFD F_GETFD F_GETFL F_GETLK F_SETFD F_SETFL F_SETLK F_SETLKW F_RDLCK F_UNLCK F_WRLCK\n"
+    "  O_ACCMODE O_APPEND O_CREAT O_EXCL O_NOCTTY O_NONBLOCK O_RDONLY O_RDWR O_TRUNC O_WRONLY O_NDELAY O_SYNC O_DIRECTORY O_NOFOLLOW O_BINARY O_TEXT);\n"
+    "our @EXPORT_OK = qw(LOCK_SH LOCK_EX LOCK_NB LOCK_UN SEEK_SET SEEK_CUR SEEK_END\n"
+    "  S_IFMT S_IFSOCK S_IFLNK S_IFREG S_IFBLK S_IFDIR S_IFCHR S_IFIFO S_ISUID S_ISGID S_ISVTX\n"
+    "  S_IRWXU S_IRUSR S_IWUSR S_IXUSR S_IRWXG S_IRGRP S_IWGRP S_IXGRP S_IRWXO S_IROTH S_IWOTH S_IXOTH S_IREAD S_IWRITE S_IEXEC\n"
+    "  S_ISREG S_ISDIR S_ISLNK S_ISSOCK S_ISBLK S_ISCHR S_ISFIFO S_IMODE S_IFMT);\n"
+    "our %EXPORT_TAGS = (\n"
+    "  flock => [qw(LOCK_SH LOCK_EX LOCK_NB LOCK_UN)],\n"
+    "  seek => [qw(SEEK_SET SEEK_CUR SEEK_END)],\n"
+    "  mode => [qw(S_IFMT S_IFSOCK S_IFLNK S_IFREG S_IFBLK S_IFDIR S_IFCHR S_IFIFO S_ISUID S_ISGID S_ISVTX\n"
+    "    S_IRWXU S_IRUSR S_IWUSR S_IXUSR S_IRWXG S_IRGRP S_IWGRP S_IXGRP S_IRWXO S_IROTH S_IWOTH S_IXOTH S_IREAD S_IWRITE S_IEXEC\n"
+    "    S_ISREG S_ISDIR S_ISLNK S_ISSOCK S_ISBLK S_ISCHR S_ISFIFO S_IMODE)],\n"
+    "  Fcompat => [qw(FAPPEND FASYNC FCREAT FDEFER FDSYNC FEXCL FLARGEFILE FNDELAY FNONBLOCK FRSYNC FSYNC FTRUNC)],\n"
+    ");\n"
+    "sub FD_CLOEXEC () { 1 }\n"
+    "sub F_DUPFD () { 0 }\n"
+    "sub F_GETFD () { 1 }\n"
+    "sub F_SETFD () { 2 }\n"
+    "sub F_GETFL () { 3 }\n"
+    "sub F_SETFL () { 4 }\n"
+    "sub F_GETLK () { 5 }\n"
+    "sub F_SETLK () { 6 }\n"
+    "sub F_SETLKW () { 7 }\n"
+    "sub F_RDLCK () { 0 }\n"
+    "sub F_WRLCK () { 1 }\n"
+    "sub F_UNLCK () { 2 }\n"
+    "sub O_RDONLY () { 0 }\n"
+    "sub O_WRONLY () { 1 }\n"
+    "sub O_RDWR () { 2 }\n"
+    "sub O_ACCMODE () { 3 }\n"
+    "sub O_CREAT () { 64 }\n"
+    "sub O_EXCL () { 128 }\n"
+    "sub O_NOCTTY () { 256 }\n"
+    "sub O_TRUNC () { 512 }\n"
+    "sub O_APPEND () { 1024 }\n"
+    "sub O_NONBLOCK () { 2048 }\n"
+    "sub O_NDELAY () { 2048 }\n"
+    "sub O_SYNC () { 1052672 }\n"
+    "sub O_DIRECTORY () { 65536 }\n"
+    "sub O_NOFOLLOW () { 131072 }\n"
+    "sub O_BINARY () { 0 }\n"
+    "sub O_TEXT () { 0 }\n"
+    "sub LOCK_SH () { 1 }\n"
+    "sub LOCK_EX () { 2 }\n"
+    "sub LOCK_NB () { 4 }\n"
+    "sub LOCK_UN () { 8 }\n"
+    "sub SEEK_SET () { 0 }\n"
+    "sub SEEK_CUR () { 1 }\n"
+    "sub SEEK_END () { 2 }\n"
+    "sub S_IFMT { @_ ? $_[0] & 61440 : 61440 }\n"
+    "sub S_IFSOCK () { 49152 }\n"
+    "sub S_IFLNK () { 40960 }\n"
+    "sub S_IFREG () { 32768 }\n"
+    "sub S_IFBLK () { 24576 }\n"
+    "sub S_IFDIR () { 16384 }\n"
+    "sub S_IFCHR () { 8192 }\n"
+    "sub S_IFIFO () { 4096 }\n"
+    "sub S_ISUID () { 2048 }\n"
+    "sub S_ISGID () { 1024 }\n"
+    "sub S_ISVTX () { 512 }\n"
+    "sub S_IRWXU () { 448 }\n"
+    "sub S_IRUSR () { 256 }\n"
+    "sub S_IWUSR () { 128 }\n"
+    "sub S_IXUSR () { 64 }\n"
+    "sub S_IRWXG () { 56 }\n"
+    "sub S_IRGRP () { 32 }\n"
+    "sub S_IWGRP () { 16 }\n"
+    "sub S_IXGRP () { 8 }\n"
+    "sub S_IRWXO () { 7 }\n"
+    "sub S_IROTH () { 4 }\n"
+    "sub S_IWOTH () { 2 }\n"
+    "sub S_IXOTH () { 1 }\n"
+    "sub S_IREAD () { 256 }\n"
+    "sub S_IWRITE () { 128 }\n"
+    "sub S_IEXEC () { 64 }\n"
+    "sub S_IMODE { $_[0] & 4095 }\n"
+    "sub S_ISREG { ($_[0] & 61440) == 32768 }\n"
+    "sub S_ISDIR { ($_[0] & 61440) == 16384 }\n"
+    "sub S_ISLNK { ($_[0] & 61440) == 40960 }\n"
+    "sub S_ISSOCK { ($_[0] & 61440) == 49152 }\n"
+    "sub S_ISBLK { ($_[0] & 61440) == 24576 }\n"
+    "sub S_ISCHR { ($_[0] & 61440) == 8192 }\n"
+    "sub S_ISFIFO { ($_[0] & 61440) == 4096 }\n"
     "1;\n" },
   { 0, 0 }
 };
@@ -6960,13 +7047,15 @@ returnstmt = RETURN !(("if" | "unless" | "for" | "foreach" | "while" | "until") 
                  }
                  PN_TOUCH(m);
                  $$ = PN_AST(EXPR, PN_TUP(m)) }
-           | "goto" !utfw - '&' i:id - &(semi | '}' | !. | IF | UNLESS)   # goto &sub: the sub is called with the current @_ and its value returned
-               { PN m = PN_AST(MSG, PN_return), call = PN_PUSH(PN_TUP(p5_qualify_call(P, PN_AST(MSG, i))),
+           | "goto" !utfw - '&' !("next::" | "maybe::next::") i:qid - &(semi | '}' | !. | IF | UNLESS)   # goto &sub / &Pkg::sub: the sub is called with the current @_ and its value returned
+               { PN m = PN_AST(MSG, PN_return), call = PN_PUSH(PN_TUP(PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5subcode"),   /* the sub NAME of the package (a message would call it) */
+                       PN_AST(LIST, PN_PUSH(PN_TUP(p5_str_value(P, potion_str(P, p5_pkg[0] ? p5_pkg : "main"))), p5_str_value(P, i))))))),
                      PN_AST2(MSG, PN_STR("p5callv"), PN_AST(LIST, PN_TUP(PN_AST(EXPR, PN_TUP(PN_AST(MSG, PN_STR("@_"))))))));
                  PN_SRC(m)->a[1] = PN_SRC(PN_AST(LIST, PN_TUP(PN_AST(EXPR, call)))); PN_TOUCH(m);
                  $$ = PN_AST(EXPR, PN_TUP(m)) }
            | "goto" !utfw - '&' s:plainscalar - &(semi | '}' | !. | IF | UNLESS)
-               { PN m = PN_AST(MSG, PN_return), call = PN_PUSH(PN_TUP(s),
+               { PN m = PN_AST(MSG, PN_return), call = PN_PUSH(PN_TUP(p5_pkg[0] ? PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5subcode"),   /* goto &$name in a package: its sub */
+                       PN_AST(LIST, PN_PUSH(PN_TUP(p5_str_value(P, potion_str(P, p5_pkg))), s))))) : s),
                      PN_AST2(MSG, PN_STR("p5callv"), PN_AST(LIST, PN_TUP(PN_AST(EXPR, PN_TUP(PN_AST(MSG, PN_STR("@_"))))))));
                  PN_SRC(m)->a[1] = PN_SRC(PN_AST(LIST, PN_TUP(PN_AST(EXPR, call)))); PN_TOUCH(m);
                  $$ = PN_AST(EXPR, PN_TUP(m)) }
