@@ -72,11 +72,13 @@ static void fb_just(struct p5fb *o, const char *s, long n, long w, char kind) {
 
 /* the formatted picture (one or more lines) with the values of args; *rests gets the remaining
  * text of every ^ field. Returns the text, "" for a ~ line whose fields are all empty */
-static PN p5_formline_run(Potion *P, const char *pic, long plen, PN args, PN *rests, int nl) {
+/* SAME[k] (from the format rewrite): the earlier ^ field whose argument is the same variable as that of the k-th ^ field,
+ * or -1; such a field gets what the earlier one left (`$t, $t` on one line) */
+static PN p5_formline_run(Potion *P, const char *pic, long plen, PN args, PN *rests, int nl, const int *same, int nsame) {
   struct p5fb out = {0, 0, 0}, line = {0, 0, 0};
   long i = 0, ai = 0, nargs = PN_IS_TUPLE(args) ? (long)PN_TUPLE_LEN(args) : 0;
-  int tilde = 0, anytext = 0, nfields = 0, nseen = 0;
-  PN r, seen_v[16], seen_rest[16]; /* `$t, $t` on one line: the second ^ field gets what the first one left */
+  int tilde = 0, anytext = 0, nfields = 0, ncaret = 0;
+  PN r;
   *rests = PN_TUP0();
   while (i <= plen) {
     char ch = i < plen ? pic[i] : '\n';
@@ -98,10 +100,10 @@ static PN p5_formline_run(Potion *P, const char *pic, long plen, PN args, PN *re
       int caret = ch == '^';
       long j = i + 1, w, dec = -1, slen = 0;
       char kind = '<', zero = 0, *s;
-      PN orig = ai < nargs ? PN_TUPLE_AT(args, ai) : PN_NIL, v = orig;
-      int sk;
+      PN v = ai < nargs ? PN_TUPLE_AT(args, ai) : PN_NIL;
       ai++;
-      if (caret) for (sk = nseen - 1; sk >= 0; sk--) if (seen_v[sk] == v && v != PN_NIL) { v = seen_rest[sk]; break; }
+      if (caret && ncaret < nsame && same[ncaret] >= 0 && same[ncaret] < (int)PN_TUPLE_LEN(*rests)) v = PN_TUPLE_AT(*rests, same[ncaret]);
+      if (caret) ncaret++;
       nfields++;
       if (pic[j] == '*' && j < plen) { kind = '*'; j++; }
       else if (j < plen && (pic[j] == '<' || pic[j] == '>' || pic[j] == '|')) { kind = pic[j]; while (j < plen && pic[j] == kind) j++; }
@@ -163,7 +165,6 @@ static PN p5_formline_run(Potion *P, const char *pic, long plen, PN args, PN *re
         } else fb_just(&line, s ? s : "", take, w, kind);
         *rests = PN_PUSH(*rests, s ? PN_STRN(s + rest, slen - rest) : PN_NIL);
       }
-      if (caret && nseen < 16 && PN_TUPLE_LEN(*rests)) { seen_v[nseen] = orig; seen_rest[nseen++] = PN_TUPLE_AT(*rests, PN_TUPLE_LEN(*rests) - 1); }
       free(s);
     }
   }
@@ -183,14 +184,20 @@ static PN p5_pic_copy(Potion *P, PN pic, char **c, long *n) {
 }
 
 /**\memberof Lobby
-  p5formline(PICTURE, [ARGS]): (text, rests of the ^ fields..) */
-static PN p5_formline(Potion *P, PN cl, PN self, PN pic, PN args) {
+  p5formline(PICTURE, [ARGS], SAME): (text, rests of the ^ fields..); SAME is "i,j,..": per ^ field the earlier ^ field
+  with the same argument variable, or -1 */
+static PN p5_formline(Potion *P, PN cl, PN self, PN pic, PN args, PN same) {
   char *c;
   long n;
   PN rests, text, out;
   PN_SIZE k;
+  int sm[64], ns = 0;
+  if (PN_IS_STR(same)) {
+    const char *s = PN_STR_PTR(same);
+    while (*s && ns < 64) { sm[ns++] = (int)strtol(s, (char **)&s, 10); if (*s == ',') s++; else break; }
+  }
   p5_pic_copy(P, pic, &c, &n);
-  text = p5_formline_run(P, c, n, args, &rests, 1);
+  text = p5_formline_run(P, c, n, args, &rests, 1, sm, ns);
   free(c);
   out = PN_TUP(text);
   for (k = 0; k < PN_TUPLE_LEN(rests); k++) out = PN_PUSH(out, PN_TUPLE_AT(rests, k));
@@ -205,8 +212,8 @@ static PN p5_formline_acc(Potion *P, PN cl, PN self, PN pic, PN args) {
   PN rests, text, acc;
   p5_pic_copy(P, pic, &c, &n);
   /* formline's picture keeps its own newlines: a picture without one is a part of a line */
-  if (n && c[n - 1] == '\n') text = p5_formline_run(P, c, n - 1, args, &rests, 1);
-  else text = p5_formline_run(P, c, n, args, &rests, 0);
+  if (n && c[n - 1] == '\n') text = p5_formline_run(P, c, n - 1, args, &rests, 1, NULL, 0);
+  else text = p5_formline_run(P, c, n, args, &rests, 0, NULL, 0);
   free(c);
   acc = potion_send(P->lobby, PN_STR("$^A"));
   { long an = PN_IS_STR(acc) ? PN_STR_LEN(acc) : 0, tn = PN_STR_LEN(text);
@@ -235,6 +242,25 @@ static PN p5_fmt_get(Potion *P, PN name) {
     f = potion_table_at(P, PN_NIL, p5_formats, PN_STRN(PN_STR_PTR(name) + 6, PN_STR_LEN(name) - 6));
   return f;
 }
+
+static PN p5_fmt_vt; /* *NAME{FORMAT}: the format as a value (ivar: the closure) */
+PN p5_format_slot(Potion *P, PN qn) {
+  PN f = p5_fmt_get(P, qn), o;
+  if (f == PN_NIL) return PN_NIL;
+  o = potion_object_new(P, PN_NIL, p5_fmt_vt);
+  ((struct PNObject *)o)->ivars[0] = f;
+  PN_TOUCH(o);
+  return o;
+}
+/* *NAME = *OTHER{FORMAT}: 1 when V is such a format value */
+int p5_format_assign(Potion *P, PN qn, PN v) {
+  const char *n;
+  if (!(PN_IS_PTR(v) && PN_TYPE(v) == potion_class_type(P, p5_fmt_vt))) return 0;
+  n = PN_STR_PTR(qn);
+  if (!strncmp(n, "main::", 6)) n += 6;
+  potion_table_put(P, PN_NIL, p5_formats, potion_str(P, n), ((struct PNObject *)v)->ivars[0]);
+  return 1;
+}
 static void p5_fmt_out(Potion *P, PN fh, PN text) {
   if (!PN_IS_STR(text) || PN_STR_LEN(text) == 0) return;
   if (fh == PN_NIL) {
@@ -247,14 +273,44 @@ static void p5_fmt_out(Potion *P, PN fh, PN text) {
 }
 
 static PN p5_fmt_active = PN_NIL; /* the format running now */
+static PN p5_fh_names; /* handle => the bareword name it was selected by (p5fhname) */
 /**\memberof Lobby
-  write / write FH: the format of the handle ($~, else its name), after NAME_TOP the first time */
+  p5fhname(NAME, FH): select(FH) remembers the name of the handle; the handle */
+static PN p5_fhname(Potion *P, PN cl, PN self, PN name, PN fh) {
+  if (PN_IS_PTR(fh) && PN_VTYPE(fh) == PN_TFILE && PN_IS_STR(name)) potion_table_put(P, PN_NIL, p5_fh_names, fh, name);
+  potion_define_global(P, PN_STR("$P5::SELNAME_NEXT"), name); /* select() takes it: a handle that is not open yet has its name too */
+  return fh;
+}
+/* the bareword name a handle was selected or written by, or nil */
+PN p5_fh_name_of(Potion *P, PN fh) { return p5_fh_names == PN_NIL ? PN_NIL : potion_table_at(P, PN_NIL, p5_fh_names, fh); }
+/**\memberof Lobby
+  write / write FH: the format of the handle ($~, else its name, else the name of the selected handle), after NAME_TOP the first time */
 static PN p5_write_fmt(Potion *P, PN cl, PN self, PN name, PN fh) {
-  PN sel = potion_send(P->lobby, PN_STR("$~")), f, top, key;
+  PN sel, f, top, key, tn;
   if (fh == PN_P5NOARG) fh = PN_NIL;
   if (name == PN_P5NOARG) name = PN_NIL;
   if (PN_IS_STR(name) && !(PN_IS_PTR(fh) && PN_VTYPE(fh) == PN_TFILE)) return PN_FALSE; /* write FH of an unopened handle */
+  if (PN_IS_STR(name)) { /* write FH: the $~ / $^ of FH (p5_handle_fmt, lib/p5/p5file.c) */
+    PN hk = potion_str(P, PN_STR_PTR(name));
+    potion_table_put(P, PN_NIL, p5_fh_names, fh, hk);
+    sel = p5_handle_fmt(P, hk, 0);
+    tn = p5_handle_fmt(P, hk, 1);
+  } else {
+    sel = potion_send(P->lobby, PN_STR("$~"));
+    tn = potion_send(P->lobby, PN_STR("$^"));
+  }
   if (PN_IS_STR(sel) && PN_STR_LEN(sel)) name = sel;
+  if (!PN_IS_STR(name)) {
+    PN s = fh != PN_NIL ? fh : potion_send(P->lobby, PN_STR("*P5::SELECTED"));
+    if (PN_IS_PTR(s) && PN_VTYPE(s) == PN_TFILE) name = potion_table_at(P, PN_NIL, p5_fh_names, s);
+    if (!PN_IS_STR(name) && fh == PN_NIL) {
+      name = potion_send(P->lobby, PN_STR("$P5::SELNAME"));
+      if (PN_IS_STR(name)) { /* select(FH) before open(FH, ..): the handle FH is now */
+        PN g = potion_send(P->lobby, potion_str_format(P, "*%s", PN_STR_PTR(name)));
+        if (PN_IS_PTR(g) && PN_VTYPE(g) == PN_TFILE) fh = g;
+      }
+    }
+  }
   if (!PN_IS_STR(name)) name = PN_STR("STDOUT");
   f = p5_fmt_get(P, name);
   if (f == PN_NIL) {
@@ -265,7 +321,6 @@ static PN p5_write_fmt(Potion *P, PN cl, PN self, PN name, PN fh) {
   }
   key = fh == PN_NIL ? PN_STR("") : fh;
   if (potion_table_at(P, PN_NIL, p5_fmt_tops, key) == PN_NIL) {
-    PN tn = potion_send(P->lobby, PN_STR("$^"));
     potion_table_put(P, PN_NIL, p5_fmt_tops, key, PN_TRUE);
     top = p5_fmt_get(P, PN_IS_STR(tn) && PN_STR_LEN(tn) ? tn : potion_str_format(P, "%s_TOP", PN_STR_PTR(name)));
     if (top != PN_NIL) p5_fmt_out(P, fh, potion_call(P, top, 1, &P->lobby));
@@ -284,10 +339,15 @@ void p5_format_init(Potion *P) {
   p5_formats = potion_table_empty(P);
   potion_gc_root(P, &p5_formats);
   potion_gc_root(P, &p5_fmt_active);
+  potion_gc_root(P, &p5_fh_names);
+  p5_fh_names = potion_table_empty(P);
+  potion_method(P->lobby, "p5fhname", p5_fhname, "name=o,fh=o");
   p5_fmt_tops = potion_table_empty(P);
   potion_gc_root(P, &p5_fmt_tops);
+  potion_gc_root(P, &p5_fmt_vt);
+  p5_fmt_vt = potion_class(P, 0, 0, PN_TUP(PN_STR("code")));
   potion_define_global(P, PN_STR("$^A"), PN_STR(""));
-  potion_method(P->lobby, "p5formline", p5_formline, "pic=o,args=o");
+  potion_method(P->lobby, "p5formline", p5_formline, "pic=o,args=o|same=o");
   potion_method(P->lobby, "p5formlinea", p5_formline_acc, "pic=o,args=o");
   potion_method(P->lobby, "p5format", p5_format, "name=o,code=o");
   potion_method(P->lobby, "p5writefmt", p5_write_fmt, "name=o,fh=o");

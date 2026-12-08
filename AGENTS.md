@@ -786,9 +786,12 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   `p5formline(PIC, [ARGS])`; the rests of `^` fields are assigned back to their variables, `~~` lines loop. The declaration is also
   hoisted to the program start (perl compiles formats), the in-place one re-registers with the right lexicals. `$v = $v;` before the
   closure binds every plain scalar of the body (a variable first assigned after the format would be a fresh local the closure does
-  not see). `write`, `write FH`, `write($fh)`, `$~`, `$^`/`NAME_TOP` (once per handle), `formline`, `$^A`. Open: `*X{FORMAT}` and
-  `*X = *Y{FORMAT}`, per-handle `$~`/`$^`, `$=`/`$-` pages, formats in an eval STRING see no variables of the program (the eval
-  string limit), "Repeated format line will never terminate", `select` of a format.
+  not see). `write`, `write FH`, `write($fh)`, `formline`, `$^A`, `*X{FORMAT}` / `*X = *Y{FORMAT}` (a format value object, `p5_format_slot`).
+  `$~`/`$^` are per handle: `select` keeps them of the handle it leaves (`p5_sel_switch` in lib/p5/p5file.c, keyed by the bareword
+  name `select(FH)` recorded with `p5fhname`, else the handle object); the default format of `write` is the selected handle's name.
+  `^` fields of the same variable on one line chop on (the rewrite passes the map as p5formline's 3rd argument). Open: `$=`/`$-`
+  pages, formats in an eval STRING see no variables of the program (the eval string limit), "Repeated format line will never
+  terminate", `$:` and `$^L`, `${{..}}{k}` in an argument line (op/write.t 471/518).
 - **`f LIST and X`**: `and`/`or`/`xor` end the arguments of a call without parentheses (`p5_nw_push`/`p5_nw_word_ok`: the start of
   the argument list is on a stack, a word operator is taken only inside brackets of the list; the stack top is part of the packrat
   memo key, `p5_bm_qd`). Only the user sub call form (`c:call - listexprs`); builtins without parens still take them inside.

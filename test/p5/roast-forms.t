@@ -111,3 +111,15 @@ print $hd;   #=> it's
 # open "NAME", ..: a string names the handle; do $fh through an @INC hook that returns the handle
 { open "RF12", "<", \"line12\n" or die; my $l = <RF12>; print $l; }   #=> line12
 { local @INC = (sub { ref $_[1] ? $_[1] : () }, @INC); open my $dfh2, "<", \'5 + 5;'; print do($dfh2), "\n"; }   #=> 10
+# "a${name}b" and "${1}" interpolate; map over `my (..) = LIST` maps the declared list; an assignment in a value list
+my $intp = "x"; "q7" =~ /(\d)/; print "a${intp}b ${1}\n";   #=> axb 7
+my @mapl = map { $_ . "!" } my ($mq, $mr) = ("a", "b"); print "@mapl\n";   #=> a! b!
+my $slv = (5, $intp = "y")[0]; print "$slv $intp\n";   #=> 5 y
+# *NAME{FORMAT}, *OTHER = *NAME{FORMAT}; $~ belongs to the selected handle
+format FMTB =
+b @<<
+"ok"
+.
+$^A = ''; *FMTC = *FMTB{FORMAT}; { local $~ = 'FMTC'; write; }   #=> b ok
+# a NUL byte in program text (an eval of "q(a\0b)")
+my $nulb = "\0"; my $nulv = eval "q(a${nulb}b)"; print length($nulv), "\n";   #=> 3

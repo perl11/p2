@@ -546,9 +546,41 @@ int p5_sel_out(Potion *P, const char *str, long len) {
   p5_write(P, f, PN_STRN((char *)str, len));
   return 1;
 }
+/* $~ and $^ belong to a handle: select() keeps them of the handle it leaves and brings back those of the one
+ * it selects. A handle is its bareword name (select(FH)), else its object; STDOUT is "STDOUT" */
+static PN p5_sel_fmts = PN_NIL, p5_sel_key = PN_NIL;
+static void p5_sel_switch(Potion *P, PN newkey) {
+  PN t;
+  if (p5_sel_fmts == PN_NIL) { potion_gc_root(P, &p5_sel_fmts); potion_gc_root(P, &p5_sel_key); p5_sel_fmts = potion_table_empty(P); }
+  if (p5_sel_key == PN_NIL) p5_sel_key = PN_STR("STDOUT");
+  if (newkey == p5_sel_key) return;
+  t = PN_PUSH(PN_TUP(potion_send(P->lobby, PN_STR("$~"))), potion_send(P->lobby, PN_STR("$^")));
+  potion_table_put(P, PN_NIL, p5_sel_fmts, p5_sel_key, t);
+  t = potion_table_at(P, PN_NIL, p5_sel_fmts, newkey);
+  potion_define_global(P, PN_STR("$~"), PN_IS_TUPLE(t) ? PN_TUPLE_AT(t, 0) : PN_NIL);
+  potion_define_global(P, PN_STR("$^"), PN_IS_TUPLE(t) ? PN_TUPLE_AT(t, 1) : PN_NIL);
+  p5_sel_key = newkey;
+}
+/* the $~ (top: $^) of the handle KEY: the globals for the selected one, else what select() kept */
+PN p5_handle_fmt(Potion *P, PN key, int top) {
+  PN t;
+  if (p5_sel_key == PN_NIL || key == p5_sel_key || p5_sel_fmts == PN_NIL) return potion_send(P->lobby, PN_STR(top ? "$^" : "$~"));
+  t = potion_table_at(P, PN_NIL, p5_sel_fmts, key);
+  return PN_IS_TUPLE(t) ? PN_TUPLE_AT(t, top ? 1 : 0) : PN_NIL;
+}
 /* select(FH) returns the previously selected handle; select(undef, undef, undef, SECS) sleeps */
 static PN p5_select(Potion *P, PN cl, PN self, PN fh, PN b, PN c, PN d) {
   PN prev = potion_send(P->lobby, PN_STR("*P5::SELECTED"));
+  { PN nm = potion_send(P->lobby, PN_STR("$P5::SELNAME_NEXT")); /* the name of a bareword handle (p5fhname), for write */
+    if (PN_IS_STR(nm) || (fh != PN_P5NOARG && fh != PN_NIL && !PN_IS_INT(d) && !PN_IS_DBL(d))) { /* a nil handle may arrive as the missing-argument sentinel */
+      PN fn = PN_IS_PTR(fh) && PN_VTYPE(fh) == PN_TFILE ? p5_fh_name_of(P, fh) : PN_NIL;
+      PN key = PN_IS_STR(nm) ? potion_str(P, PN_STR_PTR(nm)) : PN_IS_STR(fn) ? potion_str(P, PN_STR_PTR(fn))
+             : (PN_IS_PTR(fh) && PN_VTYPE(fh) == PN_TFILE && ((struct PNFile *)fh)->fd != 1) ? fh : PN_STR("STDOUT");
+      if (PN_IS_STR(key) && (!strcmp(PN_STR_PTR(key), "main::STDOUT") || !strcmp(PN_STR_PTR(key), "STDOUT"))) key = PN_STR("STDOUT");
+      p5_sel_switch(P, key);
+      potion_define_global(P, PN_STR("$P5::SELNAME"), PN_IS_STR(nm) ? nm : PN_NIL);
+      potion_define_global(P, PN_STR("$P5::SELNAME_NEXT"), PN_NIL);
+    } }
   if (d == PN_P5NOARG) d = PN_NIL; /* call sites are padded with the missing-argument sentinel */
   if (b == PN_P5NOARG) b = PN_NIL;
   if (PN_IS_INT(d) || PN_IS_DBL(d)) {

@@ -76,6 +76,7 @@ static void p5_glob_setcode(Potion *P, PN qn, PN cl) {
 static PN p5_globset(Potion *P, PN cl, PN self, PN name, PN pkg, PN v) {
   PN qn = p5_glob_qname(P, p5_tostr(P, name), pkg), g = p5_glob_obj(P, qn);
   PN t = PN_IS_PTR(v) ? (PN)PN_TYPE(v) : 0;
+  if (p5_format_assign(P, qn, v)) return g; /* *NAME = *OTHER{FORMAT} */
   if (PN_IS_PTR(v) && PN_TYPE(v) == PN_TCLOSURE) p5_glob_setcode(P, qn, v);
   else if (PN_IS_PTR(v) && PN_TYPE(v) == potion_class_type(P, p5_glob_vt)) { /* *a = *b: every slot */
     PN src = ((struct PNObject *)v)->ivars[0], c = p5_glob_code(P, src);
@@ -126,6 +127,7 @@ static PN p5_globslot(Potion *P, PN cl, PN self, PN name, PN pkg, PN slot) {
   if (!strcmp(sl, "HASH")) return p5_glob_global(P, "%", qn);
   if (!strcmp(sl, "SCALAR")) return p5_glob_global(P, "$", qn);
   if (!strcmp(sl, "IO")) return p5_glob_global(P, "*", qn);
+  if (!strcmp(sl, "FORMAT")) return p5_format_slot(P, qn);
   if (!strcmp(sl, "NAME")) { const char *c = strrchr(PN_STR_PTR(qn), ':'); return potion_str(P, c ? c + 1 : PN_STR_PTR(qn)); }
   if (!strcmp(sl, "PACKAGE")) {
     const char *c = strrchr(PN_STR_PTR(qn), ':');
