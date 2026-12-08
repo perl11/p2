@@ -616,7 +616,22 @@ static int p5_fmt_balanced(const char *s, long n) {
   return depth <= 0;
 }
 static int p5_fmt_expand(const char *in, long len, P5Text *outp);
+static void p5_fmt_line1(P5Text *o, const char *pic, long pn, const char *args, long an);
+/* an argument line may end with a # comment: dropped (the arguments are joined onto one line) */
 static void p5_fmt_line(P5Text *o, const char *pic, long pn, const char *args, long an) {
+  char *a = malloc(an + 1);
+  long i, n = 0;
+  for (i = 0; i < an; i++) {
+    char c = args[i];
+    if (c == '\\' && i + 1 < an) { a[n++] = c; a[n++] = args[++i]; continue; }
+    if (c == '\'' || c == '"') { char q = c; a[n++] = c; i++; while (i < an && args[i] != q) { if (args[i] == '\\' && i + 1 < an) a[n++] = args[i++]; a[n++] = args[i++]; } if (i < an) a[n++] = args[i]; continue; }
+    if (c == '#' && (i == 0 || isspace((unsigned char)args[i - 1]))) { while (i < an && args[i] != '\n') i++; if (i < an) a[n++] = '\n'; continue; }
+    a[n++] = c;
+  }
+  p5_fmt_line1(o, pic, pn, a, n);
+  free(a);
+}
+static void p5_fmt_line1(P5Text *o, const char *pic, long pn, const char *args, long an) {
   long as[64], ae[64];
   int carets[64], nc = 0, nf = 0, k, rep = 0;
   long i, t = 0;
@@ -7213,6 +7228,7 @@ eqterm = c:cmps
       | '=~' - x:list       { c = p5_matchval(P, G->lineno, P->line, c, p5_unparen(P, PN_AST(EXPR, PN_S(x, 0))), 0) }
       | '=~' - x:str1       { c = p5_matchval(P, G->lineno, P->line, c, PN_AST(VALUE, x), 0) }
       | '=~' - x:str2       { c = p5_matchval(P, G->lineno, P->line, c, x, 0) }
+      | '=~' - < [0-9]+ > !'.' -   { c = p5_matchval(P, G->lineno, P->line, c, PN_AST(VALUE, PN_STRN(yytext, yyleng)), 0) }   # $t =~ 12: the number is the pattern
       # $s =~ RX(): the value of a call is the pattern (after the regexp forms: m(..) s(..) qr(..) stay regexps)
       | '=~' - x:calllist   { c = p5_matchval(P, G->lineno, P->line, c, PN_AST(EXPR, x), 0) }
       | '!~' - x:rxt_sp -   { c = PN_AST(NOT, PN_AST(EXPR, PN_TUPIF(p5_tr(P, G->lineno, c, x)))) }   # $s !~ tr/a-z//c: true when nothing was counted

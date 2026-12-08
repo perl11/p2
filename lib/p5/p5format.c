@@ -283,6 +283,13 @@ static PN p5_fhname(Potion *P, PN cl, PN self, PN name, PN fh) {
 }
 /* the bareword name a handle was selected or written by, or nil */
 PN p5_fh_name_of(Potion *P, PN fh) { return p5_fh_names == PN_NIL ? PN_NIL : potion_table_at(P, PN_NIL, p5_fh_names, fh); }
+/* PRE NAME POST as an interned string; NAME is copied first: a GC string moves when the result is allocated
+ * (potion_str_format re-reads its %s arguments after its allocation) */
+static PN p5_fmt_cat(Potion *P, const char *pre, PN name, const char *post) {
+  char buf[512];
+  snprintf(buf, sizeof buf, "%s%.*s%s", pre, PN_IS_STR(name) ? (int)PN_STR_LEN(name) : 0, PN_IS_STR(name) ? PN_STR_PTR(name) : "", post);
+  return potion_str(P, buf);
+}
 /**\memberof Lobby
   write / write FH: the format of the handle ($~, else its name, else the name of the selected handle), after NAME_TOP the first time */
 static PN p5_write_fmt(Potion *P, PN cl, PN self, PN name, PN fh) {
@@ -306,7 +313,7 @@ static PN p5_write_fmt(Potion *P, PN cl, PN self, PN name, PN fh) {
     if (!PN_IS_STR(name) && fh == PN_NIL) {
       name = potion_send(P->lobby, PN_STR("$P5::SELNAME"));
       if (PN_IS_STR(name)) { /* select(FH) before open(FH, ..): the handle FH is now */
-        PN g = potion_send(P->lobby, potion_str_format(P, "*%s", PN_STR_PTR(name)));
+        PN g = potion_send(P->lobby, p5_fmt_cat(P, "*", name, ""));
         if (PN_IS_PTR(g) && PN_VTYPE(g) == PN_TFILE) fh = g;
       }
     }
@@ -315,14 +322,14 @@ static PN p5_write_fmt(Potion *P, PN cl, PN self, PN name, PN fh) {
   f = p5_fmt_get(P, name);
   if (f == PN_NIL) {
     PN die = potion_bind(P, P->lobby, PN_STR("die"));
-    PN argv[2] = { P->lobby, potion_str_format(P, "Undefined format \"%s\" called", PN_STR_PTR(name)) };
+    PN argv[2] = { P->lobby, p5_fmt_cat(P, "Undefined format \"", name, "\" called") };
     if (die != PN_NIL) potion_call(P, die, 2, argv);
     return PN_NIL;
   }
   key = fh == PN_NIL ? PN_STR("") : fh;
   if (potion_table_at(P, PN_NIL, p5_fmt_tops, key) == PN_NIL) {
     potion_table_put(P, PN_NIL, p5_fmt_tops, key, PN_TRUE);
-    top = p5_fmt_get(P, PN_IS_STR(tn) && PN_STR_LEN(tn) ? tn : potion_str_format(P, "%s_TOP", PN_STR_PTR(name)));
+    top = p5_fmt_get(P, PN_IS_STR(tn) && PN_STR_LEN(tn) ? tn : p5_fmt_cat(P, "", name, "_TOP"));
     if (top != PN_NIL) p5_fmt_out(P, fh, potion_call(P, top, 1, &P->lobby));
   }
   if (f == p5_fmt_active) return PN_FALSE; /* the format writes its own handle (perl uses the handle's new format) */

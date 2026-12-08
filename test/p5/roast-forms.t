@@ -124,3 +124,10 @@ $^A = ''; *FMTC = *FMTB{FORMAT}; { local $~ = 'FMTC'; write; }   #=> b ok
 # a NUL byte in program text (an eval of "q(a\0b)")
 my $nulb = "\0"; my $nulv = eval "q(a${nulb}b)"; print length($nulv), "\n";   #=> 3
 my $lax; my @lal = (1, $lax = 5); print "$lax @lal\n";   #=> 5 1 5
+# $s =~ NUMBER; a # comment on a format argument line
+my $numm = "ok 12"; print(($numm =~ 12 ? "y" : "n"), ($numm =~ 13 ? "y" : "n"), "\n");   #=> yn
+format FMTD =
+@<<
+"cm" # a comment
+.
+$^A = ''; { local $~ = 'FMTD'; write; }   #=> cm
