@@ -77,3 +77,10 @@ my @tms = times; print scalar(@tms), " ", ($tms[0] >= 0 ? "ok" : "no"), "\n";   
 my $gt = [gmtime(0)]; sub aref2 { [1, 2] } my $ag = [aref2()]; print scalar(@$gt), " ", ref($ag->[0]), "\n";   #=> 9 ARRAY
 # "@{[ LIST ]}" in a program that mentions %ENV / %SIG
 my $envh = $ENV{HOME}; print "@{[ 1, 2 ]}\n";        #=> 1 2
+# list arguments of a method call are spread; File::Spec without a File/Spec.pm in @INC
+package Cnt; sub n { my $s = shift; scalar(@_) } package main;
+my @margs = (1, 2, 3); print Cnt->n(@margs), Cnt->n(qw(a b)), Cnt->n(@margs, 4), "\n";   #=> 324
+require File::Spec; print File::Spec->catfile('a', 'b', 'c.t'), " ", File::Spec->catdir(qw(x y)), " ", File::Spec->canonpath("./a//b/"), "\n";   #=> a/b/c.t x/y a/b
+# STMT while <FH> sets $_; a slurp at the end of a file is undef
+open(my $rfh, '<', \"r1\nr2\n"); my $rl = ''; $rl .= $_ while <$rfh>; print length($rl), "\n";   #=> 6
+{ local $/; open(my $nfh, '<', $0); my $all = <$nfh>; my $more = <$nfh>; print defined($more) ? "d" : "u", "\n"; }   #=> u

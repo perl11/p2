@@ -440,6 +440,7 @@ static PN p5_readline1(Potion *P, PN cl, PN self) {
         pb->pos = pb->len;
         return s;
       }
+      if (slurp && p5_buf(f->fd, 0)->lines == 0) return PN_STR(""); /* perl: the first slurp of a handle at its end is "", then undef */
       return PN_NIL;
     }
   }
@@ -625,6 +626,39 @@ static void p5_inplace_begin(Potion *P, PN path, PN ext) {
   p5_sel_on = 1;
 }
 
+/* open the next file of @ARGV (shifted off) as *ARGV: the handle, or false when it cannot be opened (warned) */
+static PN p5_argv_next(Potion *P, PN cl, PN self, PN argv) {
+  PN path = potion_tuple_shift(P, cl, argv);
+  PN file = p5_open3(P, cl, self, PN_STR("<"), path);
+  if (file == PN_NIL) {
+    /* perl warns on an unopenable @ARGV file and moves on to the next */
+    PN err = potion_send(P->lobby, PN_STR("$!"));
+    path = p5_tostr(P, path);
+    fprintf(stderr, "Can't open %s: %s\n",
+            PN_IS_STR(path) ? PN_STR_PTR(path) : "?",
+            PN_IS_STR(err) ? PN_STR_PTR(err) : "unknown");
+    return PN_FALSE;
+  }
+  potion_define_global(P, PN_STR("*ARGV"), file);
+  potion_define_global(P, PN_STR("$ARGV"), ((struct PNFile *)file)->path);
+  { PN ext = potion_send(P->lobby, PN_STR("$^I")); /* in-place edit */
+    if (PN_IS_STR(ext)) p5_inplace_begin(P, path, ext); }
+  return file;
+}
+/* a new @ARGV list for <> / eof(): forget the handle of the old one */
+static PN p5_argv_start(Potion *P, PN cl, PN active, PN file, PN input, PN argv) {
+  if (active == PN_NIL && PN_IS_PTR(file) && PN_VTYPE(file) == PN_TFILE) { /* *ARGV = *DATA: the first <> reads that handle */
+    potion_define_global(P, PN_STR("$P5::ARGV_LIST"), argv);
+    return file;
+  }
+  if (PN_IS_PTR(file) && PN_VTYPE(file) == PN_TFILE && file != input)
+    p5_close(P, cl, file);
+  potion_define_global(P, PN_STR("*ARGV"), PN_NIL);
+  potion_define_global(P, PN_STR("$P5::ARGV_LIST"), argv);
+  p5_argv_lines = 0;
+  return PN_NIL;
+}
+
 /**\memberof Lobby
   p5 diamond operator: read the next record from @ARGV files, or STDIN when
   @ARGV is empty before the first read. Files are consumed from @ARGV.
@@ -634,18 +668,7 @@ static PN p5_argv_read(Potion *P, PN cl, PN self, PN argv) {
   PN file = potion_send(P->lobby, PN_STR("*ARGV"));
   PN input = potion_send(P->lobby, PN_STR("*STDIN"));
   if (!PN_IS_TUPLE(argv)) argv = PN_TUP0();
-  if (active != argv) {
-    if (active == PN_NIL && PN_IS_PTR(file) && PN_VTYPE(file) == PN_TFILE) { /* *ARGV = *DATA: the first <> reads that handle */
-      potion_define_global(P, PN_STR("$P5::ARGV_LIST"), argv);
-    } else {
-    if (PN_IS_PTR(file) && PN_VTYPE(file) == PN_TFILE && file != input)
-      p5_close(P, cl, file);
-    file = PN_NIL;
-    potion_define_global(P, PN_STR("*ARGV"), PN_NIL);
-    potion_define_global(P, PN_STR("$P5::ARGV_LIST"), argv);
-    p5_argv_lines = 0;
-    }
-  }
+  if (active != argv || file == PN_FALSE) file = p5_argv_start(P, cl, active, file, input, argv); /* a <> after the end starts over: @ARGV or STDIN */
   for (;;) {
     if (PN_IS_PTR(file) && PN_VTYPE(file) == PN_TFILE) {
       PN line = p5_readline(P, cl, file);
@@ -655,31 +678,42 @@ static PN p5_argv_read(Potion *P, PN cl, PN self, PN argv) {
       potion_define_global(P, PN_STR("*ARGV"), PN_FALSE);
       file = PN_FALSE;
     }
-    if (PN_TUPLE_LEN(argv) > 0) {
-      PN path = potion_tuple_shift(P, cl, argv);
-      file = p5_open3(P, cl, self, PN_STR("<"), path);
-      if (file == PN_NIL) {
-        /* perl warns on an unopenable @ARGV file and moves on to the next */
-        PN err = potion_send(P->lobby, PN_STR("$!"));
-        path = p5_tostr(P, path);
-        fprintf(stderr, "Can't open %s: %s\n",
-                PN_IS_STR(path) ? PN_STR_PTR(path) : "?",
-                PN_IS_STR(err) ? PN_STR_PTR(err) : "unknown");
-        file = PN_FALSE;
-        continue;
-      }
-      potion_define_global(P, PN_STR("*ARGV"), file);
-      potion_define_global(P, PN_STR("$ARGV"), ((struct PNFile *)file)->path);
-      { PN ext = potion_send(P->lobby, PN_STR("$^I")); /* in-place edit */
-        if (PN_IS_STR(ext)) p5_inplace_begin(P, path, ext); }
-      continue;
-    }
+    if (PN_TUPLE_LEN(argv) > 0) { file = p5_argv_next(P, cl, self, argv); continue; }
     if (file == PN_NIL) {
       file = input;
       potion_define_global(P, PN_STR("*ARGV"), file);
       continue;
     }
     return PN_NIL;
+  }
+}
+
+/**\memberof Lobby
+  p5 `eof()`: the end of the last file of <>. The current file not at its end is false; else the next
+  files of @ARGV are opened (as <> does) until one has data; with nothing read yet and an empty @ARGV it is STDIN */
+static PN p5_argv_eof(Potion *P, PN cl, PN self, PN argv) {
+  PN active = potion_send(P->lobby, PN_STR("$P5::ARGV_LIST"));
+  PN file = potion_send(P->lobby, PN_STR("*ARGV"));
+  PN input = potion_send(P->lobby, PN_STR("*STDIN"));
+  if (!PN_IS_TUPLE(argv)) argv = PN_TUP0();
+  if (PN_IS_PTR(file) && PN_VTYPE(file) == PN_TFILE && p5_eof(P, cl, file) == PN_FALSE) return PN_FALSE;
+  if (active != argv || file == PN_FALSE) file = p5_argv_start(P, cl, active, file, input, argv);
+  for (;;) {
+    if (PN_IS_PTR(file) && PN_VTYPE(file) == PN_TFILE) {
+      if (p5_eof(P, cl, file) == PN_FALSE) return PN_FALSE;
+      if (PN_TUPLE_LEN(argv) == 0) return PN_TRUE; /* the last file stays *ARGV: the next <> ends there, it does not start over */
+      if (file != input) p5_close(P, cl, file);
+      p5_inplace_end(P);
+      potion_define_global(P, PN_STR("*ARGV"), PN_FALSE);
+      file = PN_FALSE;
+    }
+    if (PN_TUPLE_LEN(argv) > 0) { file = p5_argv_next(P, cl, self, argv); continue; }
+    if (file == PN_NIL) {
+      file = input;
+      potion_define_global(P, PN_STR("*ARGV"), file);
+      continue;
+    }
+    return PN_TRUE;
   }
 }
 
@@ -1121,6 +1155,7 @@ void p5_file_init(Potion *P) {
   potion_method(P->lobby, "p5ftest", p5_ftest, "op=o,arg=o");
   potion_method(P->lobby, "p5data", p5_data, "text=o");
   potion_method(P->lobby, "p5argvread", p5_argv_read, "argv=o");
+  potion_method(P->lobby, "p5argveof", p5_argv_eof, "argv=o");
   potion_method(P->lobby, "p5argvall", p5_argv_all, "argv=o");
   PN file_vt = PN_VTABLE(PN_TFILE);
   potion_method(P->lobby, "p5open2", p5_open2, "spec=o");

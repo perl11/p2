@@ -1941,9 +1941,20 @@ static PN p5_qualify_call(Potion *P, PN m) {
 }
 /* $o->name(ARGS) steps of a method chain: EXPR[RECV, p5meth("name", (ARGS)), ...]; a bareword
  * Class receiver is the class name; SUPER::name resolves in the parents of the current package */
+static PN p5_flatten_multi(Potion *P, long lineno, PN line, PN list_ast);
+static int p5_arrayish(Potion *P, PN item);
 static PN p5_meth_msg(Potion *P, PN st) {
   PN args = PN_S(st, 1);
   PN l = args != PN_NIL ? args : potion_source(P, AST_LIST, PN_NIL, PN_NIL, PN_NIL, 0, PN_NIL);
+  if (args != PN_NIL && PN_PART(args) == AST_LIST && PN_IS_TUPLE(PN_S(args, 0))) { /* ->m(@a, qw(x y)): the arrays are spread, as for a sub call */
+    PN items = PN_S(args, 0);
+    if (PN_TUPLE_LEN(items) == 1 && p5_arrayish(P, PN_TUPLE_AT(items, 0)))
+      l = potion_source(P, AST_EXPR, PN_PUSH(PN_TUP(PN_TUPLE_AT(items, 0)), potion_source(P, AST_MSG, PN_STR("clone"), PN_NIL, PN_NIL, 0, PN_NIL)), PN_NIL, PN_NIL, 0, PN_NIL);
+    else if (PN_TUPLE_LEN(items) > 1) {
+      PN f = p5_flatten_multi(P, 0, PN_NIL, args);
+      if (f != args) l = f;
+    }
+  }
   PN name = PN_STR_LEN(PN_S(st, 0)) == 5 && !strcmp(PN_STR_PTR(PN_S(st, 0)), "p5dyn")
     ? potion_source(P, AST_EXPR, PN_TUP(PN_S(st, 2)), PN_NIL, PN_NIL, 0, PN_NIL) : p5_str_value(P, PN_S(st, 0));
   return potion_source(P, AST_MSG, PN_STR("p5meth"),
@@ -2889,8 +2900,21 @@ static PN p5_pad_args(Potion *P, PN name, PN items) {
 
 /* 'STMT while COND;' => while (COND) { STMT } (checked before each run, even
  * for do-blocks, unlike Perl). */
+/* is E a readline: EXPR[.., MSG p5readline | p5argvread] (<FH>, <$fh>, <>) */
+static int p5_is_readline(PN e) {
+  PN in, last;
+  if (!(PN_IS_PTR(e) && PN_VTYPE(e) == PN_TSOURCE && PN_PART(e) == AST_EXPR && PN_IS_TUPLE(PN_S(e, 0)) && PN_TUPLE_LEN(PN_S(e, 0)) >= 1)) return 0;
+  in = PN_S(e, 0);
+  last = PN_TUPLE_AT(in, PN_TUPLE_LEN(in) - 1);
+  return PN_IS_PTR(last) && PN_VTYPE(last) == PN_TSOURCE && PN_PART(last) == AST_MSG && PN_IS_STR(PN_S(last, 0)) &&
+         (!strcmp(PN_STR_PTR(PN_S(last, 0)), "p5readline") || !strcmp(PN_STR_PTR(PN_S(last, 0)), "p5argvread"));
+}
 static PN p5_while_mod(Potion *P, long lineno, PN line, PN cond, PN stmt) {
-  PN condlist = potion_source(P, AST_LIST, PN_TUP(cond), PN_NIL, PN_NIL, lineno, line);
+  PN condlist;
+  if (p5_is_readline(cond)) /* STMT while <FH>: while (defined($_ = <FH>)) */
+    cond = potion_source(P, AST_NEQ, potion_source(P, AST_ASSIGN, potion_source(P, AST_MSG, PN_STR("$_"), PN_NIL, PN_NIL, lineno, line), cond, PN_NIL, lineno, line),
+                         potion_source(P, AST_VALUE, PN_NIL, PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line);
+  condlist = potion_source(P, AST_LIST, PN_TUP(cond), PN_NIL, PN_NIL, lineno, line);
   PN body = potion_source(P, AST_BLOCK, PN_TUP(stmt), PN_NIL, PN_NIL, lineno, line);
   PN whilemsg = potion_source(P, AST_MSG, PN_while, condlist, body, lineno, line);
   return potion_source(P, AST_EXPR, PN_TUP(whilemsg), PN_NIL, PN_NIL, lineno, line);
@@ -3899,9 +3923,99 @@ static PN p5_code_ref(Potion *P, long lineno, PN line, PN name) {
                          PN_NIL, PN_NIL, lineno, line),
            PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
 }
+/* p2's own modules: used when @INC has no file of the name (roast5 sets @INC = '../lib'). Pure perl, parsed like a .pm file */
+static const struct { const char *rel, *src; } p5_builtin_mods[] = {
+  { "File/Spec.pm",
+    "package File::Spec;\n"
+    "sub devnull { return $^O eq 'MSWin32' ? 'nul' : '/dev/null'; }\n"
+    "sub curdir { return '.'; }\n"
+    "sub updir { return '..'; }\n"
+    "sub rootdir { return '/'; }\n"
+    "sub case_tolerant { return 0; }\n"
+    "sub tmpdir {\n"
+    "    my $d = $ENV{TMPDIR};\n"
+    "    return $d if defined $d && length($d) && -d $d;\n"
+    "    return '/tmp';\n"
+    "}\n"
+    "sub canonpath {\n"
+    "    my ($self, $path) = @_;\n"
+    "    return $path unless defined $path;\n"
+    "    $path =~ s|/{2,}|/|g;\n"
+    "    $path =~ s{(?:/\\.)+(?:/|\\z)}{/}g;\n"
+    "    $path =~ s|^(?:\\./)+||s unless $path eq \"./\";\n"
+    "    $path =~ s|^/(?:\\.\\./)+|/|;\n"
+    "    $path =~ s|^/\\.\\.$|/|;\n"
+    "    $path =~ s|/\\z|| unless $path eq \"/\";\n"
+    "    return $path;\n"
+    "}\n"
+    "sub catdir {\n"
+    "    my $self = shift;\n"
+    "    return $self->canonpath(join('/', @_, ''));\n"
+    "}\n"
+    "sub catfile {\n"
+    "    my $self = shift;\n"
+    "    my $file = $self->canonpath(pop @_);\n"
+    "    return $file unless @_;\n"
+    "    my $dir = $self->catdir(@_);\n"
+    "    $dir .= '/' unless substr($dir, -1) eq '/';\n"
+    "    return $dir . $file;\n"
+    "}\n"
+    "sub file_name_is_absolute {\n"
+    "    my ($self, $file) = @_;\n"
+    "    return $file =~ m{^/} ? 1 : 0;\n"
+    "}\n"
+    "sub splitdir {\n"
+    "    my ($self, $dirs) = @_;\n"
+    "    return split m{/}, $dirs, -1;\n"
+    "}\n"
+    "sub splitpath {\n"
+    "    my ($self, $path, $nofile) = @_;\n"
+    "    my ($volume, $directory, $file) = ('', '', '');\n"
+    "    if ($nofile) { $directory = $path; }\n"
+    "    else {\n"
+    "        $path =~ m{^ ( (?: .* / (?: \\.\\.?\\z )? )? ) ([^/]*) }xs;\n"
+    "        $directory = $1;\n"
+    "        $file = $2;\n"
+    "    }\n"
+    "    return ($volume, $directory, $file);\n"
+    "}\n"
+    "sub catpath {\n"
+    "    my ($self, $volume, $directory, $file) = @_;\n"
+    "    if ($directory ne '' && $file ne '' && substr($directory, -1) ne '/' && substr($file, 0, 1) ne '/') {\n"
+    "        $directory .= \"/$file\";\n"
+    "    } else {\n"
+    "        $directory .= $file;\n"
+    "    }\n"
+    "    return $directory;\n"
+    "}\n"
+    "sub no_upwards {\n"
+    "    my $self = shift;\n"
+    "    return grep { !/^\\.{1,2}\\z/s } @_;\n"
+    "}\n"
+    "sub path {\n"
+    "    my $p = defined $ENV{PATH} ? $ENV{PATH} : '';\n"
+    "    return map { $_ eq '' ? '.' : $_ } split /:/, $p, -1;\n"
+    "}\n"
+    "sub rel2abs {\n"
+    "    my ($self, $path, $base) = @_;\n"
+    "    return $self->canonpath($path) if $self->file_name_is_absolute($path);\n"
+    "    if (!defined $base || $base eq '') {\n"
+    "        $base = `pwd`;\n"
+    "        chomp $base;\n"
+    "    }\n"
+    "    return $self->catdir($base, $path);\n"
+    "}\n"
+    "1;\n" },
+  { 0, 0 }
+};
+static const char *p5_builtin_module(const char *rel) {
+  int i;
+  for (i = 0; p5_builtin_mods[i].rel; i++) if (!strcmp(p5_builtin_mods[i].rel, rel)) return p5_builtin_mods[i].src;
+  return NULL;
+}
 static PN p5_use_module(Potion *P, long lineno, PN line, PN name, const char *lt, long ll, int import) {
   char mod[96], rel[128], *path, *src, *text, *d;
-  const char *s;
+  const char *s, *bsrc;
   int k, seen = 0;
   PN stmts = PN_TUP0(), code;
   if (!PN_IS_STR(name) || PN_STR_LEN(name) == 0 || PN_STR_LEN(name) >= (long)sizeof mod) return p5_modname_stmt(P, lineno, line, name, 0);
@@ -3911,18 +4025,23 @@ static PN p5_use_module(Potion *P, long lineno, PN line, PN name, const char *lt
   }
   strcpy(d, ".pm");
   path = potion_find_require(P, rel);
+  bsrc = path ? NULL : p5_builtin_module(rel);
+  if (bsrc) { path = malloc(strlen(rel) + 9); sprintf(path, "builtin:%s", rel); }
   if (!path) return p5_modname_stmt(P, lineno, line, name, 0);
   for (k = 0; k < p5_mods_n; k++) if (!strcmp(p5_mods_loaded[k], mod)) seen = 1;
   if (!seen) {
-    FILE *fp = fopen(path, "rb");
+    FILE *fp = bsrc ? NULL : fopen(path, "rb");
     long sz;
     if (p5_mods_n < 128) strcpy(p5_mods_loaded[p5_mods_n++], mod);
-    if (!fp) { free(path); return PN_TUP0(); }
-    fseek(fp, 0, SEEK_END); sz = ftell(fp); fseek(fp, 0, SEEK_SET);
-    src = malloc(sz + 1);
-    if (!src || fread(src, 1, sz, fp) != (size_t)sz) { fclose(fp); free(src); free(path); return PN_TUP0(); }
-    fclose(fp);
-    src[sz] = 0;
+    if (bsrc) { sz = (long)strlen(bsrc); src = malloc(sz + 1); memcpy(src, bsrc, sz + 1); }
+    else {
+      if (!fp) { free(path); return PN_TUP0(); }
+      fseek(fp, 0, SEEK_END); sz = ftell(fp); fseek(fp, 0, SEEK_SET);
+      src = malloc(sz + 1);
+      if (!src || fread(src, 1, sz, fp) != (size_t)sz) { fclose(fp); free(src); free(path); return PN_TUP0(); }
+      fclose(fp);
+      src[sz] = 0;
+    }
     p5_note_args(P); /* the module's subs may read @_ and get called from anywhere */
     p5_xs_preload(P, src, mod);
     { int outer = p5_soft_parse;
@@ -6944,7 +7063,9 @@ expr = o:fhop - "STDERR" !utfw - l:listexprs
         { $$ = PN_AST(EXPR, PN_PUSH(PN_TUP(h), PN_AST(MSG, PN_STR("p5eof")))) }
     | "eof" !utfw - h:fhval !(- comma)
         { $$ = PN_AST(EXPR, PN_PUSH(PN_TUP(h), PN_AST(MSG, PN_STR("p5eof")))) }
-    | "eof" !utfw - ('(' - ')' -)? !'=>'   # no handle: the last one read
+    | "eof" !utfw - '(' - ')' - !'=>'   # eof(): the end of the last <> file
+        { $$ = PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5argveof"), PN_AST(LIST, PN_TUP(PN_AST(MSG, PN_STR("@ARGV"))))))) }
+    | "eof" !utfw - !'=>'   # no handle: the last one read
         { $$ = PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5eofl"), PN_AST(LIST, PN_TUP0())))) }
     | r:readline            { $$ = r }
     | "scalar" !utfw - list-start - MY? l:listvar assign e2:eqs - list-end -   # scalar(my @x = LIST): the count
