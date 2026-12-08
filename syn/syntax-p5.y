@@ -8528,7 +8528,7 @@ listvar = < '@' i:gid > - { PN vn = p5_vn(P, "@", i); p5_see(PN_STR_PTR(vn), PN_
         # @{ *glob }: the array slot of the glob
         | '@{' - g:globvar - '}' - { PN name = PN_S(g, 0); $$ = PN_AST(MSG, PN_STRCAT("@", PN_STR_PTR(name) + 1)) }
         # @{ EXPR }: arrays are tuples, the reference already is the array
-        | '@{' - e:eqs - '}' - { $$ = p5_aref(P, G->lineno, P->line, e) }
+        | '@{' - (';' -)? e:eqs - '}' - { $$ = p5_aref(P, G->lineno, P->line, e) }   # @{; EXPR}: a block that starts with an empty statement
 hashvar = '%+' - { $$ = PN_AST(MSG, PN_STR("%+")) }
         | '%-' !( [0-9=] | '-' ) - { $$ = PN_AST(MSG, PN_STR("%-")) }   # %-: all the groups of each name
         | '%^H' !utfw - { $$ = PN_AST(MSG, PN_STR("%^H")) }
@@ -8547,6 +8547,7 @@ globvar = < '*' i:gid '::' > - { PN nm = PN_STRCAT(PN_STR_PTR(i), "::"); $$ = p5
         | < '*' i:gid > - { $$ = p5_glob_ast(P, G->lineno, P->line, i, PN_STR("")); }
         | < '*' i:id > - { $$ = p5_glob_ast(P, G->lineno, P->line, i, PN_STR("")); }
         | < '*' i:digitname > - { $$ = p5_glob_ast(P, G->lineno, P->line, i, PN_STR("")); }   # *1: the glob of $1
+        | '**' &(- (semi | ',' | ')' | '}' | '{' | !.)) - { $$ = p5_glob_ast(P, G->lineno, P->line, PN_STR("*"), PN_STR("")); }   # **: the glob named "*" (only where no operand follows: a ** b is a power)
 listel  = < '$-' '[' - i:eqs - ']' > -          # $-[N], $+[N]: where group N of the last match started / ended
           { $$ = PN_AST2(MSG, PN_STR("@-"), PN_AST(LIST, PN_TUP(p5_index(P, i)))) }
         | < '$+' '[' - i:eqs - ']' > -
