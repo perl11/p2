@@ -134,6 +134,60 @@ static PN p5_do(Potion *P, PN cl, PN self, PN block) {
   return PN_CLOSURE_CALL2(P, block, P->lobby, PN_NIL);
 }
 
+/* do FILE: the file (a relative name that does not start with ./ or ../ is searched in @INC) compiled and
+ * run like an eval STRING; its last value, undef with $! when it cannot be read */
+static PN p5_dofile(Potion *P, PN cl, PN self, PN file) {
+  char path[4096], *src;
+  FILE *fp = NULL;
+  long sz;
+  PN code;
+  if (PN_TYPE(file) == PN_TCLOSURE) return p5_do(P, cl, self, file);
+  file = p5_tostr(P, file);
+  if (!PN_IS_STR(file) || PN_STR_LEN(file) == 0 || PN_STR_LEN(file) >= (long)sizeof path - 1) return PN_NIL;
+  snprintf(path, sizeof path, "%s", PN_STR_PTR(file));
+  { int explicit = path[0] == '/' || !strncmp(path, "./", 2) || !strncmp(path, "../", 3);
+  if (explicit) fp = fopen(path, "rb");
+  if (!fp) { /* @INC: its directories for a relative name, its code hooks for any */
+    PN inc = potion_send(P->lobby, PN_STR("@INC"));
+    PN_SIZE i;
+    char rel[4096];
+    snprintf(rel, sizeof rel, "%s", path);
+    for (i = 0; PN_IS_TUPLE(inc) && i < PN_TUPLE_LEN(inc) && !fp; i++) {
+      PN d = PN_TUPLE_AT(inc, i);
+      if (PN_TYPE(d) == PN_TCLOSURE) { /* an @INC hook: $hook->($hook, $file) may return a handle to read the code from */
+        PN fh = p5_call_method(P, d, d, PN_PUSH(PN_TUP(d), potion_str(P, rel)));
+        if (PN_IS_TUPLE(fh) && PN_TUPLE_LEN(fh) > 0) fh = PN_TUPLE_AT(fh, 0); /* the first value returned */
+        if (PN_IS_PTR(fh) && PN_VTYPE(fh) == PN_TFILE) {
+          PN lines = potion_send(fh, PN_STR("p5readall"));
+          PN_SIZE k;
+          size_t tot = 0, o = 0;
+          char *buf;
+          for (k = 0; PN_IS_TUPLE(lines) && k < PN_TUPLE_LEN(lines); k++) if (PN_IS_STR(PN_TUPLE_AT(lines, k))) tot += PN_STR_LEN(PN_TUPLE_AT(lines, k));
+          buf = malloc(tot + 1);
+          for (k = 0; PN_IS_TUPLE(lines) && k < PN_TUPLE_LEN(lines); k++) {
+            PN s = PN_TUPLE_AT(lines, k);
+            if (PN_IS_STR(s)) { memcpy(buf + o, PN_STR_PTR(s), PN_STR_LEN(s)); o += PN_STR_LEN(s); }
+          }
+          { PN code = potion_str2(P, buf, o); free(buf); return p5_evalstr(P, cl, code); }
+        }
+        continue;
+      }
+      if (!PN_IS_STR(d) || explicit) continue;
+      snprintf(path, sizeof path, "%s/%s", PN_STR_PTR(d), rel);
+      fp = fopen(path, "rb");
+    }
+    if (!fp && !explicit) { snprintf(path, sizeof path, "%s", rel); fp = fopen(path, "rb"); }
+  } }
+  if (!fp) { potion_define_global(P, PN_STR("$!"), PN_STR(strerror(errno))); return PN_NIL; }
+  fseek(fp, 0, SEEK_END); sz = ftell(fp); fseek(fp, 0, SEEK_SET);
+  src = malloc(sz + 1);
+  if (!src || fread(src, 1, sz, fp) != (size_t)sz) { fclose(fp); free(src); return PN_NIL; }
+  fclose(fp);
+  code = potion_str2(P, src, sz);
+  free(src);
+  return p5_evalstr(P, cl, code);
+}
+
 /* the position of the statement being run (p5setloc is the first part of a statement that calls die or warn) */
 static PN p5_locfile = PN_NIL;
 static long p5_locline;
@@ -413,6 +467,7 @@ void p5_eval_init(Potion *P) {
   potion_method(P->lobby, "p5evalstr", p5_evalstr, 0);
   potion_method(P->lobby, "p5synfail", p5_synfail, "msg=o,line=o");
   potion_method(P->lobby, "p5do", p5_do, "block=&");
+  potion_method(P->lobby, "do", p5_dofile, "file=o");
   potion_method(P->lobby, "caller", p5_caller, 0);
   potion_method(P->lobby, "die",  p5_die, "|msg=o");
   potion_method(P->lobby, "p5setloc", p5_setloc, "file=o,line=o");

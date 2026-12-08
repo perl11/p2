@@ -26,6 +26,7 @@ void p5_glob_init(Potion *P);
 void p5_tie_init(Potion *P);
 void p5_pack_init(Potion *P);
 void p5_xs_init(Potion *P); /* XSLoader::load, DynaLoader::bootstrap (lib/p5/p5xs.c) */
+void p5_format_init(Potion *P); /* format, write, formline (lib/p5/p5format.c) */
 PN p5_sub_get(Potion *P, PN name); /* a named sub of the registry ("Pkg::name"), or nil */
 void p5_sub_set(Potion *P, PN name, PN closure); /* register a named sub */
 void p5_sub_del(Potion *P, PN name); /* undef *Pkg::name: forget the sub */

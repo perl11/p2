@@ -781,6 +781,19 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   the test, NEVER re-pin the raw observed order (keys-sub-arg.p2 was re-pinned to
   one observed order and failed exactly under `make test.p2`).
 
+- **Formats (p5)** (`p5_expand_formats`/`p5_fmt_expand`/`p5_fmt_line` in `syn/syntax-p5.y`, runtime `lib/p5/p5format.c`): a pre-parse
+  rewrite (line numbers kept) turns `format NAME = .. .` into `p5format('NAME', sub { .. })` that formats each picture line with
+  `p5formline(PIC, [ARGS])`; the rests of `^` fields are assigned back to their variables, `~~` lines loop. The declaration is also
+  hoisted to the program start (perl compiles formats), the in-place one re-registers with the right lexicals. `$v = $v;` before the
+  closure binds every plain scalar of the body (a variable first assigned after the format would be a fresh local the closure does
+  not see). `write`, `write FH`, `write($fh)`, `$~`, `$^`/`NAME_TOP` (once per handle), `formline`, `$^A`. Open: `*X{FORMAT}` and
+  `*X = *Y{FORMAT}`, per-handle `$~`/`$^`, `$=`/`$-` pages, formats in an eval STRING see no variables of the program (the eval
+  string limit), "Repeated format line will never terminate", `select` of a format.
+- **`f LIST and X`**: `and`/`or`/`xor` end the arguments of a call without parentheses (`p5_nw_push`/`p5_nw_word_ok`: the start of
+  the argument list is on a stack, a word operator is taken only inside brackets of the list; the stack top is part of the packrat
+  memo key, `p5_bm_qd`). Only the user sub call form (`c:call - listexprs`); builtins without parens still take them inside.
+  Exposed bugs that the old precedence hid: `do FILE` (now `p5_dofile` in lib/p5/p5eval.c, @INC dirs and code hooks),
+  `open "12", ..` (a string as handle name: open), `do $fh` (op/incfilter.t: open).
 - **Strings and blocks (p5):** `"\Q..\E"`, `\U`, `\L` wrap the pieces of a double quoted string in quotemeta/uc/lc (markers in
   `P->dqpieces`, `p5_dq_finish`); `\u`/`\l` (one character, also before `\L..\E`) work; `@{[ EXPR ]}` interpolates (text up to the first `]}`). `map`/`grep` blocks get `$_` as a closure parameter. `{ BODY } continue { CB }`
   on a bare block is a once-loop (`p5_bare_cont`); the continue block is inlined into the loop test, so a `return` in it leaves the sub. `sub NAME(&@)` is noted by the line pre-scan (`p5_blocksubs`) and `NAME BLOCK LIST` becomes

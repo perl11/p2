@@ -22,6 +22,9 @@ static int p5_bm_begin(struct _GREG *G, int id);
 static int p5_bm_done(struct _GREG *G, int ok);
 static void p5_bm_reset(struct _GREG *G);
 static int p5_lb_bare_block_guard(struct _GREG *G);
+static int p5_nw_push(struct _GREG *G);
+static int p5_nw_pop(int ok);
+static int p5_nw_word_ok(struct _GREG *G);
 #include <ctype.h>
 #ifndef P2
 # define P2
@@ -155,7 +158,7 @@ static int p5_find_heredoc(const char *input, long from, long end, int *quote_st
       continue;
     }
     if (quote) {
-      if (c == '\\' && quote == '"' && i + 1 < end) i += 2;
+      if (c == '\\' && i + 1 < end) i += 2; /* "\"" and '\'' */
       else {
         if (c == quote) quote = 0;
         i++;
@@ -565,6 +568,273 @@ static PN p5_expand_constants(Potion *P, PN code) {
   { PN r = PN_STRN(out.p, out.len); free(out.p); return r; }
 }
 
+/* `format NAME =` .. `.` (a pre-parse rewrite like the heredocs, line numbers kept): the declaration
+ * becomes p5format('NAME', sub { .. }), a closure at the place of the format that formats every
+ * picture line with p5formline(PICTURE, [ARGS]) (lib/p5/p5format.c) and returns the text. The
+ * remaining text of a ^ field is stored back into its argument; a `~~` line repeats while its
+ * fields have text. Heredoc bodies are skipped (an eval <<'EOF' of a format is expanded when it runs). */
+static void p5_fmt_q(P5Text *o, const char *s, long n) { /* a single quoted perl string */
+  long i;
+  p5_text_add(o, "'", 1);
+  for (i = 0; i < n; i++) {
+    if (s[i] == 0) { p5_text_add(o, "' . \"\\0\" . '", 12); continue; } /* a NUL is no source text */
+    if (s[i] == '\\' || s[i] == '\'') p5_text_add(o, "\\", 1);
+    p5_text_add(o, s + i, 1);
+  }
+  p5_text_add(o, "'", 1);
+}
+/* the top level comma separated items of s[0..n): their start and end offsets */
+static int p5_fmt_items(const char *s, long n, long *as, long *ae, int max) {
+  int k = 0, depth = 0;
+  long i, st = 0;
+  for (i = 0; i <= n && k < max; i++) {
+    char c = i < n ? s[i] : ',';
+    if (i < n && (c == '\'' || c == '"')) { i++; while (i < n && s[i] != c) { if (s[i] == '\\') i++; i++; } continue; }
+    if (c == '(' || c == '[' || c == '{') depth++;
+    else if (c == ')' || c == ']' || c == '}') depth--;
+    else if (c == ',' && depth == 0) {
+      long a = st, e = i;
+      while (a < e && isspace((unsigned char)s[a])) a++;
+      while (e > a && isspace((unsigned char)s[e - 1])) e--;
+      as[k] = a; ae[k] = e; k++;
+      st = i + 1;
+    }
+  }
+  return k;
+}
+/* are the quotes and brackets of s[0..n) closed (an argument line may continue on the next lines) */
+static int p5_fmt_balanced(const char *s, long n) {
+  int depth = 0;
+  long i;
+  for (i = 0; i < n; i++) {
+    char c = s[i];
+    if (c == '\\') { i++; continue; }
+    if (c == '\'' || c == '"') { i++; while (i < n && s[i] != c) { if (s[i] == '\\') i++; i++; } if (i >= n) return 0; continue; }
+    if (c == '(' || c == '[' || c == '{') depth++;
+    else if (c == ')' || c == ']' || c == '}') depth--;
+  }
+  return depth <= 0;
+}
+static int p5_fmt_expand(const char *in, long len, P5Text *outp);
+static void p5_fmt_line(P5Text *o, const char *pic, long pn, const char *args, long an) {
+  long as[64], ae[64];
+  int carets[64], nc = 0, nf = 0, k, rep = 0;
+  long i, t = 0;
+  while (t < an && isspace((unsigned char)args[t])) t++;
+  if (an - t >= 6 && !strncmp(args + t, "return", 6) && (an - t == 6 || !isalnum((unsigned char)args[t + 6]))) {
+    p5_text_add(o, " return 0;", 10); /* `return` as an argument ends the format: write fails */
+    return;
+  }
+  for (i = 0; i < pn; i++) {
+    if (pic[i] == '~' && i + 1 < pn && pic[i + 1] == '~') rep = 1;
+    if (pic[i] == '@' || pic[i] == '^') { if (pic[i] == '^' && nc < 64) carets[nc++] = nf; nf++; }
+  }
+  { const char *h = rep ? " { my $__fn = 0; while (1) { my @__fr = p5formline(" : " { my @__fr = p5formline(";
+    p5_text_add(o, h, (long)strlen(h)); }
+  p5_fmt_q(o, pic, pn);
+  { int semi = 0, depth = 0; /* statements in the arguments (`close FH; undef *F`): a do block, its last value */
+    long j;
+    for (j = 0; j < an; j++) {
+      char ch = args[j];
+      if (ch == '\\') { j++; continue; }
+      if (ch == '\'' || ch == '"') { j++; while (j < an && args[j] != ch) { if (args[j] == '\\') j++; j++; } continue; }
+      if (ch == '(' || ch == '[' || ch == '{') depth++;
+      else if (ch == ')' || ch == ']' || ch == '}') depth--;
+      else if (ch == ';' && depth == 0) semi = 1;
+    }
+    p5_text_add(o, semi ? ", [do { " : ", [", semi ? 8 : 3);
+    if (an) {
+      P5Text sub = {0, 0, 0};
+      char *a = malloc(an + 1);
+      memcpy(a, args, an); a[an] = 0;
+      if (strstr(a, "format") && p5_fmt_expand(a, an, &sub) && sub.p) p5_text_add(o, sub.p, sub.len); /* a format declared in the arguments */
+      else p5_text_add(o, args, an);
+      free(sub.p); free(a);
+    }
+    p5_text_add(o, semi ? " }]); " : "]); ", semi ? 6 : 4); }
+  if (rep) p5_text_add(o, "last if $__fr[0] eq ''; ", 24);
+  p5_text_add(o, "$__fo .= $__fr[0]; ", 19);
+  if (nc) {
+    int n = p5_fmt_items(args, an, as, ae, 64);
+    for (k = 0; k < nc; k++) {
+      char idx[32];
+      if (carets[k] >= n || args[as[carets[k]]] != '$') continue; /* only a variable takes the rest */
+      p5_text_add(o, args + as[carets[k]], ae[carets[k]] - as[carets[k]]);
+      snprintf(idx, sizeof idx, " = $__fr[%d]; ", k + 1);
+      p5_text_add(o, idx, (long)strlen(idx));
+    }
+  }
+  if (rep) p5_text_add(o, "last if ++$__fn > 500; }", 24);
+  p5_text_add(o, " }", 2);
+}
+static int p5_fmt_expand(const char *in, long len, P5Text *outp);
+static PN p5_expand_formats(Potion *P, PN code) {
+  long len = (long)PN_STR_LEN(code);
+  P5Text out = {0, 0, 0};
+  char *in;
+  int changed;
+  PN r;
+  if (!strstr(PN_STR_PTR(code), "format")) return code;
+  in = malloc((size_t)len + 1);
+  if (!in) return code;
+  memcpy(in, PN_STR_PTR(code), (size_t)len);
+  in[len] = 0;
+  changed = p5_fmt_expand(in, len, &out);
+  free(in);
+  if (!changed || !out.p) { free(out.p); return code; }
+  r = PN_STRN(out.p, out.len);
+  free(out.p);
+  return r;
+}
+#define out (*outp)
+static int p5_fmt_expand(const char *in, long len, P5Text *outp) {
+  long pos = 0;
+  char hd[64] = "";
+  int in_pod = 0, changed = 0, qs = 0;
+  P5Text hoist = {0, 0, 0}; /* the declarations again at the start: a format exists before its line runs (perl compiles it) */
+  while (pos < len) {
+    long e = pos, k = pos, na, nb;
+    while (e < len && in[e] != '\n') e++;
+    if (hd[0]) { /* a heredoc body: up to its terminator line */
+      long t = pos;
+      while (t < e && (in[t] == ' ' || in[t] == '\t')) t++;
+      if ((long)strlen(hd) == e - t - (e > t && in[e - 1] == '\r') && !strncmp(in + t, hd, strlen(hd))) hd[0] = 0;
+      goto copy;
+    }
+    if (in[pos] == '=' && isalpha((unsigned char)in[pos + 1])) in_pod = strncmp(in + pos, "=cut", 4) != 0;
+    if (in_pod) goto copy;
+    if (!strncmp(in + pos, "__END__", 7) || !strncmp(in + pos, "__DATA__", 8)) break;
+    { /* the quote state at the line start (a format inside a q|..| string is text), and the heredoc of the line */
+      int qs0 = qs;
+      long from = pos;
+      P5Heredoc h;
+      while (from < e && p5_find_heredoc(in, from, e, &qs, &h)) {
+        if (h.tag_len > 0 && h.tag_len < (long)sizeof hd) { memcpy(hd, in + h.tag_start, h.tag_len); hd[h.tag_len] = 0; }
+        from = h.end;
+      }
+      if (qs0) goto copy;
+    }
+    while (k < e && (in[k] == ' ' || in[k] == '\t')) k++;
+    if (!strncmp(in + k, "format", 6) && (in[k + 6] == ' ' || in[k + 6] == '\t' || in[k + 6] == '=')) {
+      long q = k + 6, b, end = -1, nl = 0;
+      while (q < e && (in[q] == ' ' || in[q] == '\t')) q++;
+      na = q;
+      while (q < e && (isalnum((unsigned char)in[q]) || in[q] == '_' || in[q] == ':' || in[q] == '\'')) q++;
+      nb = q;
+      while (q < e && (in[q] == ' ' || in[q] == '\t')) q++;
+      if (q < e && in[q] == '=') {
+        q++;
+        while (q < e && (in[q] == ' ' || in[q] == '\t' || in[q] == '\r')) q++;
+      } else q = -1;
+      if (q == e) { /* the body: lines up to a lone "." */
+        int nest = 0; /* a format declared in the { } arguments of another one */
+        b = e + 1;
+        while (b < len) {
+          long le = b, t, f = b;
+          while (le < len && in[le] != '\n') le++;
+          t = le;
+          while (t > b && (in[t - 1] == ' ' || in[t - 1] == '\t' || in[t - 1] == '\r')) t--;
+          while (f < t && (in[f] == ' ' || in[f] == '\t')) f++;
+          if (t - f > 7 && !strncmp(in + f, "format", 6) && (in[f + 6] == ' ' || in[f + 6] == '\t') && in[t - 1] == '=') nest++;
+          if (t - b == 1 && in[b] == '.') { if (nest == 0) { end = le; break; } nest--; }
+          b = le + 1;
+        }
+        if (end < 0) { /* no "." line: the rest is the body, perl's compile error */
+          p5_text_add(&out, "die \"Format not terminated\";\n", 29);
+          free(hoist.p);
+          return 1;
+        }
+      }
+      if (end >= 0) {
+        long l = e + 1, ostart = out.len;
+        { /* `$v = $v;` for each plain scalar of the body: a variable first assigned after the format (a package
+           * variable in perl) must exist before the closure is made, or the closure does not see it */
+          long z = e + 1, cnt = 0;
+          char seen[2048] = " ";
+          while (z < end) {
+            if (in[z] == '$' && (isalpha((unsigned char)in[z + 1]) || in[z + 1] == '_') && in[z - 1] != '\\' && in[z - 1] != '$') {
+              long s = z + 1, t = s;
+              while (t < end && (isalnum((unsigned char)in[t]) || in[t] == '_')) t++;
+              if (t - s < 64 && in[t] != '[' && in[t] != '{' && in[t] != ':' && !(t - s == 1 && in[s] == '_') && cnt < 30) {
+                char nm[70];
+                snprintf(nm, sizeof nm, " %.*s ", (int)(t - s), in + s);
+                if (!strstr(seen, nm) && strlen(seen) + strlen(nm) < sizeof seen) {
+                  strcat(seen, nm + 1);
+                  p5_text_add(&out, "$", 1); p5_text_add(&out, in + s, t - s);
+                  p5_text_add(&out, " = $", 4); p5_text_add(&out, in + s, t - s); p5_text_add(&out, "; ", 2);
+                  cnt++;
+                }
+              }
+              z = t;
+              continue;
+            }
+            z++;
+          }
+        }
+        p5_text_add(&out, "p5format(", 9);
+        if (nb > na) p5_fmt_q(&out, in + na, nb - na); else p5_text_add(&out, "'STDOUT'", 8);
+        p5_text_add(&out, ", sub { my $__fo = '';", 22);
+        while (l < len) {
+          long le = l, pe;
+          while (le < len && in[le] != '\n') le++;
+          pe = le; if (pe > l && in[pe - 1] == '\r') pe--;
+          if (le >= end && pe - l <= 2 && in[l] == '.') break;
+          if (in[l] == '#') { l = le + 1; continue; } /* a comment line */
+          { long z, fields = 0;
+            for (z = l; z < pe; z++) if (in[z] == '@' || in[z] == '^') fields = 1;
+            if (!fields) { p5_fmt_line(&out, in + l, pe - l, "", 0); l = le + 1; continue; }
+          }
+          { long a = le + 1, ae2 = a, t; /* the argument line, or a { } block of lines */
+            while (ae2 < len && in[ae2] != '\n') ae2++;
+            t = a; while (t < ae2 && isspace((unsigned char)in[t])) t++;
+            if (t < ae2 && in[t] == '{') {
+              int depth = 0;
+              long c = t;
+              for (; c < end; c++) {
+                if (in[c] == '{') depth++;
+                else if (in[c] == '}' && --depth == 0) break;
+              }
+              p5_fmt_line(&out, in + l, pe - l, in + t + 1, c - t - 1);
+              while (ae2 < c) { ae2++; while (ae2 < len && in[ae2] != '\n') ae2++; }
+            } else {
+              while (!p5_fmt_balanced(in + a, ae2 - a) && ae2 + 1 < end) { ae2++; while (ae2 < len && in[ae2] != '\n') ae2++; }
+              p5_fmt_line(&out, in + l, pe - l, in + a, ae2 - a);
+            }
+            l = ae2 + 1;
+          }
+        }
+        p5_text_add(&out, " $__fo });", 10);
+        { long z;
+          for (z = ostart; z < out.len; z++) p5_text_add(&hoist, out.p[z] == '\n' ? " " : out.p + z, 1);
+          p5_text_add(&hoist, " ", 1); }
+        for (l = pos; l < end; l++) if (in[l] == '\n') nl++;
+        for (l = ostart; l < out.len; l++) if (out.p[l] == '\n') nl--; /* newlines of a multi-line argument */
+        { long z; for (z = 0; z < nl; z++) p5_text_add(&out, "\n", 1); }
+        pos = end; /* the newline after the "." is copied with the next line */
+        if (pos < len && in[pos] == '\n') { p5_text_add(&out, "\n", 1); pos++; }
+        changed = 1;
+        continue;
+      }
+    }
+  copy:
+    p5_text_add(&out, in + pos, (e < len ? e + 1 : len) - pos);
+    pos = e < len ? e + 1 : len;
+  }
+  if (pos < len) p5_text_add(&out, in + pos, len - pos);
+  if (hoist.len && out.p) { /* after a #! line, before everything else */
+    P5Text fin = {0, 0, 0};
+    long first = 0;
+    if (out.len > 2 && out.p[0] == '#' && out.p[1] == '!') { while (first < out.len && out.p[first] != '\n') first++; if (first < out.len) first++; }
+    p5_text_add(&fin, out.p, first);
+    p5_text_add(&fin, hoist.p, hoist.len);
+    p5_text_add(&fin, out.p + first, out.len - first);
+    free(out.p);
+    out = fin;
+  }
+  free(hoist.p);
+  return changed;
+}
+#undef out
 /* Perl heredoc bodies occur after the complete introducer line, which a PEG
  * expression rule cannot consume in-place. Rewrite each introducer to the
  * equivalent existing single/double-quoted form before parsing, consuming
@@ -1052,6 +1322,24 @@ static PN p5_tie_aggr(Potion *P, long lineno, PN line, PN a) {
     }
   }
   return a;
+}
+/* write / write FH / write($fh): p5writefmt(NAME, HANDLE); a bareword handle names its format, nil is the selected one */
+static PN p5_write_ast(Potion *P, long lineno, PN line, PN fh) {
+  PN nm = potion_source(P, AST_VALUE, PN_NIL, PN_NIL, PN_NIL, lineno, line);
+  if (fh == PN_NIL) fh = potion_source(P, AST_VALUE, PN_NIL, PN_NIL, PN_NIL, lineno, line);
+  else if (PN_IS_PTR(fh) && PN_VTYPE(fh) == PN_TSOURCE && PN_PART(fh) == AST_MSG && PN_IS_STR(PN_S(fh, 0)) &&
+           PN_STR_LEN(PN_S(fh, 0)) > 1 && PN_STR_PTR(PN_S(fh, 0))[0] == '*')
+    nm = potion_source(P, AST_VALUE, PN_STRN(PN_STR_PTR(PN_S(fh, 0)) + 1, PN_STR_LEN(PN_S(fh, 0)) - 1), PN_NIL, PN_NIL, lineno, line);
+  return potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5writefmt"),
+           potion_source(P, AST_LIST, PN_PUSH(PN_TUP(nm), fh), PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
+}
+/* formline PICTURE, LIST: p5formlinea(PICTURE, [LIST]) */
+static PN p5_list_items(Potion *P, long lineno, PN line, PN s);
+static PN p5_formline_ast(Potion *P, long lineno, PN line, PN pic, PN items) {
+  PN l = items == PN_NIL ? potion_source(P, AST_LIST, PN_NIL, PN_NIL, PN_NIL, lineno, line) : p5_list_items(P, lineno, line, items);
+  PN arr = potion_source(P, AST_EXPR, PN_PUSH(PN_TUP(l), potion_source(P, AST_MSG, PN_STR("clone"), PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
+  return potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5formlinea"),
+           potion_source(P, AST_LIST, PN_PUSH(PN_TUP(pic), arr), PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
 }
 /* read(FH, $buf, LEN, OFF): $buf = FH.p5readbuf($buf, LEN, OFF), the value is the byte count */
 static PN p5_read_ast(Potion *P, long lineno, PN line, PN fh, PN var, PN len, PN off) {
@@ -3341,11 +3629,26 @@ static PN p5_phase_set(Potion *P, const char *name) {
   return potion_source(P, AST_ASSIGN, potion_source(P, AST_MSG, PN_STR("$^GLOBAL_PHASE"), PN_NIL, PN_NIL, 0, PN_NIL),
                        potion_source(P, AST_VALUE, PN_STR(name), PN_NIL, PN_NIL, 0, PN_NIL), PN_NIL, 0, PN_NIL);
 }
+static int p5_main_done; /* the main program is parsed: a later parse of depth 1 is an eval STRING / do FILE at run time */
+static PN p5_end_append_all(Potion *P, PN stmts);
 static PN p5_end_append(Potion *P, PN stmts) {
-  PN_SIZE i, n;
+  PN_SIZE i;
   PN out;
+  int runtime = p5_main_done;
+  if (p5_parse_depth <= 1) p5_main_done = 1;
   if (!p5_end_rooted || p5_parse_depth > 1) return stmts;
   if (PN_TUPLE_LEN(p5_end_blocks) == 0 && PN_TUPLE_LEN(p5_check_blocks) == 0 && PN_TUPLE_LEN(p5_init_blocks) == 0 && !p5_phase_used) return stmts;
+  if (runtime && PN_IS_TUPLE(stmts) && PN_TUPLE_LEN(stmts) > 0) { /* the value of a do FILE / eval STRING is its last statement: the blocks go before it */
+    PN last = PN_TUPLE_AT(stmts, PN_TUPLE_LEN(stmts) - 1), rest = PN_TUP0();
+    for (i = 0; i + 1 < PN_TUPLE_LEN(stmts); i++) rest = PN_PUSH(rest, PN_TUPLE_AT(stmts, i));
+    out = p5_end_append_all(P, rest);
+    return PN_PUSH(out, last);
+  }
+  return p5_end_append_all(P, stmts);
+}
+static PN p5_end_append_all(Potion *P, PN stmts) {
+  PN_SIZE i, n;
+  PN out;
   out = PN_TUP0();
   if (p5_phase_used) out = PN_PUSH(out, p5_phase_set(P, "CHECK"));
   n = PN_TUPLE_LEN(p5_check_blocks);
@@ -3697,6 +4000,17 @@ static PN p5_cond(Potion *P, long lineno, PN line, PN e) {
     return potion_source(P, AST_EXPR, PN_PUSH(PN_TUP(m),
              potion_source(P, AST_MSG, PN_STR("p5alen"), PN_NIL, PN_NIL, lineno, line)),
              PN_NIL, PN_NIL, lineno, line);
+  }
+  { PN w = u, m; /* @$r / @{EXPR} in scalar context: the length */
+    while (PN_IS_PTR(w) && PN_VTYPE(w) == PN_TSOURCE && PN_PART(w) == AST_EXPR && PN_IS_TUPLE(PN_S(w, 0)) && PN_TUPLE_LEN(PN_S(w, 0)) == 1 &&
+           PN_IS_PTR(PN_TUPLE_AT(PN_S(w, 0), 0)) && PN_VTYPE(PN_TUPLE_AT(PN_S(w, 0), 0)) == PN_TSOURCE && PN_PART(PN_TUPLE_AT(PN_S(w, 0), 0)) == AST_EXPR)
+      w = PN_TUPLE_AT(PN_S(w, 0), 0);
+    if (PN_IS_PTR(w) && PN_VTYPE(w) == PN_TSOURCE && PN_PART(w) == AST_EXPR && PN_IS_TUPLE(PN_S(w, 0)) && PN_TUPLE_LEN(PN_S(w, 0)) == 2) {
+      m = PN_TUPLE_AT(PN_S(w, 0), 1);
+      if (PN_IS_PTR(m) && PN_VTYPE(m) == PN_TSOURCE && PN_PART(m) == AST_MSG && PN_S(m, 1) == PN_NIL && PN_IS_STR(PN_S(m, 0)) && !strcmp(PN_STR_PTR(PN_S(m, 0)), "p5aref"))
+        return potion_source(P, AST_EXPR, PN_PUSH(PN_TUP(w), potion_source(P, AST_MSG, PN_STR("p5alen"), PN_NIL, PN_NIL, lineno, line)),
+                 PN_NIL, PN_NIL, lineno, line);
+    }
   }
   if (PN_IS_PTR(u) && PN_VTYPE(u) == PN_TSOURCE && PN_PART(u) == AST_EXPR && PN_IS_TUPLE(PN_S(u, 0)) && PN_TUPLE_LEN(PN_S(u, 0)) == 2) {
     PN a = PN_TUPLE_AT(PN_S(u, 0), 0), b = PN_TUPLE_AT(PN_S(u, 0), 1); /* C ? X : Y in scalar context: each branch is */
@@ -6871,7 +7185,7 @@ lowassign = ("or" | "and") !utfw -- MY? (global | balparen) - '=' ![=~>]
 eqs = &{ p5_bm_hit(G, 1) } | &{ p5_bm_begin(G, 1) } ( eqsraw &{ p5_bm_done(G, 1) } | &{ p5_bm_done(G, 0) } )
 eqsraw = c:andeqs
       ( !lowassign or !'=' x:andeqs       { c = PN_OP(AST_OR, p5_ffop(P, G->lineno, P->line, c), p5_ffop(P, G->lineno, P->line, x)) }
-      | "xor" !utfw - x:andeqs { c = p5_bitop(P, G->lineno, P->line, "p5lxor", c, x) }
+      | "xor" !utfw &{ p5_nw_word_ok(G) } - x:andeqs { c = p5_bitop(P, G->lineno, P->line, "p5lxor", c, x) }
       | "//" !'=' - x:andeqs   { c = p5_defor(P, G->lineno, P->line, c, x) })*
       ( '?' - t:eqs - ':' - f:eqs -
         { if (p5_is_wantcond(c)) f = p5_scalar_branch(P, f);
@@ -7057,6 +7371,15 @@ expr = o:fhop - "STDERR" !utfw - l:listexprs
         { $$ = PN_AST(EXPR, PN_PUSH(PN_TUP(h), PN_AST2(MSG, PN_STR("p5seek"), PN_AST(LIST, PN_PUSH(PN_TUP(p5_unparen(P, p)), p5_unparen(P, w)))))) }
     | "tell" !utfw - list-start - h:fhval - list-end -
         { $$ = PN_AST(EXPR, PN_PUSH(PN_TUP(h), PN_AST(MSG, PN_STR("p5tell")))) }
+    | "write" !utfw - list-start - h:fhval - list-end -    { $$ = p5_write_ast(P, G->lineno, P->line, h) }
+    | "write" !utfw - list-start - list-end -              { $$ = p5_write_ast(P, G->lineno, P->line, PN_NIL) }
+    | "write" !utfw - i:fhidup -                           { $$ = p5_write_ast(P, G->lineno, P->line, PN_AST(MSG, PN_STRCAT("*", PN_STR_PTR(i)))) }
+    | "write" !utfw - i:fhid - &(semi | '}' | !. | ("if" | "unless" | "or" | "and") !utfw)   # write ff;
+        { $$ = p5_write_ast(P, G->lineno, P->line, PN_AST(MSG, PN_STRCAT("*", PN_STR_PTR(i)))) }
+    | "write" !utfw - !('=>' | '(')                        { $$ = p5_write_ast(P, G->lineno, P->line, PN_NIL) }
+    | "formline" !utfw - list-start - p:eqs - comma - l:listexprs - list-end -   { $$ = p5_formline_ast(P, G->lineno, P->line, p5_unparen(P, p), l) }
+    | "formline" !utfw - list-start - p:eqs - list-end -   { $$ = p5_formline_ast(P, G->lineno, P->line, p5_unparen(P, p), PN_NIL) }
+    | "formline" !utfw - p:eqs - comma - l:listexprs      { $$ = p5_formline_ast(P, G->lineno, P->line, p5_unparen(P, p), l) }
     | "eof" !utfw - list-start - h:fhval - list-end -
         { $$ = PN_AST(EXPR, PN_PUSH(PN_TUP(h), PN_AST(MSG, PN_STR("p5eof")))) }
     | "eof" !utfw - h:fhname           # eof FH, ...: a bareword handle takes no list
@@ -7310,7 +7633,7 @@ expr = o:fhop - "STDERR" !utfw - l:listexprs
     # the argument (if is no keyword here, a bare call of a sub named if)
     # a sub with an empty prototype (a constant) takes no arguments: `A + B` is a sum
     | &( < [A-Za-z_] [A-Za-z0-9_]* > &{ p5_noargsub(yytext, (long)strlen(yytext)) } ) c:call	{ $$ = p5_bare_call(P, G->lineno, P->line, c) }
-    | c:call !(("if" | "unless" | "while" | "until" | "for" | "foreach") !utfw) - l:listexprs 	{ PN fm = PN_TUPLE_AT(c, 0);
+    | c:call !(("if" | "unless" | "while" | "until" | "for" | "foreach") !utfw) - &{ p5_nw_push(G) } ( l:listexprs &{ p5_nw_pop(1) } | &{ p5_nw_pop(0) } ) 	{ PN fm = PN_TUPLE_AT(c, 0);
             PN la = p5_proto_ctx(P, G->lineno, P->line, fm, l); /* the $ slots of a prototype: scalar context */
             int mc = PN_S(fm, 1) == PN_NIL && p5_macro_call(P, G->lineno, P->line, fm, p5_unparen_args(P, la)); /* NAME args: a macro call without parens */
             PN sc = mc ? PN_NIL : p5_spread_call(P, G->lineno, P->line, fm, p5_unparen_args(P, la));
@@ -7655,7 +7978,7 @@ fhop = "print" !utfw { $$ = PN_STR("eprint") } | "say" !utfw { $$ = PN_STR("epri
 # file handles: a bareword FH is the lobby global "*FH", a lexical one is a scalar
 splitpat = x:regexp - { p5_re_g = 0; $$ = x }
          | e:eqs - { $$ = p5_split_awk(P, G->lineno, P->line, e) }
-fhid = < [A-Za-z_] [A-Za-z0-9_]* > !utfw { $$ = PN_STRN(yytext, yyleng) }
+fhid = < [A-Za-z_] [A-Za-z0-9_]* ('::' [A-Za-z_] [A-Za-z0-9_]*)* > !utfw !'::' { $$ = PN_STRN(yytext, yyleng) }   # FH, foo::bar
 fhname = i:fhid - { $$ = PN_AST(MSG, PN_STRCAT("*", PN_STR_PTR(i))) }
 selfh = !("undef" !utfw) < [A-Za-z_] [A-Za-z0-9_]* ('::' [A-Za-z_] [A-Za-z0-9_]*)* > !utfw !(- ('(' | '->' | '::'))
         { PN nm = PN_STRN(yytext, yyleng); $$ = PN_AST(MSG, PN_STRCAT("*", PN_STR_PTR(nm))) }
@@ -7663,7 +7986,7 @@ fhval = fhname | scalar
 fhfn = "fileno" { $$ = PN_STR("fileno") } | "getc" { $$ = PN_STR("getc") }
 dirop = "readdir" { $$ = PN_STR("p5readdir") } | "closedir" { $$ = PN_STR("p5closedir") } | "rewinddir" { $$ = PN_STR("p5rewinddir") }
 fhtarget = MY i:scalar { $$ = i } | OUR { p5_in_our = 1; } i:scalar { p5_in_our = 0; $$ = i } | i:scalar { $$ = i }
-         | &( < [A-Za-z_] [A-Za-z0-9_]* > &{ p5_fh_note(yytext) } ) fhname
+         | &( < [A-Za-z_] [A-Za-z0-9_]* ('::' [A-Za-z_] [A-Za-z0-9_]*)* > &{ p5_fh_note(yytext) } ) fhname
 # the handle of 'print FH LIST': a bareword, {$fh}, or a scalar followed by the list
 fhidup = < [A-Z_] [A-Z0-9_]* > !utfw { $$ = PN_STRN(yytext, yyleng) }
 fhprint = i:fhidup &(space+ ([\"'$@\\(] | !(("if" | "unless" | "for" | "foreach" | "while" | "until" | "and" | "or" | "xor" | "x" | "eq" | "ne" | "lt" | "gt" | "le" | "ge" | "cmp") !utfw) [a-zA-Z_]))
@@ -7981,8 +8304,8 @@ sortsub = !(("keys" | "values" | "map" | "grep" | "reverse" | "sort" | "split" |
           i:fhid - !','
           { $$ = i }
 p5unary = <( "length" | "ord" | "abs" | "chr" | "shift" | "pop" | "keys" | "values" | "each" | "int" | "sqrt" | "sin" | "cos" | "exp" | "log" | "hex" | "oct" | "sleep" | "ucfirst" | "lcfirst" | "lc" | "uc" | "reverse" | "ref" )> !utfw - { $$ = PN_AST(MSG, (yyleng == 4 && !strncmp(yytext, "each", 4)) ? PN_STR("p5each") : PN_STRN(yytext, yyleng)) }
-and = ("&&" | "and" !utfw) --
-or = ("||" | "or" !utfw) --
+and = ("&&" | "and" !utfw &{ p5_nw_word_ok(G) }) --   # `f LIST and X`: the word operators end the argument list of a call without parens
+or = ("||" | "or" !utfw &{ p5_nw_word_ok(G) }) --
 not = ("!" | "not" !utfw) --
 # only compiler specific keywords
 keyword = (("and" | "or" | "not" | "sub" | "return" | "quasi") !utfw)
@@ -8850,6 +9173,7 @@ PN p2_parse(Potion *P, PN code, char *filename) {
   if ((PN_IS_STR(code) || (PN_IS_PTR(code) && PN_TYPE(code) == PN_TBYTES)) && PN_STR_LEN(code) >= 3 &&
       !memcmp(PN_STR_PTR(code), "\xEF\xBB\xBF", 3)) /* a UTF-8 byte order mark */
     code = potion_str2(P, PN_STR_PTR(code) + 3, PN_STR_LEN(code) - 3);
+  code = p5_expand_formats(P, code);
   code = p5_expand_heredocs(P, code);
   code = p5_expand_constants(P, code);
   P->yypos = 0;
@@ -9061,6 +9385,28 @@ static int p5_qgd_at(struct _GREG *G) {
 typedef struct { int id, pos, lb, qd, ok, end, begin, tend, n; yythunk *th; } p5_bm_entry;
 static p5_bm_entry *p5_bm_tab;
 static int p5_bm_cap, p5_bm_cnt, p5_bm_off;
+/* `f LIST and X`: and / or / xor end the arguments of a call without parentheses (perl's list operator
+ * precedence), except inside brackets of the list. The stack holds the start of each such argument list;
+ * whether a word operator is taken depends on it, so its top is a part of the memo key (p5_bm_qd). */
+static int p5_nw_stack[256];
+static int p5_nw_sp;
+static int p5_nw_push(struct _GREG *G) { if (p5_nw_sp < 256) p5_nw_stack[p5_nw_sp] = G->pos; p5_nw_sp++; return 1; }
+static int p5_nw_pop(int ok) { if (p5_nw_sp > 0) p5_nw_sp--; return ok; }
+static int p5_nw_word_ok(struct _GREG *G) {
+  int start, depth = 0, i;
+  const char *b = G->buf;
+  if (p5_nw_sp == 0 || p5_nw_sp > 256) return 1;
+  start = p5_nw_stack[p5_nw_sp - 1];
+  for (i = start; i < G->pos; i++) {
+    char c = b[i];
+    if (c == '\\') { i++; continue; }
+    if (c == '\'' || c == '"') { char q = c; i++; while (i < G->pos && b[i] != q) { if (b[i] == '\\') i++; i++; } continue; }
+    if (c == '(' || c == '[' || c == '{') depth++;
+    else if (c == ')' || c == ']' || c == '}') depth--;
+  }
+  return depth > 0;
+}
+static int p5_bm_qd(void) { return p5_quasi_depth | (p5_nw_sp > 0 && p5_nw_sp <= 256 ? (p5_nw_stack[p5_nw_sp - 1] + 1) << 8 : 0); }
 static struct _GREG *p5_bm_owner;
 static struct { int id, pos, thunkpos, lb, qd; } p5_bm_stack[4096];
 static int p5_bm_sp;
@@ -9101,7 +9447,7 @@ static void p5_bm_store(p5_bm_entry e) {
 /* a recorded success at this position: replay its thunks */
 static int p5_bm_hit(struct _GREG *G, int id) {
   int i;
-  p5_bm_entry *e = p5_bm_find(G, id, G->pos, p5_lb_depth, p5_quasi_depth);
+  p5_bm_entry *e = p5_bm_find(G, id, G->pos, p5_lb_depth, p5_bm_qd());
   if (!e || !e->ok) return 0;
   for (i = 0; i < e->n; i++)
     yyDo(G, e->th[i].action, e->th[i].begin, e->th[i].end, e->th[i].name);
@@ -9110,10 +9456,10 @@ static int p5_bm_hit(struct _GREG *G, int id) {
 }
 /* start a real parse, unless a result is recorded here (a success was taken by p5_bm_hit) */
 static int p5_bm_begin(struct _GREG *G, int id) {
-  if (p5_bm_find(G, id, G->pos, p5_lb_depth, p5_quasi_depth)) return 0;
+  if (p5_bm_find(G, id, G->pos, p5_lb_depth, p5_bm_qd())) return 0;
   if (p5_bm_sp >= (int)(sizeof(p5_bm_stack) / sizeof(p5_bm_stack[0]))) { p5_bm_sp++; return 1; } /* too deep: no record */
   p5_bm_stack[p5_bm_sp].id = id; p5_bm_stack[p5_bm_sp].pos = G->pos; p5_bm_stack[p5_bm_sp].thunkpos = G->thunkpos;
-  p5_bm_stack[p5_bm_sp].lb = p5_lb_depth; p5_bm_stack[p5_bm_sp].qd = p5_quasi_depth;
+  p5_bm_stack[p5_bm_sp].lb = p5_lb_depth; p5_bm_stack[p5_bm_sp].qd = p5_bm_qd();
   p5_bm_sp++;
   return 1;
 }

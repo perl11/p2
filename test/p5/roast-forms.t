@@ -84,3 +84,27 @@ require File::Spec; print File::Spec->catfile('a', 'b', 'c.t'), " ", File::Spec-
 # STMT while <FH> sets $_; a slurp at the end of a file is undef
 open(my $rfh, '<', \"r1\nr2\n"); my $rl = ''; $rl .= $_ while <$rfh>; print length($rl), "\n";   #=> 6
 { local $/; open(my $nfh, '<', $0); my $all = <$nfh>; my $more = <$nfh>; print defined($more) ? "d" : "u", "\n"; }   #=> u
+# formats: format NAME = .. . and write; formline and $^A
+our $fmtv = 'ab'; my $fmtn = 3.14159;
+format FMTA =
+@<<< @>>> @##.## ^<<<<
+$fmtv, 'cd', $fmtn, $fmtv
+.
+$~ = 'FMTA'; write;   #=> ab     cd   3.14 ab
+print "[$fmtv]\n";   #=> []
+$^A = ''; formline('@>>> @###.', 'x', 7); print "[$^A]\n";   #=> [   x    7.]
+# `f LIST and X`: the word operators end the arguments of a call without parentheses
+sub lo { print "[@_]"; 1 } lo 1, 2 and print "x\n";   #=> [1 2]x
+# @$r in a condition is its length
+my $er = []; print @$er ? "full" : "empty", "\n";   #=> empty
+print "none\n" unless @$er;   #=> none
+# a \' in a single quoted string before a heredoc with an apostrophe
+my $sq = 'a\'s'; my $hd = <<EOT;
+it's
+EOT
+print $hd;   #=> it's
+# do FILE returns the last value; an @INC code hook can supply the code
+{ my $df = "roastforms_do_$$.pl"; open(my $dfh, '>', $df) or die; print $dfh "6 * 7;\n"; close $dfh;
+  my $dv = do "./$df"; unlink $df; print "$dv\n"; }   #=> 42
+{ my $hc = '40 + 2'; local @INC = (sub { return unless $_[1] eq 'Virt/X.pl'; open my $hfh, '<', \$hc; $hfh }, @INC);
+  print do('Virt/X.pl'), "\n"; }   #=> 42

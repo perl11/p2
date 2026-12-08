@@ -569,7 +569,9 @@ void potion_source_asmb(Potion *P, struct PNProto * volatile f, struct PNLoop *l
 	     (PN_STR_LEN(PN_S(lhs,0)) > 10 && PN_STR_PTR(PN_S(lhs,0))[0] == '$' &&
 	      !strcmp(PN_STR_PTR(PN_S(lhs,0)) + PN_STR_LEN(PN_S(lhs,0)) - 9, "::VERSION")) ||
 	     /* *FH: the bareword file handle of open(FH, ..) inside a sub is the global handle, not a local of the sub */
-	     (PN_STR_LEN(PN_S(lhs,0)) > 1 && PN_STR_PTR(PN_S(lhs,0))[0] == '*' && lhs->a[1] == PN_NIL))) {
+	     (PN_STR_LEN(PN_S(lhs,0)) > 1 && PN_STR_PTR(PN_S(lhs,0))[0] == '*' && lhs->a[1] == PN_NIL) ||
+	     /* @INC = (..): the module search path (and its code hooks) is the global */
+	     (PN_STR_LEN(PN_S(lhs,0)) == 4 && !strcmp(PN_STR_PTR(PN_S(lhs,0)), "@INC") && lhs->a[1] == PN_NIL))) {
           num = PN_PUTF(f, values, PN_S(lhs,0));
           PN_ASM2(OP_LOADK, breg, num);
           opcode = OP_GLOBAL;
