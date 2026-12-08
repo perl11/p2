@@ -1612,6 +1612,14 @@ static PN p5_listop(Potion *P, long lineno, PN line, const char *op, PN block, P
   lst = (PN_IS_TUPLE(items) && PN_TUPLE_LEN(items) == 1)
     ? p5_aasign_list(P, lineno, line, PN_TUPLE_AT(items, 0))
     : p5_flatten_multi(P, lineno, line, potion_source(P, AST_LIST, items, PN_NIL, PN_NIL, lineno, line));   /* sort 4, @p: the array items are spread */
+  if (PN_IS_TUPLE(items) && PN_TUPLE_LEN(items) == 1) { /* grep {..} 1 / map {..} $x: a one element list (a number has no p5map) */
+    PN it = PN_TUPLE_AT(items, 0);
+    while (PN_IS_PTR(it) && PN_VTYPE(it) == PN_TSOURCE && PN_PART(it) == AST_EXPR && PN_IS_TUPLE(PN_S(it, 0)) && PN_TUPLE_LEN(PN_S(it, 0)) == 1)
+      it = PN_TUPLE_AT(PN_S(it, 0), 0);
+    if (PN_IS_PTR(it) && PN_VTYPE(it) == PN_TSOURCE && (PN_PART(it) == AST_VALUE ||
+        (PN_PART(it) == AST_MSG && PN_S(it, 1) == PN_NIL && PN_IS_STR(PN_S(it, 0)) && PN_STR_PTR(PN_S(it, 0))[0] == '$')))
+      lst = potion_source(P, AST_LIST, items, PN_NIL, PN_NIL, lineno, line);
+  }
   PN msg;
   if (block != PN_NIL && (!strcmp(op, "p5map") || !strcmp(op, "p5grep"))) {
     /* the block is a closure taking the element as $_: a `$_` the caller assigned (for, $_ = ..) is a local of the
@@ -2065,12 +2073,15 @@ static int p5_macro_call(Potion *P, long lineno, PN line, PN m, PN args);
 /* the bareword c (a one MSG tuple): a call of a known sub */
 static PN p5_pad_args(Potion *P, PN name, PN items);
 static const char *p5_cur_filename; /* the file being parsed (G->filename), for __FILE__ */
+static long p5_cursub_line = 0x7fffffff; /* __SUB__ is a keyword from this line on (p5_cursub_feature) */
 /* __PACKAGE__, __LINE__, __FILE__ (the MSG m): their value, else nil. The actions run in source
  * order: lineno is the line of the word */
 static PN p5_compile_word(Potion *P, long lineno, PN line, PN m) {
   const char *w;
   if (!PN_IS_STR(PN_S(m, 0))) return PN_NIL;
   w = PN_STR_PTR(PN_S(m, 0));
+  if (!strcmp(w, "CORE::__SUB__") || (!strcmp(w, "__SUB__") && lineno >= p5_cursub_line))
+    return potion_source(P, AST_MSG, PN_STR("p5cursub"), PN_NIL, PN_NIL, lineno, line);
   if (!strcmp(w, "__PACKAGE__"))
     return potion_source(P, AST_VALUE, potion_str(P, p5_pkg[0] ? p5_pkg : "main"), PN_NIL, PN_NIL, lineno, line);
   if (!strcmp(w, "__LINE__"))
@@ -2312,6 +2323,10 @@ static PN p5_meth_msg(Potion *P, PN st) {
 static PN p5_meth_recv(Potion *P, PN v) {
   if (PN_IS_PTR(v) && PN_VTYPE(v) == PN_TSOURCE && PN_PART(v) == AST_MSG && PN_S(v, 1) == PN_NIL && PN_IS_STR(PN_S(v, 0))) {
     const char *nm = PN_STR_PTR(PN_S(v, 0));
+    if (strstr(nm, "__SUB__")) { /* __SUB__->(..): the current sub */
+      PN cw = p5_compile_word(P, PN_SRC(v)->loc.lineno, PN_SRC(v)->line, v);
+      if (cw != PN_NIL) return cw;
+    }
     if ((isupper((unsigned char)nm[0]) || (nm[0] & 0x80) || strstr(nm, "::")) && !p5_is_subname(nm, PN_STR_LEN(PN_S(v, 0))))
       return p5_str_value(P, PN_S(v, 0)); /* Class->method */
   }
@@ -3408,6 +3423,60 @@ static PN p5_defor(Potion *P, long lineno, PN line, PN a, PN b) {
   return potion_source(P, AST_EXPR, PN_PUSH(PN_TUP(mif), mel), PN_NIL, PN_NIL, lineno, line);
 }
 
+/* the line from which __SUB__ is a keyword: after `use feature 'current_sub'` or `use v5.16` (not scoped);
+ * CORE::__SUB__ always is one */
+static long p5_cursub_feature(const char *src) {
+  const char *p;
+  long ln = 1;
+  for (p = src; *p; p++) {
+    if (*p == '\n') ln++;
+    else if (*p == 'c' && !strncmp(p, "current_sub", 11)) return ln;
+    else if (*p == 'u' && !strncmp(p, "use v5.", 7) && atoi(p + 7) >= 15) return ln;
+    else if (*p == 'u' && !strncmp(p, "use 5.0", 7) && atoi(p + 6) >= 15) return ln;
+  }
+  return 0x7fffffff;
+}
+/* replace the __SUB__ placeholders (the message p5cursub) of a sub body by NAME(ARGS); the anonymous subs
+ * inside were built before (greg runs the actions inner first), so their placeholders are gone already */
+static int p5_cursub_fill(Potion *P, PN node, PN ph, PN name, PN args) {
+  long i; int n = 0;
+  if (!PN_IS_PTR(node)) return 0;
+  if (PN_IS_TUPLE(node)) {
+    for (i = 0; i < (long)PN_TUPLE_LEN(node); i++) n += p5_cursub_fill(P, PN_TUPLE_AT(node, i), ph, name, args);
+  } else if (PN_VTYPE(node) == PN_TSOURCE) {
+    if (PN_PART(node) == AST_MSG && PN_S(node, 0) == ph) {
+      PN_SRC(node)->a[0] = (struct PNSource *)name; PN_TOUCH(node);
+      PN_SRC(node)->a[1] = args == PN_NIL ? NULL : PN_SRC(args); PN_TOUCH(node);
+      return 1;
+    }
+    for (i = 0; i < 3; i++) n += p5_cursub_fill(P, PN_S(node, i), ph, name, args);
+  }
+  return n;
+}
+/* sub NAME {..}: __SUB__ is p5subcode(PKG, NAME) */
+static PN p5_cursub_named(Potion *P, long lineno, PN line, PN body) {
+  PN args = potion_source(P, AST_LIST, PN_PUSH(PN_TUP(p5_str_value(P, potion_str(P, p5_pkg[0] ? p5_pkg : "main"))),
+              p5_str_value(P, potion_str(P, p5_cursub))), PN_NIL, PN_NIL, lineno, line);
+  p5_cursub_fill(P, body, PN_STR("p5cursub"), PN_STR("p5subcode"), args);
+  return body;
+}
+/* sub {..} using __SUB__: do { $__curN = undef; $__curN = sub {..} } (the first assignment makes a fresh
+ * variable per evaluation, the closure captures it) */
+static int p5_cursub_n;
+static PN p5_cursub_anon(Potion *P, long lineno, PN line, PN proto) {
+  char nm[32];
+  PN var, blk;
+  snprintf(nm, sizeof nm, "$__cur%d", ++p5_cursub_n);
+  var = PN_STRN(nm, strlen(nm));
+  if (!p5_cursub_fill(P, proto, PN_STR("p5cursub"), var, PN_NIL)) return proto;
+  blk = potion_source(P, AST_BLOCK, PN_PUSH(PN_TUP(
+          potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_ASSIGN, potion_source(P, AST_MSG, var, PN_NIL, PN_NIL, lineno, line),
+            potion_source(P, AST_VALUE, PN_NIL, PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line)),
+          potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_ASSIGN, potion_source(P, AST_MSG, var, PN_NIL, PN_NIL, lineno, line),
+            proto, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
+  return potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5do"), PN_NIL, blk, lineno, line)), PN_NIL, PN_NIL, lineno, line);
+}
+
 PN p2_parse(Potion *, PN, char *);
 
 /* 'require "file";' is expanded at parse time: the file is parsed and its
@@ -4095,8 +4164,9 @@ static PN p5_cond(Potion *P, long lineno, PN line, PN e) {
   }
   if (PN_IS_PTR(u) && PN_VTYPE(u) == PN_TSOURCE && PN_PART(u) == AST_EXPR && PN_IS_TUPLE(PN_S(u, 0)) && PN_TUPLE_LEN(PN_S(u, 0)) >= 2) {
     PN m = PN_TUPLE_AT(PN_S(u, 0), PN_TUPLE_LEN(PN_S(u, 0)) - 1); /* keys %h / values %h in scalar context: the count */
-    if (PN_IS_PTR(m) && PN_VTYPE(m) == PN_TSOURCE && PN_PART(m) == AST_MSG && PN_IS_STR(PN_S(m, 0)) && PN_S(m, 1) == PN_NIL &&
-        (!strcmp(PN_STR_PTR(PN_S(m, 0)), "keys") || !strcmp(PN_STR_PTR(PN_S(m, 0)), "values")))
+    if (PN_IS_PTR(m) && PN_VTYPE(m) == PN_TSOURCE && PN_PART(m) == AST_MSG && PN_IS_STR(PN_S(m, 0)) &&
+        ((PN_S(m, 1) == PN_NIL && (!strcmp(PN_STR_PTR(PN_S(m, 0)), "keys") || !strcmp(PN_STR_PTR(PN_S(m, 0)), "values"))) ||
+         !strcmp(PN_STR_PTR(PN_S(m, 0)), "p5grep") || !strcmp(PN_STR_PTR(PN_S(m, 0)), "p5map"))) /* grep/map: the count */
       return potion_source(P, AST_EXPR, PN_PUSH(PN_S(u, 0), potion_source(P, AST_MSG, PN_STR("length"), PN_NIL, PN_NIL, lineno, line)),
                PN_NIL, PN_NIL, lineno, line);
     u = p5_each_scalar(P, lineno, line, u); /* each %h in scalar context: the key */
@@ -6874,11 +6944,11 @@ declattrs = ( ':' - !':' [A-Za-z0-9_] [A-Za-z0-9_]* ( '(' [^)]* ')' )? - )*
 # a forward declaration: sub name; / sub name($$);
 subdecl = SUB qid - ( p5proto )? subattrs ';' - { $$ = PN_TUP0() }
 subrout = SUB n:qid { p5_set_cursub(n); } - p5proto subattrs b:lbblock
-          { $$ = p5_sub_def(P, G->lineno, P->line, n, p5_sub_proto(P, G->lineno, P->line, b)) }
+          { $$ = p5_sub_def(P, G->lineno, P->line, n, p5_sub_proto(P, G->lineno, P->line, p5_cursub_named(P, G->lineno, P->line, b))) }
         | SUB n:qid { p5_set_cursub(n); } - l:p5-siglist subattrs b:lbblock
-          { $$ = p5_sub_def(P, G->lineno, P->line, n, PN_AST2(PROTO, l, b)) }
+          { $$ = p5_sub_def(P, G->lineno, P->line, n, PN_AST2(PROTO, l, p5_cursub_named(P, G->lineno, P->line, b))) }
         | SUB n:qid { p5_set_cursub(n); } - subattrs b:lbblock
-          { $$ = p5_sub_def(P, G->lineno, P->line, n, p5_sub_proto(P, G->lineno, P->line, b)) }
+          { $$ = p5_sub_def(P, G->lineno, P->line, n, p5_sub_proto(P, G->lineno, P->line, p5_cursub_named(P, G->lineno, P->line, b))) }
 # macro NAME [:infix|:prefix|:postfix|:circumfix|:postcircumfix] [(sig)] BLOCK; NAME may be a
 # quoted operator. The optional parts have explicit empty alternatives (stale greg slots).
 macroname = !keyword m:qid { $$ = m }
@@ -6899,11 +6969,11 @@ unquote = '`' s:statements '`' -
 # no optional 'l:p5-siglist?' here: when the siglist is absent greg leaves
 # the previous anonsub's stale 'l' in the slot (segfault in sig_compile).
 anonsub = SUB p5proto subattrs b:lbblock
-        { $$ = p5_sub_proto(P, G->lineno, P->line, b) }
+        { $$ = p5_cursub_anon(P, G->lineno, P->line, p5_sub_proto(P, G->lineno, P->line, b)) }
         | SUB l:p5-siglist b:lbblock
-        { $$ = PN_AST2(PROTO, l, b) }
+        { $$ = p5_cursub_anon(P, G->lineno, P->line, PN_AST2(PROTO, l, b)) }
         | SUB subattrs b:lbblock
-        { $$ = p5_sub_proto(P, G->lineno, P->line, b) }
+        { $$ = p5_cursub_anon(P, G->lineno, P->line, p5_sub_proto(P, G->lineno, P->line, b)) }
 # so far no difference in global or lex assignment
 #subrout = SUB n:id - l:p5-siglist? a:subattrlist? b:block
 #lexsubrout = MY - SUB n:subname p:proto? a:subattrlist? b:subbody
@@ -8190,6 +8260,7 @@ hash = hash-start h:hash-items - hash-end     { $$ = PN_AST(LIST, h) }
 
 mvalue = i:immed - { $$ = PN_AST(VALUE, i) }
       | "__PACKAGE__" !utfw - { $$ = p5_str_value(P, potion_str(P, p5_pkg[0] ? p5_pkg : "main")) }
+      | '&' "CORE::__SUB__" !utfw - { $$ = PN_AST(EXPR, PN_TUP(PN_AST(MSG, PN_STR("p5cursub")))) }
        | global
 
 balparen = '(' ( !'(' !')' . | balparen )* ')'   # a cheap scan, no semantics
@@ -9347,7 +9418,7 @@ PN p2_parse(Potion *P, PN code, char *filename) {
   p5_prescan_subs(PN_STR_PTR(code), PN_STR_LEN(code));
   /* a required file or eval string parses while the actions of the outer parse run: the flags of the outer source come back after it */
   int old_ofs = p5_ofs_used, old_want = p5_want_used, old_pos = p5_pos_used, old_lsep = p5_lsep_used;
-  int old_repl = p5_repl, old_in_my = p5_in_my, old_rdecl_n = p5_rdecl_n;
+  int old_repl = p5_repl, old_in_my = p5_in_my, old_rdecl_n = p5_rdecl_n; long old_cursub_line = p5_cursub_line;
   p5_repl = 0; p5_in_my = 0;
   if (filename && !strcmp(filename, "<eval>")) { /* the loop of p2 -d sets $P2::repl: see p5_vn */
     PN fk = potion_str(P, "$P2::repl"), rv = potion_bind(P, P->lobby, fk) == PN_NIL ? PN_NIL : potion_send(P->lobby, fk);
@@ -9359,6 +9430,7 @@ PN p2_parse(Potion *P, PN code, char *filename) {
   p5_want_used = strstr(PN_STR_PTR(code), "wantarray") != NULL;
   p5_pos_used = p5_mentions_pos(PN_STR_PTR(code));
   p5_lsep_used = strstr(PN_STR_PTR(code), "$\"") != NULL;
+  p5_cursub_line = p5_cursub_feature(PN_STR_PTR(code));
   { /* $` and $' cost a copy of the subject per match: published only once a source mentions them */
     static int first = 1;
     const char *c = PN_STR_PTR(code);
@@ -9390,7 +9462,7 @@ PN p2_parse(Potion *P, PN code, char *filename) {
   P->parse_roots = root.prev;
   p5_bm_reset(NULL);
   YY_NAME(parse_free)(G);
-  p5_ofs_used = old_ofs; p5_want_used = old_want; p5_pos_used = old_pos; p5_lsep_used = old_lsep;
+  p5_ofs_used = old_ofs; p5_want_used = old_want; p5_pos_used = old_pos; p5_lsep_used = old_lsep; p5_cursub_line = old_cursub_line;
   p5_repl = old_repl; p5_in_my = old_in_my; p5_rdecl_n = old_rdecl_n;
 
   code = P->source;

@@ -307,6 +307,8 @@ static PN p5_sub_code(Potion *P, PN cl, PN self, PN pkg, PN x) {
   m = p5_sub_ref(P, cl, self, pkg, x);
   return m != PN_NIL ? m : x;
 }
+/* __SUB__ outside of a sub (the parser replaces it inside named and anonymous subs) */
+static PN p5_cursub_top(Potion *P, PN cl, PN self) { return PN_NIL; }
 
 /* the registry of named subs for the typeglobs (p5glob.c) */
 PN p5_sub_get(Potion *P, PN name) { return potion_table_at(P, PN_NIL, p5_subs, name); }
@@ -705,6 +707,7 @@ void p5_oo_init(Potion *P) {
   potion_method(PN_VTABLE(PN_TSTRING), "p5callv", p5_str_callv, "args=o");
   potion_method(P->lobby, "p5subref", p5_sub_ref, "pkg=o,name=o");
   potion_method(P->lobby, "p5subcode", p5_sub_code, "pkg=o,x=o");
+  potion_method(P->lobby, "p5cursub", p5_cursub_top, 0);
   potion_method(P->lobby, "p5localref", p5_localref, "sigil=o,v=o");
   p5_syms_vt = potion_class(P, 0, 0, PN_TUP0());
   potion_gc_root(P, &p5_syms_vt);

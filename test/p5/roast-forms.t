@@ -135,3 +135,8 @@ sub gxa { "g@_" } sub gxb { goto &gxa } print gxb(1, 2), "\n";   #=> g1 2
 { package GXP; sub h { "h@_" } my $hn = 'h'; sub k { goto &$hn } sub kq { goto &GXP::h } } print GXP::k(3), GXP::kq(4), "\n";   #=> h3h4
 sub gxd { die @_ } eval { gxd("x", "y\n") }; print $@;   #=> xy
 use Fcntl qw(:mode :seek); print S_IMODE(0100644), " ", SEEK_END, " ", Fcntl::S_IMODE(0755), " ", (S_ISDIR(040755) ? 1 : 0), "\n";   #=> 420 2 493 1
+use feature 'current_sub';
+sub cursf { return 7 if @_; __SUB__ } print ref(cursf()), " ", (cursf() == \&cursf ? 1 : 0), " ", cursf()->(1), "\n";   #=> CODE 1 7
+my @cursubs; for my $x (1..3) { push @cursubs, sub { return $x if @_; __SUB__ } } print $cursubs[0]->()->(0), $cursubs[2]->()->(0), "\n";   #=> 13
+sub cursg { my @r = sort { print CORE::__SUB__ == \&cursg ? "s" : "n"; 0 } 1, 2; } cursg(); print "\n";   #=> s
+my @grs = (1, 0, 3); my $grn = grep { $_ } @grs; my $mpn = map { ($_, $_) } @grs; print "$grn $mpn ", join(",", map { $_ * 2 } 4), "\n";   #=> 2 6 8
