@@ -5146,6 +5146,15 @@ static PN p5_syswrite_ast(Potion *P, long lineno, PN line, PN h, PN l) {
   return potion_source(P, AST_EXPR, PN_PUSH(PN_TUP(h), potion_source(P, AST_MSG, PN_STR("p5syswrite"),
            potion_source(P, AST_LIST, args, PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
 }
+/* sort NAME LIST: the comparator block calls NAME, with ($a, $b) when its prototype is ($$) */
+static PN p5_sort_by(Potion *P, long lineno, PN line, PN n) {
+  const char *pr = PN_IS_STR(n) ? p5_proto_of(PN_STR_PTR(n), PN_STR_LEN(n)) : NULL;
+  PN args = pr && !strcmp(pr, "$$") /* perl passes no arguments to the others: `sort rec 1, 2` of a recursive sub */
+    ? PN_PUSH(PN_TUP(potion_source(P, AST_MSG, PN_STR("$a"), PN_NIL, PN_NIL, lineno, line)), potion_source(P, AST_MSG, PN_STR("$b"), PN_NIL, PN_NIL, lineno, line))
+    : PN_NIL;
+  return potion_source(P, AST_BLOCK, PN_TUP(potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, n,
+           potion_source(P, AST_LIST, args, PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
+}
 /* splice(@a, OFF, LEN, LIST): T is (LEN, LIST-or-nil, nil) */
 static PN p5_splice_ast(Potion *P, long lineno, PN line, PN arr, PN off, PN t) {
   PN items = PN_TUPLE_LEN(t) > 1 ? PN_TUPLE_AT(t, 1) : potion_source(P, AST_VALUE, PN_NIL, PN_NIL, PN_NIL, lineno, line);
@@ -8232,7 +8241,14 @@ expr = o:fhop - "STDERR" !utfw - l:listexprs
         { $$ = p5_listop(P, G->lineno, P->line, "p5sort", b, l) }
     # sort SUBNAME LIST / sort $subref LIST: the comparator reads $a and $b
     | "sort" !utfw - n:sortsub - l:listexprs
-        { $$ = p5_listop(P, G->lineno, P->line, "p5sort", PN_AST(BLOCK, PN_TUP(PN_AST(EXPR, PN_TUP(PN_AST2(MSG, n, PN_AST(LIST, PN_NIL)))))), l) }
+        { $$ = p5_listop(P, G->lineno, P->line, "p5sort", p5_sort_by(P, G->lineno, P->line, n), l) }
+    | "sort" !utfw - list-start - b:lbblock l:listexprs - list-end -   # sort( { .. } LIST )
+        { $$ = p5_listop(P, G->lineno, P->line, "p5sort", b, l) }
+    | "sort" !utfw - list-start - n:sortsub - l:listexprs - list-end -   # sort( NAME LIST )
+        { $$ = p5_listop(P, G->lineno, P->line, "p5sort", p5_sort_by(P, G->lineno, P->line, n), l) }
+    | "sort" !utfw - list-start - '$' v:gid - !',' l:listexprs - list-end -
+        { $$ = p5_listop(P, G->lineno, P->line, "p5sort",
+                 PN_AST(BLOCK, PN_TUP(p5_callv_node(P, G->lineno, P->line, PN_AST(MSG, p5_vn(P, "$", v)), PN_AST(LIST, PN_NIL)))), l) }
     | "sort" !utfw - '$' v:gid - !',' l:listexprs
         { $$ = p5_listop(P, G->lineno, P->line, "p5sort",
                  PN_AST(BLOCK, PN_TUP(p5_callv_node(P, G->lineno, P->line, PN_AST(MSG, p5_vn(P, "$", v)), PN_AST(LIST, PN_NIL)))), l) }
@@ -9127,7 +9143,7 @@ smartmatch = "~~" --
 strcmpop = "cmp" !utfw --
 p5nunary = <( "length" | "ord" | "abs" | "chr" | "ucfirst" | "lcfirst" | "lc" | "uc" | "ref" | "int" | "sqrt" | "sin" | "cos" | "exp" | "log" | "hex" | "oct" | "sleep" | "quotemeta" )> !utfw - { $$ = PN_AST(MSG, PN_STRN(yytext, yyleng)) }
 # the comparator name of 'sort NAME LIST': a bareword that is no builtin, followed by the list
-sortsub = !(("keys" | "values" | "map" | "grep" | "reverse" | "sort" | "split" | "qw" | "my" | "do" | "uniq" | "each"
+sortsub = !"CORE::" !(("keys" | "values" | "map" | "grep" | "reverse" | "sort" | "split" | "qw" | "my" | "do" | "uniq" | "each"
             | "lc" | "uc" | "scalar" | "join" | "sprintf" | "shift" | "pop" | "splice" | "glob" | "readdir" | "ucfirst" | "pack" | "unpack"
             | "lcfirst" | "sub" | "values" | "delete" | "exists" | "defined" | "ref" | "length" | "abs" | "int" | "hex" | "oct") !utfw)
           i:fhid - !','

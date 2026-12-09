@@ -218,3 +218,6 @@ my $dmi = 1; sub dmt { my $dmi = 7; $dmi } sub dmu { my $dmi = 5; my $dmi2 = $dm
 { my $shx = 10; { my $shx = $shx + 1; print "$shx "; } my @shc; for my $shx (1, 2) { push @shc, sub { $shx } } print "$shx ", $shc[0]->(), $shc[1]->(), " "; my $shh = "y"; sub shrd { open(my $h, "<", \$shh); my $l = <$h>; return $l; } print shrd(), "\n"; }   #=> 11 10 12 y
 { package OvFt; use overload fallback => 1, -X => sub { "-$_[1]" }; }
 { my %fk = (-X => 1, -foo => 2); my $oft = bless [], "OvFt"; print join(",", sort keys %fk), " ", -r $oft, " ", eval("-r -w \$oft"), " [", -s "/dev/null", "]\n"; }   #=> -X,-foo -r -r [0]
+sub srt_bk { $a lt $b ? 1 : $a gt $b ? -1 : 0 }
+sub srt_bs($$) { my ($x, $y) = @_; $x lt $y ? 1 : -1 }
+{ my @sh = ("dog", "cat", "x"); print join("", sort( srt_bk @sh)), "|", join("", sort srt_bs @sh), "|", join(",", sort( { $b <=> $a } 1, 3, 2)), "\n"; }   #=> xdogcat|xdogcat|3,2,1
