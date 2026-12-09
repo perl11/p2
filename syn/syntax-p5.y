@@ -2953,6 +2953,7 @@ static PN p5_viv_prologue(Potion *P, PN stmts) {
   return pre;
 }
 static int p5_want_used; /* the source mentions wantarray */
+static int p5_caller_used; /* the source mentions caller: statements record (pkg, file, line, frame), subs push a frame */
 static int p5_pos_used; /* the source mentions pos(): a statement `$x =~ m//g;` walks, else it is a plain match
                            (the pos table cannot see that the variable was assigned the same text again) */
 /* is E a call whose context the caller decides: f(..), $o->m(..), $c->(..)? */
@@ -4303,6 +4304,24 @@ static PN p5_myargs_stmt(Potion *P, PN st) {
   return names;
 }
 
+/* a sub of a program that mentions caller starts with my $__cf = p5callerenter("Pkg::name") (lib/p5/p5eval.c) */
+static PN p5_cf_proto(Potion *P, long lineno, PN line, PN proto) {
+  char qn[160];
+  PN body, cs, nb, old0;
+  PN_SIZE i;
+  if (!p5_caller_used || !PN_IS_PTR(proto) || PN_VTYPE(proto) != PN_TSOURCE || PN_PART(proto) != AST_PROTO) return proto;
+  body = PN_S(proto, 1);
+  if (!PN_IS_PTR(body) || PN_VTYPE(body) != PN_TSOURCE || PN_PART(body) != AST_BLOCK || !PN_IS_TUPLE(PN_S(body, 0))) return proto;
+  snprintf(qn, sizeof qn, "%s::%s", p5_pkg[0] ? p5_pkg : "main", p5_cursub[0] ? p5_cursub : "__ANON__");
+  cs = potion_source(P, AST_ASSIGN, potion_source(P, AST_MSG, PN_STR("$__cf"), PN_NIL, PN_NIL, lineno, line),
+         potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5callerenter"),
+           potion_source(P, AST_LIST, PN_TUP(potion_source(P, AST_VALUE, potion_str(P, qn), PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line),
+           PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line);
+  old0 = PN_S(body, 0);
+  nb = PN_TUP(cs);
+  for (i = 0; i < PN_TUPLE_LEN(old0); i++) nb = PN_PUSH(nb, PN_TUPLE_AT(old0, i));
+  return potion_source(P, AST_PROTO, PN_S(proto, 0), potion_source(P, AST_BLOCK, nb, PN_NIL, PN_NIL, lineno, line), PN_S(proto, 2), lineno, line);
+}
 static PN p5_sub_proto(Potion *P, long lineno, PN line, PN body) {
   PN sig = PN_TUP0(), args = PN_TUP0(), stmts, call, assign;
   int i;
@@ -6371,6 +6390,16 @@ static PN p5_with_loc(Potion *P, const char *file, long line, PN stmt) {
       potion_gc_root(P, &p5_pat_loc[k]);
     }
   if (p5_xsnames_n && PN_IS_PTR(stmt) && PN_VTYPE(stmt) == PN_TSOURCE) potion_ast_walk(P, stmt, PN_AST_NOPROTO, p5_xscall_node, &xs);
+  if (p5_caller_used) { /* p5setlocf(FILE, LINE, PACKAGE, the frame of the running sub): caller reads them */
+    set = potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5setlocf"),
+            potion_source(P, AST_LIST, PN_PUSH(PN_PUSH(PN_PUSH(PN_TUP(potion_source(P, AST_VALUE, potion_str(P, file ? file : "-"), PN_NIL, PN_NIL, line, PN_NIL)),
+                                               potion_source(P, AST_VALUE, PN_NUM(line), PN_NIL, PN_NIL, line, PN_NIL)),
+                                               potion_source(P, AST_VALUE, potion_str(P, p5_pkg[0] ? p5_pkg : "main"), PN_NIL, PN_NIL, line, PN_NIL)),
+                                               p5_subnest > 0 ? potion_source(P, AST_MSG, PN_STR("$__cf"), PN_NIL, PN_NIL, line, PN_NIL)
+                                                              : potion_source(P, AST_VALUE, PN_NIL, PN_NIL, PN_NIL, line, PN_NIL)), PN_NIL, PN_NIL, line, PN_NIL),
+            PN_NIL, line, PN_NIL)), PN_NIL, PN_NIL, line, PN_NIL);
+    return PN_PUSH(PN_TUP(set), stmt);
+  }
   for (k = 0; !xs && !found && p5_loc_names[k]; k++) found = potion_ast_find(P, p5_pat_loc[k], stmt, caps, 0);
   if (!xs && !found) return PN_TUP(stmt);
   set = potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5setloc"),
@@ -7655,11 +7684,11 @@ declattrs = ( ':' - !':' [A-Za-z0-9_] [A-Za-z0-9_]* ( '(' [^)]* ')' )? - )*
 # a forward declaration: sub name; / sub name($$);
 subdecl = SUB qid - ( p5proto )? subattrs ';' - { $$ = PN_TUP0() }
 subrout = SUB n:qid { p5_set_cursub(n); p5_subnest_in(); } - p5proto subattrs b:lbblock
-          { $$ = p5_subnest_out(P, G->lineno, P->line, p5_sub_def(P, G->lineno, P->line, n, p5_sub_proto(P, G->lineno, P->line, p5_cursub_named(P, G->lineno, P->line, b))), 1) }
+          { $$ = p5_subnest_out(P, G->lineno, P->line, p5_sub_def(P, G->lineno, P->line, n, p5_cf_proto(P, G->lineno, P->line, p5_sub_proto(P, G->lineno, P->line, p5_cursub_named(P, G->lineno, P->line, b)))), 1) }
         | SUB n:qid { p5_set_cursub(n); p5_subnest_in(); } - l:p5-siglist subattrs b:lbblock
-          { $$ = p5_subnest_out(P, G->lineno, P->line, p5_sub_def(P, G->lineno, P->line, n, PN_AST2(PROTO, l, p5_cursub_named(P, G->lineno, P->line, b))), 1) }
+          { $$ = p5_subnest_out(P, G->lineno, P->line, p5_sub_def(P, G->lineno, P->line, n, p5_cf_proto(P, G->lineno, P->line, PN_AST2(PROTO, l, p5_cursub_named(P, G->lineno, P->line, b)))), 1) }
         | SUB n:qid { p5_set_cursub(n); p5_subnest_in(); } - subattrs b:lbblock
-          { $$ = p5_subnest_out(P, G->lineno, P->line, p5_sub_def(P, G->lineno, P->line, n, p5_sub_proto(P, G->lineno, P->line, p5_cursub_named(P, G->lineno, P->line, b))), 1) }
+          { $$ = p5_subnest_out(P, G->lineno, P->line, p5_sub_def(P, G->lineno, P->line, n, p5_cf_proto(P, G->lineno, P->line, p5_sub_proto(P, G->lineno, P->line, p5_cursub_named(P, G->lineno, P->line, b)))), 1) }
 # macro NAME [:infix|:prefix|:postfix|:circumfix|:postcircumfix] [(sig)] BLOCK; NAME may be a
 # quoted operator. The optional parts have explicit empty alternatives (stale greg slots).
 macroname = !keyword m:qid { $$ = m }
@@ -7680,11 +7709,11 @@ unquote = '`' s:statements '`' -
 # no optional 'l:p5-siglist?' here: when the siglist is absent greg leaves
 # the previous anonsub's stale 'l' in the slot (segfault in sig_compile).
 anonsub = SUB { p5_subnest_in(); } p5proto subattrs b:lbblock
-        { $$ = p5_subnest_out(P, G->lineno, P->line, p5_cursub_anon(P, G->lineno, P->line, p5_sub_proto(P, G->lineno, P->line, b)), 0) }
+        { $$ = p5_subnest_out(P, G->lineno, P->line, p5_cursub_anon(P, G->lineno, P->line, p5_cf_proto(P, G->lineno, P->line, p5_sub_proto(P, G->lineno, P->line, b))), 0) }
         | SUB { p5_subnest_in(); } l:p5-siglist b:lbblock
-        { $$ = p5_subnest_out(P, G->lineno, P->line, p5_cursub_anon(P, G->lineno, P->line, PN_AST2(PROTO, l, b)), 0) }
+        { $$ = p5_subnest_out(P, G->lineno, P->line, p5_cursub_anon(P, G->lineno, P->line, p5_cf_proto(P, G->lineno, P->line, PN_AST2(PROTO, l, b))), 0) }
         | SUB { p5_subnest_in(); } subattrs b:lbblock
-        { $$ = p5_subnest_out(P, G->lineno, P->line, p5_cursub_anon(P, G->lineno, P->line, p5_sub_proto(P, G->lineno, P->line, b)), 0) }
+        { $$ = p5_subnest_out(P, G->lineno, P->line, p5_cursub_anon(P, G->lineno, P->line, p5_cf_proto(P, G->lineno, P->line, p5_sub_proto(P, G->lineno, P->line, b))), 0) }
 # so far no difference in global or lex assignment
 #subrout = SUB n:id - l:p5-siglist? a:subattrlist? b:block
 #lexsubrout = MY - SUB n:subname p:proto? a:subattrlist? b:subbody
@@ -8935,9 +8964,11 @@ method = v:methlhs - st:methstep
            $$ = v = nw != PN_NIL ? PN_TUP(nw) : p5_meth_step(P, PN_TUPIF(p5_meth_recv(P, v)), st) }
          ( - st2:methstep { $$ = v = p5_meth_step(P, v, st2) } )*
 
-name = !keyword !('v' [0-9]+ ('.' [0-9] | !utfw !(- '=>'))) m:qid -      { $$ = PN_AST(MSG, m) }   # v5.10: a v-string, not the call v5 .10
+name = "main::" !':' m:qid - !'::' { $$ = PN_AST(MSG, m) }   # main::f(..): main-package subs are registered unqualified
+    | !keyword !('v' [0-9]+ ('.' [0-9] | !utfw !(- '=>'))) m:qid -      { $$ = PN_AST(MSG, m) }   # v5.10: a v-string, not the call v5 .10
     | "::" !':' m:qid -     { $$ = PN_AST(MSG, m) }  # ::name is main::name; main-package subs are registered unqualified, so the plain name (a current-package sub of the same name, if any, still wins via p5_qualify_call)
      # &foo(...) / &foo: a call of the sub foo (subs are defined without the sigil)
+     | '&' "main::" !':' m:qid -  { $$ = PN_AST(MSG, m) }
      | !keyword '&' m:qid -  { $$ = PN_AST(MSG, m) }
      | '&' < '::' IDFIRST utfw* ('::' utfw+)* > -   # &::is(...): ::name is a sub of the main package,
        { $$ = PN_AST(MSG, PN_STRN(yytext + 2, yyleng - 2)) }   # registered under its plain name
@@ -10228,7 +10259,7 @@ PN p2_parse(Potion *P, PN code, char *filename) {
   P->pbuf = potion_asm_new(P);
   p5_prescan_subs(PN_STR_PTR(code), PN_STR_LEN(code));
   /* a required file or eval string parses while the actions of the outer parse run: the flags of the outer source come back after it */
-  int old_ofs = p5_ofs_used, old_want = p5_want_used, old_pos = p5_pos_used, old_lsep = p5_lsep_used;
+  int old_ofs = p5_ofs_used, old_want = p5_want_used, old_caller = p5_caller_used, old_pos = p5_pos_used, old_lsep = p5_lsep_used;
   int old_repl = p5_repl, old_in_my = p5_in_my, old_rdecl_n = p5_rdecl_n, old_goto = p5_goto_used; long old_cursub_line = p5_cursub_line;
   const char *old_evlex = p5_evlex;
   char *own_evlex = NULL;
@@ -10248,6 +10279,7 @@ PN p2_parse(Potion *P, PN code, char *filename) {
   } else p5_evlex = NULL; /* a required file */
   p5_ofs_used = strstr(PN_STR_PTR(code), "$,") != NULL;
   p5_want_used = strstr(PN_STR_PTR(code), "wantarray") != NULL;
+  p5_caller_used = strstr(PN_STR_PTR(code), "caller") != NULL;
   p5_pos_used = p5_mentions_pos(PN_STR_PTR(code));
   p5_lsep_used = strstr(PN_STR_PTR(code), "$\"") != NULL;
   p5_goto_used = strstr(PN_STR_PTR(code), "goto") != NULL;
@@ -10283,7 +10315,7 @@ PN p2_parse(Potion *P, PN code, char *filename) {
   P->parse_roots = root.prev;
   p5_bm_reset(NULL);
   YY_NAME(parse_free)(G);
-  p5_ofs_used = old_ofs; p5_want_used = old_want; p5_pos_used = old_pos; p5_lsep_used = old_lsep; p5_cursub_line = old_cursub_line; p5_goto_used = old_goto;
+  p5_ofs_used = old_ofs; p5_want_used = old_want; p5_caller_used = old_caller; p5_pos_used = old_pos; p5_lsep_used = old_lsep; p5_cursub_line = old_cursub_line; p5_goto_used = old_goto;
   p5_repl = old_repl; p5_in_my = old_in_my; p5_rdecl_n = old_rdecl_n;
   p5_evlex = old_evlex; free(own_evlex); p5_lex_n = old_lex_n;
 

@@ -207,8 +207,6 @@ static PN p5_msg(PN self, PN msg) {
   return PN_IS_STR(msg) ? msg : PN_IS_STR(self) ? self : PN_NIL;
 }
 
-/* caller: there is no call-stack introspection; at file level it is empty */
-static PN p5_caller(Potion *P, PN cl, PN self) { return PN_NIL; }
 
 /* do BLOCK: the value of the block */
 static PN p5_do(Potion *P, PN cl, PN self, PN block) {
@@ -418,6 +416,34 @@ static PN p5_setloc(Potion *P, PN cl, PN self, PN file, PN line) {
   p5_locfile = file;
   p5_locline = PN_IS_INT(line) ? PN_INT(line) : 0;
   return PN_NIL;
+}
+/* caller: a sub of a program that mentions caller starts with my $__cf = p5callerenter("Pkg::name"): the frame
+ * (package, file, line of the calling statement, sub name, the caller's frame); every statement sets the
+ * position and the frame of the code it is in (p5setlocf). At file level there is no frame: empty. */
+static PN p5_curframe = PN_NIL, p5_locpkg = PN_NIL;
+static PN p5_setlocf(Potion *P, PN cl, PN self, PN file, PN line, PN pkg, PN frame) {
+  static int rooted;
+  if (!rooted) { potion_gc_root(P, &p5_curframe); potion_gc_root(P, &p5_locpkg); rooted = 1; }
+  p5_setloc(P, cl, self, file, line);
+  p5_locpkg = pkg;
+  p5_curframe = PN_IS_TUPLE(frame) ? frame : PN_NIL;
+  return PN_NIL;
+}
+static PN p5_callerenter(Potion *P, PN cl, PN self, PN name) {
+  PN f = PN_PUSH(PN_PUSH(PN_PUSH(PN_PUSH(PN_PUSH(PN_TUP0(), p5_locpkg == PN_NIL ? PN_STR("main") : p5_locpkg),
+           p5_locfile ? p5_locfile : PN_STR("-")), PN_NUM(p5_locline)), name), p5_curframe);
+  p5_curframe = f;
+  return f;
+}
+static PN p5_caller(Potion *P, PN cl, PN self, PN n) {
+  int full = n != PN_NIL && n != PN_P5NOARG;
+  long lv = full ? (PN_IS_INT(n) ? PN_INT(n) : (long)PN_DBL(potion_send(n, PN_STR("number")))) : 0;
+  PN f = p5_curframe, r;
+  while (lv-- > 0 && f != PN_NIL) f = PN_TUPLE_AT(f, 4);
+  if (f == PN_NIL) return PN_NIL;
+  r = PN_PUSH(PN_PUSH(PN_PUSH(PN_TUP0(), PN_TUPLE_AT(f, 0)), PN_TUPLE_AT(f, 1)), PN_TUPLE_AT(f, 2));
+  if (full) r = PN_PUSH(PN_PUSH(PN_PUSH(r, PN_TUPLE_AT(f, 3)), PN_NUM(1)), PN_NIL);
+  return r;
 }
 /* MSG without a trailing newline gets " at FILE line N.\n" (an empty message the DEFAULT text) */
 static PN p5_locmsg(Potion *P, PN msg, const char *dflt) {
@@ -696,7 +722,9 @@ void p5_eval_init(Potion *P) {
   potion_method(P->lobby, "require", p5_require, "x=o");
   potion_method(P->lobby, "p5requiresoft", p5_requiresoft, "file=o");
   potion_method(P->lobby, "p5requirestatic", p5_requirestatic, "file=o");
-  potion_method(P->lobby, "caller", p5_caller, 0);
+  potion_method(P->lobby, "caller", p5_caller, "|n=o");
+  potion_method(P->lobby, "p5setlocf", p5_setlocf, "file=o,line=o,pkg=o,frame=o");
+  potion_method(P->lobby, "p5callerenter", p5_callerenter, "name=o");
   potion_method(P->lobby, "die",  p5_die, "|msg=o");
   potion_method(P->lobby, "p5setloc", p5_setloc, "file=o,line=o");
   potion_method(P->lobby, "p5want", p5_want_set, "ctx=o");

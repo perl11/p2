@@ -710,8 +710,12 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   `maxlen` (and every wider native) no longer reads uninitialized stack on a
   `-B` run. This is a plausible candidate for the OPEN flaky-Windows-CI
   single-test failures (uninit-stack read signature: fails once, rerun
-  passes). There is no call stack yet:
-  `caller` needs one (closure + args per call); a bare `shift`/`pop` outside
+  passes). `caller` (only when the source mentions it, `p5_caller_used`): every statement starts with
+  `p5setlocf(FILE, LINE, PKG, $__cf)` and every real sub (not the parser's internal closures:
+  `p5_cf_proto` in the subrout/anonsub actions) with `my $__cf = p5callerenter("Pkg::name")`, a frame
+  (pkg, file, line, sub, parent frame) in lib/p5/p5eval.c; the frame is never popped, the next statement
+  of the caller sets it back, so `caller(N)` for N > 0 can be off within one statement and through
+  subs of files that do not mention caller. A bare `shift`/`pop` outside
   a sub is rewritten to `@ARGV` at parse time (`p5_top_args`).
   A leading `my $x = shift;` run and a following `my ($a, $b) = @_;` (plain scalars, in order, not
   the last statement, `@_` not used again) are recognised with the tree matcher of

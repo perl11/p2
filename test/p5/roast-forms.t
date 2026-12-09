@@ -236,3 +236,6 @@ sub hs_outer { my $v = 5; sub hs_inner { 7 } sub hs_cap { $v } hs_cap() }
 sub srt_rt { "one", "two" }
 { my @sra = sort(srt_rt(1)); my $sro = reverse sort qw(a c b); my $srp = reverse("ab", "cd"); print "@sra $sro $srp\n"; }   #=> one two cba dcba
 { my $gvr = *main::gvx; print ref(\$gvr), " $gvr\n"; }   #=> GLOB *main::gvx
+sub clr_f { my @c = caller(0); my @d = clr_g(); "$c[0] " . ($c[2] > 2 ? "L" : "-") . " $c[3] @d" }
+sub clr_g { my @c = caller(1); @c[0, 3] }
+{ package ClrP; print main::clr_f(), "\n"; }   #=> ClrP L main::clr_f ClrP main::clr_f
