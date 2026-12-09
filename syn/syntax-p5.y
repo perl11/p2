@@ -5080,6 +5080,15 @@ static PN p5_paren_ref(Potion *P, long lineno, PN line, PN e) {
   return potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5mkvref"),
            potion_source(P, AST_LIST, PN_TUP(e), PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
 }
+/* syswrite FH, LIST without parens: FH->p5syswrite(data, len, off) with the missing ones undef */
+static PN p5_syswrite_ast(Potion *P, long lineno, PN line, PN h, PN l) {
+  PN args = PN_TUP0();
+  PN_SIZE i;
+  for (i = 0; i < 3; i++)
+    args = PN_PUSH(args, PN_IS_TUPLE(l) && i < PN_TUPLE_LEN(l) ? p5_unparen(P, PN_TUPLE_AT(l, i)) : potion_source(P, AST_VALUE, PN_NIL, PN_NIL, PN_NIL, lineno, line));
+  return potion_source(P, AST_EXPR, PN_PUSH(PN_TUP(h), potion_source(P, AST_MSG, PN_STR("p5syswrite"),
+           potion_source(P, AST_LIST, args, PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
+}
 /* splice(@a, OFF, LEN, LIST): T is (LEN, LIST-or-nil, nil) */
 static PN p5_splice_ast(Potion *P, long lineno, PN line, PN arr, PN off, PN t) {
   PN items = PN_TUPLE_LEN(t) > 1 ? PN_TUPLE_AT(t, 1) : potion_source(P, AST_VALUE, PN_NIL, PN_NIL, PN_NIL, lineno, line);
@@ -5645,7 +5654,7 @@ static PN p5_forlist(Potion *P, long lineno, PN line, PN loopvar, PN list_ast, P
    * read the global. Here: $__for_sv_N = $n; $n = $__for_sv_N (the cell exists before the loop, so the body only
    * assigns it); the loop; $n = $__for_sv_N. */
   int global_var = !p5_lex_my && PN_IS_PTR(loopvar) && PN_PART(loopvar) == AST_MSG && PN_IS_STR(PN_S(loopvar, 0)) &&
-                   PN_STR_PTR(PN_S(loopvar, 0))[0] == '$' && strcmp(PN_STR_PTR(PN_S(loopvar, 0)), "$_") &&
+                   PN_STR_PTR(PN_S(loopvar, 0))[0] == '$' &&
                    !strstr(PN_STR_PTR(PN_S(loopvar, 0)), "__for_");
   char svbuf[40];
   int svn = snprintf(svbuf, sizeof svbuf, "$__for_sv_%d", n);
@@ -8063,6 +8072,8 @@ expr = o:fhop - "STDERR" !utfw - l:listexprs
         { $$ = p5_read_ast(P, G->lineno, P->line, h, v, n, o) }
     | ("read" | "sysread") !utfw - list-start - h:fhval - comma - MY? v:scalar - comma - n:eqs - list-end -
         { $$ = p5_read_ast(P, G->lineno, P->line, h, v, n, PN_NIL) }
+    | "syswrite" !utfw - !'(' h:fhval - comma - &{ p5_nw_push(G) } ( l:listexprs &{ p5_nw_pop(1) } | &{ p5_nw_pop(0) } )   # syswrite FH, $buf [, LEN [, OFFSET]]
+        { $$ = p5_syswrite_ast(P, G->lineno, P->line, h, l) }
     | "syswrite" !utfw - list-start - h:fhval - comma - d:eqs - comma - n:eqs - comma - o:eqs - list-end -   # syswrite(FH, $buf, LEN, OFFSET)
         { $$ = PN_AST(EXPR, PN_PUSH(PN_TUP(h), PN_AST2(MSG, PN_STR("p5syswrite"), PN_AST(LIST, PN_PUSH(PN_PUSH(PN_TUP(p5_unparen(P, d)), p5_unparen(P, n)), p5_unparen(P, o)))))) }
     | "syswrite" !utfw - list-start - h:fhval - comma - d:eqs - comma - n:eqs - list-end -

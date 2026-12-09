@@ -211,3 +211,5 @@ print UNIVERSAL::isa([], "ARRAY") ? 1 : 0, UNIVERSAL::isa(\42, "SCALAR") ? 1 : 0
 sub _bnd($) { $_[0] & "+0" }
 { my @bq = (_bnd "waf", "x"); my $bx = ~"abc"; print scalar(@bq), "[$bq[0]]", join(",", map { ord } split //, $bx), "|", "ok \xFF\xFF\n" & "ok 19\n"; print sprintf("%vd", v10.v257), "|", v65, "\n"; }   #=> 2[# ]158,157,156|ok 19
 #=> 10.257|A
+sub sw_w { print $_ }
+{ $| = 1; $_ = 5; for (1, 2) { sw_w() } my $su = ""; my @sa = ("a", 9); for (@sa) { my $v; eval { $v = $_++ }; $su .= "[$v][$_]" } print "|$_|$su|"; local $_ = sub { "<@_>" }; print $_->(1, 2), "\n"; }   #=> 12|5|[a][b][9][10]|<1 2>

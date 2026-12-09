@@ -396,6 +396,8 @@ static PN p5_syswrite(Potion *P, PN cl, PN self, PN data, PN len, PN off) {
   else if (o > blen) return potion_send(P->lobby, PN_STR("die"), PN_STR("Offset outside string"));
   if (n > blen - o) n = blen - o;
   if (f->fd < 0) return PN_NIL;
+  if (f->fd == 1) fflush(stdout); /* print is buffered: what was printed before comes first (perl with $| = 1) */
+  else if (f->fd == 2) fflush(stderr);
   copy = malloc((size_t)n + 1);
   if (!copy) potion_allocation_error();
   memcpy(copy, PN_STR_PTR(s) + o, (size_t)n);

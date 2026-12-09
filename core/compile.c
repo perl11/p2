@@ -286,6 +286,19 @@ PN potion_proto_string(Potion *P, PN cl, PN self) {
     else                  PN_ASM2(OP_GETLOCAL, reg, PN_GET(f->locals, v)); \
   }); \
 })
+#ifdef P2
+/* NAME is a local of F or of a proto around it (no upvalue is made): p5's $_ is the lobby global unless a
+ * map/grep block or a sub signature binds it */
+static int potion_name_bound(Potion *P, struct PNProto *f, PN name) {
+  vPN(Proto) up = f;
+  if (PN_GET(f->locals, name) != PN_NONE || PN_GET(f->upvals, name) != PN_NONE) return 1;
+  while (PN_IS_PROTO(up->source)) {
+    up = (struct PNProto *)up->source;
+    if (PN_GET(up->locals, name) != PN_NONE) return 1;
+  }
+  return 0;
+}
+#endif
 #define PN_UPVAL(name) ({ \
   PN_SIZE numl = PN_GET(f->locals, name); \
   DBG_c("locals %s <= %d\n", AS_STR(name), (int)numl); \
@@ -596,7 +609,7 @@ void potion_source_asmb(Potion *P, struct PNProto * volatile f, struct PNLoop *l
         } else
 	if (c == 0 && lhs->part == AST_MSG && PN_IS_STR(PN_S(lhs,0)) && 
 	    ((PN_STR_LEN(PN_S(lhs,0)) == 2 && PN_STR_PTR(PN_S(lhs,0))[0] == '$' && ispunct((unsigned char)PN_STR_PTR(PN_S(lhs,0))[1]) &&
-	      PN_STR_PTR(PN_S(lhs,0))[1] != '_') ||
+	      (PN_STR_PTR(PN_S(lhs,0))[1] != '_' || !potion_name_bound(P, f, PN_S(lhs,0)))) ||
 	     /* $^I, $^W ...: caret variables (not $^H, the compile time hints) */
 	     (PN_STR_LEN(PN_S(lhs,0)) == 3 && PN_STR_PTR(PN_S(lhs,0))[0] == '$' && PN_STR_PTR(PN_S(lhs,0))[1] == '^' &&
 	      PN_STR_PTR(PN_S(lhs,0))[2] != 'H') ||
@@ -703,6 +716,45 @@ void potion_source_asmb(Potion *P, struct PNProto * volatile f, struct PNLoop *l
     case AST_INC: {
       creg breg = reg;
       vPN(Source) lhs = t->a[0];
+#ifdef P2
+      /* $_++ of the lobby global $_ (no map/grep block binds it): read, compute, store the global */
+      if (PN_IS_STR(PN_S(lhs,0)) && PN_STR_LEN(PN_S(lhs,0)) == 2 && !strcmp(PN_STR_PTR(PN_S(lhs,0)), "$_") &&
+          !potion_name_bound(P, f, PN_S(lhs,0))) {
+        PN_SIZE nk = PN_PUTF(f, values, PN_S(lhs,0));
+        int post = PN_IS_INT(PN_S(t,1));
+        PN_ASM1(OP_SELF, reg + 1);
+        PN_ASM2(OP_LOADK, reg, nk);
+        PN_ASM2(OP_BIND, reg, reg + 1); /* the global's getter */
+        PN_ASM2(OP_LOADPN, reg + 2, PN_NIL);
+        PN_ASM2(OP_CALL, reg, reg + 2);  /* the old value */
+        if (!( (P->flags & MAX_SYNTAX) >= MODE_P6 && (P->flags & MAX_SYNTAX) < MODE_P6 + (1<<EXEC_BITS))
+            && (PN_S(t,1) | PN_FINTEGER) == PN_NUM(1)) { /* perl's magic string increment */
+          PN_ASM2(OP_MOVE, reg + 2, reg);
+          PN_ASM2(OP_LOADK, reg + 1, PN_PUTF(f, values, PN_STR("p5inc")));
+          PN_ASM2(OP_BIND, reg + 1, reg + 2);
+          PN_ASM2(OP_LOADPN, reg + 3, PN_NIL);
+          PN_ASM2(OP_CALL, reg + 1, reg + 3);
+        } else {
+          PN_ASM2(OP_MOVE, reg + 1, reg);
+          PN_ASM2(OP_LOADPN, reg + 2, (PN_S(t,1) | PN_FINTEGER));
+          PN_ASM2(OP_ADD, reg + 1, reg + 2);
+        }
+        PN_ASM2(OP_LOADK, reg + 2, nk);
+        PN_ASM2(OP_GLOBAL, reg + 2, reg + 1);
+        if (post) { /* the old value, undef as 0 */
+          PN_ASM2(OP_TESTJMP, reg, 6);
+          PN_ASM2(OP_MOVE, reg + 2, reg);
+          PN_ASM2(OP_LOADK, reg + 1, PN_PUTF(f, values, PN_STR("p5undef0")));
+          PN_ASM2(OP_BIND, reg + 1, reg + 2);
+          PN_ASM2(OP_LOADPN, reg + 3, PN_NIL);
+          PN_ASM2(OP_CALL, reg + 1, reg + 3);
+          PN_ASM2(OP_MOVE, reg, reg + 1);
+        } else
+          PN_ASM2(OP_MOVE, reg, reg + 1);
+        PN_REG(f, reg + 3);
+        break;
+      }
+#endif
       PN_SIZE num = PN_UPVAL(PN_S(lhs,0));
       creg opcode = OP_SETUPVAL;
       if (num == PN_NONE) {

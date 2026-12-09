@@ -445,7 +445,12 @@ PN potion_def_method(Potion *P, PN closure, PN self, PN key, PN method) {
   PN_TOUCH(vt->methods);
   PN_TOUCH(vt); /* vt may be old (calloc'ed) and now points to the young, possibly moved table: record it before the allocations below */
 
-  if (!PN_IS_CLOSURE(method)) {
+  if (!PN_IS_CLOSURE(method)
+#ifdef P2
+      /* a p5 scalar global ($_ = sub {..}) holds the code ref as its value: a getter, not the method itself */
+      || (PN_IS_STR(key) && PN_STR_LEN(key) > 1 && PN_STR_PTR(key)[0] == '$')
+#endif
+      ) {
     if (PN_IS_PROTO(method)) {
       cl = potion_closure_new(P, (PN_F)potion_proto_method, PN_PROTO(method)->sig, 1);
       PN_PROTO(method)->name = key;
