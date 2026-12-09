@@ -20,6 +20,7 @@ typedef struct PNEvalFrame {
   struct PNEvalFrame *prev;
 } PNEvalFrame;
 static PNEvalFrame *eval_top;
+int p5_in_eval(void) { return eval_top != NULL; }
 static int p5_in_sig; /* inside a $SIG{__WARN__/__DIE__} handler: a die in it unwinds to an eval, which resets this */
 
 static void p5_set_errsv(Potion *P, PN val) {

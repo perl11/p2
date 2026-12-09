@@ -1154,6 +1154,7 @@ typedef int (*potion_regex_callout_fn)(Potion *, void *, const char *, long, lon
 PN potion_regex_exec(Potion *, PN, PN, long, potion_regex_callout_fn, void *);
 extern long potion_regex_nsubst; ///< substitutions made by the last subst
 extern int potion_regex_prepost; ///< publish $` and $' after a match (p5 clears it when no source mentions them)
+extern void (*potion_regex_error_hook)(Potion *, const char *, PN, size_t); ///< a pattern that does not compile: (message, pattern, offset); p5 dies
 PN potion_regex_captures(Potion *, PN, PN, PN);
 PN potion_regex_all(Potion *, PN, PN, PN, PN);
 void potion_table_init(Potion *);

@@ -1044,7 +1044,65 @@ static PN p5_num_repeat(Potion *P, PN cl, PN self, PN count) {
   PN str = p5_tostr(P, self);
   return PN_IS_STR(str) ? potion_send(str, PN_STR("repeat"), count) : PN_NIL;
 }
+/* a pattern that PCRE2 does not compile dies with perl's message (core/regex.c potion_regex_error_hook), so
+ * eval { /$re/ } sets $@ and a match is not the true error object */
+static void p5_rx_error(Potion *P, const char *msg, PN pattern, size_t off) {
+  static const char *const map[][2] = {
+    { "missing terminating ] for character class", "Unmatched [" },
+    { "range out of order in character class", "Invalid [] range" },
+    { "missing closing parenthesis", "Unmatched (" },
+    { "closing parenthesis", "Unmatched )" },
+    { "reference to non-existent subpattern", "Reference to nonexistent group" },
+    { "(*VERB) not recognized", "Unknown verb" },
+    { "lookbehind assertion is not fixed length", "Variable length lookbehind not implemented" },
+    { "name must start with a non-digit", "Group name must start with a non-digit word character" },
+    { "missing ) after (?# comment", "Sequence (?#... not terminated" },
+    { "\\ at end of pattern", "Trailing \\" },
+    { "subpattern name expected", "Group name must start with a non-digit word character" },
+    { "length of lookbehind assertion is not limited", "Variable length lookbehind not implemented" },
+    { "a relative value of zero is not allowed", "Reference to invalid group 0" },
+    { NULL, NULL } };
+  char pat[1024], pm[256];
+  const char *pmsg = msg;
+  size_t n, i;
+  if ((P->flags & MAX_SYNTAX) >= (MODE_STD + 2) && (P->flags & MAX_SYNTAX) < (MODE_STD + 2) + (1<<EXEC_BITS)) return; /* p6: the error object */
+  if (P->parse_roots) return; /* a constant pattern checked by the parser: the match at run time dies */
+  if (!p5_in_eval()) return; /* outside of an eval a translation gap of p2 must not end the program: the error object */
+  n = PN_IS_STR(pattern) ? PN_STR_LEN(pattern) : 0;
+  if (n >= sizeof pat) n = sizeof pat - 1;
+  if (n) memcpy(pat, PN_STR_PTR(pattern), n); /* the allocations below may move the pattern */
+  pat[n] = 0;
+  if (off > n) off = n;
+  for (i = 0; map[i][0]; i++) if (strstr(msg, map[i][0])) { pmsg = map[i][1]; break; }
+  if (strstr(msg, "quantifier does not follow a repeatable item"))
+    pmsg = off > 1 && pat[off - 1] == '*' && pat[off - 2] == '(' ? "Unknown verb"
+         : off > 1 && strchr("*+?}", pat[off - 1]) && strchr("*+?}", pat[off - 2]) ? "Nested quantifiers"
+         : off == 1 || (off > 1 && (pat[off - 2] == '(' || pat[off - 2] == '|')) ? "Quantifier follows nothing" : msg; /* \G? is fine in perl */
+  else if (!strcmp(pmsg, "Reference to nonexistent group")) { /* \g0 \g{0}: group 0, \g-1: a relative one */
+    const char *g = NULL, *q;
+    for (q = pat; (q = strstr(q, "\\g")) && q < pat + off; q++) g = q;
+    for (q = pat; (q = strstr(q, "\\k")) && q < pat + off; q++) if (!g || q > g) { g = NULL; pmsg = "Reference to nonexistent named group"; }
+    { size_t d = off; /* \87: two or more digits are an octal or literal in perl, no backreference */
+      while (d > 0 && pat[d - 1] >= '0' && pat[d - 1] <= '9') d--;
+      if (off - d >= 2 && d > 0 && pat[d - 1] == '\\') return; }
+    if (g && (!strncmp(g, "\\g0", 3) || !strncmp(g, "\\g{0}", 5))) pmsg = "Reference to invalid group 0";
+    else if (g && (g[2] == '-' || (g[2] == '{' && g[3] == '-'))) pmsg = "Reference to nonexistent or unclosed group";
+  }
+  else if (!strcmp(pmsg, "Unmatched (") && n >= 2 && off == n && pat[n - 2] == '(' && pat[n - 1] == '?')
+    pmsg = "Sequence (? incomplete";
+  else if (strstr(msg, "unknown POSIX class name")) { /* POSIX class [:xyz:] unknown */
+    const char *b = NULL, *e;
+    size_t k;
+    for (k = off; k-- > 0;) if (pat[k] == '[' && pat[k + 1] == ':') { b = pat + k; break; }
+    e = b ? strstr(b, ":]") : NULL;
+    if (e) { snprintf(pm, sizeof pm, "POSIX class %.*s unknown", (int)(e + 2 - b), b); pmsg = pm; }
+  }
+  if (pmsg == msg) return; /* a PCRE2 limit, not a perl error (code blocks, \N{name}, ..): the error object as before */
+  potion_send(P->lobby, PN_STR("die"), potion_str_format(P, "%s in regex; marked by <-- HERE in m/%.*s <-- HERE %s/",
+                                                       pmsg, (int)off, pat, pat + off));
+}
 void p5_string_init(Potion *P) {
+  potion_regex_error_hook = p5_rx_error;
   { int vi; PN nv[4] = { PN_VTABLE(PN_TNUMBER), PN_VTABLE(PN_TINTEGER), PN_VTABLE(PN_TDOUBLE), PN_VTABLE(PN_TBIGINT) };
     for (vi = 0; vi < 4; vi++) potion_method(nv[vi], "repeat", p5_num_repeat, "count=o"); }
   potion_define_global(P, PN_STR("$\""), PN_STR(" ")); /* the list separator of interpolated arrays */

@@ -32,6 +32,7 @@ int p5_format_assign(Potion *P, PN qn, PN v); /* *NAME = *OTHER{FORMAT}: 1 if V 
 PN p5_fh_name_of(Potion *P, PN fh); /* the bareword name a handle was selected/written by, or nil (lib/p5/p5format.c) */
 PN p5_handle_fmt(Potion *P, PN key, int top); /* $~ (top: $^) of the handle KEY (lib/p5/p5file.c) */
 PN p5_sub_get(Potion *P, PN name); /* a named sub of the registry ("Pkg::name"), or nil */
+int p5_in_eval(void); /* inside eval { } or eval STRING (lib/p5/p5eval.c) */
 void p5_sub_set(Potion *P, PN name, PN closure); /* register a named sub */
 void p5_sub_del(Potion *P, PN name); /* undef *Pkg::name: forget the sub */
 PN p5_call_method(Potion *P, PN closure, PN recv, PN args); /* closure.call(recv, args...) with the signature defaults */

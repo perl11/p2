@@ -16,11 +16,12 @@ long potion_regex_nsubst;
 /* publish $` and $' after every match: they copy the subject, so an m//g loop over a long string is
  * quadratic. The p5 parser clears it for programs that never mention them (p2_parse) */
 int potion_regex_prepost = 1;
+void (*potion_regex_error_hook)(Potion *, const char *, PN, size_t);
 /* the character offset of a byte offset in the subject of the previous match: m//g walks forward, so
  * counting on from the previous offset keeps @- / @+ linear */
 static PN rx_cnt_subj;
 static long rx_cnt_byte, rx_cnt_char;
-static PN rx_valid_subj;
+static PN rx_valid_subj; /* the last subject that passed PCRE2's UTF-8 check (potion_regex_match_at) */
 /* every match runs with a lower backtracking limit than PCRE2's 10 million: a nested quantifier that cannot
    match (re_tests: `.X(.+)+[X]` on 40 characters) is exponential without perl's super-linear cache, and gives up
    as "no match" (the answer perl finds) after about a tenth of a second instead of a second */
@@ -39,7 +40,6 @@ static int rx_match(const pcre2_code *re, PCRE2_SPTR subj, PCRE2_SIZE len, PCRE2
   rc = pcre2_match(re, subj, len, off, opts, data, mctx);
   return rc == PCRE2_ERROR_MATCHLIMIT ? PCRE2_ERROR_NOMATCH : rc;
 }
- /* the last subject that passed PCRE2's UTF-8 check (potion_regex_match_at) */
 static long rx_chars(PN subject, long byte) {
   const char *t = PN_STR_PTR(subject);
   long k = 0, c = 0;
@@ -91,8 +91,14 @@ static pcre2_code *potion_regex_compile_code(Potion *P, PN pattern,
   regex = pcre2_compile((PCRE2_SPTR)PN_STR_PTR(pattern), PN_STR_LEN(pattern),
                         options | PCRE2_UTF | PCRE2_UCP | PCRE2_DUPNAMES, /* perl allows (?<A>..)..(?<A>..) */
                         &code, &offset, NULL);
-  if (regex == NULL)
+  if (regex == NULL) {
+    if (potion_regex_error_hook) {
+      PCRE2_UCHAR message[256];
+      if (pcre2_get_error_message(code, message, sizeof(message)) >= 0)
+        potion_regex_error_hook(P, (const char *)message, pattern, (size_t)offset);
+    }
     *error = potion_regex_error(P, code, offset);
+  }
   return regex;
 }
 
