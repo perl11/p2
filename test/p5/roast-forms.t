@@ -208,3 +208,6 @@ print UNIVERSAL::isa([], "ARRAY") ? 1 : 0, UNIVERSAL::isa(\42, "SCALAR") ? 1 : 0
 { my @ech = ("A", "b"); my %ehh = (k => "c"); my $ehr = { k => ["e"] }; my $ei = 1; print "xAb" =~ /\Q$ech[0]\E$ech[$ei]/i ? "y" : "n", "c" =~ /^$ehh{k}$/ ? "y" : "n", "e" =~ /$ehr->{k}[0]/ ? "y" : "n", (open(EFH, "<", "/nonexistent/x") ? "o" : "f"), "\n"; open EFH, "<", "/nonexistent/x" or print "died\n"; }   #=> yyyf
 #=> died
 { my $fa = "A"; print $fa !~ qr/ (?d: \W ) /x ? "y" : "n", "ab" =~ /(?u)a(?aa:b)/ ? "y" : "n", "Ab" =~ /(?id:a)b/ ? "y" : "n", "x" =~ /(?^u:x)/ ? "y" : "n", "\n"; }   #=> yyyy
+sub _bnd($) { $_[0] & "+0" }
+{ my @bq = (_bnd "waf", "x"); my $bx = ~"abc"; print scalar(@bq), "[$bq[0]]", join(",", map { ord } split //, $bx), "|", "ok \xFF\xFF\n" & "ok 19\n"; print sprintf("%vd", v10.v257), "|", v65, "\n"; }   #=> 2[# ]158,157,156|ok 19
+#=> 10.257|A

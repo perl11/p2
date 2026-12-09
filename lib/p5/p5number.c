@@ -352,17 +352,52 @@ static uintptr_t p5_uv(PN n) {
 /* perl's string bitwise ops (both operands strings, else the numeric path): byte-wise,
  * & over the MINIMUM length, | and ^ over the MAXIMUM, the shorter operand NUL-padded
  * (perl quirk: "abc"&"x" is 1 byte, "ab"|"xyz" is 3). */
-static PN p5_strbit(Potion *P, char op, PN a, PN b) {
-  const char *sa = PN_STR_PTR(a); size_t la = PN_STR_LEN(a);
-  const char *sb = PN_STR_PTR(b); size_t lb = PN_STR_LEN(b);
-  size_t n = op == '&' ? (la < lb ? la : lb) : (la > lb ? la : lb);
-  char *buf = (char *)malloc(n + 1);
-  for (size_t i = 0; i < n; i++) {
-    unsigned char x = i < la ? (unsigned char)sa[i] : 0;
-    unsigned char y = i < lb ? (unsigned char)sb[i] : 0;
-    buf[i] = op == '&' ? (x & y) : op == '|' ? (x | y) : (x ^ y);
+/* the characters of S: a valid UTF-8 string decodes (*wide 1 if it has a byte >= 0x80), else one per byte
+   (*wide 2: raw bytes, such as pack's results) */
+static unsigned long *p5_sb_chars(const unsigned char *s, size_t n, size_t *cn, int *wide) {
+  unsigned long *c = malloc((n + 1) * sizeof *c);
+  size_t i = 0, k = 0;
+  int hi = 0, ok = 1;
+  if (!c) potion_allocation_error();
+  while (i < n) {
+    unsigned char b = s[i];
+    int len = b < 0x80 ? 1 : (b & 0xE0) == 0xC0 ? 2 : (b & 0xF0) == 0xE0 ? 3 : (b & 0xF8) == 0xF0 ? 4 : 0;
+    unsigned long v;
+    int j;
+    if (!len || i + len > n) { ok = 0; break; }
+    v = len == 1 ? b : b & (0x7F >> len);
+    for (j = 1; j < len; j++) { if ((s[i + j] & 0xC0) != 0x80) { ok = 0; break; } v = (v << 6) | (s[i + j] & 0x3F); }
+    if (!ok) break;
+    if (len > 1) hi = 1;
+    c[k++] = v; i += len;
   }
-  PN r = potion_str2(P, buf, n);
+  if (!ok || !hi) { for (k = 0; k < n; k++) c[k] = s[k]; hi = ok ? 0 : 2; }
+  *cn = k;
+  *wide = hi;
+  return c;
+}
+/* string & | ^: character by character ("\xFF" is one character U+FF, UTF-8 encoded); & is as long as the
+ * shorter string, | and ^ as the longer one (the shorter is padded with NUL) */
+static PN p5_strbit(Potion *P, char op, PN a, PN b) {
+  size_t la, lb, n, i, k = 0;
+  int wa, wb;
+  unsigned long *ca = p5_sb_chars((const unsigned char *)PN_STR_PTR(a), PN_STR_LEN(a), &la, &wa);
+  unsigned long *cb = p5_sb_chars((const unsigned char *)PN_STR_PTR(b), PN_STR_LEN(b), &lb, &wb);
+  char *buf;
+  PN r;
+  n = op == '&' ? (la < lb ? la : lb) : (la > lb ? la : lb);
+  buf = (char *)malloc(n * 4 + 1);
+  if (!buf) potion_allocation_error();
+  for (i = 0; i < n; i++) {
+    unsigned long x = i < la ? ca[i] : 0, y = i < lb ? cb[i] : 0;
+    unsigned long v = op == '&' ? (x & y) : op == '|' ? (x | y) : (x ^ y);
+    if (v < 0x80 || ((wa == 2 || wb == 2) && v < 0x100)) buf[k++] = (char)v; /* raw bytes stay bytes */
+    else if (v < 0x800) { buf[k++] = (char)(0xC0 | (v >> 6)); buf[k++] = (char)(0x80 | (v & 0x3F)); }
+    else if (v < 0x10000) { buf[k++] = (char)(0xE0 | (v >> 12)); buf[k++] = (char)(0x80 | ((v >> 6) & 0x3F)); buf[k++] = (char)(0x80 | (v & 0x3F)); }
+    else { buf[k++] = (char)(0xF0 | (v >> 18)); buf[k++] = (char)(0x80 | ((v >> 12) & 0x3F)); buf[k++] = (char)(0x80 | ((v >> 6) & 0x3F)); buf[k++] = (char)(0x80 | (v & 0x3F)); }
+  }
+  free(ca); free(cb);
+  r = potion_str2(P, buf, k);
   free(buf);
   return r;
 }
@@ -381,6 +416,27 @@ static PN p5_bxor(Potion *P, PN cl, PN self, PN a, PN b) {
 
 /* ~ << >> with perl's unsigned 64 bit semantics (signed under use integer) */
 static PN p5_bnot(Potion *P, PN cl, PN self) { return p5_bitres(P, ~p5_uv(self)); }
+/* ~STRING: every character complemented in 8 bits (perl dies for characters over 0xFF; here they keep their
+   upper bits) */
+static PN p5_strnot(Potion *P, PN cl, PN self) {
+  size_t n, i, k = 0;
+  int w;
+  unsigned long *c = p5_sb_chars((const unsigned char *)PN_STR_PTR(self), PN_STR_LEN(self), &n, &w);
+  char *buf = malloc(n * 4 + 1);
+  PN r;
+  if (!buf) potion_allocation_error();
+  for (i = 0; i < n; i++) {
+    unsigned long v = c[i] > 0xFF ? (c[i] ^ 0xFF) : (0xFF & ~c[i]);
+    if (v < 0x80 || (w == 2 && v < 0x100)) buf[k++] = (char)v; /* raw bytes stay bytes */
+    else if (v < 0x800) { buf[k++] = (char)(0xC0 | (v >> 6)); buf[k++] = (char)(0x80 | (v & 0x3F)); }
+    else if (v < 0x10000) { buf[k++] = (char)(0xE0 | (v >> 12)); buf[k++] = (char)(0x80 | ((v >> 6) & 0x3F)); buf[k++] = (char)(0x80 | (v & 0x3F)); }
+    else { buf[k++] = (char)(0xF0 | (v >> 18)); buf[k++] = (char)(0x80 | ((v >> 12) & 0x3F)); buf[k++] = (char)(0x80 | ((v >> 6) & 0x3F)); buf[k++] = (char)(0x80 | (v & 0x3F)); }
+  }
+  free(c);
+  r = potion_str2(P, buf, k);
+  free(buf);
+  return r;
+}
 static PN p5_bshl(Potion *P, PN cl, PN self, PN n) {
   long c = PN_IS_NUM(n) ? (long)PN_DBL(n) : 0;
   if (c < 0) return p5_bitres(P, c <= -64 ? 0 : p5_uv(self) >> -c);
@@ -621,6 +677,7 @@ void p5_number_init(Potion *P) {
       potion_method(bv[bi], "<<", p5_bshl, "value=o");
       potion_method(bv[bi], ">>", p5_bshr, "value=o");
     }
+    potion_method(PN_VTABLE(PN_TSTRING), "~", p5_strnot, 0);
   }
   potion_method(P->lobby, "p5bor", p5_bor, "a=o,b=o");
   potion_method(P->lobby, "p5band", p5_band, "a=o,b=o");

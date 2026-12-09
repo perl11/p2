@@ -2146,6 +2146,25 @@ static void p5_prescan_subs(const char *src, long n) {
         }
       }
     }
+    { /* `package A; .. package main; ..` on one line: the last package statement of the line holds after it */
+      long q;
+      for (q = e - 8; q > k; q--)
+        if (!strncmp(src + q, "package", 7) && (src[q + 7] == ' ' || src[q + 7] == '\t') &&
+            (src[q - 1] == ';' || src[q - 1] == ' ' || src[q - 1] == '\t' || src[q - 1] == '}')) {
+          long b = q + 8, f;
+          while (b < e && (src[b] == ' ' || src[b] == '\t')) b++;
+          f = b;
+          while (f < e && (isalnum((unsigned char)src[f]) || src[f] == '_' || src[f] == ':')) f++;
+          if (f > b && f - b < 40 && f < e && (src[f] == ';' || src[f] == ' ')) {
+            long d = 0, z;
+            for (z = k; z < q; z++) d += src[z] == '{' ? 1 : src[z] == '}' ? -1 : 0;
+            if (d > 0) break; /* `{ package A; .. }`: the block's package */
+            if (f - b == 4 && !strncmp(src + b, "main", 4)) pkg[0] = 0;
+            else { memcpy(pkg, src + b, f - b); pkg[f - b] = 0; }
+          }
+          break;
+        }
+    }
     i = e + 1;
   }
 }
@@ -3354,6 +3373,19 @@ static PN p5_spread_call(Potion *P, long lineno, PN line, PN m, PN items) {
              potion_source(P, AST_LIST, PN_TUP(potion_source(P, AST_EXPR, PN_TUP(PN_TUPLE_LEN(items) == 1 ? PN_TUPLE_AT(items, 0) : p5_flatten_multi(P, lineno, line,
                potion_source(P, AST_LIST, items, PN_NIL, PN_NIL, lineno, line))), PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line),
              PN_NIL, lineno, line));
+}
+/* NAME ARG of a sub with the prototype ($), (;$) or (_): a named unary operator, one argument (perl's
+ * `is _and "waf", '# '` passes "waf" to _and and three arguments to is) */
+static int p5_unarysub(const char *name, long len) {
+  const char *pr = p5_proto_of(name, len);
+  return pr && (!strcmp(pr, "$") || !strcmp(pr, ";$") || !strcmp(pr, "_"));
+}
+static PN p5_unary_call(Potion *P, long lineno, PN line, PN c, PN e) {
+  PN fm = PN_TUPLE_AT(c, 0), la = p5_proto_ctx(P, lineno, line, fm, PN_TUP(e)), sc;
+  sc = p5_spread_call(P, lineno, line, fm, p5_unparen_args(P, la));
+  if (sc != PN_NIL) return potion_source(P, AST_EXPR, sc, PN_NIL, PN_NIL, lineno, line);
+  PN_SRC(fm)->a[1] = PN_SRC(potion_source(P, AST_LIST, p5_pad_args(P, fm, la), PN_NIL, PN_NIL, lineno, line)); PN_TOUCH(fm);
+  return potion_source(P, AST_EXPR, c, PN_NIL, PN_NIL, lineno, line);
 }
 static PN p5_pad_args(Potion *P, PN name, PN items) {
   static const struct { const char *n; int max; } pads[] = {
@@ -8292,6 +8324,8 @@ expr = o:fhop - "STDERR" !utfw - l:listexprs
     # named unary operator without parens binds tighter than comparison:
     # 'ord "A" == 65' is '(ord "A") == 65'
     # a named unary operator takes exactly one argument: 'int "4x", "\n"' ends at the comma
+    | &( < [A-Za-z_] [A-Za-z0-9_:]* > &{ p5_unarysub(yytext, (long)strlen(yytext)) } ) c:call !'(' !'=>' !(("if" | "unless" | "while" | "until" | "for" | "foreach" | "and" | "or" | "xor" | "x" | "cmp" | "eq" | "ne" | "lt" | "gt" | "le" | "ge") !utfw) e:bitshift   # a sub with the prototype ($)
+        { $$ = p5_unary_call(P, G->lineno, P->line, c, e) }
     | u:p5nunary e:bitshift
         { $$ = PN_AST(EXPR, PN_PUSH(PN_TUPIF(e), u)) }
     | &(("keys" | "values" | "each") !utfw - [%@$]) u:p5unary e:bitshift    # keys %h, "\n": the comma ends the operand
@@ -8642,7 +8676,7 @@ method = v:methlhs - st:methstep
            $$ = v = nw != PN_NIL ? PN_TUP(nw) : p5_meth_step(P, PN_TUPIF(p5_meth_recv(P, v)), st) }
          ( - st2:methstep { $$ = v = p5_meth_step(P, v, st2) } )*
 
-name = !keyword !('v' [0-9]+ '.' [0-9]) m:qid -      { $$ = PN_AST(MSG, m) }   # v5.10: a v-string, not the call v5 .10
+name = !keyword !('v' [0-9]+ ('.' [0-9] | !utfw !(- '=>'))) m:qid -      { $$ = PN_AST(MSG, m) }   # v5.10: a v-string, not the call v5 .10
     | "::" !':' m:qid -     { $$ = PN_AST(MSG, m) }  # ::name is main::name; main-package subs are registered unqualified, so the plain name (a current-package sub of the same name, if any, still wins via p5_qualify_call)
      # &foo(...) / &foo: a call of the sub foo (subs are defined without the sigil)
      | !keyword '&' m:qid -  { $$ = PN_AST(MSG, m) }
@@ -8756,6 +8790,8 @@ methlhs = &(listref - "->") b:listref   { $$ = b }   # [1,2]->clone: the anonymo
 pkgword = !keyword < IDFIRST utfw* ('::' IDFIRST utfw*)* > '::' ![A-Za-z_0-9:] -  { $$ = p5_str_value(P, PN_STRN(yytext, yyleng)) }
 
 vstring = < ( 'v' [0-9]+ ('.' [0-9_]+)+ | [0-9]+ '.' [0-9]+ ('.' [0-9]+)+ ) > !utfw !'.'   # v5.10.1 / 5.10.1: a v-string, one character per number (v1.2_3: underscores are ignored)
+          { $$ = PN_AST(VALUE, p5_vstring(P, yytext, yyleng)) }
+        | < 'v' [0-9]+ > !utfw !('.' [0-9]) !(- '=>')   # v65: one character
           { $$ = PN_AST(VALUE, p5_vstring(P, yytext, yyleng)) }
 value = e:vstring - { $$ = e }
       | RETURN &(semi | '}' | ')' | !.) { $$ = PN_AST(EXPR, PN_TUP(PN_AST(MSG, PN_return))) }   # f(1), return;: a bare return as the last list item
