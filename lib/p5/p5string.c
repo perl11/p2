@@ -33,20 +33,45 @@ static PN p5_str_eprintln(Potion *P, PN cl, PN self) {
   return self;
 }
 
-/* substr(str, off [, len]): negative off/len count from the end */
+/* use warnings (p5warnings, not lexical) or -w / $^W: the run-time warnings of the natives */
+static int p5_warn_on;
+static PN p5_warnings(Potion *P, PN cl, PN self, PN on) { p5_warn_on = PN_TEST(on); return PN_NIL; }
+static int p5_warn_enabled(Potion *P) {
+  PN w;
+  if (p5_warn_on) return 1;
+  w = potion_send(P->lobby, PN_STR("$^W"));
+  return w != PN_NIL && w != PN_ZERO && w != PN_FALSE;
+}
+/* the start and length of substr(STR, OFF [, LEN]) in a string of N characters, perl's
+   Perl_translate_substr_offsets: 0 when the substring is outside of the string */
+static int p5_substr_range(long n, PN off, PN len, long *op, long *lp) {
+  long o = PN_IS_INT(off) ? PN_INT(off) : PN_IS_DBL(off) ? (long)PN_DBL(off) : 0, p2;
+  int neg1 = 0, neg2 = 0, haslen = len != PN_NIL && len != PN_P5NOARG;
+  if (o < 0) { o += n; neg1 = o < 0; }
+  if (!neg1 && o > n) return 0;
+  if (haslen) {
+    long l = PN_IS_INT(len) ? PN_INT(len) : PN_IS_DBL(len) ? (long)PN_DBL(len) : 0;
+    if (l < 0) { p2 = n + l; neg2 = p2 < 0; }
+    else if (neg1) { p2 = o + l; neg2 = p2 < 0; }
+    else p2 = l > n - o ? n : o + l;
+  } else p2 = n;
+  if (neg2) { if (neg1) return 0; p2 = 0; }
+  else if (neg1) o = 0;
+  if (p2 < o) p2 = o;
+  if (p2 > n) p2 = n;
+  *op = o; *lp = p2 - o;
+  return 1;
+}
+/* substr(str, off [, len]): negative off/len count from the end; outside of the string it is undef (and a warning) */
 static PN p5_substr(Potion *P, PN cl, PN self, PN str, PN off, PN len) {
   long n, o, l;
   str = p5_tostr(P, str); /* substr($num, ..) */
   if (!PN_IS_STR(str)) return PN_NIL;
   n = (long)PN_STR_LEN(str);
-  o = PN_IS_INT(off) ? PN_INT(off) : 0;
-  if (o < 0) o += n;
-  if (o < 0) o = 0;
-  if (o > n) return PN_NIL;
-  l = PN_IS_INT(len) ? PN_INT(len) : n - o;
-  if (l < 0) l = n - o + l;
-  if (l < 0) l = 0;
-  if (o + l > n) l = n - o;
+  if (!p5_substr_range(n, off, len, &o, &l)) {
+    if (p5_warn_enabled(P)) potion_send(P->lobby, PN_STR("warn"), PN_STR("substr outside of string"));
+    return PN_NIL;
+  }
   return potion_str2(P, PN_STR_PTR(str) + o, l);
 }
 static PN p5_index(Potion *P, PN cl, PN self, PN str, PN sub, PN pos) {
@@ -503,18 +528,14 @@ static PN p5_chomp(Potion *P, PN cl, PN self) {
   potion_define_global(P, PN_STR("$^CHOMPED"), PN_NUM(n - k));
   return PN_STRN(PN_STR_PTR(self), k);
 }
-/* substr($s, OFF, LEN) = R: the string with that part replaced (LEN nil: to the end) */
+/* substr($s, OFF, LEN) = R: the string with that part replaced (LEN nil: to the end); outside of the string it dies */
 static PN p5_substrset(Potion *P, PN cl, PN self, PN off, PN len, PN repl) {
-  long n = PN_STR_LEN(self), o = PN_IS_INT(off) ? PN_INT(off) : 0, l;
-  PN r = p5_tostr(P, repl), out;
+  long n = PN_STR_LEN(self), o, l;
+  PN r, out;
   char *buf;
-  if (o < 0) o += n;
-  if (o < 0) o = 0;
-  if (o > n) o = n;
-  l = len == PN_NIL ? n - o : PN_IS_INT(len) ? PN_INT(len) : 0;
-  if (l < 0) l = n - o + l;
-  if (l < 0) l = 0;
-  if (l > n - o) l = n - o;
+  if (!p5_substr_range(n, off, len, &o, &l))
+    return potion_send(P->lobby, PN_STR("die"), PN_STR("substr outside of string"));
+  r = p5_tostr(P, repl);
   buf = (char *)malloc(n - l + PN_STR_LEN(r) + 1);
   if (!buf) potion_allocation_error();
   memcpy(buf, PN_STR_PTR(self), o);
@@ -994,6 +1015,7 @@ void p5_string_init(Potion *P) {
   potion_method(PN_VTABLE(PN_TFILE), "ref", p5_ref, 0);
   potion_method(PN_VTABLE(PN_TNUMBER), "ref", p5_ref, 0);
   potion_method(P->lobby, "substr", p5_substr, "str=o,off=o|len=o");
+  potion_method(P->lobby, "p5warnings", p5_warnings, "on=o");
   potion_method(P->lobby, "index", p5_index, "str=o,sub=o|pos=o");
   potion_method(P->lobby, "rindex", p5_rindex, "str=o,sub=o|pos=o");
   potion_method(P->lobby, "quotemeta", p5quotemeta_fn, "str=o");

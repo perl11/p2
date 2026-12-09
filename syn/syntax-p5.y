@@ -4420,6 +4420,10 @@ static PN p5_modname_stmt(Potion *P, long lineno, PN line, PN name, int no) {
                         PN_NIL, lineno, line)),
                PN_NIL, PN_NIL, lineno, line);
     }
+    if (l == 8 && !memcmp(s, "warnings", 8)) /* use warnings: the run-time warnings of the natives are on (not lexical) */
+      return potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5warnings"),
+               potion_source(P, AST_LIST, PN_TUP(potion_source(P, AST_VALUE, PN_NUM(1), PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line),
+               PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
   }
   return PN_TUP0();
 }
@@ -5899,7 +5903,7 @@ static PN p5_matchval(Potion *P, long lineno, PN line, PN subject,
 /* die / warn say " at FILE line N.": a statement that mentions them starts with p5setloc(FILE, LINE), which
  * records the position of the statement (perl reports the line of the statement too). So does a statement
  * that may call an XSUB (when a module booted XSUBs): a croak there is a die at the caller's line. */
-static PN p5_pat_die, p5_pat_warn;
+static PN p5_pat_die, p5_pat_warn, p5_pat_substr, p5_pat_substrset;
 static void p5_xscall_node(Potion *P, PN node, void *ud) { /* must not allocate */
   const char *n;
   long l, i;
@@ -5918,9 +5922,13 @@ static PN p5_with_loc(Potion *P, const char *file, long line, PN stmt) {
   if (!p5_pat_die) {
     p5_pat_die = potion_source(P, AST_MSG, PN_STR("die"), potion_ast_wild(P, -1), PN_NIL, 0, PN_NIL); potion_gc_root(P, &p5_pat_die);
     p5_pat_warn = potion_source(P, AST_MSG, PN_STR("warn"), potion_ast_wild(P, -1), PN_NIL, 0, PN_NIL); potion_gc_root(P, &p5_pat_warn);
+    p5_pat_substr = potion_source(P, AST_MSG, PN_STR("substr"), potion_ast_wild(P, -1), PN_NIL, 0, PN_NIL); potion_gc_root(P, &p5_pat_substr);
+    p5_pat_substrset = potion_source(P, AST_MSG, PN_STR("p5substrset"), potion_ast_wild(P, -1), PN_NIL, 0, PN_NIL); potion_gc_root(P, &p5_pat_substrset);
   }
   if (p5_xsnames_n && PN_IS_PTR(stmt) && PN_VTYPE(stmt) == PN_TSOURCE) potion_ast_walk(P, stmt, PN_AST_NOPROTO, p5_xscall_node, &xs);
-  if (!xs && !potion_ast_find(P, p5_pat_die, stmt, caps, 0) && !potion_ast_find(P, p5_pat_warn, stmt, caps, 0)) return PN_TUP(stmt);
+  if (!xs && !potion_ast_find(P, p5_pat_die, stmt, caps, 0) && !potion_ast_find(P, p5_pat_warn, stmt, caps, 0) &&
+      !potion_ast_find(P, p5_pat_substr, stmt, caps, 0) && !potion_ast_find(P, p5_pat_substrset, stmt, caps, 0)) /* substr warns/dies "outside of string" */
+    return PN_TUP(stmt);
   set = potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5setloc"),
           potion_source(P, AST_LIST, PN_PUSH(PN_TUP(potion_source(P, AST_VALUE, potion_str(P, file ? file : "-"), PN_NIL, PN_NIL, line, PN_NIL)),
                                              potion_source(P, AST_VALUE, PN_NUM(line), PN_NIL, PN_NIL, line, PN_NIL)), PN_NIL, PN_NIL, line, PN_NIL),
