@@ -71,6 +71,16 @@ static PN p5_tstore(Potion *P, PN cl, PN self, PN old, PN v) {
   tie_call1(P, TIE_OBJ(old), "STORE", v);
   return old;
 }
+/* $tied++ / ++$tied / --: one FETCH, one STORE of the value plus DELTA; the old (POST) or the new value */
+static PN p5_tincdec(Potion *P, PN cl, PN self, PN old, PN delta, PN post) {
+  PN v, nv;
+  if (!tie_is(P, old, p5_tsc_vt)) return old;
+  v = tie_call0(P, TIE_OBJ(old), "FETCH");
+  if (v == PN_NIL) v = PN_ZERO;
+  nv = potion_send(delta, PN_STR("+"), v);
+  tie_call1(P, TIE_OBJ(old), "STORE", nv);
+  return PN_TEST(post) ? v : nv;
+}
 /* @a = LIST / %h = LIST for a tied name: CLEAR, then STORE/PUSH of every item */
 static PN p5_tassign(Potion *P, PN cl, PN self, PN old, PN v) {
   PN obj, items;
@@ -207,6 +217,7 @@ void p5_tie_init(Potion *P) {
   potion_method(P->lobby, "p5untie", p5_untie, "x=o");
   potion_method(P->lobby, "p5tfetch", p5_tfetch, "x=o");
   potion_method(P->lobby, "p5tstore", p5_tstore, "old=o,v=o");
+  potion_method(P->lobby, "p5tincdec", p5_tincdec, "old=o,delta=o,post=o");
   potion_method(P->lobby, "p5tassign", p5_tassign, "old=o,v=o");
   potion_method(P->lobby, "p5tlist", p5_tlist, "x=o");
 

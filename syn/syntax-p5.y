@@ -4297,6 +4297,18 @@ static PN p5_pinc(Potion *P, long lineno, PN line, PN e) {
   PN asg = potion_source(P, AST_ASSIGN, e, p5_pinc_send(P, lineno, line, e), PN_NIL, lineno, line);
   return potion_source(P, AST_EXPR, PN_TUP(asg), PN_NIL, PN_NIL, lineno, line);
 }
+/* $tied++ / ++$tied / --: one FETCH and one STORE (p5tincdec, lib/p5/p5tie.c); NIL when E is no tied scalar read */
+static PN p5_tied_incdec(Potion *P, long lineno, PN line, PN e, int delta, int post) {
+  PN w = e, v;
+  while (PN_IS_PTR(w) && PN_VTYPE(w) == PN_TSOURCE && PN_PART(w) == AST_EXPR && PN_IS_TUPLE(PN_S(w, 0)) && PN_TUPLE_LEN(PN_S(w, 0)) == 1)
+    w = PN_TUPLE_AT(PN_S(w, 0), 0);
+  if (!(PN_IS_PTR(w) && PN_VTYPE(w) == PN_TSOURCE && PN_PART(w) == AST_MSG && PN_IS_STR(PN_S(w, 0)) && !strcmp(PN_STR_PTR(PN_S(w, 0)), "p5tfetch")))
+    return PN_NIL;
+  v = p5_var_msg(e);
+  if (v == PN_NIL) return PN_NIL;
+  return p5_fcall(P, lineno, line, "p5tincdec", PN_PUSH(PN_PUSH(PN_TUP(potion_source(P, AST_MSG, PN_S(v, 0), PN_NIL, PN_NIL, lineno, line)),
+           potion_source(P, AST_VALUE, PN_NUM(delta), PN_NIL, PN_NIL, lineno, line)), potion_source(P, AST_VALUE, post ? PN_TRUE : PN_FALSE, PN_NIL, PN_NIL, lineno, line)));
+}
 /* ++($x = EXPR): the assignment runs, then the variable is incremented: $x = ($x = EXPR).p5inc() */
 static PN p5_preinc_assign(Potion *P, long lineno, PN line, PN e) {
   PN as = p5_assign_node(e), sum;
@@ -8033,10 +8045,10 @@ opexpr = c:countasg { $$ = c }   # COND ? () = EXPR : 0
     | k:incop MY &('$' gid - "->") e:elemlike   # ++my $x->{foo}: a fresh $x, vivified by the store
         { $$ = p5_my_incdec(P, G->lineno, P->line, e, (int)PN_INT(k)) }
     | e:elemlike k:incop     { $$ = p5_elem_incdec(P, G->lineno, P->line, e, (int)PN_INT(k), 0) }
-    | mminus e:mvalue		{ $$ = PN_AST(EXPR, PN_TUP(PN_AST2(ASSIGN, e, PN_OP(AST_MINUS, e, PN_AST(VALUE, PN_NUM(1)))))) }   # an EXPR: a bare ASSIGN among list items is a key => value pair
+    | mminus e:mvalue		{ PN ti = p5_tied_incdec(P, G->lineno, P->line, e, -1, 0); $$ = ti != PN_NIL ? ti : PN_AST(EXPR, PN_TUP(PN_AST2(ASSIGN, e, PN_OP(AST_MINUS, e, PN_AST(VALUE, PN_NUM(1)))))) }   # an EXPR: a bare ASSIGN among list items is a key => value pair
     | pplus OUR - e:mvalue { p5_in_our = 0; $$ = p5_pinc(P, G->lineno, P->line, e) }   # ++our $count in an overload sub
     | mminus OUR - e:mvalue { p5_in_our = 0; $$ = PN_AST(EXPR, PN_TUP(PN_AST2(ASSIGN, e, PN_OP(AST_MINUS, e, PN_AST(VALUE, PN_NUM(1)))))) }
-    | pplus e:mvalue		{ $$ = p5_pinc(P, G->lineno, P->line, e) }   # ++e: the p5inc magic (e = e.p5inc())
+    | pplus e:mvalue		{ PN ti = p5_tied_incdec(P, G->lineno, P->line, e, 1, 0); $$ = ti != PN_NIL ? ti : p5_pinc(P, G->lineno, P->line, e) }   # ++e: the p5inc magic (e = e.p5inc())
     | pplus '(' - a:sets - ')'   # ++($x = "99"): assign, then increment the variable
         { $$ = p5_preinc_assign(P, G->lineno, P->line, a) }
     | "++" - STATE '$' n:gid - sep?   # ++state $x: declare the state var (init once) and increment it
@@ -8048,8 +8060,8 @@ opexpr = c:countasg { $$ = c }   # COND ? () = EXPR : 0
     | '${' - ie:eqs - '}' mminus !'[' !'{' { PN dd = p5_deref(P, G->lineno, P->line, ie); $$ = PN_OP(AST_PLUS, p5_fix_assign(P, G->lineno, P->line, PN_AST2(ASSIGN, dd, PN_OP(AST_MINUS, dd, PN_AST(VALUE, PN_NUM(1))))), PN_AST(VALUE, PN_NUM(1))) }
     | d:dscalar pplus !'[' { $$ = PN_OP(AST_MINUS, p5_fix_assign(P, G->lineno, P->line, PN_AST2(ASSIGN, d, PN_OP(AST_PLUS, d, PN_AST(VALUE, PN_NUM(1))))), PN_AST(VALUE, PN_NUM(1))) }
     | d:dscalar mminus !'[' { $$ = PN_OP(AST_PLUS, p5_fix_assign(P, G->lineno, P->line, PN_AST2(ASSIGN, d, PN_OP(AST_MINUS, d, PN_AST(VALUE, PN_NUM(1))))), PN_AST(VALUE, PN_NUM(1))) }
-    | e:mvalue (pplus		{ $$ = p5_sess_var(e) ? PN_OP(AST_MINUS, PN_AST2(ASSIGN, e, PN_OP(AST_PLUS, e, PN_AST(VALUE, PN_NUM(1)))), PN_AST(VALUE, PN_NUM(1))) : PN_OP(AST_INC, e, PN_NUM(1)) }
-             | mminus		{ $$ = p5_sess_var(e) ? PN_OP(AST_PLUS, PN_AST2(ASSIGN, e, PN_OP(AST_MINUS, e, PN_AST(VALUE, PN_NUM(1)))), PN_AST(VALUE, PN_NUM(1))) : PN_OP(AST_INC, e, PN_NUM(-1)) }) {}
+    | e:mvalue (pplus		{ PN ti = p5_tied_incdec(P, G->lineno, P->line, e, 1, 1); $$ = ti != PN_NIL ? ti : p5_sess_var(e) ? PN_OP(AST_MINUS, PN_AST2(ASSIGN, e, PN_OP(AST_PLUS, e, PN_AST(VALUE, PN_NUM(1)))), PN_AST(VALUE, PN_NUM(1))) : PN_OP(AST_INC, e, PN_NUM(1)) }
+             | mminus		{ PN ti = p5_tied_incdec(P, G->lineno, P->line, e, -1, 1); $$ = ti != PN_NIL ? ti : p5_sess_var(e) ? PN_OP(AST_PLUS, PN_AST2(ASSIGN, e, PN_OP(AST_MINUS, e, PN_AST(VALUE, PN_NUM(1)))), PN_AST(VALUE, PN_NUM(1))) : PN_OP(AST_INC, e, PN_NUM(-1)) }) {}
 
 atom = e:quasi | e:unquote | e:anonhash | e:value | e:plist | e:anonsub | e:qw
 
