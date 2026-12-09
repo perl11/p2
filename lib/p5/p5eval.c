@@ -2,6 +2,7 @@
   p5 eval/die/warn/do/caller.
 
   (c) 2026 perl11.com */
+#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <setjmp.h>
@@ -44,22 +45,91 @@ static PN p5_eval(Potion *P, PN cl, PN self, PN block) {
   return PN_NIL;
 }
 
-/* eval "STRING": like eval BLOCK, and a syntax error of the string sets $@ too (p5synfail is
- * called by the parser's YY_ERROR while the string is compiled) */
+/* eval STRING sees the lexicals of its site: the parser passes the visible `my` names ("$a @b %c", innermost first)
+ * and a reference to each (p5_evalstr_ast: a scalar reference, the array or hash itself). Each name the string
+ * mentions is bound to the lobby global $REPL::a (@REPL::b, %REPL::c) while the string runs, and $P2::evlex lists
+ * them for the parse of the string (p5_vn maps them like the variables of the p2 -d loop). Afterwards the scalars
+ * are stored back through their references, a rebound array or hash is copied into the site's container, and the
+ * globals get their old values back (a nested eval of the same names). */
+#define P5_EVLEX_MAX 64
+struct p5_evlex { int n; PN set_old; char sig[P5_EVLEX_MAX]; PN keys[P5_EVLEX_MAX], refs[P5_EVLEX_MAX], old[P5_EVLEX_MAX]; };
+static int p5_word_in(const char *s, long n, const char *w, long wl) {
+  long i;
+  for (i = 0; i + wl <= n; i++)
+    if (!memcmp(s + i, w, wl) && (i == 0 || !(isalnum((unsigned char)s[i - 1]) || s[i - 1] == '_')) &&
+        (i + wl == n || !(isalnum((unsigned char)s[i + wl]) || s[i + wl] == '_' || s[i + wl] == ':')))
+      return 1;
+  return 0;
+}
+static void p5_evlex_bind(Potion *P, PN code, PN names, PN refs, struct p5_evlex *ev) {
+  char nm[P5_EVLEX_MAX][64], *set;
+  long idx[P5_EVLEX_MAX], k = 0, n = 0, i, j, sl;
+  const char *p, *src;
+  PN fk, old;
+  ev->n = 0;
+  if (!PN_IS_STR(names) || !PN_IS_TUPLE(refs) || !PN_IS_STR(code)) return;
+  /* no allocation while the string pointers are used */
+  src = PN_STR_PTR(code); p = PN_STR_PTR(names);
+  while (*p && n < P5_EVLEX_MAX && k < (long)PN_TUPLE_LEN(refs)) {
+    const char *e = strchr(p, ' ');
+    long len = e ? e - p : (long)strlen(p);
+    if (len > 1 && len < 64 && p5_word_in(src, PN_STR_LEN(code), p + 1, len - 1)) {
+      memcpy(nm[n], p, len); nm[n][len] = 0;
+      for (j = 0; j < n && strcmp(nm[j], nm[n]); j++) ;
+      if (j == n) idx[n++] = k; /* a shadowed outer variable of the same name is not visible */
+    }
+    k++;
+    if (!e) break;
+    p = e + 1;
+  }
+  if (!n) return;
+  fk = PN_STR("$P2::evlex");
+  old = potion_bind(P, P->lobby, fk) == PN_NIL ? PN_NIL : potion_send(P->lobby, fk);
+  ev->set_old = old;
+  sl = PN_IS_STR(old) ? PN_STR_LEN(old) : 0;
+  set = malloc(sl + n * 65 + 1);
+  if (sl) memcpy(set, PN_STR_PTR(old), sl);
+  for (i = 0; i < n; i++) { if (sl) set[sl++] = ' '; sl += sprintf(set + sl, "%s", nm[i]); }
+  for (i = 0; i < n; i++) {
+    char full[80];
+    int fl = snprintf(full, sizeof full, "%cREPL::%s", nm[i][0], nm[i] + 1);
+    PN key = potion_str2(P, full, fl), r = PN_TUPLE_AT(refs, idx[i]);
+    ev->sig[i] = nm[i][0];
+    ev->keys[i] = key;
+    ev->refs[i] = r;
+    ev->old[i] = potion_bind(P, P->lobby, key) == PN_NIL ? PN_NIL : potion_send(P->lobby, key);
+    potion_define_global(P, key, nm[i][0] == '$' ? potion_send(r, PN_STR("p5deref")) : r);
+    ev->n = i + 1;
+  }
+  potion_define_global(P, fk, potion_str2(P, set, sl));
+  free(set);
+}
+static void p5_evlex_unbind(Potion *P, struct p5_evlex *ev) {
+  int i;
+  for (i = 0; i < ev->n; i++) {
+    PN cur = potion_send(P->lobby, ev->keys[i]);
+    if (ev->sig[i] == '$') potion_send(ev->refs[i], PN_STR("p5assign"), cur);
+    else if (cur != ev->refs[i]) potion_send(ev->refs[i], PN_STR(ev->sig[i] == '@' ? "p5asetall" : "p5hsetall"), cur);
+    potion_define_global(P, ev->keys[i], ev->old[i]);
+  }
+  if (ev->n) potion_define_global(P, PN_STR("$P2::evlex"), PN_IS_STR(ev->set_old) ? ev->set_old : PN_STR(""));
+  ev->n = 0;
+}
 static int eval_str;
-static PN p5_evalstr(Potion *P, PN cl, PN self) {
+static PN p5_evalstr(Potion *P, PN cl, PN self, PN names, PN refs) {
   PNEvalFrame frame;
   volatile PN result = PN_NIL;
   int depth = eval_str;
   volatile int sig = p5_in_sig;
   struct PNParseRoot *roots = P->parse_roots; /* a syntax error longjmps out of a running parse */
+  struct p5_evlex ev;
   if (!PN_IS_STR(self)) return PN_NIL;
   if (eval_str >= 3000) { /* each level takes C stack: a runaway recursion through eval STRING
-                             is an error, not a stack overflow (op/eval.t: an eval string does
-                             not see the lexicals of its site yet, recurse($l) got undef) */
+                             is an error, not a stack overflow */
     p5_set_errsv(P, PN_STR("Deep recursion in eval STRING (3000 levels)\n"));
     return PN_NIL;
   }
+  p5_evlex_bind(P, self, names, refs, &ev);
   frame.prev = eval_top;
   eval_top = &frame;
   eval_str++;
@@ -67,9 +137,11 @@ static PN p5_evalstr(Potion *P, PN cl, PN self) {
     result = potion_send(self, potion_str(P, "eval"));
     eval_top = frame.prev;
     eval_str = depth;
+    p5_evlex_unbind(P, &ev);
     p5_set_errsv(P, PN_STR(""));
     return result;
   }
+  p5_evlex_unbind(P, &ev);
   eval_top = frame.prev;
   p5_in_sig = sig;
   eval_str = depth;
@@ -82,10 +154,10 @@ static PN p5_evalstr(Potion *P, PN cl, PN self) {
 }
 
 /* eval STRING at a site with compile time hints: the string is compiled with the hints of the site */
-static PN p5_evalstrh(Potion *P, PN cl, PN self, PN idx) {
+static PN p5_evalstrh(Potion *P, PN cl, PN self, PN idx, PN names, PN refs) {
   PN r;
   p5_hh_enter(P, idx);
-  r = p5_evalstr(P, cl, self);
+  r = p5_evalstr(P, cl, self, names, refs);
   p5_hh_leave(P);
   return r;
 }
@@ -189,7 +261,7 @@ static PN p5_dofile(Potion *P, PN cl, PN self, PN file) {
       if (PN_TYPE(d) == PN_TCLOSURE) { /* an @INC hook: $hook->($hook, $file) may return a handle to read the code from */
         PN r = p5_call_method(P, d, d, PN_PUSH(PN_TUP(d), PN_IS_STR(orig) ? potion_str(P, rel) : orig));
         PN src2 = p5_hook_source(P, r);
-        if (src2 != PN_NIL) return p5_evalstr(P, cl, src2);
+        if (src2 != PN_NIL) return p5_evalstr(P, cl, src2, PN_NIL, PN_NIL);
         continue;
       }
       if (!PN_IS_STR(d) || explicit) continue;
@@ -207,7 +279,7 @@ static PN p5_dofile(Potion *P, PN cl, PN self, PN file) {
   fclose(fp);
   code = potion_str2(P, src, sz);
   free(src);
-  return p5_evalstr(P, cl, code);
+  return p5_evalstr(P, cl, code, PN_NIL, PN_NIL);
 }
 static PN p5_die(Potion *P, PN cl, PN self, PN msg);
 /* *CORE::GLOBAL::require = sub {..}: every run-time require calls it instead (with the file or version) */
@@ -607,14 +679,14 @@ void p5_eval_init(Potion *P) {
   potion_define_global(P, PN_STR("%INC"), potion_send(PN_TUP0(), PN_STR("table")));
   potion_method(P->lobby, "readpipelist", p5_readpipelist, "cmd=o");
   potion_method(P->lobby, "unlink", p5_unlink, "a=o,b=o,c=o,d=o,e=o,f=o");
-  potion_method(P->lobby, "p5evalstrh", p5_evalstrh, "idx=o");
+  potion_method(P->lobby, "p5evalstrh", p5_evalstrh, "idx=o|names=o,refs=o");
   potion_method(P->lobby, "umask", p5_umask, "a=o");
   potion_method(P->lobby, "system", p5_system, "cmd=o");
   potion_method(P->lobby, "readpipe", p5_readpipe, "cmd=o");
   potion_define_global(P, PN_STR("$?"), PN_NUM(0));
   potion_define_global(P, PN_STR("$$"), PN_NUM((long)getpid()));
   potion_method(P->lobby, "p5eval", p5_eval, "block=&");
-  potion_method(P->lobby, "p5evalstr", p5_evalstr, 0);
+  potion_method(P->lobby, "p5evalstr", p5_evalstr, "|names=o,refs=o");
   potion_method(P->lobby, "p5synfail", p5_synfail, "msg=o,line=o,file=o,eof=o");
   potion_method(P->lobby, "p5do", p5_do, "block=&");
   potion_method(P->lobby, "do", p5_dofile, "file=o");

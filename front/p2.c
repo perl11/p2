@@ -785,7 +785,8 @@ int main(int argc, char *argv[]) {
         d1 = !strncmp(src, "__DATA__", 8) ? src : strstr(src, "\n__DATA__");
         d2 = !strncmp(src, "__END__", 7) ? src : strstr(src, "\n__END__");
         dat = d1 && (!d2 || d1 < d2) ? d1 : d2;
-        if (dat) { code[dat - src + (dat == src ? 0 : 1)] = 0; dat = dat + (dat == src ? 0 : 1); }
+        /* dat is copied: it points into the GC string buf, which potion_str_format's allocation may move */
+        if (dat) { char *dc = strdup(dat + (dat == src ? 0 : 1)); if (!dc) potion_allocation_error(); code[dat - src + (dat == src ? 0 : 1)] = 0; dat = dc; }
         /* BEGIN blocks run at compile time, in front of the loop: move them out of it */
         {
           size_t n = strlen(code);
@@ -813,7 +814,7 @@ int main(int argc, char *argv[]) {
           }
           buf = potion_str_format(P, "%s\nwhile (<>) {\n%s%s%s\n}%s\n%s", pre, sw.chomp ? "chomp;\n" : "", split, body,
                                   sw.loop == 2 ? " continue { print; }" : "", dat ? dat : "");
-          free(pre); free(body);
+          free(pre); free(body); free((char *)dat);
         }
         free(code);
       }

@@ -1740,13 +1740,35 @@ static int p5_is_call_item(PN e) {
   return PN_IS_PTR(e) && PN_VTYPE(e) == PN_TSOURCE && PN_PART(e) == AST_MSG && PN_IS_STR(PN_S(e, 0)) && PN_S(e, 1) != PN_NIL &&
          strcmp(PN_STR_PTR(PN_S(e, 0)), "at") && strcmp(PN_STR_PTR(PN_S(e, 0)), "p5sliceof");
 }
-/* eval STRING: a site with active compile time hints (%^H, $^H) passes the index of a snapshot, p5evalstrh compiles with it */
+/* the `my` variables in scope at the current place of the parse (actions run in source order; a block end
+   drops its own, p5_local_blockend): eval STRING passes them to the string (p5_evalstr_ast) */
+static char p5_lex_names[512][64];
+static int p5_lex_depth[512], p5_lex_n;
+static PN p5_scalar_ref(Potion *P, long lineno, PN line, PN var);
+/* eval STRING: a site with active compile time hints (%^H, $^H) passes the index of a snapshot, p5evalstrh compiles with it.
+   Both pass the visible lexicals: their names ("$a @b") and a reference to each (\$a, the array, the hash), so that the
+   string reads and assigns them (p5_evalstr_wrap, lib/p5/p5eval.c) */
 static PN p5_evalstr_ast(Potion *P, long lineno, PN line, PN e) {
-  PN idx = potion_send(P->lobby, PN_STR("p5hhsnap")), msg;
+  PN idx = potion_send(P->lobby, PN_STR("p5hhsnap")), msg, refs = PN_TUP0(), args;
+  char names[4096];
+  int i, j, nn = 0, cnt = 0;
+  names[0] = 0;
+  for (i = p5_lex_n - 1; i >= 0 && cnt < 64; i--) { /* the innermost first: a later `my $x` shadows an earlier one */
+    int dup = 0;
+    for (j = p5_lex_n - 1; j > i && !dup; j--) if (!strcmp(p5_lex_names[j], p5_lex_names[i])) dup = 1;
+    if (dup || nn + strlen(p5_lex_names[i]) + 2 >= sizeof names) continue;
+    nn += snprintf(names + nn, sizeof names - nn, "%s%s", nn ? " " : "", p5_lex_names[i]);
+    { PN var = potion_source(P, AST_MSG, potion_str(P, p5_lex_names[i]), PN_NIL, PN_NIL, lineno, line);
+      refs = PN_PUSH(refs, p5_lex_names[i][0] == '$' ? p5_scalar_ref(P, lineno, line, var) : var); }
+    cnt++;
+  }
+  args = PN_PUSH(PN_TUP(potion_source(P, AST_VALUE, potion_str2(P, names, nn), PN_NIL, PN_NIL, lineno, line)),
+                 potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_LIST, refs, PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line));
   if (PN_IS_INT(idx))
     msg = potion_source(P, AST_MSG, PN_STR("p5evalstrh"), potion_source(P, AST_LIST,
-            PN_TUP(potion_source(P, AST_VALUE, idx, PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line);
-  else msg = potion_source(P, AST_MSG, PN_STR("p5evalstr"), PN_NIL, PN_NIL, lineno, line);
+            PN_PUSH(PN_PUSH(PN_TUP(potion_source(P, AST_VALUE, idx, PN_NIL, PN_NIL, lineno, line)), PN_TUPLE_AT(args, 0)), PN_TUPLE_AT(args, 1)),
+            PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line);
+  else msg = potion_source(P, AST_MSG, PN_STR("p5evalstr"), potion_source(P, AST_LIST, args, PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line);
   return potion_source(P, AST_EXPR, PN_PUSH(PN_TUPIF(e), msg), PN_NIL, PN_NIL, lineno, line);
 }
 static void p5_local_blockstart(Potion *P) {
@@ -2205,8 +2227,21 @@ static int p5_repl;
 static int p5_in_my; /* 1: a name follows `my`, 2: `my (`: the names up to the = or ;, 3: `for my`: always a lexical */
 static char p5_rdecl[4096][64];
 static int p5_rdecl_n;
+/* eval STRING sees the lexicals of its site: lib/p5/p5eval.c (p5_evalstr) binds each site variable that the string
+ * mentions to the lobby global $REPL::x (@REPL::a, %REPL::h: the site's container itself) while the string runs and
+ * stores the scalars back after it, and sets $P2::evlex to their names ("$x @a"); the parse of the string maps those
+ * names, unless the string declares them itself, like the p2 -d loop does. */
+static const char *p5_evlex;
+static int p5_word_set(const char *set, const char *key, int kl) { /* KEY is one of the blank separated words of SET */
+  const char *p = set;
+  while ((p = strstr(p, key))) {
+    if ((p == set || p[-1] == ' ') && (p[kl] == ' ' || !p[kl])) return 1;
+    p += kl;
+  }
+  return 0;
+}
 static void p5_decl_note(PN sigil, PN name) { /* a signature parameter is a lexical like a `my` */
-  if (p5_repl && p5_rdecl_n < 4096 && PN_IS_STR(sigil) && PN_IS_STR(name))
+  if ((p5_repl || p5_evlex) && p5_rdecl_n < 4096 && PN_IS_STR(sigil) && PN_IS_STR(name))
     snprintf(p5_rdecl[p5_rdecl_n++], sizeof p5_rdecl[0], "%s%s", PN_STR_PTR(sigil), PN_STR_PTR(name));
 }
 static void p5_see(const char *name, long len);
@@ -2250,6 +2285,23 @@ static PN p5_vn(Potion *P, const char *sigil, PN name) {
     snprintf(key, sizeof key, "%s%s", sigil, nm);
     for (i = p5_state_n - 1; i >= 0; i--)
       if (!strcmp(p5_state_keys[i], key)) return potion_str(P, p5_state_globals[i]);
+  }
+  if (p5_in_my && !p5_repl && (sigil[0] == '$' || sigil[0] == '@' || sigil[0] == '%') && !strstr(nm, "::") && strncmp(nm, "__", 2) &&
+      strlen(nm) < 60 && p5_lex_n < 512) { /* a lexical: eval STRING at a later place in its scope sees it (p5_evalstr_ast) */
+    snprintf(p5_lex_names[p5_lex_n], sizeof p5_lex_names[0], "%s%s", sigil, nm);
+    p5_lex_depth[p5_lex_n++] = p5_local_depth;
+  }
+  if (p5_evlex && !p5_repl && (sigil[0] == '$' || sigil[0] == '@' || sigil[0] == '%') && !strstr(nm, "::") && strlen(nm) < 60) {
+    char key[64];
+    int i, decl = 0, kl = snprintf(key, sizeof key, "%s%s", sigil, nm);
+    if (p5_in_my) { if (p5_rdecl_n < 4096) strcpy(p5_rdecl[p5_rdecl_n++], key); decl = 1; } /* the string's own lexical */
+    for (i = 0; i < p5_rdecl_n && !decl; i++) if (!strcmp(p5_rdecl[i], key)) decl = 1;
+    if (!decl && p5_word_set(p5_evlex, key, kl)) {
+      char full[170];
+      int fl = snprintf(full, sizeof full, "%sREPL::%s", sigil, nm);
+      if (sigil[0] != '$') p5_see(full, fl);
+      return potion_str2(P, full, fl); /* nm is not used after this allocation */
+    }
   }
   if (p5_repl && !p5_pkg[0] && !strstr(nm, "::") && !p5_repl_special(sigil, nm)) {
     char key[64];
@@ -3010,6 +3062,7 @@ static PN p5_local_blockend(Potion *P, long lineno, PN line, PN stmts) {
   char nb[40];
   int nn;
   p5_local_depth--;
+  while (p5_lex_n > 0 && p5_lex_depth[p5_lex_n - 1] > p5_local_depth) p5_lex_n--; /* the block's `my` variables go out of scope */
   p5_pkg_restore(); p5_hh_restore(P); p5_tie_blockend();
   if (p5_local_depth >= 0 && p5_local_depth < 16) p5_state_n = p5_state_marks[p5_local_depth];
   mark = (p5_local_depth >= 0 && p5_local_depth < 16) ? p5_local_marks[p5_local_depth] : p5_local_n;
@@ -4888,11 +4941,11 @@ static PN p5_push(Potion *P, long lineno, PN line, PN op, PN arr, PN items) {
       flat = p5_arrayish(P, it) || p5_is_extlist(it) ? it : potion_source(P, AST_LIST, PN_TUP(it), PN_NIL, PN_NIL, lineno, line);
     } else flat = p5_flatten_multi(P, lineno, line, lst);
     PN args = potion_source(P, AST_LIST, PN_TUP(potion_source(P, AST_EXPR, PN_TUP(flat), PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
-    out = PN_PUSH(out, potion_source(P, AST_MSG, PN_STR(PN_STR_PTR(op)[0] == 'u' ? "p5unshiftall" : PN_STR_PTR(op)[0] == 'a' ? "p5asetall" : "p5pushall"), args, PN_NIL, lineno, line));
-  } else if (PN_STR_PTR(op)[0] == 'a') /* @$r = (): no elements */
-    out = PN_PUSH(out, potion_source(P, AST_MSG, PN_STR("p5asetall"), potion_source(P, AST_LIST, PN_TUP(potion_source(P, AST_EXPR,
+    out = PN_PUSH(out, potion_source(P, AST_MSG, PN_STR(PN_STR_PTR(op)[0] == 'u' ? "p5unshiftall" : PN_STR_PTR(op)[0] == 'a' ? "p5asetall" : PN_STR_PTR(op)[0] == 'h' ? "p5hsetall" : "p5pushall"), args, PN_NIL, lineno, line));
+  } else if (PN_STR_PTR(op)[0] == 'a' || PN_STR_PTR(op)[0] == 'h') /* @$r = () / %$r = (): no elements */
+    out = PN_PUSH(out, potion_source(P, AST_MSG, PN_STR(PN_STR_PTR(op)[0] == 'a' ? "p5asetall" : "p5hsetall"), potion_source(P, AST_LIST, PN_TUP(potion_source(P, AST_EXPR,
             PN_TUP(potion_source(P, AST_LIST, PN_NIL, PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line));
-  if (PN_STR_PTR(op)[0] != 'a') /* the value is the new number of elements; of an assignment the array */
+  if (PN_STR_PTR(op)[0] != 'a' && PN_STR_PTR(op)[0] != 'h') /* the value is the new number of elements; of an assignment the container */
     out = PN_PUSH(out, potion_source(P, AST_MSG, PN_STR("length"), PN_NIL, PN_NIL, lineno, line));
   return potion_source(P, AST_EXPR, out, PN_NIL, PN_NIL, lineno, line);
 }
@@ -4908,16 +4961,27 @@ static PN p5_aref_assign(Potion *P, long lineno, PN line, PN n) {
   if (!(PN_IS_PTR(l) && PN_VTYPE(l) == PN_TSOURCE && PN_PART(l) == AST_EXPR && PN_IS_TUPLE(PN_S(l, 0)) && PN_TUPLE_LEN(PN_S(l, 0)) == 2)) return n;
   m = PN_TUPLE_AT(PN_S(l, 0), 1);
   if (!(PN_IS_PTR(m) && PN_VTYPE(m) == PN_TSOURCE && PN_PART(m) == AST_MSG && PN_S(m, 1) == PN_NIL && PN_IS_STR(PN_S(m, 0)) &&
-        !strcmp(PN_STR_PTR(PN_S(m, 0)), "p5aref"))) return n;
+        (!strcmp(PN_STR_PTR(PN_S(m, 0)), "p5aref") || !strcmp(PN_STR_PTR(PN_S(m, 0)), "p5href")))) return n;
   { PN r = PN_S(n, 1);   /* a list (3, 4) gives its items, () none */
+    PN op = PN_STR(!strcmp(PN_STR_PTR(PN_S(m, 0)), "p5href") ? "hset" : "aset"); /* %$r = LIST: the hash is filled in place too */
     while (PN_IS_PTR(r) && PN_VTYPE(r) == PN_TSOURCE && PN_PART(r) == AST_EXPR && PN_IS_TUPLE(PN_S(r, 0)) && PN_TUPLE_LEN(PN_S(r, 0)) == 1 &&
            PN_IS_PTR(PN_TUPLE_AT(PN_S(r, 0), 0)) && PN_VTYPE(PN_TUPLE_AT(PN_S(r, 0), 0)) == PN_TSOURCE && PN_PART(PN_TUPLE_AT(PN_S(r, 0), 0)) == AST_LIST)
       r = PN_TUPLE_AT(PN_S(r, 0), 0);
     if (PN_IS_PTR(r) && PN_VTYPE(r) == PN_TSOURCE && PN_PART(r) == AST_LIST)
-      return p5_push(P, lineno, line, PN_STR("aset"), l, PN_IS_TUPLE(PN_S(r, 0)) ? PN_S(r, 0) : PN_TUP0());
-    return p5_push(P, lineno, line, PN_STR("aset"), l, PN_TUP(PN_S(n, 1))); }
+      return p5_push(P, lineno, line, op, l, PN_IS_TUPLE(PN_S(r, 0)) ? PN_S(r, 0) : PN_TUP0());
+    return p5_push(P, lineno, line, op, l, PN_TUP(PN_S(n, 1))); }
 }
 
+/* %h = TABLE assigns; %$r = TABLE / %{EXPR} = TABLE fills the hash the reference points to in place (the reference is
+   the table: a new one would only rebind the variable $r) */
+static PN p5_hash_store(Potion *P, long lineno, PN line, PN l, PN tbl) {
+  int deref = !(PN_IS_PTR(l) && PN_VTYPE(l) == PN_TSOURCE && PN_PART(l) == AST_MSG) ||
+              (PN_IS_STR(PN_S(l, 0)) && PN_STR_PTR(PN_S(l, 0))[0] == '$');
+  if (!deref) return potion_source(P, AST_ASSIGN, l, tbl, PN_NIL, lineno, line);
+  return potion_source(P, AST_EXPR, PN_PUSH(PN_TUP(l), potion_source(P, AST_MSG, PN_STR("p5hsetall"),
+           potion_source(P, AST_LIST, PN_TUP(potion_source(P, AST_EXPR, PN_TUP(tbl), PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line),
+           PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
+}
 /* splice(@a, OFF, LEN, LIST): T is (LEN, LIST-or-nil, nil) */
 static PN p5_splice_ast(Potion *P, long lineno, PN line, PN arr, PN off, PN t) {
   PN items = PN_TUPLE_LEN(t) > 1 ? PN_TUPLE_AT(t, 1) : potion_source(P, AST_VALUE, PN_NIL, PN_NIL, PN_NIL, lineno, line);
@@ -5797,6 +5861,13 @@ static PN p5_tr(Potion *P, long lineno, PN subject, PN x) {
            PN_PUSH(PN_TUP(source), potion_source(P, AST_MSG, PN_STR("p5tr"), args, PN_NIL, lineno, P->line)),
            PN_NIL, PN_NIL, lineno, P->line);
   if (memchr(PN_STR_PTR(flags), 'r', PN_STR_LEN(flags))) return call;
+  if (!memchr(PN_STR_PTR(flags), 'd', PN_STR_LEN(flags)) && !memchr(PN_STR_PTR(flags), 's', PN_STR_LEN(flags)) &&
+      PN_IS_STR(PN_TUPLE_AT(x, 0)) && PN_IS_STR(PN_TUPLE_AT(x, 1)) &&
+      (!PN_STR_LEN(PN_TUPLE_AT(x, 1)) || (PN_STR_LEN(PN_TUPLE_AT(x, 1)) == PN_STR_LEN(PN_TUPLE_AT(x, 0)) &&
+       !memcmp(PN_STR_PTR(PN_TUPLE_AT(x, 1)), PN_STR_PTR(PN_TUPLE_AT(x, 0)), PN_STR_LEN(PN_TUPLE_AT(x, 0))))))
+    /* tr/a-z// and tr/N/N/ only count: the subject is not stored (a read-only or a not existing element is fine) */
+    return potion_source(P, AST_EXPR, PN_PUSH(PN_TUP(call), potion_source(P, AST_MSG, PN_STR("p5trcount"), PN_NIL, PN_NIL, lineno, P->line)),
+             PN_NIL, PN_NIL, lineno, P->line);
   assign = p5_mod_assign(P, lineno, target, call);
   return potion_source(P, AST_EXPR,
            PN_PUSH(PN_TUP(potion_source(P, AST_EXPR, PN_TUP(assign), PN_NIL, PN_NIL, lineno, P->line)),
@@ -7415,7 +7486,7 @@ assigndecl0 =
       | p:slicepair assign x:rangeonly -    # @h{'a'..'z'} = 'A'..'Z'
           { $$ = p5_slice_op(P, G->lineno, P->line, PN_TUPLE_AT(p, 0), PN_TUPLE_AT(p, 1), x) }
       | MY? l:hashvar assign x:rangeonly -    # my %h = 1..4
-          { $$ = PN_AST2(ASSIGN, l, PN_AST(EXPR, PN_PUSH(PN_TUP(x), PN_AST(MSG, PN_STR("table"))))) }
+          { $$ = p5_hash_store(P, G->lineno, P->line, l, PN_AST(EXPR, PN_PUSH(PN_TUP(x), PN_AST(MSG, PN_STR("table"))))) }
       | MY? l:scalar d:declattrs assign x:rangeonly -    # my $r = /a/ .. /b/: the flip-flop
           { $$ = PN_AST2(ASSIGN, l, p5_scalar_range(P, G->lineno, P->line, l, x)) }
       | MY? l:listvar assign r:list !(- '[') rep c:eqs   # my @a = (LIST) x N
@@ -7436,9 +7507,9 @@ assigndecl0 =
             p5_list_assigns(P, PN_S(r, 0));
             fm = p5_flatten_multi(P, G->lineno, P->line, r);
             PN call = PN_AST(EXPR, PN_PUSH(PN_TUP(fm != r ? fm : p5_flatten1(P, r)), m));
-            $$ = PN_AST2(ASSIGN, l, call) }
+            $$ = p5_hash_store(P, G->lineno, P->line, l, call) }
       | MY? l:hashvar assign e:eqs      # %h = @_ / %h = f(): the list's pairs
-          { $$ = PN_AST2(ASSIGN, l, PN_AST(EXPR, PN_PUSH(PN_TUPIF(e), PN_AST(MSG, PN_STR("table"))))) }
+          { $$ = p5_hash_store(P, G->lineno, P->line, l, PN_AST(EXPR, PN_PUSH(PN_TUPIF(e), PN_AST(MSG, PN_STR("table"))))) }
       | MY t:name l:list assign r:list    # typed lists
           { PN s1 = PN_TUP0(); PN_TUPLE_EACH(PN_S(l,0), i, v, {
             PN_SRC(v)->a[2] = PN_SRC(t); PN_TOUCH(v);
@@ -7531,6 +7602,8 @@ assigndecl0 =
           { $$ = p5_pos_assign(P, G->lineno, P->line, PN_AST(MSG, PN_STR("$_")), p5_unparen(P, e)) }
       | "pos" !utfw - assign e:eqs -
           { $$ = p5_pos_assign(P, G->lineno, P->line, PN_AST(MSG, PN_STR("$_")), p5_unparen(P, e)) }
+      | "substr" !utfw - list-start - plainscalar - comma - eqs - comma - eqs - comma - eqs - list-end - assign !'=' eqs -   # 4 argument substr is no lvalue
+          { YY_ERROR("** Can't modify substr in scalar assignment") }
       | "substr" !utfw - list-start - sv:plainscalar - comma - so:eqs - comma - sl:eqs - list-end - assign e:eqs -
           { $$ = p5_substr_set(P, G->lineno, P->line, sv, so, p5_unparen(P, sl), e) }
       | "substr" !utfw - list-start - sv:plainscalar - comma - so:eqs - list-end - assign e:eqs -
@@ -7933,9 +8006,9 @@ expr = o:fhop - "STDERR" !utfw - l:listexprs
         { PN items = potion_source(P, AST_LIST, p5_prepend(P, r1, l), PN_NIL, PN_NIL, G->lineno, P->line);
           PN f = p5_flatten_multi(P, G->lineno, P->line, items);
           $$ = PN_AST(EXPR, PN_PUSH(PN_TUP(f), PN_AST(MSG, PN_STR("reverse")))) }
-    | "join" !utfw - list-start - s1:eqs - comma - l:listexprs - list-end -
+    | "join" !utfw - list-start - s1:eqs - (comma | "=>") - l:listexprs - list-end -   # join('' => @a)
         { $$ = p5_join_node(P, G->lineno, P->line, s1, l) }
-    | "join" !utfw - s1:eqs - comma - l:listexprs
+    | "join" !utfw - s1:eqs - (comma | "=>") - l:listexprs
         { $$ = p5_join_node(P, G->lineno, P->line, s1, l) }
     | "pack" !utfw - list-start - s1:eqs - comma - l:listexprs - list-end -
         { $$ = p5_pack_node(P, G->lineno, P->line, s1, l) }
@@ -9753,13 +9826,22 @@ PN p2_parse(Potion *P, PN code, char *filename) {
   /* a required file or eval string parses while the actions of the outer parse run: the flags of the outer source come back after it */
   int old_ofs = p5_ofs_used, old_want = p5_want_used, old_pos = p5_pos_used, old_lsep = p5_lsep_used;
   int old_repl = p5_repl, old_in_my = p5_in_my, old_rdecl_n = p5_rdecl_n, old_goto = p5_goto_used; long old_cursub_line = p5_cursub_line;
+  const char *old_evlex = p5_evlex;
+  char *own_evlex = NULL;
+  int old_lex_n = p5_lex_n;
   p5_repl = 0; p5_in_my = 0;
+  if (!(filename && filename[0] == '<' && strcmp(filename, "<eval>") && p5_parse_depth > 0))
+    p5_lex_n = 0; /* an eval string or a required file sees no lexicals of the parse that runs it: an eval string gets the
+                     variables of its site at run time (p5_evlex) */
   if (filename && !strcmp(filename, "<eval>")) { /* the loop of p2 -d sets $P2::repl: see p5_vn */
     PN fk = potion_str(P, "$P2::repl"), rv = potion_bind(P, P->lobby, fk) == PN_NIL ? PN_NIL : potion_send(P->lobby, fk);
     p5_repl = PN_IS_INT(rv) && PN_INT(rv) != 0;
+    fk = potion_str(P, "$P2::evlex"); /* the site lexicals of an eval STRING (p5_evalstr) */
+    rv = potion_bind(P, P->lobby, fk) == PN_NIL ? PN_NIL : potion_send(P->lobby, fk);
+    p5_evlex = own_evlex = PN_IS_STR(rv) && PN_STR_LEN(rv) ? strdup(PN_STR_PTR(rv)) : NULL;
   } else if (filename && filename[0] == '<' && p5_parse_depth > 0) {
     p5_repl = old_repl; /* "<@{[]}>", "<s///>": the expression of a string or a replacement, inside the input being parsed */
-  }
+  } else p5_evlex = NULL; /* a required file */
   p5_ofs_used = strstr(PN_STR_PTR(code), "$,") != NULL;
   p5_want_used = strstr(PN_STR_PTR(code), "wantarray") != NULL;
   p5_pos_used = p5_mentions_pos(PN_STR_PTR(code));
@@ -9799,6 +9881,7 @@ PN p2_parse(Potion *P, PN code, char *filename) {
   YY_NAME(parse_free)(G);
   p5_ofs_used = old_ofs; p5_want_used = old_want; p5_pos_used = old_pos; p5_lsep_used = old_lsep; p5_cursub_line = old_cursub_line; p5_goto_used = old_goto;
   p5_repl = old_repl; p5_in_my = old_in_my; p5_rdecl_n = old_rdecl_n;
+  p5_evlex = old_evlex; free(own_evlex); p5_lex_n = old_lex_n;
 
   code = P->source;
   P->source = oldsource;

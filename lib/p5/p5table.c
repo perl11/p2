@@ -518,6 +518,19 @@ static PN p5_asetall(Potion *P, PN cl, PN self, PN l) {
   PN_GET_TUPLE(self)->len = 0;
   return p5_pushall(P, cl, self, l);
 }
+/* %$r = LIST: the hash the reference points to gets the pairs of the table T in place */
+static PN p5_hsetall(Potion *P, PN cl, PN self, PN t) {
+  PN ks, src;
+  PN_SIZE i;
+  if (t == self || !PN_IS_PTR(self) || PN_TYPE(self) != PN_TTABLE) return self; /* %$r = %$r */
+  src = PN_IS_PTR(t) && PN_TYPE(t) == PN_TTABLE ? t : potion_send(PN_IS_TUPLE(t) ? t : PN_TUP0(), PN_STR("table"));
+  ks = potion_send(self, PN_STR("keys"));
+  for (i = 0; PN_IS_TUPLE(ks) && i < PN_TUPLE_LEN(ks); i++) potion_table_delete(P, PN_NIL, self, PN_TUPLE_AT(ks, i));
+  ks = potion_send(src, PN_STR("keys"));
+  for (i = 0; PN_IS_TUPLE(ks) && i < PN_TUPLE_LEN(ks); i++)
+    potion_table_put(P, PN_NIL, self, PN_TUPLE_AT(ks, i), potion_table_at(P, PN_NIL, src, PN_TUPLE_AT(ks, i)));
+  return self;
+}
 static PN p5_unshiftall(Potion *P, PN cl, PN self, PN l) {
   long i;
   if (!PN_IS_TUPLE(l)) { potion_tuple_unshift(P, PN_NIL, self, l); return self; }
@@ -728,7 +741,19 @@ static int p5_sm_numish(PN v) {
  * is itself, undef tests definedness, code is called with A, an array matches any element (two arrays
  * element by element), a hash tests the key, a number compares numerically, anything else as strings.
  * qr// values are strings in p2: a regex B compares as a string (a literal /re/ was a match already). */
+static int p5_sm_depth;
+static PN p5_smartmatch1(Potion *P, PN cl, PN self, PN a, PN b);
 static PN p5_smartmatch(Potion *P, PN cl, PN self, PN a, PN b) {
+  PN r;
+  /* the same array matches itself; two arrays that recurse into themselves elsewhere do not (perl detects the cycle) */
+  if (PN_IS_TUPLE(a) && a == b) return PN_TRUE;
+  if (p5_sm_depth > 100) return PN_FALSE;
+  p5_sm_depth++;
+  r = p5_smartmatch1(P, cl, self, a, b);
+  p5_sm_depth--;
+  return r;
+}
+static PN p5_smartmatch1(Potion *P, PN cl, PN self, PN a, PN b) {
   PN_SIZE i;
   if (b == PN_TRUE || b == PN_FALSE) return b; /* (PN_IS_BOOL is true for tagged integers too) */
   if (b == PN_NIL) return PN_BOOL(a == PN_NIL);
@@ -794,6 +819,7 @@ void p5_table_init(Potion *P) {
   potion_method(tpl_vt, "p5slicedel", p5_slicedel, "cont=o");
   potion_method(tpl_vt, "p5pushall", p5_pushall, "l=o");
   potion_method(tpl_vt, "p5asetall", p5_asetall, "l=o");
+  potion_method(PN_VTABLE(PN_TTABLE), "p5hsetall", p5_hsetall, "t=o");
   potion_method(tpl_vt, "table", p5_tuple_table, 0);
   potion_method(PN_VTABLE(PN_TTABLE), "table", p5_table_table, 0);
   potion_method(PN_VTABLE(PN_TNIL), "p5viv", p5_viv_nil, 0); /* push @$undef, ..: the array springs to life */
