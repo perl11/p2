@@ -189,7 +189,17 @@ sub object_ok {
     my ($o, $c, $name) = @_;
     return ok(ref($o) && UNIVERSAL::isa($o, $c), $name || "the object is a $c");
 }
-sub isa_ok { return object_ok(@_); }
+# isa_ok($obj_or_class, $class): the object's (or class's) own isa method decides; an unblessed
+# reference is a $class when ref() names it (perl's t/test.pl)
+sub isa_ok {
+    my ($o, $c, $name) = @_;
+    my $r = 0;
+    if (defined $o) {
+        $r = eval { $o->isa($c) };
+        $r = UNIVERSAL::isa($o, $c) if $@ || !$r;   # p2: a method call on an unblessed reference does not die
+    }
+    return ok($r ? 1 : 0, $name || "the object is a $c");
+}
 
 sub done_testing {
     if ($PLANNED == 0) { print STDOUT "1..$TESTNUM\n"; }

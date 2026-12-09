@@ -197,3 +197,4 @@ binmode STDOUT, ":utf8"; my $sus = "a\x{1234}b\x{5678}c"; print substr($sus, 1, 
 { local $/ = "\xd4"; my $chs = "N\xd4"; my $chr = chomp($chs); print "$chr ", length($chs), "\n"; }   #=> 1 1
 use feature "fc"; binmode STDOUT, ":utf8"; print uc("\x{e9}\x{101}\x{3b1}"), lc("\x{c9}\x{100}\x{391}"), ucfirst("\x{e9}x"), uc("\x{df}"), "|", "\U\x{DF}aB\x{149}cD", "|", fc("\x{100}\x{df}A"), "|", ucfirst("\x{1c6}ab\x{100}"), "|", lc("ABC"), uc("abc"), lcfirst("ABC"), "\n";   #=> ÉĀΑéāαéxß|SSABʼNCD|āssa|ǅabĀ|abcABCaBC
 my $shi = 1; sub shf { $shi = shift if @_; $shi } print shf(), "|"; shf(2); print shf(), "|"; sub shg { my $j = 9; $j = shift if 0; $j } print shg(3), "\n";   #=> 1|2|9
+print UNIVERSAL::isa([], "ARRAY") ? 1 : 0, UNIVERSAL::isa(\42, "SCALAR") ? 1 : 0, UNIVERSAL::isa({}, "ARRAY") ? 1 : 0, UNIVERSAL::isa(sub {}, "CODE") ? 1 : 0, "\n";   #=> 1101

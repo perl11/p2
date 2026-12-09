@@ -732,6 +732,10 @@ static PN p5_u_isa(Potion *P, PN cl, PN self, PN obj, PN parent) {
   PN cls = p5_class_of(P, obj);
   if (cls != PN_NIL && parent != PN_NIL && PN_IS_STR(parent) && !strcmp(PN_STR_PTR(parent), p5_reftype(obj))) return PN_TRUE;
   if (cls == PN_NIL && PN_IS_STR(obj)) cls = obj;
+  else if (cls == PN_NIL && PN_IS_PTR(obj) && PN_IS_STR(parent)) { /* UNIVERSAL::isa([], "ARRAY"): an unblessed reference is its reftype */
+    PN r = potion_send(obj, PN_STR("ref"));
+    return PN_IS_STR(r) && PN_STR_LEN(r) > 0 && PN_STR_LEN(r) == PN_STR_LEN(parent) && !memcmp(PN_STR_PTR(r), PN_STR_PTR(parent), PN_STR_LEN(r)) ? PN_TRUE : PN_STR0;
+  }
   return cls != PN_NIL && parent != PN_NIL && p5_is_isa(P, cls, p5_tostr(P, parent)) ? PN_TRUE : PN_STR0;
 }
 static PN p5_u_can(Potion *P, PN cl, PN self, PN obj, PN name) {
