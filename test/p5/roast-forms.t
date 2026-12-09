@@ -222,3 +222,5 @@ sub srt_bk { $a lt $b ? 1 : $a gt $b ? -1 : 0 }
 sub srt_bs($$) { my ($x, $y) = @_; $x lt $y ? 1 : -1 }
 { my @sh = ("dog", "cat", "x"); print join("", sort( srt_bk @sh)), "|", join("", sort srt_bs @sh), "|", join(",", sort( { $b <=> $a } 1, 3, 2)), "\n"; }   #=> xdogcat|xdogcat|3,2,1
 { @slv_bar[2..4] = ("c","d","e"); @slv_h{"a","b"} = (1,2); print join(":",@slv_bar[1..5]), " ", join(",", sort keys %slv_h), "\n"; }   #=> :c:d:e: a,b
+sub pkv_foo { ($pkv_x, $pkv_y) = (1, 2); $pkv_z = 3; }
+{ pkv_foo(); print "$pkv_x $pkv_y $pkv_z\n"; }   #=> 1 2 3

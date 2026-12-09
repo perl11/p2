@@ -1544,6 +1544,7 @@ static int p5_is_my_term(PN s) {
   if (p5_my_terms) for (i = 0; i < PN_TUPLE_LEN(p5_my_terms); i++) if (PN_TUPLE_AT(p5_my_terms, i) == s) return 1;
   return 0;
 }
+static void p5_sub_global(PN name);
 static PN p5_aasign(Potion *P, long lineno, PN line, PN lhs, PN r) {
   static int ctr = 0;
   if (PN_IS_TUPLE(PN_S(lhs, 0)) && PN_TUPLE_LEN(PN_S(lhs, 0)) == 1 && PN_IS_TUPLE(PN_S(r, 0)) && PN_TUPLE_LEN(PN_S(r, 0)) == 1) {
@@ -1555,6 +1556,13 @@ static PN p5_aasign(Potion *P, long lineno, PN line, PN lhs, PN r) {
   char nb[40];
   int nn = snprintf(nb, sizeof nb, "@__aa_%d", ctr++);
   PN items = PN_S(r, 0), s1 = PN_TUP0(), tmp;
+  { PN_SIZE gi; /* ($x, $y) = .. in a sub: undeclared names are the package variables */
+    for (gi = 0; gi < PN_TUPLE_LEN(PN_S(lhs, 0)); gi++) {
+      PN t = PN_TUPLE_AT(PN_S(lhs, 0), gi);
+      while (PN_IS_PTR(t) && PN_VTYPE(t) == PN_TSOURCE && PN_PART(t) == AST_EXPR && PN_IS_TUPLE(PN_S(t, 0)) && PN_TUPLE_LEN(PN_S(t, 0)) == 1)
+        t = PN_TUPLE_AT(PN_S(t, 0), 0);
+      if (PN_IS_PTR(t) && PN_VTYPE(t) == PN_TSOURCE && PN_PART(t) == AST_MSG && PN_S(t, 1) == PN_NIL) p5_sub_global(PN_S(t, 0));
+    } }
   /* ($a, $b) = qw(x y): the qw word LIST is the rhs list itself */
   if (PN_IS_TUPLE(items) && PN_TUPLE_LEN(items) == 1) {
     PN it = PN_TUPLE_AT(items, 0);
@@ -2798,11 +2806,29 @@ static void p5_viv_scalar(PN name) {
   p5_see(nm, PN_STR_LEN(name));
   p5_viv_add(nm);
 }
+/* `$x = ..` inside a sub or block of an undeclared $x (no `my`): the package variable, which a later top level
+ * read of $x must see. It exists from the program start (a local of the file's program that the sub captures). */
+static void p5_sub_global(PN name) {
+  const char *nm;
+  long len;
+  int i;
+  if (p5_local_depth == 0 || !PN_IS_STR(name) || p5_viv_depth <= 0 || p5_repl || p5_evlex) return;
+  nm = PN_STR_PTR(name); len = PN_STR_LEN(name);
+  if (nm[0] != '$' || len < 2 || len >= 32 || strstr(nm, "::") || strchr(nm, '\002')) return;
+  if (!((nm[1] >= 'a' && nm[1] <= 'z') || (nm[1] >= 'A' && nm[1] <= 'Z') || (nm[1] == '_' && nm[2] != 0))) return;
+  if (!strcmp(nm, "$a") || !strcmp(nm, "$b") || !strncmp(nm, "$__", 3)) return; /* the sort globals, the parser's temporaries */
+  for (i = 0; i < p5_lex_n; i++) if (!strcmp(p5_lex_names[i], nm)) return; /* a `my` variable */
+  if (p5_seen(nm, len)) return;
+  p5_see(nm, len);
+  p5_viv_add(nm);
+}
 static void p5_top_scalar(PN e) {
   PN lhs;
-  if (!(PN_IS_PTR(e) && PN_VTYPE(e) == PN_TSOURCE && PN_PART(e) == AST_ASSIGN) || p5_local_depth != 0) return;
+  if (!(PN_IS_PTR(e) && PN_VTYPE(e) == PN_TSOURCE && PN_PART(e) == AST_ASSIGN)) return;
   lhs = PN_S(e, 0);
-  if (PN_IS_PTR(lhs) && PN_VTYPE(lhs) == PN_TSOURCE && PN_PART(lhs) == AST_MSG && PN_S(lhs, 1) == PN_NIL) p5_viv_scalar(PN_S(lhs, 0));
+  if (!(PN_IS_PTR(lhs) && PN_VTYPE(lhs) == PN_TSOURCE && PN_PART(lhs) == AST_MSG && PN_S(lhs, 1) == PN_NIL)) return;
+  if (p5_local_depth != 0) p5_sub_global(PN_S(lhs, 0));
+  else p5_viv_scalar(PN_S(lhs, 0));
 }
 static void p5_viv_begin(Potion *P) {
   p5_pkg_save(); p5_hh_save(P, 1); p5_pkg[0] = 0; /* a file starts in main */ if (p5_viv_depth < 16) { p5_viv_subs[p5_viv_depth] = p5_sub_defs; p5_viv_base[p5_viv_depth++] = p5_viv_n; } }
