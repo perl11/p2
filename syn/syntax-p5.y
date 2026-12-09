@@ -7072,8 +7072,8 @@ stmt = dataend
                         PN_AST(BLOCK, PN_TUP(a))) }
     | a:sets IF e:ifnexpr sep?
       { $$ = PN_OP(AST_AND, e, a) }
-    | a:sets UNLESS e:ifnexpr sep?
-      { $$ = PN_OP(AST_AND, PN_AST(NOT, e), a) }
+    | a:sets UNLESS e:ifnexpr sep?   # STMT unless COND: COND || STMT, the value of a false-returning sub is COND (perl)
+      { $$ = PN_OP(AST_OR, e, a) }
     | &{ p5_lb_depth > 0 } k:sets { $$ = k = PN_TUP(k) } ( - (comma | fatcomma) - b:sets { $$ = k = PN_PUSH(k, b) } )+ sep? &(- '}')   # { $_ => 1 } of map/grep/sort: the list is the value
         { $$ = PN_AST(EXPR, PN_TUP(p5_list_items(P, G->lineno, P->line, k))) }
     | k:sets { $$ = k = PN_TUP(k) } ( - comma - b:sets { $$ = k = PN_PUSH(k, b) } )+ &(- '}')   # a, b: the comma list as the last statement of a bare block (p5_lb_zero kept the depth at 0)
@@ -7307,7 +7307,7 @@ ifstmt = UNLESS e:ifexpr s1:block ELSE s2:block
            { $$ = PN_PUSH(PN_TUP(PN_AST3(MSG, PN_if,
                     PN_AST(LIST, PN_TUP(PN_AST(NOT, e))), s1)),
                   PN_AST3(MSG, PN_else, PN_NIL, s2)) }
-       | UNLESS e:ifexpr s:block         { $$ = PN_TUP(PN_OP(AST_AND, PN_AST(NOT, e), s)) }
+       | UNLESS e:ifexpr s:block         { $$ = PN_TUP(PN_OP(AST_OR, e, s)) }   # its value is COND when that is true
        | IF e:ifexpr s:block !"els"   { $$ = PN_TUP(PN_OP(AST_AND, e, s)) }
        | IF e:ifexpr s1:block         { $$ = e = PN_AST3(MSG, PN_if, PN_AST(LIST, PN_TUP(e)), s1) }
          (ELSIF e1:ifexpr f:block     { $$ = e = PN_PUSH(PN_TUPIF(e), PN_AST3(MSG, PN_elsif, PN_AST(LIST, PN_TUP(e1)), f)) } )*
