@@ -242,7 +242,7 @@ static PN p5_sprintf(Potion *P, PN cl, PN self, PN fmt, PN a, PN b, PN c, PN d, 
     const char *dir = p;
     int left = 0, zero = 0, plus = 0, space = 0, alt = 0, vec = 0, hasprec = 0;
     long width = 0, prec = 0, idx = 0;
-    PN v;
+    PN v, joinstr = PN_NIL;
     if (*p != '%') { const char *q = p; while (*q && *q != '%') q++; p5buf_add(&out, p, (size_t)(q - p)); p = q; continue; }
     p++;
     if (*p == '%') { p5buf_add(&out, "%", 1); p++; continue; }
@@ -257,7 +257,12 @@ static PN p5_sprintf(Potion *P, PN cl, PN self, PN fmt, PN a, PN b, PN c, PN d, 
       else if (*p == '0') zero = 1;
       else break;
     }
-    if (*p == 'v') { vec = 1; p++; }
+    if (*p == '*' && p[1] == 'v') { joinstr = p5_tostr(P, P5_NEXTARG()); vec = 1; p += 2; } /* %*vX: the join string is an argument */
+    else if (*p == 'v') { vec = 1; p++; }
+    if (vec) while (*p == '0' || *p == '-' || *p == '+' || *p == ' ' || *p == '#') { /* %v02x: flags after the vector flag */
+      if (*p == '0') zero = 1; else if (*p == '-') left = 1; else if (*p == '+') plus = 1; else if (*p == ' ') space = 1; else alt = 1;
+      p++;
+    }
     if (*p == '*') { long w = (long)p5_fmt_int(P5_NEXTARG()); p++; if (w < 0) { left = 1; w = -w; } width = w; }
     else while (isdigit((unsigned char)*p)) width = width * 10 + (*p++ - '0');
     if (*p == '.') {
@@ -266,8 +271,13 @@ static PN p5_sprintf(Potion *P, PN cl, PN self, PN fmt, PN a, PN b, PN c, PN d, 
       else while (isdigit((unsigned char)*p)) prec = prec * 10 + (*p++ - '0');
     }
     while (*p && strchr("hlqLVzt", *p)) p++;
-    if (!*p) { p5buf_add(&out, dir, (size_t)(p - dir)); break; }
-    v = idx > 0 ? (idx <= (long)nargs ? args[idx - 1] : PN_NIL) : (strchr("csdiuoxXeEfFgGbB", *p) ? P5_NEXTARG() : PN_NIL);
+    if (!*p) { /* %h, %v at the end */
+      p5buf_add(&out, dir, (size_t)(p - dir));
+      if (p5_warn_enabled(P)) potion_send(P->lobby, PN_STR("warn"), PN_STR("Invalid conversion in sprintf: end of string"));
+      break;
+    }
+    if (vec && !strchr("diuoxXbBDUO", *p)) goto invalid; /* %vs, %vf: no vector form (the argument stays) */
+    v = idx > 0 ? (idx <= (long)nargs ? args[idx - 1] : PN_NIL) : (strchr("csdiuoxXeEfFgGbBDUO", *p) ? P5_NEXTARG() : PN_NIL);
     switch (*p) {
     case 'c': {
       unsigned long long cp = p5_fmt_int(v);
@@ -276,7 +286,7 @@ static PN p5_sprintf(Potion *P, PN cl, PN self, PN fmt, PN a, PN b, PN c, PN d, 
       else if (cp < 0x800) { ch[cn++] = (char)(0xC0 | (cp >> 6)); ch[cn++] = (char)(0x80 | (cp & 0x3F)); }
       else if (cp < 0x10000) { ch[cn++] = (char)(0xE0 | (cp >> 12)); ch[cn++] = (char)(0x80 | ((cp >> 6) & 0x3F)); ch[cn++] = (char)(0x80 | (cp & 0x3F)); }
       else { ch[cn++] = (char)(0xF0 | ((cp >> 18) & 7)); ch[cn++] = (char)(0x80 | ((cp >> 12) & 0x3F)); ch[cn++] = (char)(0x80 | ((cp >> 6) & 0x3F)); ch[cn++] = (char)(0x80 | (cp & 0x3F)); }
-      p5_fmt_pad(&out, "", ch, (size_t)cn, width, left, 0);
+      p5_fmt_pad(&out, "", ch, (size_t)cn, width, left, zero && !left);
       break;
     }
     case 's': {
@@ -290,8 +300,8 @@ static PN p5_sprintf(Potion *P, PN cl, PN self, PN fmt, PN a, PN b, PN c, PN d, 
       free(sb.p);
       break;
     }
-    case 'd': case 'i': case 'u': case 'o': case 'x': case 'X': case 'b': case 'B': {
-      int conv = *p;
+    case 'd': case 'i': case 'u': case 'o': case 'x': case 'X': case 'b': case 'B': case 'D': case 'U': case 'O': {
+      int conv = *p == 'D' ? 'd' : *p == 'U' ? 'u' : *p == 'O' ? 'o' : *p; /* %D %U %O: %ld %lu %lo */
       PN_SIZE ni = 1, ki;
       PN vs = PN_NIL;
       const char *vp = NULL; size_t vlen = 0, vi = 0;
@@ -300,12 +310,14 @@ static PN p5_sprintf(Potion *P, PN cl, PN self, PN fmt, PN a, PN b, PN c, PN d, 
         unsigned long long u = vec ? (vlen ? p5_utf8_next(vp, vlen, &vi) : 0) : p5_fmt_int(v); /* %vd: one number per character */
         char digits[80], prefix[4]; int dn = 0, pn = 0;
         int neg = 0;
-        if (vec && ki) p5buf_add(&out, ".", 1);
+        if (vec && ki) {
+          if (joinstr != PN_NIL) p5buf_add(&out, PN_STR_PTR(joinstr), PN_STR_LEN(joinstr)); else p5buf_add(&out, ".", 1);
+        }
         if (conv == 'd' || conv == 'i') {
           long long sv = (long long)u;
           neg = sv < 0;
           u = neg ? (unsigned long long)0 - u : u;
-          if (neg) prefix[pn++] = '-'; else if (plus) prefix[pn++] = '+'; else if (space) prefix[pn++] = ' ';
+          if (neg) prefix[pn++] = '-'; else if (plus && !ki) prefix[pn++] = '+'; else if (space && !ki) prefix[pn++] = ' '; /* %+vd: the sign of the first number only */
           dn = snprintf(digits, sizeof digits, "%llu", u);
         } else if (conv == 'u') dn = snprintf(digits, sizeof digits, "%llu", u);
         else if (conv == 'o') { dn = snprintf(digits, sizeof digits, "%llo", u); if (alt && digits[0] != '0') { memmove(digits + 1, digits, (size_t)dn + 1); digits[0] = '0'; dn++; } }
@@ -320,7 +332,7 @@ static PN p5_sprintf(Potion *P, PN cl, PN self, PN fmt, PN a, PN b, PN c, PN d, 
           if (alt && u) { prefix[pn++] = '0'; prefix[pn++] = conv; }
         }
         prefix[pn] = 0;
-        if (hasprec && prec == 0 && u == 0) dn = 0; /* %.0d of 0 is empty */
+        if (hasprec && prec == 0 && u == 0) dn = conv == 'o' && alt ? 1 : 0; /* %.0d of 0 is empty, %#.0o is "0" */
         if (hasprec && (size_t)prec > (size_t)dn) { /* precision: minimum number of digits, no zero flag */
           char *z = malloc((size_t)prec + 1);
           if (z) { memset(z, '0', (size_t)prec - (size_t)dn); memcpy(z + prec - dn, digits, (size_t)dn); p5_fmt_pad(&out, prefix, z, (size_t)prec, width, left, 0); free(z); }
@@ -342,7 +354,7 @@ static PN p5_sprintf(Potion *P, PN cl, PN self, PN fmt, PN a, PN b, PN c, PN d, 
       p5_fmt_c(&out, spec, p5_fmt_dbl(P, v));
       break;
     }
-    default: /* an unknown conversion is kept as written */
+    default: invalid: /* an unknown conversion is kept as written */
       p5buf_add(&out, dir, (size_t)(p - dir) + 1);
       if (p5_warn_enabled(P)) {
         char dbuf[64];
