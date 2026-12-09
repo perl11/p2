@@ -849,6 +849,7 @@ static PN p5_data(Potion *P, PN cl, PN self, PN text) {
 /* -e -f -d -r -w -x -o -R -W -X -O -z -s -l -p -S -b -c -u -g -k -t -T -B -M -A -C FILE: FILE is a path or an open handle,
  * "_" is the file of the last test. Undef when the file does not exist, "" for false. */
 static time_t p5_basetime;
+static int p5_ft_lstat; /* the last stat of a filetest was the lstat of -l: -l _ needs that */
 static PN p5_ftest(Potion *P, PN cl, PN self, PN op, PN arg) {
   static struct stat st;
   static char lastpath[1024];
@@ -856,6 +857,21 @@ static PN p5_ftest(Potion *P, PN cl, PN self, PN op, PN arg) {
   const char *path = NULL;
   PN sv = PN_NIL;
   if (!p5_basetime) p5_basetime = time(NULL);
+  { /* use overload -X => sub { ($obj, "r") }; a stacked -r -w $obj (arg "_") asks the same object again */
+    static PN lastobj;
+    static int rooted;
+    PN m = PN_NIL;
+    if (!rooted) { rooted = 1; potion_gc_root(P, &lastobj); }
+    if (lastobj != PN_NIL && PN_IS_STR(arg) && PN_STR_LEN(arg) == 1 && PN_STR_PTR(arg)[0] == '_') arg = lastobj;
+    lastobj = PN_NIL;
+    if (PN_IS_PTR(arg) && PN_VTYPE(arg) != PN_TFILE && !PN_IS_STR(arg)) m = p5_overload_find(P, arg, "-X");
+    if (m != PN_NIL) {
+      char oc = (char)o;
+      PN r = potion_send(m, PN_STR("p5callv"), PN_PUSH(PN_PUSH(PN_TUP(arg), PN_STRN(&oc, 1)), PN_NIL));
+      lastobj = arg;
+      return r;
+    }
+  }
   if (PN_IS_PTR(arg) && PN_VTYPE(arg) == PN_TFILE) {
     struct PNFile *f = (struct PNFile *)arg;
     if (o == 't') return isatty(f->fd) ? PN_NUM(1) : PN_STR0;
@@ -863,9 +879,12 @@ static PN p5_ftest(Potion *P, PN cl, PN self, PN op, PN arg) {
     if (ok && PN_IS_STR(f->path)) { strncpy(lastpath, PN_STR_PTR(f->path), sizeof lastpath - 1); path = lastpath; }
   } else {
     sv = p5_tostr(P, arg);
-    if (PN_STR_LEN(sv) == 1 && PN_STR_PTR(sv)[0] == '_') { ok = lastpath[0] != 0; path = lastpath; if (ok) ok = (o == 'l' ? lstat(path, &st) : stat(path, &st)) == 0; }
-    else {
+    if (PN_STR_LEN(sv) == 1 && PN_STR_PTR(sv)[0] == '_') {
+      if (o == 'l' && !p5_ft_lstat) return potion_send(P->lobby, PN_STR("die"), PN_STR("The stat preceding -l _ wasn't an lstat"));
+      ok = lastpath[0] != 0; path = lastpath; if (ok) ok = (o == 'l' ? lstat(path, &st) : stat(path, &st)) == 0;
+    } else {
       path = PN_STR_PTR(sv);
+      p5_ft_lstat = o == 'l';
       ok = (o == 'l' ? lstat(path, &st) : stat(path, &st)) == 0;
       strncpy(lastpath, path, sizeof lastpath - 1);
       path = lastpath;
@@ -886,7 +905,7 @@ static PN p5_ftest(Potion *P, PN cl, PN self, PN op, PN arg) {
   case 'g': return st.st_mode & S_ISGID ? PN_NUM(1) : PN_STR0;
   case 'k': return st.st_mode & S_ISVTX ? PN_NUM(1) : PN_STR0;
   case 'z': return st.st_size == 0 ? PN_NUM(1) : PN_STR0;
-  case 's': return st.st_size > 0 ? PN_NUM((long)st.st_size) : PN_STR0;
+  case 's': return PN_NUM((long)st.st_size); /* 0 for an empty file (false, but defined: perl 5.42) */
   case 'o': case 'O': return st.st_uid == geteuid() ? PN_NUM(1) : PN_STR0;
   case 'r': case 'R': return path && access(path, R_OK) == 0 ? PN_NUM(1) : PN_STR0;
   case 'w': case 'W': return path && access(path, W_OK) == 0 ? PN_NUM(1) : PN_STR0;
@@ -1050,6 +1069,7 @@ static PN p5_statlist(Potion *P, PN file, int l) {
   PN out;
   if (p5_isfh(file)) ok = fstat(((struct PNFile *)file)->fd, &st) == 0;
   else ok = (l ? lstat(p5_cpath(P, file), &st) : stat(p5_cpath(P, file), &st)) == 0;
+  p5_ft_lstat = l;
   if (!ok) { p5_oserr(P); return PN_TUP0(); }
   out = PN_TUP0();
   out = PN_PUSH(out, PN_NUM((long)st.st_dev));

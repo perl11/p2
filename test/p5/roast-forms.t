@@ -216,3 +216,5 @@ sub sw_w { print $_ }
 my $dmi = 1; sub dmt { my $dmi = 7; $dmi } sub dmu { my $dmi = 5; my $dmi2 = $dmi; sub { $dmi = shift if @_; $dmi } }
 { dmt(); my $dmf = dmu(); my $dmg = dmu(); $dmf->(8); my @dmq; my $dmk = "1"; $dmq[$dmk] = 5; print "$dmi ", $dmf->(), $dmg->(), " ", scalar(@dmq), "$dmq[1]\n"; }   #=> 1 85 25
 { my $shx = 10; { my $shx = $shx + 1; print "$shx "; } my @shc; for my $shx (1, 2) { push @shc, sub { $shx } } print "$shx ", $shc[0]->(), $shc[1]->(), " "; my $shh = "y"; sub shrd { open(my $h, "<", \$shh); my $l = <$h>; return $l; } print shrd(), "\n"; }   #=> 11 10 12 y
+{ package OvFt; use overload fallback => 1, -X => sub { "-$_[1]" }; }
+{ my %fk = (-X => 1, -foo => 2); my $oft = bless [], "OvFt"; print join(",", sort keys %fk), " ", -r $oft, " ", eval("-r -w \$oft"), " [", -s "/dev/null", "]\n"; }   #=> -X,-foo -r -r [0]

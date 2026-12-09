@@ -6180,7 +6180,7 @@ static PN p5_matchval(Potion *P, long lineno, PN line, PN subject,
  * records the position of the statement (perl reports the line of the statement too). So does a statement
  * that may call an XSUB (when a module booted XSUBs): a croak there is a die at the caller's line. */
 /* the natives whose die/warn message carries the position: die, warn, substr (outside of string), sprintf (invalid conversion) */
-static const char *const p5_loc_names[] = { "die", "warn", "substr", "p5substrset", "sprintf", "p5sprintf", NULL };
+static const char *const p5_loc_names[] = { "die", "warn", "substr", "p5substrset", "sprintf", "p5sprintf", "p5ftest", NULL };
 static PN p5_pat_loc[6];
 static void p5_xscall_node(Potion *P, PN node, void *ud) { /* must not allocate */
   const char *n;
@@ -7395,6 +7395,7 @@ stmt = dataend
 # '(a=>1, b=>2)' stores string keys "a"/"b", matching how hashel's
 # bareword-key lookup ($h{a}) already auto-quotes the same way.
 fatkey = i:id &(- fatcomma) { $$ = PN_AST(VALUE, i) }
+       | '-' < [A-Za-z_] [A-Za-z0-9_]* > &(- fatcomma) { $$ = PN_AST(VALUE, PN_STRCAT("-", yytext)) }   # -X => .., -foo => ..: the string "-foo"
 
 # 'my $x = EXPR' as an expression (e.g. '(my $x = f()) > 1')
 myassign = MY i:global d:declattrs assign e:eqs -  { PN rhs = p5_each_scalar(P, G->lineno, P->line, p5_unparen(P, e)); if (p5_is_callish(rhs)) rhs = p5_want_wrap(P, G->lineno, P->line, rhs); $$ = PN_AST2(ASSIGN, i, rhs) }
