@@ -2814,12 +2814,12 @@ static void p5_sub_global(PN name) {
   int i;
   if (p5_local_depth == 0 || !PN_IS_STR(name) || p5_viv_depth <= 0 || p5_repl || p5_evlex) return;
   nm = PN_STR_PTR(name); len = PN_STR_LEN(name);
-  if (nm[0] != '$' || len < 2 || len >= 32 || strstr(nm, "::") || strchr(nm, '\002')) return;
+  if ((nm[0] != '$' && nm[0] != '@' && nm[0] != '%') || len < 2 || len >= 32 || strstr(nm, "::") || strchr(nm, '\002')) return;
   if (!((nm[1] >= 'a' && nm[1] <= 'z') || (nm[1] >= 'A' && nm[1] <= 'Z') || (nm[1] == '_' && nm[2] != 0))) return;
-  if (!strcmp(nm, "$a") || !strcmp(nm, "$b") || !strncmp(nm, "$__", 3)) return; /* the sort globals, the parser's temporaries */
+  if (!strcmp(nm, "$a") || !strcmp(nm, "$b") || !strncmp(nm + 1, "__", 2) || p5_repl_special(nm[0] == '$' ? "$" : "@", nm + 1)) return; /* the sort globals, the parser's temporaries, @ARGV .. */
   for (i = 0; i < p5_lex_n; i++) if (!strcmp(p5_lex_names[i], nm)) return; /* a `my` variable */
-  if (p5_seen(nm, len)) return;
-  p5_see(nm, len);
+  if (nm[0] == '$') { if (p5_seen(nm, len)) return; p5_see(nm, len); }
+  else for (i = 0; i < p5_viv_n; i++) if (!strcmp(p5_viv[i], nm)) return; /* p5_see notes every mention of an aggregate */
   p5_viv_add(nm);
 }
 static void p5_top_scalar(PN e) {
@@ -5147,7 +5147,7 @@ static PN p5_aref_assign(Potion *P, long lineno, PN line, PN n) {
 static PN p5_hash_store(Potion *P, long lineno, PN line, PN l, PN tbl) {
   int deref = !(PN_IS_PTR(l) && PN_VTYPE(l) == PN_TSOURCE && PN_PART(l) == AST_MSG) ||
               (PN_IS_STR(PN_S(l, 0)) && PN_STR_PTR(PN_S(l, 0))[0] == '$');
-  if (!deref) return potion_source(P, AST_ASSIGN, l, tbl, PN_NIL, lineno, line);
+  if (!deref) { p5_sub_global(PN_S(l, 0)); return potion_source(P, AST_ASSIGN, l, tbl, PN_NIL, lineno, line); }
   return potion_source(P, AST_EXPR, PN_PUSH(PN_TUP(l), potion_source(P, AST_MSG, PN_STR("p5hsetall"),
            potion_source(P, AST_LIST, PN_TUP(potion_source(P, AST_EXPR, PN_TUP(tbl), PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line),
            PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
@@ -7287,6 +7287,8 @@ stmt = dataend
         { $$ = p5_stash_set(P, G->lineno, P->line, stn, stk, e, 1, 0) }
       | LOCAL '(' - '*' n:qid - ')' - assign e:eqs - sep?          # local(*F) = @_;
         { $$ = PN_AST(EXPR, PN_TUP(p5_globset_ast(P, G->lineno, P->line, p5_str_value(P, p5_qname(P, n)), PN_STR(""), p5_unparen(P, e)))) }
+    | LOCAL !('(' - '*') l:list - &(semi | '}' | !.) sep?   # local($a, @b); the variables are saved and undef (local(*F) is a glob)
+        { p5_local_note_list(P, l); $$ = p5_aasign(P, G->lineno, P->line, l, PN_AST(LIST, PN_TUP0())) }
     | LOCAL l:list assign r:listrhs - sep?
         { p5_local_note_list(P, l); $$ = p5_aasign(P, G->lineno, P->line, l, r) }
     | LOCAL l:list assign LOCAL { p5_local_note_list(P, l); } l2:list assign r:listrhs - sep?   # local (@a) = local (@b) = LIST: the inner assignment first, both localizations saved before it
@@ -7750,7 +7752,7 @@ assigndecl0 =
       | p:slicepair assign r:list !(- [\[?])           # @a[1,2] = LIST; @h{qw(a b)} = LIST
           { PN f = p5_flatten_multi(P, G->lineno, P->line, r); PN rhs = f != r ? f : p5_flatten1(P, r);
             $$ = p5_slice_op(P, G->lineno, P->line, PN_TUPLE_AT(p, 0), PN_TUPLE_AT(p, 1), rhs) }
-      | MY? l:listvar d:declattrs assign r:list !(- [\[?])       { PN f, rhs; p5_list_assigns(P, PN_S(r, 0)); f = p5_flatten_multi(P, G->lineno, P->line, r); rhs = p5_copy_rhs(P, l, f != r ? f : p5_flatten1(P, r)); $$ = p5_isa_assign(P, G->lineno, P->line, l, rhs, PN_AST2(ASSIGN, l, rhs)) }   # not `@a = (COND) ? X : Y`; @a = (1, $x = 5): the item assigns
+      | MY? l:listvar d:declattrs assign r:list !(- [\[?])       { PN f, rhs; p5_sub_global(PN_S(l, 0)); p5_list_assigns(P, PN_S(r, 0)); f = p5_flatten_multi(P, G->lineno, P->line, r); rhs = p5_copy_rhs(P, l, f != r ? f : p5_flatten1(P, r)); $$ = p5_isa_assign(P, G->lineno, P->line, l, rhs, PN_AST2(ASSIGN, l, rhs)) }   # not `@a = (COND) ? X : Y`; @a = (1, $x = 5): the item assigns
       | MY? l:hashvar d:declattrs assign r:list !(- [\[?])
           { PN m = PN_AST(MSG, PN_STR("table")), fm;
             p5_list_assigns(P, PN_S(r, 0));

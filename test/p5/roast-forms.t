@@ -224,3 +224,6 @@ sub srt_bs($$) { my ($x, $y) = @_; $x lt $y ? 1 : -1 }
 { @slv_bar[2..4] = ("c","d","e"); @slv_h{"a","b"} = (1,2); print join(":",@slv_bar[1..5]), " ", join(",", sort keys %slv_h), "\n"; }   #=> :c:d:e: a,b
 sub pkv_foo { ($pkv_x, $pkv_y) = (1, 2); $pkv_z = 3; }
 { pkv_foo(); print "$pkv_x $pkv_y $pkv_z\n"; }   #=> 1 2 3
+sub lcl_g { local($lcl_e, @lcl_d); $lcl_e = 3; @lcl_d = (1); $lcl_e, scalar(@lcl_d) }
+sub lcl_f2 { @lcl_c = ("c 3"); %lcl_h = (k => 1); }
+{ $lcl_e = 7; @lcl_d = (5, 6); my @r = lcl_g(); lcl_f2(); print "@r $lcl_e @lcl_d $lcl_c[0] ", join(",", keys %lcl_h), "\n"; }   #=> 3 1 7 5 6 c 3 k
