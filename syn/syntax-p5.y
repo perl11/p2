@@ -4429,6 +4429,19 @@ static PN p5_cond(Potion *P, long lineno, PN line, PN e);
 /* the rhs of `L = E`: a plain array is its length only when L is a scalar */
 static PN p5_scalar_rhs(Potion *P, long lineno, PN line, PN l, PN e) {
   int scalar = PN_IS_PTR(l) && PN_VTYPE(l) == PN_TSOURCE && PN_PART(l) == AST_MSG && PN_IS_STR(PN_S(l, 0)) && PN_STR_PTR(PN_S(l, 0))[0] == '$';
+  if (scalar) { /* $x = reverse LIST: the concatenation reversed (p5_scalar_of) */
+    PN w = p5_unparen(P, e), st, last;
+    while (PN_IS_PTR(w) && PN_VTYPE(w) == PN_TSOURCE && PN_PART(w) == AST_EXPR && PN_IS_TUPLE(PN_S(w, 0)) && PN_TUPLE_LEN(PN_S(w, 0)) == 1
+           && PN_IS_PTR(PN_TUPLE_AT(PN_S(w, 0), 0)) && PN_VTYPE(PN_TUPLE_AT(PN_S(w, 0), 0)) == PN_TSOURCE && PN_PART(PN_TUPLE_AT(PN_S(w, 0), 0)) == AST_EXPR)
+      w = PN_TUPLE_AT(PN_S(w, 0), 0);
+    st = PN_IS_PTR(w) && PN_VTYPE(w) == PN_TSOURCE && PN_PART(w) == AST_EXPR ? PN_S(w, 0) : PN_NIL;
+    if (PN_IS_TUPLE(st) && PN_TUPLE_LEN(st) >= 2) {
+      last = PN_TUPLE_AT(st, PN_TUPLE_LEN(st) - 1);
+      if (PN_IS_PTR(last) && PN_VTYPE(last) == PN_TSOURCE && PN_PART(last) == AST_MSG && PN_IS_STR(PN_S(last, 0)) && PN_S(last, 1) == PN_NIL
+          && (!strcmp(PN_STR_PTR(PN_S(last, 0)), "reverse") || !strcmp(PN_STR_PTR(PN_S(last, 0)), "p5lreverse")))
+        return p5_scalar_of(P, lineno, line, e);
+    }
+  }
   return scalar ? p5_cond(P, lineno, line, e) : p5_unparen(P, p5_listctx(P, e));
 }
 /* is E the EXPR[MSG if, MSG else] of C ? X : Y */
@@ -9307,7 +9320,7 @@ p5nunary = <( "length" | "ord" | "abs" | "chr" | "ucfirst" | "lcfirst" | "lc" | 
 sortsub = !"CORE::" !(("keys" | "values" | "map" | "grep" | "reverse" | "sort" | "split" | "qw" | "my" | "do" | "uniq" | "each"
             | "lc" | "uc" | "scalar" | "join" | "sprintf" | "shift" | "pop" | "splice" | "glob" | "readdir" | "ucfirst" | "pack" | "unpack"
             | "lcfirst" | "sub" | "values" | "delete" | "exists" | "defined" | "ref" | "length" | "abs" | "int" | "hex" | "oct") !utfw)
-          i:fhid - !','
+          i:fhid !'(' - !','   # sort(f(1)) sorts what f returns, sort f (1) sorts (1) by f
           { $$ = i }
 p5unary = <( "length" | "ord" | "abs" | "chr" | "shift" | "pop" | "keys" | "values" | "each" | "int" | "sqrt" | "sin" | "cos" | "exp" | "log" | "hex" | "oct" | "sleep" | "ucfirst" | "lcfirst" | "lc" | "uc" | "reverse" | "ref" )> !utfw - { $$ = PN_AST(MSG, (yyleng == 4 && !strncmp(yytext, "each", 4)) ? PN_STR("p5each") : PN_STRN(yytext, yyleng)) }
 and = ("&&" | "and" !utfw &{ p5_nw_word_ok(G) }) --   # `f LIST and X`: the word operators end the argument list of a call without parens
