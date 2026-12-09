@@ -524,6 +524,82 @@ static PN p5_substrset(Potion *P, PN cl, PN self, PN off, PN len, PN repl) {
   free(buf);
   return out;
 }
+/* utf8:: functions. p2 strings are character strings (UTF-8 inside) without perl's utf8 flag: an octet string is
+   the string of the characters U+0000..U+00FF, one per octet. */
+static long p5_u8dec(const unsigned char *s, long n, long *cp) { /* one valid UTF-8 sequence: its length, else 0 */
+  long len, i; unsigned long c = s[0];
+  if (c < 0x80) { *cp = c; return 1; }
+  if ((c & 0xE0) == 0xC0) { len = 2; c &= 0x1F; } else if ((c & 0xF0) == 0xE0) { len = 3; c &= 0x0F; }
+  else if ((c & 0xF8) == 0xF0) { len = 4; c &= 0x07; } else return 0;
+  if (len > n) return 0;
+  for (i = 1; i < len; i++) { if ((s[i] & 0xC0) != 0x80) return 0; c = (c << 6) | (s[i] & 0x3F); }
+  if ((len == 2 && c < 0x80) || (len == 3 && c < 0x800) || (len == 4 && (c < 0x10000 || c > 0x10FFFF))) return 0;
+  *cp = (long)c; return len;
+}
+/* utf8::encode($s): the octets of the UTF-8 encoding, each a character */
+static PN p5_utf8_encode(Potion *P, PN cl, PN self, PN x) {
+  PN s = p5_tostr(P, x), out;
+  long n = PN_STR_LEN(s), i, o = 0;
+  unsigned char *buf = malloc(2 * n + 1);
+  const unsigned char *p = (const unsigned char *)PN_STR_PTR(s);
+  for (i = 0; i < n; i++)
+    if (p[i] < 0x80) buf[o++] = p[i]; else { buf[o++] = 0xC0 | (p[i] >> 6); buf[o++] = 0x80 | (p[i] & 0x3F); }
+  out = PN_STRN((char *)buf, o);
+  free(buf);
+  return out;
+}
+/* utf8::decode($s): the octets (characters < 256) read as UTF-8; $^UTF8OK is false and the string unchanged when they
+   are not valid UTF-8 or a character is wider */
+static PN p5_utf8_decode(Potion *P, PN cl, PN self, PN x) {
+  PN s = p5_tostr(P, x), out;
+  long n = PN_STR_LEN(s), i = 0, o = 0, cp, l, ok = 1;
+  unsigned char *oct = malloc(n + 1);
+  const unsigned char *p = (const unsigned char *)PN_STR_PTR(s);
+  while (i < n) {
+    if (!(l = p5_u8dec(p + i, n - i, &cp)) || cp > 0xFF) { ok = 0; break; }
+    oct[o++] = (unsigned char)cp; i += l;
+  }
+  for (i = 0; ok && i < o; i += l) if (!(l = p5_u8dec(oct + i, o - i, &cp))) ok = 0;
+  out = ok ? PN_STRN((char *)oct, o) : s;
+  free(oct);
+  potion_define_global(P, PN_STR("$^UTF8OK"), ok ? PN_NUM(1) : PN_STR0);
+  return out;
+}
+/* utf8::upgrade($s): the number of octets of the UTF-8 encoding (no flag to set) */
+static PN p5_utf8_upgrade(Potion *P, PN cl, PN self, PN x) {
+  PN s = p5_tostr(P, x);
+  return PN_NUM(PN_STR_LEN(s));
+}
+/* utf8::downgrade($s [, FAIL_OK]): true when every character fits an octet, else dies "Wide character" (false with FAIL_OK) */
+static PN p5_utf8_downgrade(Potion *P, PN cl, PN self, PN x, PN failok) {
+  PN s = p5_tostr(P, x);
+  long n = PN_STR_LEN(s), i = 0, cp, l;
+  const unsigned char *p = (const unsigned char *)PN_STR_PTR(s);
+  while (i < n) {
+    if (!(l = p5_u8dec(p + i, n - i, &cp))) { l = 1; cp = p[i]; }
+    if (cp > 0xFF) {
+      if (failok != PN_NIL && failok != PN_P5NOARG && PN_TEST(failok)) return PN_STR0;
+      return potion_send(P->lobby, PN_STR("die"), PN_STR("Wide character in subroutine entry"));
+    }
+    i += l;
+  }
+  return PN_NUM(1);
+}
+/* utf8::is_utf8($s): p2 has no flag; true when the string has a character beyond U+00FF (one perl could not keep as octets) */
+static PN p5_utf8_is(Potion *P, PN cl, PN self, PN x) {
+  PN s = p5_tostr(P, x);
+  long n = PN_STR_LEN(s), i = 0, cp, l;
+  const unsigned char *p = (const unsigned char *)PN_STR_PTR(s);
+  while (i < n) {
+    if (!(l = p5_u8dec(p + i, n - i, &cp))) { l = 1; cp = p[i]; }
+    if (cp > 0xFF) return PN_NUM(1);
+    i += l;
+  }
+  return PN_STR0;
+}
+/* utf8::valid($s), utf8::native_to_unicode($n), utf8::unicode_to_native($n): strings are always valid, ASCII platform */
+static PN p5_utf8_valid(Potion *P, PN cl, PN self, PN x) { return PN_NUM(1); }
+static PN p5_utf8_ident(Potion *P, PN cl, PN self, PN x) { return x; }
 /* chop: the string without its last character (UTF-8 aware) */
 static PN p5_chop(Potion *P, PN cl, PN self) {
   long n = PN_STR_LEN(self);
@@ -895,6 +971,16 @@ void p5_string_init(Potion *P) {
   potion_method(P->lobby, "p5trcount", p5_trcount, 0);
   potion_method(str_vt, "p5chomp", p5_chomp, 0);
   potion_method(str_vt, "p5chop", p5_chop, 0);
+  potion_method(P->lobby, "p5utf8encode", p5_utf8_encode, "s=o");
+  potion_method(P->lobby, "p5utf8decode", p5_utf8_decode, "s=o");
+  potion_method(P->lobby, "utf8::encode", p5_utf8_encode, "s=o");
+  potion_method(P->lobby, "utf8::decode", p5_utf8_decode, "s=o");
+  potion_method(P->lobby, "utf8::upgrade", p5_utf8_upgrade, "s=o");
+  potion_method(P->lobby, "utf8::downgrade", p5_utf8_downgrade, "s=o|failok=o");
+  potion_method(P->lobby, "utf8::is_utf8", p5_utf8_is, "s=o");
+  potion_method(P->lobby, "utf8::valid", p5_utf8_valid, "s=o");
+  potion_method(P->lobby, "utf8::native_to_unicode", p5_utf8_ident, "n=o");
+  potion_method(P->lobby, "utf8::unicode_to_native", p5_utf8_ident, "n=o");
   potion_method(str_vt, "p5substrset", p5_substrset, "off=o,len=o,repl=o");
   potion_method(PN_VTABLE(PN_TNIL), "p5chomp", p5_chomp_id, 0);
   potion_method(PN_VTABLE(PN_TTUPLE), "p5chomp", p5_chomp_list, 0);

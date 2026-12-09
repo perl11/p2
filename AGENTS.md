@@ -7,7 +7,7 @@ the "p5/roast5" section below it). TODO items only — for what's already
 been fixed, read `git log`, not this file.
 
 `python3 test/sweep5.py` runs every roast5 file and buckets the failures (pass count, top messages).
-Current state (2026-12-09): 441 of 482 roast5 files exit 0 (2026-12-06: 688 of 1463 roast6 files); about 750 roast6 files stop on a p6 parse error, a long tail of constructs (a full roast5 sweep takes ~45s since the
+Current state (2026-12-09): 445 of 482 roast5 files exit 0 (2026-12-06: 688 of 1463 roast6 files); about 750 roast6 files stop on a p6 parse error, a long tail of constructs (a full roast5 sweep takes ~45s since the
 parser memo below). `sub { $a, $b }` comma-body fix was reverted — it broke `eval "{ 'a', 1 }"` (hash ref with comma parsed as block stmt).
 The p5 grammar memoizes the `block` and `eqs` rules (packrat, `p5_bm_*` in `syn/syntax-p5.y`): without it nested blocks and
 brackets were exponential (op/do.t took 18s to parse). GOTCHA: a new parse-time state read by a predicate (`&{ }`) inside
@@ -1171,6 +1171,9 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   continuation bytes (invalid UTF-8) — p2 has no utf8 flag to keep a byte
   string distinct from a UTF-8 string, so such results can't be fully
   represented (length falls back to the byte count, which is at least right).
+  `utf8::encode/decode` (in place, `p5_utf8_inplace`) model an octet string as the characters U+00..U+FF, one per
+  octet; `utf8::is_utf8` is true only for a character beyond U+FF, `upgrade` returns the UTF-8 octet count
+  (`lib/p5/p5string.c`). Open: perl's flag-dependent cases (re/subst.t "string isn't initially utf8").
 - **`map`/`grep`/`sort BLOCK LIST`** and `sort LIST` work (`p5map`/`p5grep`/
   `p5sort` tuple methods in `lib/p5/p5table.c`; the block reads the lobby
   globals `$_`, `$a`, `$b`, pre-created at init). `map`/`grep EXPR, LIST` and

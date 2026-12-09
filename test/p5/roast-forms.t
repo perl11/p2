@@ -173,3 +173,9 @@ sub symsub { "s@_" } my $symn = "symsub"; my $symc = sub { "c@_" }; print &$symn
 tie my $tcv, "TiedCnt"; my $tca = $tcv++; my $tcb = ++$tcv; $tcv--; print "$tca $tcb $tcv\n";   #=> 5 7 6
 my $gms = {values => [1, 2, 3]}; my $gmr = [4, 5]; my $gmq = \$gmr; ${ (), $$gmq }[0] = 73; print $#{ $gms->{values} }, " ", $gms->{values}[$#{ $gms->{values} }], " @$gmr ", sub { [6, 7, 8] }->()->[2], "\n";   #=> 2 3 73 5 8
 sub lowlf { print "f@_ " } sub lowlg { $_[0] == 0 and lowlf(1), return; print "after " } lowlg(0); lowlg(1); my $lowx = 0; $lowx or print("a"), print("b\n");   #=> f1 after ab
+print prototype("CORE::abs"), " ", defined(prototype "CORE::and") ? 1 : 0, " "; eval { prototype "CORE::CORE" }; print $@ =~ /^Can't find an opnumber for "CORE"/ ? "die\n" : "nodie\n";   #=> _ 0 die
+$_ = "abs (_;) x"; (my $mlk, my $mlp) = split " ", $_; print "[$mlk][$mlp]\n";   #=> [abs][(_;)]
+my @mlraw, @mlup; push @mlraw, 1; sub mlg { my @q, $mlz; push @q, 2; "@q" } print "@mlraw ", mlg(), "\n";   #=> 1 2
+my $u8 = "\x{1F4A9}"; print utf8::upgrade($u8), " "; utf8::encode($u8); print length($u8), " ", ($u8 eq "\x{1F4A9}" ? "eq":"ne"), " "; my $u8ok = utf8::decode($u8); print length($u8), " $u8ok "; my $u8b = "\xff"; print utf8::decode($u8b) ? "y":"n", length($u8b), "\n";   #=> 4 4 ne 1 1 n1
+push @pushviv, 1; print scalar(@pushviv), "\n";   #=> 1
+my $mlx = 666; { ("const", my $mlx) ||= 1; print "$mlx "; } { my $mlv = *mlfoo; (my $mld, *$mlv) = (2, []); $_ = *mlhon; *$_ = undef; print "$mld $_\n"; }   #=> 1 2 *main::mlhon

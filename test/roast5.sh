@@ -86,6 +86,7 @@ op/filehandle.t
 run/switchI.t
 op/time.t
 io/argv.t
+op/cproto.t
 op/goto_xs.t
 "
 

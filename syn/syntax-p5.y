@@ -1492,6 +1492,18 @@ static PN p5_aa_asg(Potion *P, long lineno, PN line, PN v, PN value) {
     if (!(PN_IS_PTR(in) && PN_VTYPE(in) == PN_TSOURCE && PN_PART(in) == AST_EXPR && PN_IS_TUPLE(PN_S(in, 0)) && PN_TUPLE_LEN(PN_S(in, 0)) >= 2)) break;
     v = in;
   }
+  { /* (my $d, *$x) = (undef, []): a glob target is a p5globset, not a store into a local named p5glob */
+    PN g = v;
+    if (PN_IS_PTR(g) && PN_VTYPE(g) == PN_TSOURCE && PN_PART(g) == AST_EXPR && PN_IS_TUPLE(PN_S(g, 0)) && PN_TUPLE_LEN(PN_S(g, 0)) == 1)
+      g = PN_TUPLE_AT(PN_S(g, 0), 0);
+    if (PN_IS_PTR(g) && PN_VTYPE(g) == PN_TSOURCE && PN_PART(g) == AST_MSG && PN_IS_STR(PN_S(g, 0)) && !strcmp(PN_STR_PTR(PN_S(g, 0)), "p5glob") &&
+        PN_IS_PTR(PN_S(g, 1)) && PN_VTYPE(PN_S(g, 1)) == PN_TSOURCE && PN_IS_TUPLE(PN_S(PN_S(g, 1), 0)) && PN_TUPLE_LEN(PN_S(PN_S(g, 1), 0)) == 2) {
+      PN args = PN_S(PN_S(g, 1), 0);
+      return potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5globset"),
+               potion_source(P, AST_LIST, PN_PUSH(PN_PUSH(PN_TUP(PN_TUPLE_AT(args, 0)), PN_TUPLE_AT(args, 1)), value), PN_NIL, PN_NIL, lineno, line),
+               PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
+    }
+  }
   a = potion_source(P, AST_ASSIGN, v, value, PN_NIL, lineno, line);
   if (PN_IS_PTR(v) && PN_VTYPE(v) == PN_TSOURCE &&
       ((PN_PART(v) == AST_MSG && PN_S(v, 1) != PN_NIL) || (PN_PART(v) == AST_EXPR && PN_IS_TUPLE(PN_S(v, 0)) && PN_TUPLE_LEN(PN_S(v, 0)) >= 2) ||
@@ -1513,6 +1525,22 @@ static PN p5_hash_pairs(Potion *P, PN item) {
 }
 static int p5_is_callish(PN e);
 static int p5_is_range(PN u);
+/* the `my $x` list items ((my $k, my $p) = .., f(my $x), ("c", my $x) ||= 1): the variable node, remembered by identity
+   so that a list op-assignment can declare (reset) its target first */
+static PN p5_my_terms;
+static PN p5_my_term(Potion *P, PN s) {
+  if (!p5_my_terms) { p5_my_terms = PN_TUP0(); potion_gc_root(P, &p5_my_terms); }
+  { PN m = s; /* the node a list op-assignment sees after peeling the single item EXPR wrappers */
+    while (PN_IS_PTR(m) && PN_VTYPE(m) == PN_TSOURCE && PN_PART(m) == AST_EXPR && PN_IS_TUPLE(PN_S(m, 0)) && PN_TUPLE_LEN(PN_S(m, 0)) == 1)
+      m = PN_TUPLE_AT(PN_S(m, 0), 0);
+    p5_my_terms = PN_PUSH(p5_my_terms, m); }
+  return s;
+}
+static int p5_is_my_term(PN s) {
+  PN_SIZE i;
+  if (p5_my_terms) for (i = 0; i < PN_TUPLE_LEN(p5_my_terms); i++) if (PN_TUPLE_AT(p5_my_terms, i) == s) return 1;
+  return 0;
+}
 static PN p5_aasign(Potion *P, long lineno, PN line, PN lhs, PN r) {
   static int ctr = 0;
   if (PN_IS_TUPLE(PN_S(lhs, 0)) && PN_TUPLE_LEN(PN_S(lhs, 0)) == 1 && PN_IS_TUPLE(PN_S(r, 0)) && PN_TUPLE_LEN(PN_S(r, 0)) == 1) {
@@ -2519,7 +2547,8 @@ static PN p5_list_opassign(Potion *P, long lineno, PN line, PN l, int op, PN s) 
     while (PN_IS_PTR(last) && PN_VTYPE(last) == PN_TSOURCE && PN_PART(last) == AST_EXPR && PN_IS_TUPLE(PN_S(last, 0)) && PN_TUPLE_LEN(PN_S(last, 0)) == 1)
       last = PN_TUPLE_AT(PN_S(last, 0), 0);
     last = potion_source(P, AST_ASSIGN, last, potion_source(P, AST_VALUE, PN_NIL, PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line);
-  }
+  } else if (p5_is_my_term(last)) /* (.., my $x) ||= v: a fresh variable */
+    last = potion_source(P, AST_ASSIGN, last, potion_source(P, AST_VALUE, PN_NIL, PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line);
   if (PN_IS_PTR(last) && PN_VTYPE(last) == PN_TSOURCE && PN_PART(last) == AST_ASSIGN) { /* my $x: declared first */
     out = PN_PUSH(out, potion_source(P, AST_EXPR, PN_TUP(last), PN_NIL, PN_NIL, lineno, line));
     last = PN_S(last, 0);
@@ -4808,6 +4837,19 @@ static PN p5_push(Potion *P, long lineno, PN line, PN op, PN arr, PN items) {
       }
     }
   }
+  { PN an = arr;
+    while (PN_IS_PTR(an) && PN_VTYPE(an) == PN_TSOURCE && PN_PART(an) == AST_EXPR && PN_IS_TUPLE(PN_S(an, 0)) && PN_TUPLE_LEN(PN_S(an, 0)) == 1)
+      an = PN_TUPLE_AT(PN_S(an, 0), 0);
+    if (PN_IS_PTR(an) && PN_VTYPE(an) == PN_TSOURCE && PN_PART(an) == AST_MSG && PN_S(an, 1) == PN_NIL && PN_IS_STR(PN_S(an, 0)) &&
+        PN_STR_PTR(PN_S(an, 0))[0] == '@' && PN_STR_LEN(PN_S(an, 0)) < 32 && p5_viv_depth > 0 && !p5_is_session(PN_S(an, 0)) &&
+        !strstr(PN_STR_PTR(PN_S(an, 0)), "::") && !p5_repl_special("@", PN_STR_PTR(PN_S(an, 0)) + 1) && strcmp(PN_STR_PTR(PN_S(an, 0)), "@ISA")) {
+      /* push @a, ..: the array exists when the program starts (a package array, or the file's `my @a` created early); the
+         push works in place, a nil variable would lose it */
+      int vi, have = 0;
+      for (vi = 0; vi < p5_viv_n && !have; vi++) if (!strcmp(p5_viv[vi], PN_STR_PTR(PN_S(an, 0)))) have = 1;
+      if (!have) p5_viv_add(PN_STR_PTR(PN_S(an, 0)));
+    }
+  }
   out = PN_TUP(arr);
   if (PN_TUPLE_LEN(items) > 0) {
     /* push @a, 1, @b, (): the flattened list is added by one native (p5pushall / p5unshiftall) */
@@ -5720,6 +5762,15 @@ static PN p5_tr(Potion *P, long lineno, PN subject, PN x) {
            PN_NIL, PN_NIL, lineno, P->line);
 }
 
+/* utf8::encode($s) / utf8::decode($s) change $s: $s = p5utf8encode($s); decode's value is whether the octets were UTF-8 */
+static PN p5_utf8_inplace(Potion *P, long lineno, PN line, PN var, int dec) {
+  PN call = potion_source(P, AST_MSG, PN_STR(dec ? "p5utf8decode" : "p5utf8encode"),
+              potion_source(P, AST_LIST, PN_TUP(var), PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line);
+  PN asg = potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_ASSIGN, var, call, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
+  if (!dec) return asg;
+  return potion_source(P, AST_OR, potion_source(P, AST_AND, asg, potion_source(P, AST_MSG, PN_STR("$^UTF8OK"), PN_NIL, PN_NIL, lineno, line),
+           PN_NIL, lineno, line), potion_source(P, AST_MSG, PN_STR("$^UTF8OK"), PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line);
+}
 /* chomp $x  =>  $x = $x->p5chomp */
 static PN p5_chompx(Potion *P, long lineno, PN line, PN var, const char *meth) {
   PN call = potion_source(P, AST_EXPR,
@@ -7856,6 +7907,8 @@ expr = o:fhop - "STDERR" !utfw - l:listexprs
     | "pos" !utfw - s:plainscalar                            { $$ = p5_pos(P, G->lineno, P->line, s) }
     | "pos" !utfw - list-start - list-end -                  { $$ = p5_pos(P, G->lineno, P->line, PN_AST(MSG, PN_STR("$_"))) }
     | "pos" !utfw - &(',' | ')' | ';' | '}' | '=' !'>' | '?' | ':' | !.)  { $$ = p5_pos(P, G->lineno, P->line, PN_AST(MSG, PN_STR("$_"))) }   # bare pos: $_
+    | "utf8::encode" !utfw - list-start - s:plainscalar - list-end -   { $$ = p5_utf8_inplace(P, G->lineno, P->line, s, 0) }
+    | "utf8::decode" !utfw - list-start - s:plainscalar - list-end -   { $$ = p5_utf8_inplace(P, G->lineno, P->line, s, 1) }
     | "chop" !utfw - '(' - ')' -   { $$ = p5_chop(P, G->lineno, P->line, PN_AST(MSG, PN_STR("$_"))) }
     | "chop" !utfw - &(semi | '}' | FOR | FOREACH | IF | UNLESS | WHILE | UNTIL | !.)
         { $$ = p5_chop(P, G->lineno, P->line, PN_AST(MSG, PN_STR("$_"))) }
@@ -8449,6 +8502,10 @@ vstring = < ( 'v' [0-9]+ ('.' [0-9_]+)+ | [0-9]+ '.' [0-9]+ ('.' [0-9]+)+ ) > !u
           { $$ = PN_AST(VALUE, p5_vstring(P, yytext, yyleng)) }
 value = e:vstring - { $$ = e }
       | RETURN &(semi | '}' | ')' | !.) { $$ = PN_AST(EXPR, PN_TUP(PN_AST(MSG, PN_return))) }   # f(1), return;: a bare return as the last list item
+      | MY &'$' s:scalar !(- '=' ![=~>])   # (my $k, my $p) = LIST, f(my $x): the declared variable as a list item
+          { p5_in_my = 0; $$ = p5_my_term(P, s) }
+      | MY &'@' s:listvar !(- '=' ![=~>]) { p5_in_my = 0; $$ = p5_top_decl(P, s) ? s : PN_AST(EXPR, PN_TUP(PN_AST2(ASSIGN, s, PN_AST(LIST, PN_NIL)))) }   # my @raw, @upgraded; (an empty array)
+      | MY &'%' s:hashvar !(- '=' ![=~>]) { p5_in_my = 0; $$ = p5_top_decl(P, s) ? s : PN_AST(EXPR, PN_TUP(PN_AST2(ASSIGN, s, PN_AST(EXPR, PN_PUSH(PN_TUP(PN_AST(LIST, PN_NIL)), PN_AST(MSG, PN_STR("table"))))))) }
       | i:immed - { $$ = PN_AST(VALUE, i) }
       | e:str2 -   { $$ = e }
       | e:pkgword  { $$ = e }
@@ -8711,6 +8768,7 @@ or = ("||" | "or" !utfw &{ p5_nw_word_ok(G) }) --
 not = ("!" | "not" !utfw) --
 # only compiler specific keywords
 keyword = (("and" | "or" | "not" | "sub" | "return" | "quasi") !utfw)
+        | "my" !utfw &(- [$@%] [A-Za-z_] [A-Za-z_0-9]* - [,)])   # (my $k, my $p) = .., my @raw, @up;: the declared variable is a list item (value)
 
 ftletter = < [edfrwxoRWXOszlpSbcugktTBMAC] > { $$ = PN_STRN(yytext, yyleng) }
 
