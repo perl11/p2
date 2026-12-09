@@ -7386,6 +7386,9 @@ assigndecl0 =
             $$ = PN_AST(EXPR, PN_TUP(p5_globset_ast(P, G->lineno, P->line, p5_str_value(P, p5_qname(P, n)), PN_STR(""), rhs))) }
       | ("local" !utfw -)? '*{' - n:qid - '}' - assign e:eqs -     # *{Pkg::name} = ...: bare qualified name
           { $$ = PN_AST(EXPR, PN_TUP(p5_globset_ast(P, G->lineno, P->line, p5_str_value(P, p5_qname(P, n)), PN_STR(""), p5_unparen(P, e)))) }
+      | ("local" !utfw -)? '*{' - gk:eqs - '}' - assign '*' gs:qid '::' -     # *{"Organ:::"} = *Organ::: the stash glob
+          { $$ = PN_AST(EXPR, PN_TUP(p5_globset_ast(P, G->lineno, P->line, p5_unparen(P, gk), potion_str(P, p5_pkg[0] ? p5_pkg : "main"),
+                   p5_glob_ast(P, G->lineno, P->line, PN_STRCAT(PN_STR_PTR(gs), "::"), PN_STR(""))))) }
       | ("local" !utfw -)? '*{' - gk:eqs - '}' - assign '*' gs:qid -     # *{"name"} = *other
           { $$ = PN_AST(EXPR, PN_TUP(p5_globset_ast(P, G->lineno, P->line, p5_unparen(P, gk), potion_str(P, p5_pkg[0] ? p5_pkg : "main"),
                    p5_glob_ast(P, G->lineno, P->line, p5_str_value(P, p5_qname(P, gs)), PN_STR(""))))) }
