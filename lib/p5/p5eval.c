@@ -553,7 +553,8 @@ static void p5_config_init(Potion *P) {
     "d_readlink", "define", "d_fchmod", "define", "d_fchown", "define", "i_pwd", "define",
 #endif
     "useperlio", "define", "intsize", "4", "longsize", "8", "ivsize", "8", "uvsize", "8", "shortsize", "2", "ptrsize", "8", "nvsize", "8",
-    "cc", "cc", "ccflags", "-DPERL_DISABLE_PMC", "extensions", "", "osvers", "", "myuname", "", "d_truncate", "define", "d_ftruncate", "define",
+    "cc", "cc", "ccflags", "-DPERL_DISABLE_PMC", "extensions", "Fcntl File/Glob IO ", /* the extensions p2 provides natively */
+    "osvers", "", "myuname", "", "d_truncate", "define", "d_ftruncate", "define",
     "version", "5.42.0", "PERL_VERSION", "42", "PERL_REVISION", "5", "perl_patchlevel", "", "sig_name", "ZERO HUP INT QUIT ILL TRAP ABRT BUS FPE KILL USR1 SEGV USR2 PIPE ALRM TERM",
     0, 0 };
   potion_define_global(P, PN_STR("%Config"), p5_pairs_table(P, kv));

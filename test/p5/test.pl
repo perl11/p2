@@ -309,6 +309,79 @@ sub native_to_latin1 { $_[0] }
 sub uni_to_native { $_[0] }
 sub native_to_uni { $_[0] }
 
+sub ord_latin1_to_native { $_[0] }
+
+# p2 is no miniperl and has PerlIO-style layers; the watchdog has no timer to set
+sub is_miniperl { 0 }
+sub skip_if_miniperl { }
+sub skip_all_without_perlio { }
+sub watchdog { }
+sub set_up_inc { @INC = (); unshift @INC, @_; }
+
+sub todo_skip { skip(@_) }
+sub BAIL_OUT { print "Bail out!  $_[0]\n"; exit 255; }
+
+# eq_hash(\%a, \%b): the same keys with the same (or both undef) values
+sub eq_hash {
+    my ($orig, $suspect) = @_;
+    my $fail = 0;
+    foreach my $key (keys %$suspect) {
+        if (!exists $orig->{$key}) { $fail = 1; next; }
+        my $o = $orig->{$key}; my $s = $suspect->{$key};
+        if (defined($o) != defined($s) || (defined($s) && $o ne $s)) { $fail = 1; }
+    }
+    foreach my $key (keys %$orig) { $fail = 1 unless exists $suspect->{$key}; }
+    return !$fail;
+}
+# eq_set(\@a, \@b): the same elements in any order
+sub eq_set {
+    my ($a, $b) = @_;
+    return 0 unless @$a == @$b;
+    my @_es1 = sort @$a; my @_es2 = sort @$b;
+    return eq_array(\@_es1, \@_es2);
+}
+# within($got, $expected, $range, $name): a number near the expected one
+sub within ($$$@) {
+    my ($got, $expected, $range, $name) = @_;
+    my $pass = defined $got && defined $expected && defined $range && $expected + $range >= $got && $expected - $range <= $got;
+    _report($pass ? 1 : 0, $name);
+    if (!$pass) { diag("    got: " . (defined $got ? $got : "undef")); diag("    expected: $expected (within $range)"); }
+    $pass;
+}
+# can_ok($class_or_obj, @methods)
+sub can_ok ($@) {
+    my ($proto, @methods) = @_;
+    my $class = ref $proto || $proto;
+    my @nok = grep { !$proto->can($_) } @methods;
+    _report(@nok ? 0 : 1, "$class->can(...)");
+}
+# display(LIST): the strings with the characters beyond ASCII and the control characters escaped
+sub display {
+    my @_dres;
+    foreach my $_dx (@_) {
+        if (defined $_dx && !ref $_dx) {
+            my $_dy = '';
+            foreach my $_dc (split //, $_dx) {
+                my $_do = ord($_dc);
+                if ($_do > 255) { $_dy .= sprintf "\\x{%x}", $_do; }
+                elsif ($_do < 32 || $_do > 126) { $_dy .= sprintf "\\%03o", $_do; }
+                else { $_dy .= $_dc; }
+            }
+            $_dx = $_dy;
+        }
+        push @_dres, $_dx;
+    }
+    return wantarray ? @_dres : join "", @_dres;
+}
+sub _qq { my $x = shift; return defined $x ? '"' . display($x) . '"' : 'undef'; }
+# capture_warnings(CODE): the warnings the code gives
+sub capture_warnings {
+    my $code = shift;
+    my @_cw;
+    local $SIG{__WARN__} = sub { push @_cw, $_[0] };
+    $code->();
+    return @_cw;
+}
 END { if ($NOPLAN) { done_testing(); } }
 
 1;
