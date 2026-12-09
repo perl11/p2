@@ -227,3 +227,4 @@ sub pkv_foo { ($pkv_x, $pkv_y) = (1, 2); $pkv_z = 3; }
 sub lcl_g { local($lcl_e, @lcl_d); $lcl_e = 3; @lcl_d = (1); $lcl_e, scalar(@lcl_d) }
 sub lcl_f2 { @lcl_c = ("c 3"); %lcl_h = (k => 1); }
 { $lcl_e = 7; @lcl_d = (5, 6); my @r = lcl_g(); lcl_f2(); print "@r $lcl_e @lcl_d $lcl_c[0] ", join(",", keys %lcl_h), "\n"; }   #=> 3 1 7 5 6 c 3 k
+{ my @cl1; for my $n (0..2) { 1 } for my $n (0..2) { $cl1[$n] = sub { $n }; } print $cl1[1]->(), "\n"; }   #=> 1

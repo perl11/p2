@@ -5629,6 +5629,11 @@ static PN p5_for_writeback(Potion *P, long lineno, PN line, PN arr, PN idxname, 
            potion_source(P, AST_BLOCK, PN_TUP(asg), PN_NIL, PN_NIL, lineno, line), lineno, line)), PN_NIL, PN_NIL, lineno, line);
 }
 static int p5_lex_my; /* the last foreach variable had a `my` */
+/* the `my` flags of the foreach variables being parsed: the actions of the body (lexglobal) overwrite p5_lex_my
+ * before the foreach's own action runs */
+static int p5_formy[64], p5_formy_n;
+static void p5_formy_push(int my) { if (p5_formy_n < 64) p5_formy[p5_formy_n] = my; p5_formy_n++; p5_lex_my = my; }
+static void p5_formy_pop(void) { if (p5_formy_n > 0 && --p5_formy_n < 64) p5_lex_my = p5_formy[p5_formy_n]; }
 /* is the loop variable a global (a plain `$name`, not `$_`, no `my`)? */
 static int p5_lex_my_global(PN loopvar) {
   return !p5_lex_my && PN_IS_PTR(loopvar) && PN_PART(loopvar) == AST_MSG && PN_IS_STR(PN_S(loopvar, 0)) &&
@@ -5703,7 +5708,7 @@ static PN p5_forlist(Potion *P, long lineno, PN line, PN loopvar, PN list_ast, P
                     potion_source(P, AST_LIST, PN_TUP(idxmsg2), PN_NIL, PN_NIL, lineno, line),
                     PN_NIL, lineno, line);
   PN stmt_bind = potion_source(P, AST_ASSIGN, loopvar, idxaccess, PN_NIL, lineno, line);
-  if (alias_arr != PN_NIL && !p5_lex_my_global(loopvar)) PN_SRC(stmt_bind)->a[2] = PN_SRC(PN_NUM(1)); /* compile.c: a fresh variable per iteration although the name exists */
+  if ((alias_arr != PN_NIL || p5_lex_my) && !p5_lex_my_global(loopvar)) PN_SRC(stmt_bind)->a[2] = PN_SRC(PN_NUM(1)); /* compile.c: a fresh variable per iteration although the name exists */
 
   /* $__for_i_N = $__for_i_N + 1; */
   PN one = potion_source(P, AST_VALUE, PN_NUM(1), PN_NIL, PN_NIL, lineno, line);
@@ -7335,7 +7340,7 @@ stmt = dataend
     | UNTIL c:list b:block - "continue" !utfw - cb:block sep?
         { $$ = p5_while_cont(P, G->lineno, P->line, c, b, cb, 1) }
     | (FOR | FOREACH) i:lexglobalf l:list b:block - "continue" !utfw - cb:block sep?
-        { $$ = p5_forlist(P, G->lineno, P->line, i, l, p5_block_cat(P, G->lineno, P->line, b, cb)) }
+        { p5_formy_pop(); $$ = p5_forlist(P, G->lineno, P->line, i, l, p5_block_cat(P, G->lineno, P->line, b, cb)) }
     | (FOR | FOREACH) l:list b:block - "continue" !utfw - cb:block sep?
         { $$ = p5_forlist(P, G->lineno, P->line, PN_AST(MSG, PN_STR("$_")), l, p5_block_cat(P, G->lineno, P->line, b, cb)) }
     | "given" !utfw - l:list b:block sep?     # given (EXPR) BLOCK: a once-loop with $_ = EXPR (break/next leave it)
@@ -7679,7 +7684,7 @@ cfor-step = sets | '' { $$ = PN_NIL }
 cforstmt = (FOR | FOREACH) list-start - i:cfor-init - semi - c:cfor-cond - semi - s:cfor-step - list-end b:block
             { $$ = p5_cfor(P, G->lineno, P->line, i, c == PN_NIL ? PN_NIL : p5_cond(P, G->lineno, P->line, c), s, b) }   # the test is in scalar context, like while's (p5_while_cont): `for (; $k = each @a ;)` scalarizes the each
 forlist = (FOR | FOREACH) i:lexglobalf l:list b:block
-            { $$ = p5_forlist(P, G->lineno, P->line, i, l, b) }
+            { p5_formy_pop(); $$ = p5_forlist(P, G->lineno, P->line, i, l, b) }
 
 returnstmt = RETURN !(("if" | "unless" | "for" | "foreach" | "while" | "until") !utfw) e:listexprs -
                { PN m = PN_AST(MSG, PN_return);
@@ -8947,10 +8952,10 @@ lexglobal = MY t:name i:global { PN_SRC(i)->a[2] = PN_SRC(t); PN_TOUCH(i); p5_le
           | OUR i:global       { p5_lex_my = 0; $$ = i }   # for our $i (..): the package variable
           | i:global           { p5_lex_my = 0; $$ = i }
 # the variable of a foreach: `for my $i` is always a lexical, also at the top level of a p2 -d input (p5_vn)
-lexglobalf = MYFOR t:name i:global { PN_SRC(i)->a[2] = PN_SRC(t); PN_TOUCH(i); p5_lex_my = 1; p5_in_my = 0; $$ = p5_for_my(P, i) }
-          | MYFOR i:global     { p5_lex_my = 1; p5_in_my = 0; $$ = p5_for_my(P, i) }   # the body's $x is no declaration
-          | OUR i:global       { p5_lex_my = 0; $$ = i }
-          | i:global           { p5_lex_my = 0; $$ = i }
+lexglobalf = MYFOR t:name i:global { PN_SRC(i)->a[2] = PN_SRC(t); PN_TOUCH(i); p5_formy_push(1); p5_in_my = 0; $$ = p5_for_my(P, i) }
+          | MYFOR i:global     { p5_formy_push(1); p5_in_my = 0; $$ = p5_for_my(P, i) }   # the body's $x is no declaration
+          | OUR i:global       { p5_formy_push(0); $$ = i }
+          | i:global           { p5_formy_push(0); $$ = i }
 
 global  = scalar | slice | listvar | hashvar | listel | hashel | funcvar | globvar
 # @a[LIST], @h{LIST}, @$r[LIST]: (indices).p5slice(container)
