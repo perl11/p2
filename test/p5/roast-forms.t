@@ -184,3 +184,5 @@ print "$mcx$mcy $mcn $mcz $mcok\n";   #=> 33 2 2 1
 ${^Quixote} = 5; $ {sspx} = 3; sub sspf::::::bar { "q" } print "$ {^Quixote} $ {sspx} ", $ {^Quixote} + $ {sspx}, " ", sspf::::::bar(), "\n";   #=> 5 3 8 q
 my @pfa; push @pfa => {A => "x\n"}; chomp $pfa [-1] {A}; my $pfm = (0 x 4) !~ m 0^\0?$|^(\0\0+?)\1+$0 ? "p" : "c"; my @pfe; eval { $pfe[-1]{A} .= "x"; }; print scalar(@pfa), " [$pfa[0]{A}] $pfm ", ($@ =~ /^Modification of non-creatable/ ? "die" : "no"), "\n";   #=> 1 [x] c die
 sub ulf3 { 'a'; unless ($_[0]) { 'b'; } } sub ulf6 { 'a'; 'b' unless $_[0]; } print ulf3(0), ulf3(1), ulf6(0), ulf6(5), "\n";   #=> b1b5
+my $iobj = bless [], "IPack"; sub IPack::meth { shift; join(",", "m", @_) } package IFoo; sub new { bless {}, shift } package main; my $ifo = new IFoo; my $imx = (meth $iobj); print((meth IPack ("a","b")), " ", (meth IPack "c"), " $imx ", ref($ifo), " ", IPack->${ \"meth" }(1), "\n");   #=> m,a,b m,c m IFoo m,1
+package IAmaj; sub t { "A@_" } package IBmin; our @ISA = ('IAmaj'); package main; sub IBmin::t { $_[0]->IBmin::SUPER::t('x') } print IBmin->t, "\n";   #=> AIBmin x

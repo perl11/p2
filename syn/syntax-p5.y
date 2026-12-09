@@ -15,6 +15,7 @@ static int p5_globchars(const char *s);
 static int p5_qgd_at(struct _GREG *G);
 static int p5_rxad_open(struct _GREG *G);
 static int p5_rxad_at(struct _GREG *G);
+static int p5_indir_ok(struct _GREG *G, const char *nm);
 static int p5_mop_mark(struct _GREG *G);
 static int p5_mop_step(struct _GREG *G, int kind);
 static int p5_mop_done(struct _GREG *G, int kind);
@@ -2417,12 +2418,16 @@ static PN p5_meth_step(Potion *P, PN chain, PN st) {
     call = potion_source(P, AST_MSG, PN_STR("p5next"), potion_source(P, AST_LIST, al, PN_NIL, PN_NIL, 0, PN_NIL), PN_NIL, 0, PN_NIL);
     return PN_TUP(call);
   }
-  if (!strncmp(nm, "SUPER::", 7)) {
+  if (!strncmp(nm, "SUPER::", 7) || strstr(nm, "::SUPER::")) { /* ->Pkg::SUPER::m: the parents of Pkg, not of the current package */
+    const char *sp = strstr(nm, "SUPER::");
+    char pkgb[128];
     PN recv = potion_source(P, AST_EXPR, chain, PN_NIL, PN_NIL, 0, PN_NIL);
     PN args = PN_S(st, 1) != PN_NIL ? PN_S(st, 1) : potion_source(P, AST_LIST, PN_NIL, PN_NIL, PN_NIL, 0, PN_NIL);
+    if (sp == nm) snprintf(pkgb, sizeof pkgb, "%s", p5_pkg[0] ? p5_pkg : "main");
+    else snprintf(pkgb, sizeof pkgb, "%.*s", (int)(sp - nm - 2), nm);
     PN call = potion_source(P, AST_MSG, PN_STR("p5super"),
-      potion_source(P, AST_LIST, PN_PUSH(PN_PUSH(PN_PUSH(PN_TUP(p5_str_value(P, potion_str(P, p5_pkg[0] ? p5_pkg : "main"))), recv),
-                      p5_str_value(P, potion_str(P, nm + 7))),
+      potion_source(P, AST_LIST, PN_PUSH(PN_PUSH(PN_PUSH(PN_TUP(p5_str_value(P, potion_str(P, pkgb))), recv),
+                      p5_str_value(P, potion_str(P, sp + 7))),
                       potion_source(P, AST_EXPR, PN_TUP(args), PN_NIL, PN_NIL, 0, PN_NIL)), PN_NIL, PN_NIL, 0, PN_NIL),
       PN_NIL, 0, PN_NIL);
     return PN_TUP(call);
@@ -2430,6 +2435,10 @@ static PN p5_meth_step(Potion *P, PN chain, PN st) {
   if (!strcmp(nm, "p5aref") || !strcmp(nm, "p5href") || !strcmp(nm, "p5lastidx") || !strcmp(nm, "p5sliceof"))
     return PN_PUSH(chain, st); /* postfix dereference: a plain message, not a method of the object */
   return PN_PUSH(chain, p5_meth_msg(P, st));
+}
+static PN p5_indirect(Potion *P, long lineno, PN line, PN name, PN recv, PN args) {
+  PN st = potion_source(P, AST_MSG, name, args, PN_NIL, lineno, line);
+  return potion_source(P, AST_EXPR, PN_PUSH(PN_TUP(recv), p5_meth_msg(P, st)), PN_NIL, PN_NIL, lineno, line);
 }
 /* is E an element read: a hash/array element MSG or an elemchain (EXPR ending in at(KEY))? */
 static PN p5_pat_elem_msg, p5_pat_elem_chain;
@@ -8108,6 +8117,16 @@ expr = o:fhop - "STDERR" !utfw - l:listexprs
         { $$ = p5_bare_unary(P, G->lineno, P->line, u) }
     | u:p5nunary
         { $$ = PN_AST(EXPR, PN_PUSH(PN_TUP(PN_AST(MSG, PN_STR("$_"))), u)) }
+    # indirect object syntax: `method $obj (ARGS)`, `method Class "a", "b"`, `new Foo` (p5_indir_ok). A $obj receiver
+    # needs ( or ) after it: `diag $x;` / `ok $x, "name"` of a sub the parser has not seen (test.pl) is a call
+    | &( < [a-z_] [A-Za-z0-9_]* > !utfw &{ p5_indir_ok(G, yytext) } ) n:id [ \t]+ r:indirrecv - l:list
+        { $$ = p5_indirect(P, G->lineno, P->line, n, r, l) }
+    | &( < [a-z_] [A-Za-z0-9_]* > !utfw &{ p5_indir_ok(G, yytext) } ) n:id [ \t]+ r:indirrecv - &(['"] | [0-9]) l:listexprs   # a literal right after $obj is no call argument
+        { $$ = p5_indirect(P, G->lineno, P->line, n, r, PN_AST(LIST, l)) }
+    | &( < [a-z_] [A-Za-z0-9_]* > !utfw &{ p5_indir_ok(G, yytext) } ) n:id [ \t]+ r:indirclass - &(',' | ')' | semi | '}' | !.)
+        { $$ = p5_indirect(P, G->lineno, P->line, n, r, PN_NIL) }
+    | &( < [a-z_] [A-Za-z0-9_]* > !utfw &{ p5_indir_ok(G, yytext) } ) n:id [ \t]+ r:indirrecv - &')'
+        { $$ = p5_indirect(P, G->lineno, P->line, n, r, PN_NIL) }
     # name BLOCK LIST for a sub with a (&...) prototype
     | &( < [A-Za-z_] [A-Za-z0-9_]* > &{ p5_blocksub(yytext, (long)strlen(yytext)) } ) c:call - b:block - l:listexprs
         { $$ = p5_block_call(P, G->lineno, P->line, c, b, l) }
@@ -8418,6 +8437,10 @@ methstep = arrow '@*' -             { $$ = PN_AST(MSG, PN_STR("p5aref")) }
          { $$ = PN_AST3(MSG, PN_STR("p5dyn"), l, PN_AST(MSG, p5_vn(P, "$", n))) }
        | arrow '$' n:gid -
          { $$ = PN_AST3(MSG, PN_STR("p5dyn"), PN_NIL, PN_AST(MSG, p5_vn(P, "$", n))) }
+       | arrow '${' - e:eqs - '}' - l:list -   # $o->${ \"name" }(args): the method name a reference points to
+         { $$ = PN_AST3(MSG, PN_STR("p5dyn"), l, p5_deref(P, G->lineno, P->line, e)) }
+       | arrow '${' - e:eqs - '}' -
+         { $$ = PN_AST3(MSG, PN_STR("p5dyn"), PN_NIL, p5_deref(P, G->lineno, P->line, e)) }
        | arrow l:list -                     # $o->m(1)->(2): call the code a method returned
          { $$ = PN_AST2(MSG, PN_STR("p5callstep"), l) }
        | arrow m:name - l:list -
@@ -8604,6 +8627,11 @@ specialscalar = < '$' ( [[@%!"$()0<>&`'+|/,.;?\\\]~=] | ':' !':' | '-' | special
   { $$ = PN_STRN(yytext, yyleng) }  # without it 'i:specialscalar' read a stale slot
 # send the value a msg, every global is a closure (see name)
 # the symbol table hash of a package: $Pkg::{k}, $::{k}, ${Pkg::}{k} (the package name, "" for main)
+# the invocant of an indirect method call: $obj or a class name
+indirrecv = s:plainscalar !(- ('->' | '[' | '{' | '=')) { $$ = s }
+          | indirclass
+indirclass = !(("STDIN" | "STDOUT" | "STDERR") !utfw) < [A-Z] [A-Z0-9_]* [a-z] [A-Za-z0-9_]* ('::' [A-Za-z_] [A-Za-z0-9_]*)* > !'::' !utfw !(- ('->' | '=>'))   # Alice, not the constant IPC_PRIVATE
+            { $$ = p5_str_value(P, PN_STRN(yytext, yyleng)) }
 dbrace = '${' | '$' [ \t]+ '{'   # ${ / $ {: perl allows space between the sigil and the block
 stashname = '${' - < ( IDFIRST utfw* ( '::' IDFIRST utfw* )* )? > '::' - '}' - { $$ = PN_STRN(yytext, yyleng) }
           | '$' < ( IDFIRST utfw* ( '::' IDFIRST utfw* )* )? > '::' &'{' { $$ = PN_STRN(yytext, yyleng) }
@@ -9916,6 +9944,27 @@ static int p5_rxad_open(struct _GREG *G) {
   return 1;
 }
 static int p5_rxad_at(struct _GREG *G) { return G->pos < G->limit && G->buf[G->pos] == p5_rxad; }
+/* indirect object syntax `method $obj (ARGS)` / `new Class ARGS`: NAME is no sub the parser knows, no
+   builtin and no native of the lobby */
+static int p5_indir_ok(struct _GREG *G, const char *nm) {
+  static const char *const kw[] = { "print", "printf", "say", "return", "my", "our", "local", "state", "if", "unless",
+    "while", "until", "for", "foreach", "and", "or", "not", "xor", "x", "eq", "ne", "lt", "gt", "le", "ge", "cmp",
+    "sort", "map", "grep", "keys", "values", "each", "delete", "exists", "defined", "undef", "ref", "scalar", "push",
+    "pop", "shift", "unshift", "splice", "join", "split", "sprintf", "open", "close", "die", "warn", "eval", "do",
+    "sub", "package", "use", "no", "require", "bless", "lc", "uc", "lcfirst", "ucfirst", "length", "chomp", "chop",
+    "chr", "ord", "goto", "last", "next", "redo", "dump", "exec", "system", "q", "qq", "qw", "qr", "qx", "m", "s",
+    "tr", "y", "else", "elsif", "given", "when", "default", "tie", "untie", "tied", "format", "write", "select",
+    "binmode", "seek", "read", "sysread", "syswrite", "eof", "wantarray", "caller", "exit", "glob", "stat", "lstat",
+    "unlink", "local", "pos", "reverse", "readline", "fileno", "opendir", "readdir", "closedir", "chdir", "mkdir",
+    "rmdir", "chmod", "kill", "utime", "rename", "pack", "unpack", "substr", "index", "rindex", "prototype", "lock",
+    "study", "reset", "sleep", "time", "abs", "int", "sqrt", "hex", "oct", NULL };
+  Potion *P = G->data;
+  long n = (long)strlen(nm);
+  int i;
+  if (p5_is_subname(nm, n) || p5_is_presub(nm, n) || p5_noargsub(nm, n) || p5_blocksub(nm, n)) return 0;
+  for (i = 0; kw[i]; i++) if (!strcmp(nm, kw[i])) return 0;
+  return potion_bind(P, P->lobby, potion_str(P, nm)) == PN_NIL;
+}
 
 /* Packrat memo of the `block` and `eqs` rules. greg backtracks without memoization and a `{ }` body or an
  * expression is tried by many alternatives at the same position (stmt `do BLOCK while`, the expression
