@@ -5037,6 +5037,17 @@ static PN p5_hash_store(Potion *P, long lineno, PN line, PN l, PN tbl) {
            potion_source(P, AST_LIST, PN_TUP(potion_source(P, AST_EXPR, PN_TUP(tbl), PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line),
            PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
 }
+/* \(EXPR): a reference to the one value; \($x) aliases $x, \(@a) stays the array */
+static PN p5_paren_ref(Potion *P, long lineno, PN line, PN e) {
+  PN u = p5_unparen(P, e);
+  while (PN_IS_PTR(u) && PN_VTYPE(u) == PN_TSOURCE && PN_PART(u) == AST_EXPR && PN_IS_TUPLE(PN_S(u, 0)) && PN_TUPLE_LEN(PN_S(u, 0)) == 1)
+    u = PN_TUPLE_AT(PN_S(u, 0), 0);
+  if (p5_is_arrvar(u) || p5_arrayish(P, u)) return potion_source(P, AST_EXPR, PN_TUP(e), PN_NIL, PN_NIL, lineno, line); /* \(map ..): a list */
+  if (PN_IS_PTR(u) && PN_VTYPE(u) == PN_TSOURCE && PN_PART(u) == AST_MSG && PN_S(u, 1) == PN_NIL && PN_IS_STR(PN_S(u, 0)) && PN_STR_PTR(PN_S(u, 0))[0] == '$')
+    return p5_scalar_ref(P, lineno, line, u);
+  return potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5mkvref"),
+           potion_source(P, AST_LIST, PN_TUP(e), PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
+}
 /* splice(@a, OFF, LEN, LIST): T is (LEN, LIST-or-nil, nil) */
 static PN p5_splice_ast(Potion *P, long lineno, PN line, PN arr, PN off, PN t) {
   PN items = PN_TUPLE_LEN(t) > 1 ? PN_TUPLE_AT(t, 1) : potion_source(P, AST_VALUE, PN_NIL, PN_NIL, PN_NIL, lineno, line);
@@ -5259,6 +5270,7 @@ static long p5_rx_refexpr(const char *s, long n) {
 /* Encode Perl's compile-time /i, /m, /s, and /x modifiers as PCRE2 inline
  * options. Keeping the modifier with the pattern lets both =~ and the existing
  * String regex methods use the same two-argument runtime API. */
+static int p5_rx_sq; /* the body of m'PAT' (rxm_d11 / rxm_d14): p5_regexp1 does not interpolate, p5_re_lit clears it */
 static PN p5_regexp1(Potion *P, long lineno, char *literal, long len) {
   long close = len - 1;
   int caseless = 0, multiline = 0, dotall = 0, extended = 0;
@@ -5278,7 +5290,7 @@ modifiers_done:
   {
     long i, n = close - 1, start = 0;
     int interp = 0;
-    for (i = 0; i < n; i++) {
+    for (i = 0; i < n && !p5_rx_sq; i++) {
       if (literal[1 + i] == '\\') { i++; continue; }
       if (literal[1 + i] == '$' && i + 1 < n &&
           (isalpha((unsigned char)literal[2 + i]) || literal[2 + i] == '_' || (literal[2 + i] == '{' && i + 2 < n && isalpha((unsigned char)literal[3 + i])) ||
@@ -5400,6 +5412,7 @@ static PN p5_re_lit(Potion *P, long lineno, PN body, PN flags) {
   buf[n++] = '/';
   memcpy(buf + n, PN_STR_PTR(flags), fl); n += fl;
   r = p5_regexp(P, lineno, buf, (long)n);
+  p5_rx_sq = 0;
   free(buf);
   return r;
 }
@@ -8295,6 +8308,8 @@ opexpr = c:countasg { $$ = c }   # COND ? () = EXPR : 0
         { $$ = PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5subref"), PN_AST(LIST, PN_PUSH(PN_TUP(p5_str_value(P, PN_STR("main"))), p5_str_value(P, i)))))) }
     | '\\' '&' i:qid - !'('  { $$ = p5_code_ref(P, G->lineno, P->line, i) }   # \&f: the sub itself (of the package; an XSUB: the registry's); \&f(..) is a reference to the call's value
     | '\\' '&' '{' - e:eqs - '}' - { $$ = PN_AST(EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5subref"), potion_source(P, AST_LIST, PN_PUSH(PN_TUP(p5_str_value(P, potion_str(P, p5_pkg[0] ? p5_pkg : "main"))), PN_AST(EXPR, PN_TUP(e))), PN_NIL, PN_NIL, G->lineno, P->line), PN_NIL, G->lineno, P->line))) }   # \&{"name"}: the sub a computed name refers tokage)
+    | '\\' - '(' - e:eqs - ')' -   # \(EXPR): a reference to the one value (\($x) aliases $x)
+        { $$ = p5_paren_ref(P, G->lineno, P->line, e) }
     | '\\' - &'\\' e:expr		{ $$ = PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5mkvref"), PN_AST(LIST, PN_TUP(e))))) }   # \\$x: a reference to the reference
     | '\\' - e:expr		{ $$ = p5_is_arrvar(e) ? PN_AST(EXPR, PN_PUSH(PN_TUP(e), PN_AST(MSG, PN_STR("p5refid")))) : p5_is_rvalue(e) ? PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5mkvref"), PN_AST(LIST, PN_TUP(e))))) : PN_AST(EXPR, PN_TUP(e)) }  # \@a, \%h, \&f: the object itself (wrapped: not a count); \"str" / \f(): a reference to a copy of the value
     | "not" !utfw - e:eqs	{ $$ = PN_AST(NOT, p5_cond(P, G->lineno, P->line, e)) }   # low precedence: not $a eq $b
@@ -9036,7 +9051,7 @@ rxb_d10 = < ('\\' . | !'"' .)* > { $$ = PN_STRN(yytext, yyleng) }
 rxm_d10 = '"' a:rxb_d10 '"' { $$ = a }
 rxs_d10 = '"' a:rxb_d10 '"' b:rxb_d10 '"' { $$ = PN_PUSH(PN_TUP(a), b) }
 rxb_d11 = < ('\\' . | !['] .)* > { $$ = PN_STRN(yytext, yyleng) }
-rxm_d11 = ['] a:rxb_d11 ['] { $$ = a }
+rxm_d11 = ['] a:rxb_d11 ['] { $$ = a; p5_rx_sq = 1; }   # m'PAT': no interpolation
 rxs_d11 = ['] a:rxb_d11 ['] b:rxb_d11 ['] { $$ = PN_PUSH(PN_TUP(a), b) }
 rxb_d12 = < ('\\' . | !',' .)* > { $$ = PN_STRN(yytext, yyleng) }
 rxm_d12 = ',' a:rxb_d12 ',' { $$ = a }
@@ -9047,7 +9062,7 @@ rxm_d13 = '\\' a:rxb_d13 '\\' { $$ = a }
 rxs_d13 = '\\' a:rxb_d13 '\\' b:rxb_d13 '\\' { $$ = PN_PUSH(PN_TUP(a), b) }
 # single quote delimiter: content is literal (no escape sequences)
 rxb_d14 = < (!'\'' .)* > { $$ = PN_STRN(yytext, yyleng) }
-rxm_d14 = '\'' a:rxb_d14 '\'' { $$ = a }
+rxm_d14 = '\'' a:rxb_d14 '\'' { $$ = a; p5_rx_sq = 1; }
 # = delimiter: qr=pat= / m=pat= (op/qr.t)
 rxb_d15 = < ('\\' . | !'=' .)* > { $$ = PN_STRN(yytext, yyleng) }
 rxm_d15 = '=' - a:rxb_d15 '=' { $$ = a }
@@ -9163,7 +9178,7 @@ escc = esc < utf8 > { P->pbuf = potion_asm_write(P, P->pbuf, yytext, yyleng) }
 
 q2 = ["]
 e2 = '\\' ["] { P->pbuf = potion_asm_write(P, P->pbuf, "\"", 1) }
-c2 = < (!q2 !esc !(('$' (IDFIRST | '::' IDFIRST | '$' IDFIRST | '{^' [A-Z_] | '{$' IDFIRST | '{' IDFIRST | '{' [1-9] | '{' [ \t]* '\\' | [ \t]+ '{' ('^' [A-Z_] | IDFIRST) | [1-9] | '0' ![0-9] | '&' | '@' | '!' | '?' | '^' [A-Z] | ',' | ';' | '.' | '/' | '`' | ['] | '$' !'{' | '+' [{\[] | '-' '[' | '#' (IDFIRST | '$' IDFIRST | '{$' IDFIRST))) | ('@' (IDFIRST | '$' IDFIRST | '{[' | '{$'))) utf8)+ > { P->pbuf = potion_asm_write(P, P->pbuf, yytext, yyleng) }
+c2 = < (!q2 !esc !(('$' (IDFIRST | '::' IDFIRST | '$' IDFIRST | '{^' [A-Z_] | '{$' IDFIRST | '{' IDFIRST | '{' [1-9] | '{' [ \t]* '\\' | [ \t]+ '{' ('^' [A-Z_] | IDFIRST) | [1-9] | '0' ![0-9] | '&' | '@' | '!' | '?' | '^' [A-Z] | ',' | ';' | '.' | '/' | '`' | ['] | '$' !'{' | '+' | '-' '[' | '#' (IDFIRST | '$' IDFIRST | '{$' IDFIRST))) | ('@' (IDFIRST | '$' IDFIRST | '{[' | '{$'))) utf8)+ > { P->pbuf = potion_asm_write(P, P->pbuf, yytext, yyleng) }
 # "$a[1]" / "$a[$i]" / "$h{key}" / "$h{$k}": subscripted interpolation,
 # same AST as the listel/hashel code rules but without their trailing
 # whitespace skipping (which would eat literal spaces in the string).
@@ -9289,7 +9304,7 @@ dqmvar = '$+{' k:dqkeyin '}' {
   P->dqpieces = PN_PUSH(P->dqpieces, PN_AST2(MSG, PN_STR("@+"), PN_AST(LIST, PN_TUP(i))));
   P->pbuf = potion_asm_clear(P, P->pbuf);
 }
-dqmatch = '$' < ( [1-9] [0-9]* | '&' | '@' | '!' | '?' ) > {
+dqmatch = '$' < ( [1-9] [0-9]* | '&' | '@' | '!' | '?' | '+' ![{\[] ) > {
   PN nm = PN_STRN(yytext, yyleng);
   P->dqpieces = PN_PUSH(P->dqpieces, PN_AST(VALUE, potion_bytes_string(P, PN_NIL, (PN)P->pbuf)));
   P->dqpieces = PN_PUSH(P->dqpieces,

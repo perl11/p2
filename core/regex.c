@@ -78,6 +78,53 @@ static PN potion_regex_runtime_error(Potion *P, int code) {
       0, 0, PN_NIL);
 }
 
+/* perl takes a '-' next to a class escape or a POSIX class in [..] as a literal ([a-\d], [\d-z],
+ * [[:digit:]-z]); PCRE2 says "invalid range". The copy with such a '-' escaped, NULL if there is none */
+static int rx_set_at(const char *p, size_t i, size_t n) {
+  return i + 1 < n && ((p[i] == '\\' && strchr("dwshvDWSHVpP", p[i + 1])) || (p[i] == '[' && p[i + 1] == ':'));
+}
+static char *rx_fix_ranges(const char *p, size_t n, size_t *outn) {
+  char *o = malloc(2 * n + 1);
+  size_t i = 0, k = 0;
+  int cls = 0, prevset = 0, changed = 0;
+  if (!o) return NULL;
+  while (i < n) {
+    if (p[i] == '\\' && i + 1 < n) {
+      int set = cls && strchr("dwshvDWSHVpP", p[i + 1]) != NULL;
+      size_t j = i + 2;
+      if ((p[i + 1] == 'p' || p[i + 1] == 'P' || p[i + 1] == 'x' || p[i + 1] == 'N' || p[i + 1] == 'o') && j < n && p[j] == '{')
+        while (j < n && p[j - 1] != '}') j++;
+      memcpy(o + k, p + i, j - i); k += j - i; i = j;
+      prevset = set;
+      continue;
+    }
+    if (!cls) {
+      o[k++] = p[i];
+      if (p[i] == '[') { cls = 1; i++; if (i < n && p[i] == '^') o[k++] = p[i++]; if (i < n && p[i] == ']') o[k++] = p[i++]; prevset = 0; continue; }
+      i++;
+      continue;
+    }
+    if (p[i] == '[' && i + 1 < n && p[i + 1] == ':') { /* [:name:] */
+      const char *e = strstr(p + i + 2, ":]");
+      size_t j = e && (size_t)(e - p) < n ? (size_t)(e - p) + 2 : i + 1;
+      prevset = j > i + 1;
+      memcpy(o + k, p + i, j - i); k += j - i; i = j;
+      continue;
+    }
+    if (p[i] == ']') { cls = 0; o[k++] = p[i++]; continue; }
+    if (p[i] == '-' && i + 1 < n && p[i + 1] != ']' && (prevset || rx_set_at(p, i + 1, n))) {
+      o[k++] = '\\'; o[k++] = '-'; i++; changed = 1; prevset = 0;
+      continue;
+    }
+    o[k++] = p[i++];
+    prevset = 0;
+  }
+  if (!changed) { free(o); return NULL; }
+  o[k] = 0;
+  *outn = k;
+  return o;
+}
+
 static pcre2_code *potion_regex_compile_code(Potion *P, PN pattern,
                                               uint32_t options, PN *error) {
   int code;
@@ -91,6 +138,16 @@ static pcre2_code *potion_regex_compile_code(Potion *P, PN pattern,
   regex = pcre2_compile((PCRE2_SPTR)PN_STR_PTR(pattern), PN_STR_LEN(pattern),
                         options | PCRE2_UTF | PCRE2_UCP | PCRE2_DUPNAMES, /* perl allows (?<A>..)..(?<A>..) */
                         &code, &offset, NULL);
+  if (regex == NULL && code == PCRE2_ERROR_CLASS_INVALID_RANGE) {
+    size_t fn;
+    char *fixed = rx_fix_ranges(PN_STR_PTR(pattern), PN_STR_LEN(pattern), &fn);
+    if (fixed) {
+      int code2;
+      PCRE2_SIZE off2;
+      regex = pcre2_compile((PCRE2_SPTR)fixed, fn, options | PCRE2_UTF | PCRE2_UCP | PCRE2_DUPNAMES, &code2, &off2, NULL);
+      free(fixed);
+    }
+  }
   if (regex == NULL) {
     if (potion_regex_error_hook) {
       PCRE2_UCHAR message[256];
@@ -166,6 +223,16 @@ static void potion_regex_publish(Potion *P, PN subject, pcre2_code *code, pcre2_
     potion_define_global(P, potion_str(P, "%-"), allnames);
   }
   potion_define_global(P, potion_str(P, "$&"), PN_TUPLE_AT(groups, 0));
+  { /* $+: the highest group that took part, $^N: the group that closed last (the outer one of two ending together) */
+    long hi = 0, last = 0;
+    for (i = 1; i < n; i++)
+      if (ovector[2 * i] != PCRE2_UNSET) {
+        hi = i;
+        if (!last || ovector[2 * i + 1] > ovector[2 * last + 1]) last = i;
+      }
+    potion_define_global(P, potion_str(P, "$+"), hi ? PN_TUPLE_AT(groups, hi) : PN_NIL);
+    potion_define_global(P, potion_str(P, "$^N"), last ? PN_TUPLE_AT(groups, last) : PN_NIL);
+  }
   if (potion_regex_prepost) {
     potion_define_global(P, potion_str(P, "$`"),
                          potion_str2(P, PN_STR_PTR(subject), ovector[0]));
