@@ -230,3 +230,4 @@ sub lcl_f2 { @lcl_c = ("c 3"); %lcl_h = (k => 1); }
 { my @cl1; for my $n (0..2) { 1 } for my $n (0..2) { $cl1[$n] = sub { $n }; } print $cl1[1]->(), "\n"; }   #=> 1
 sub hs_outer { my $v = 5; sub hs_inner { 7 } sub hs_cap { $v } hs_cap() }
 { print hs_inner(), " ", defined(hs_cap()) ? "d" : "u", " ", hs_outer(), " ", hs_cap(), "\n"; }   #=> 7 u 5 5
+{ my $lfv = 5; my @lfs; for $lfv (1..3) { push @lfs, sub { $lfv } } print join(",", map { $_->() } @lfs), " $lfv\n"; }   #=> 1,2,3 5

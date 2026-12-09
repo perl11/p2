@@ -2459,6 +2459,7 @@ static PN p5_str_value(Potion *P, PN s) { return potion_source(P, AST_VALUE, s, 
 static PN p5_hoist, p5_hoist_groups; /* the pending definitions; the statements made of them and the outer sub */
 static void p5_subnest_in(void) { p5_subnest++; if (p5_subnest < 64) p5_lexsub_lv[p5_subnest] = p5_lexsub_next; p5_lexsub_next = 0; }
 static void p5_scan(PN n, PN name, int *mention, int *assigned);
+static void p5_viv_once(const char *name);
 /* a parse inside the actions of another one (BEGIN, use, eval STRING run in a sub body) starts outside any sub */
 static int p5_subnest_stk[16][2], p5_subnest_sp;
 static PN p5_hoist_saved[16];
@@ -2486,10 +2487,13 @@ static PN p5_subnest_out(Potion *P, long lineno, PN line, PN def, int named) {
   int lv = p5_subnest, i, outer = 0;
   if (named && lv < 64 && p5_lexsub_lv[lv]) named = 0; /* my sub / state sub: not moved */
   if (named && lv > 1)
-    for (i = 0; i < p5_sublex_n && !outer; i++) if (p5_sublex_lv[i] < lv) { /* a variable of an enclosing sub */
+    for (i = 0; i < p5_sublex_n; i++) if (p5_sublex_lv[i] < lv) { /* a variable of an enclosing sub */
       int m = 0, a = 0;
       p5_scan(def, PN_STR(p5_sublex[i]), &m, &a);
-      if (m) outer = 1;
+      if (m) {
+        outer = 1;
+        if (p5_sublex[i][0] != '$') p5_viv_once(p5_sublex[i]); /* the copy defined at the start sees an empty one */
+      }
     }
   while (p5_sublex_n > 0 && p5_sublex_lv[p5_sublex_n - 1] >= lv) p5_sublex_n--; /* this sub's own variables */
   if (p5_subnest > 0) p5_subnest--;
@@ -2850,6 +2854,12 @@ static void p5_see(const char *name, long len) {
 static char p5_viv[64][32];
 static int p5_viv_n, p5_viv_base[16], p5_viv_depth;
 static void p5_viv_add(const char *name) { if (p5_viv_n < 64 && strlen(name) < 32) strcpy(p5_viv[p5_viv_n++], name); }
+static void p5_viv_once(const char *name) {
+  int vi;
+  if (p5_viv_depth <= 0) return;
+  for (vi = 0; vi < p5_viv_n; vi++) if (!strcmp(p5_viv[vi], name)) return;
+  p5_viv_add(name);
+}
 /* a file level `my @a;` / `my %h;` (no initializer, outside any block) is created when the program starts, like
  * the element-assignment vivification: a sub defined above it, called before it, then finds the container (perl keeps
  * what was stored there before the declaration ran). Returns 1 when the statement became a no-op. */
@@ -5725,6 +5735,22 @@ static int p5_lex_my_global(PN loopvar) {
          PN_STR_PTR(PN_S(loopvar, 0))[0] == '$' && strcmp(PN_STR_PTR(PN_S(loopvar, 0)), "$_") &&
          !strstr(PN_STR_PTR(PN_S(loopvar, 0)), "__for_");
 }
+/* is NAME a `my` variable of the scopes being parsed? */
+static int p5_has_proto(PN n) {
+  long i;
+  if (n == PN_NIL || !PN_IS_PTR(n)) return 0;
+  if (PN_IS_TUPLE(n)) { for (i = 0; i < (long)PN_TUPLE_LEN(n); i++) if (p5_has_proto(PN_TUPLE_AT(n, i))) return 1; return 0; }
+  if (potion_ptr_type(n) != PN_TSOURCE) return 0;
+  if (PN_PART(n) == AST_PROTO) return 1;
+  for (i = 0; i < 3; i++) if (p5_has_proto(PN_S(n, i))) return 1;
+  return 0;
+}
+static int p5_name_is_lex(PN name) {
+  int i;
+  if (!PN_IS_STR(name)) return 0;
+  for (i = 0; i < p5_lex_n; i++) if (!strcmp(p5_lex_name(i), PN_STR_PTR(name))) return 1;
+  return 0;
+}
 static PN p5_forlist(Potion *P, long lineno, PN line, PN loopvar, PN list_ast, PN body_block) {
   static int ctr = 0;
   int n = ctr++;
@@ -5793,7 +5819,9 @@ static PN p5_forlist(Potion *P, long lineno, PN line, PN loopvar, PN list_ast, P
                     potion_source(P, AST_LIST, PN_TUP(idxmsg2), PN_NIL, PN_NIL, lineno, line),
                     PN_NIL, lineno, line);
   PN stmt_bind = potion_source(P, AST_ASSIGN, loopvar, idxaccess, PN_NIL, lineno, line);
-  if ((alias_arr != PN_NIL || p5_lex_my) && !p5_lex_my_global(loopvar)) PN_SRC(stmt_bind)->a[2] = PN_SRC(PN_NUM(1)); /* compile.c: a fresh variable per iteration although the name exists */
+  if (((alias_arr != PN_NIL || p5_lex_my) && !p5_lex_my_global(loopvar)) || (p5_lex_my_global(loopvar) && p5_name_is_lex(PN_S(loopvar, 0)) && p5_has_proto(body_block)))
+    PN_SRC(stmt_bind)->a[2] = PN_SRC(PN_NUM(1)); /* for $x (..) of a `my $x`: closures made in the body keep their own value
+                                                    (else the variable is the one other subs and formats see) */ /* compile.c: a fresh variable per iteration although the name exists */
 
   /* $__for_i_N = $__for_i_N + 1; */
   PN one = potion_source(P, AST_VALUE, PN_NUM(1), PN_NIL, PN_NIL, lineno, line);
@@ -5860,7 +5888,9 @@ static PN p5_forlist(Potion *P, long lineno, PN line, PN loopvar, PN list_ast, P
   if (global_var) {
     PN lv3 = potion_source(P, AST_MSG, PN_S(loopvar, 0), PN_NIL, PN_NIL, lineno, line);
     PN sv3 = potion_source(P, AST_MSG, svname, PN_NIL, PN_NIL, lineno, line);
-    stmts = PN_PUSH(stmts, potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_ASSIGN, lv3, sv3, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line));
+    PN rs = potion_source(P, AST_ASSIGN, lv3, sv3, PN_NIL, lineno, line);
+    if (p5_name_is_lex(PN_S(loopvar, 0)) && p5_has_proto(body_block)) PN_SRC(rs)->a[2] = PN_SRC(PN_NUM(1)); /* the variable before the loop, not the last iteration's */
+    stmts = PN_PUSH(stmts, potion_source(P, AST_EXPR, PN_TUP(rs), PN_NIL, PN_NIL, lineno, line));
   }
   p5_for_my_end(loopvar);
   return potion_source(P, AST_BLOCK, stmts, PN_NIL, PN_NIL, lineno, line);

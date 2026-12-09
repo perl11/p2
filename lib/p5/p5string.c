@@ -1079,6 +1079,7 @@ static void p5_rx_error(Potion *P, const char *msg, PN pattern, size_t off) {
          : off > 1 && strchr("*+?}", pat[off - 1]) && strchr("*+?}", pat[off - 2]) ? "Nested quantifiers"
          : off == 1 || (off > 1 && (pat[off - 2] == '(' || pat[off - 2] == '|')) ? "Quantifier follows nothing" : msg; /* \G? is fine in perl */
   else if (!strcmp(pmsg, "Reference to nonexistent group")) { /* \g0 \g{0}: group 0, \g-1: a relative one */
+    if (off >= 2 && !strncmp(pat + off - 2, "(?(", 3)) return; /* (?(1)a|b) without group 1 is false in perl */
     const char *g = NULL, *q;
     for (q = pat; (q = strstr(q, "\\g")) && q < pat + off; q++) g = q;
     for (q = pat; (q = strstr(q, "\\k")) && q < pat + off; q++) if (!g || q > g) { g = NULL; pmsg = "Reference to nonexistent named group"; }
