@@ -374,7 +374,7 @@ PN potion_tuple_at(Potion *P, PN cl, PN self, PN index) {
   DBG_CHECK_TUPLE(self);
   long i = PN_INT(index), len = PN_TUPLE_LEN(self);
   if (i < 0) i += len;
-  if (i >= len) return PN_NIL;
+  if (i >= len || i < 0) return PN_NIL; /* $a[-5] of a shorter array: before the start */
   return PN_TUPLE_AT(self, i);
 }
 
@@ -555,6 +555,13 @@ PN potion_tuple_put(Potion *P, PN cl, PN self, PN key, PN value) {
     DBG_CHECK_TUPLE(self);
     long i = PN_INT(key), len = PN_TUPLE_LEN(self);
     if (i < 0) i += len;
+    if (i < 0) { /* $a[-1] = v on a shorter array: no element to create (it wrote before the tuple) */
+#ifdef P2
+      return potion_send(P->lobby, PN_STR("die"), potion_str_format(P, "Modification of non-creatable array value attempted, subscript %ld", PN_INT(key)));
+#else
+      return self;
+#endif
+    }
     if (i < len) {
       PN_TUPLE_AT(self, i) = value;
       PN_TOUCH(self);

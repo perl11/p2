@@ -182,3 +182,4 @@ my $mlx = 666; { ("const", my $mlx) ||= 1; print "$mlx "; } { my $mlv = *mlfoo; 
 my $mcx = my $mcy = 3; sub mcf { scalar(@_) } my $mcok = 0; $mcok = 1 while my $mcv = glob("0"); my $mcn = mcf(my $mcz = 2, 3);
 print "$mcx$mcy $mcn $mcz $mcok\n";   #=> 33 2 2 1
 ${^Quixote} = 5; $ {sspx} = 3; sub sspf::::::bar { "q" } print "$ {^Quixote} $ {sspx} ", $ {^Quixote} + $ {sspx}, " ", sspf::::::bar(), "\n";   #=> 5 3 8 q
+my @pfa; push @pfa => {A => "x\n"}; chomp $pfa [-1] {A}; my $pfm = (0 x 4) !~ m 0^\0?$|^(\0\0+?)\1+$0 ? "p" : "c"; my @pfe; eval { $pfe[-1]{A} .= "x"; }; print scalar(@pfa), " [$pfa[0]{A}] $pfm ", ($@ =~ /^Modification of non-creatable/ ? "die" : "no"), "\n";   #=> 1 [x] c die

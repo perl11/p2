@@ -13,6 +13,8 @@ static int yy_uni(struct _GREG *G, int first);
 static int p5_qgd_open(struct _GREG *G);
 static int p5_globchars(const char *s);
 static int p5_qgd_at(struct _GREG *G);
+static int p5_rxad_open(struct _GREG *G);
+static int p5_rxad_at(struct _GREG *G);
 static int p5_mop_mark(struct _GREG *G);
 static int p5_mop_step(struct _GREG *G, int kind);
 static int p5_mop_done(struct _GREG *G, int kind);
@@ -5213,6 +5215,20 @@ modifiers_done:
                        PN_NIL, PN_NIL, lineno, P->line);
 }
 
+/* the pattern of m 0PAT0 with each \0 (the escaped delimiter) turned into the plain character */
+static PN p5_rxad_body(Potion *P, PN d, PN a) {
+  char c = PN_STR_PTR(d)[0], *buf;
+  long n = PN_STR_LEN(a), i, o = 0;
+  PN out;
+  buf = malloc(n + 1);
+  for (i = 0; i < n; i++) {
+    if (PN_STR_PTR(a)[i] == '\\' && i + 1 < n && PN_STR_PTR(a)[i + 1] == c) { buf[o++] = c; i++; }
+    else buf[o++] = PN_STR_PTR(a)[i];
+  }
+  out = PN_STRN(buf, o);
+  free(buf);
+  return out;
+}
 /* ${^NAME}: the global $^NAME; ${^PREMATCH} / ${^MATCH} / ${^POSTMATCH} (the /p variables) are $` $& $' */
 static PN p5_caret_var(Potion *P, const char *name) {
   if (!strcmp(name, "PREMATCH")) return PN_STR("$`");
@@ -5806,6 +5822,17 @@ static PN p5_chop(Potion *P, long lineno, PN line, PN var) {
   PN g1 = potion_source(P, AST_MSG, PN_STR("$^CHOPPED"), PN_NIL, PN_NIL, lineno, line);
   PN g2 = potion_source(P, AST_MSG, PN_STR("$^CHOPPED"), PN_NIL, PN_NIL, lineno, line);
   return potion_source(P, AST_OR, potion_source(P, AST_AND, asg, g1, PN_NIL, lineno, line), g2, PN_NIL, lineno, line);
+}
+/* chomp $h->{k} / chop $a[0]: the element is stored back like ++ does (p5_elem_incdec); the value is the
+   chomp count / the removed character */
+static PN p5_chomp_elem(Potion *P, long lineno, PN line, PN e, int chomp) {
+  PN val = potion_source(P, AST_EXPR, PN_PUSH(PN_TUP(p5_ast_copy(P, e)), potion_source(P, AST_MSG, PN_STR(chomp ? "p5chomp" : "p5chop"),
+             PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
+  PN st = PN_PART(e) == AST_MSG ? p5_fix_assign(P, lineno, line, potion_source(P, AST_ASSIGN, e, val, PN_NIL, lineno, line))
+                                : p5_elem_store(P, lineno, line, e, val);
+  PN g1 = potion_source(P, AST_MSG, PN_STR(chomp ? "$^CHOMPED" : "$^CHOPPED"), PN_NIL, PN_NIL, lineno, line);
+  PN g2 = potion_source(P, AST_MSG, PN_STR(chomp ? "$^CHOMPED" : "$^CHOPPED"), PN_NIL, PN_NIL, lineno, line);
+  return potion_source(P, AST_OR, potion_source(P, AST_AND, st, g1, PN_NIL, lineno, line), g2, PN_NIL, lineno, line);
 }
 
 /* chomp(my $x = EXPR)  =>  $x = ($x = EXPR)->p5chomp */
@@ -7753,9 +7780,9 @@ expr = o:fhop - "STDERR" !utfw - l:listexprs
     | "printf" !utfw - h:fhprint - l:listexprs  { $$ = p5_printf_fh(P, G->lineno, P->line, h, "p5print", l) }
     | "printf" !utfw - list-start - l:listexprs - list-end -  { $$ = p5_printf(P, G->lineno, P->line, l) }
     | "printf" !utfw - l:listexprs                           { $$ = p5_printf(P, G->lineno, P->line, l) }
-    | "open" !utfw - list-start - t:fhtarget - comma - l:listexprs - list-end -
+    | "open" !utfw - list-start - t:fhtarget - (comma | fatcomma) - l:listexprs - list-end -
         { $$ = p5_open(P, G->lineno, P->line, t, l) }
-    | "open" !utfw - t:fhtarget - comma - l:listexprs
+    | "open" !utfw - t:fhtarget - (comma | fatcomma) - l:listexprs   # open my $fh => "> file"
         { $$ = p5_open(P, G->lineno, P->line, t, l) }
     | "opendir" !utfw - list-start - t:fhtarget - comma - e:eqs - list-end -
         { $$ = potion_source(P, AST_ASSIGN, t, potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("opendir"),
@@ -7925,6 +7952,8 @@ expr = o:fhop - "STDERR" !utfw - l:listexprs
     | "chop" !utfw - '(' - ')' -   { $$ = p5_chop(P, G->lineno, P->line, PN_AST(MSG, PN_STR("$_"))) }
     | "chop" !utfw - &(semi | '}' | FOR | FOREACH | IF | UNLESS | WHILE | UNTIL | !.)
         { $$ = p5_chop(P, G->lineno, P->line, PN_AST(MSG, PN_STR("$_"))) }
+    | "chop" !utfw - '(' - e:elemlike - ')' -   { $$ = p5_chomp_elem(P, G->lineno, P->line, e, 0) }
+    | "chop" !utfw - e:elemlike                 { $$ = p5_chomp_elem(P, G->lineno, P->line, e, 0) }
     | "chop" !utfw - '(' - l:listvar - ')' -   { $$ = p5_chop(P, G->lineno, P->line, l) }
     | "chop" !utfw - '(' - s:plainscalar ')' -   { $$ = p5_chop(P, G->lineno, P->line, s) }
     | "chop" !utfw - s:plainscalar               { $$ = p5_chop(P, G->lineno, P->line, s) }
@@ -7932,6 +7961,8 @@ expr = o:fhop - "STDERR" !utfw - l:listexprs
     | "chomp" !utfw - &(semi | '}' | FOR | FOREACH | IF | UNLESS | WHILE | UNTIL | !.)
         { $$ = p5_chomp(P, G->lineno, P->line, PN_AST(MSG, PN_STR("$_"))) }
     | "chomp" !utfw - '(' - MY? s:plainscalar - assign e:eqs - ')' -   { $$ = p5_chomp_assign(P, G->lineno, P->line, s, p5_unparen(P, e)) }
+    | "chomp" !utfw - '(' - e:elemlike - ')' -   { $$ = p5_chomp_elem(P, G->lineno, P->line, e, 1) }
+    | "chomp" !utfw - e:elemlike                 { $$ = p5_chomp_elem(P, G->lineno, P->line, e, 1) }
     | "chomp" !utfw - '(' - l:listvar - ')' -   { $$ = p5_chomp(P, G->lineno, P->line, l) }
     | "chomp" !utfw - '(' - s:plainscalar ')' -   { $$ = p5_chomp(P, G->lineno, P->line, s) }
     | "chomp" !utfw - s:plainscalar               { $$ = p5_chomp(P, G->lineno, P->line, s) }
@@ -8303,9 +8334,9 @@ p5exists = "exists" !utfw - '&' sn:qid -
 pushop = < ("push" | "unshift") > !utfw - { $$ = PN_STRN(yytext, yyleng) }
 p5push = o:pushop list-start - a:listvar - list-end -
            { $$ = p5_push(P, G->lineno, P->line, o, a, PN_TUP0()) }
-       | o:pushop list-start - a:listvar - comma - l:listexprs - list-end -
+       | o:pushop list-start - a:listvar - (comma | fatcomma) - l:listexprs - list-end -
            { $$ = p5_push(P, G->lineno, P->line, o, a, l) }
-       | o:pushop a:listvar - comma - l:listexprs
+       | o:pushop a:listvar - (comma | fatcomma) - l:listexprs   # push @a => LIST: => is a comma here
            { $$ = p5_push(P, G->lineno, P->line, o, a, l) }
 # splice(@a, OFF [, LEN [, LIST]]): in place, the value is the removed elements
 splice-rest = comma - l:eqs - comma - r:listexprs { $$ = PN_PUSH(PN_PUSH(PN_TUP(p5_unparen(P, l)), PN_AST(EXPR, PN_TUP(PN_AST(LIST, r)))), PN_NIL) }
@@ -8895,7 +8926,11 @@ rxtflags = < [cdsr]* > { $$ = PN_STRN(yytext, yyleng) }
 # rxkwsp is spaces/tabs only: greg's '-' would also swallow a '#' comment and break m#PAT#.
 rxkwsp = ( ' ' | '\t' )*
 rxm = "m" rxkwsp !utfw a:rxmbody f:rxflags { $$ = p5_re_lit(P, G->lineno, a, f) }
+    | "m" [ \t]+ a:rxm_an f:rxflags { $$ = p5_re_lit(P, G->lineno, a, f) }   # m 0PAT0: after a blank any word character delimits
     | "m" rxkwsp !utfw q:rxm_q f:rxflags { $$ = p5_re_once(P, G->lineno, q, f) }
+rxm_an = d:rxad a:rxb_an &{ p5_rxad_at(G) } [A-Za-z0-9_] { $$ = p5_rxad_body(P, d, a) }   # \0 in m 0..0 is the character 0, not NUL
+rxad = &{ p5_rxad_open(G) } < [A-Za-z0-9_] > { $$ = PN_STRN(yytext, yyleng) }
+rxb_an = < ('\\' . | &{ !p5_rxad_at(G) } .)* > { $$ = PN_STRN(yytext, yyleng) }
 rxqr = "qr" rxkwsp !utfw a:rxmbody f:rxflags { $$ = p5_re_lit(P, G->lineno, a, f) }
 # s/PAT/REPL/flags and tr/FROM/TO/flags: (pattern, replacement, flags)
 rxs = "s" rxkwsp !utfw a:rxsbody f:rxsflags { $$ = PN_PUSH(a, f) }
@@ -9873,6 +9908,14 @@ static int p5_qgd_open(struct _GREG *G) {
 static int p5_qgd_at(struct _GREG *G) {
   return p5_qgdn && G->pos + p5_qgdn <= G->limit && !memcmp(G->buf + G->pos, p5_qgd, p5_qgdn);
 }
+/* m 0PAT0: the alphanumeric delimiter of a match (after a blank), recorded by a predicate */
+static char p5_rxad;
+static int p5_rxad_open(struct _GREG *G) {
+  if (G->pos >= G->limit) return 0;
+  p5_rxad = G->buf[G->pos];
+  return 1;
+}
+static int p5_rxad_at(struct _GREG *G) { return G->pos < G->limit && G->buf[G->pos] == p5_rxad; }
 
 /* Packrat memo of the `block` and `eqs` rules. greg backtracks without memoization and a `{ }` body or an
  * expression is tried by many alternatives at the same position (stmt `do BLOCK while`, the expression
