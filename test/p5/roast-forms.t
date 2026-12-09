@@ -190,3 +190,4 @@ package IAmaj; sub t { "A@_" } package IBmin; our @ISA = ('IAmaj'); package main
 { use warnings; my $spw = ""; local $SIG{__WARN__} = sub { $spw .= $_[0] =~ /^Invalid conversion in sprintf: "%y" at / ? "I" : "?" }; my $sps = sprintf("%y|%d", 5); print "$sps $spw\n"; }   #=> %y|5 I
 printf("%s|%s|%s|%s|%s|%s|%s|%s\n", sprintf("%*vX", ":", "012"), sprintf("%v02x", "\x66\x6f\x6f\012"), sprintf("%#v.0o", "\001\000\002\000"), sprintf("%+-v3d", "\01\02\03"), sprintf("%010c", 65), sprintf("%#3.0o", 0), sprintf("%D %U %O", 5, 6, 8), sprintf("%#*v.2x", "][", "\141\017\142"));   #=> 30:31:32|66.6f.6f.0a|01.0.02.0|+1 .2  .3  |000000000A|  0|5 6 10|0x61][0x0f][0x62
 printf("[%s][%s][%s]\n", sprintf('%*2$d', 12, 3), sprintf('%2$*3$d %d', 12, 34, 3), sprintf('%-*2$s|', "ab", 4));   #=> [ 12][ 34 12][ab  |]
+binmode STDOUT, ":utf8"; printf("[%1.1s][%5s][%-4.1s][%.2s]\n", "\x{20ac}\x{20ac}", "\x{20ac}b", "\x{20ac}\x{20ac}", "abc");   #=> [€][   €b][€   ][ab]

@@ -297,9 +297,12 @@ static PN p5_sprintf(Potion *P, PN cl, PN self, PN fmt, PN a, PN b, PN c, PN d, 
       size_t n;
       p5buf_add(&sb, "", 0);
       if (v != PN_NIL) p5buf_pn(P, &sb, v);
-      n = sb.len;
-      if (hasprec && (size_t)prec < n) n = (size_t)prec;
-      p5_fmt_pad(&out, "", sb.p, n, width, left, zero && !left);
+      { /* width and precision count characters, not UTF-8 bytes */
+        size_t i = 0, chars = 0;
+        while (i < sb.len && (!hasprec || chars < (size_t)prec)) { p5_utf8_next(sb.p, sb.len, &i); chars++; }
+        n = i;
+        p5_fmt_pad(&out, "", sb.p, n, width > 0 ? width + (long)(n - chars) : width, left, zero && !left);
+      }
       free(sb.p);
       break;
     }

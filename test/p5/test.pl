@@ -138,7 +138,7 @@ sub cmp_ok ($$$@) {
 sub like ($$@) {
     my ($got, $re, $name) = @_;
     my $pass = 0;
-    if (defined $got && $got =~ $re) { $pass = 1; }
+    if ((defined $got ? $got : "") =~ $re) { $pass = 1; }   # perl's like: undef matches as ""
     _report($pass, $name);
     if (!$pass) { diag("         got: $got"); }
     $pass;
@@ -147,7 +147,7 @@ sub like ($$@) {
 sub unlike ($$@) {
     my ($got, $re, $name) = @_;
     my $pass = 1;
-    if (defined $got && $got =~ $re) { $pass = 0; }
+    if ((defined $got ? $got : "") =~ $re) { $pass = 0; }
     _report($pass, $name);
 }
 
