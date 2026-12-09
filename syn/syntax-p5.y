@@ -5330,6 +5330,45 @@ modifiers_done:
           while (j < n && (isalnum((unsigned char)literal[1 + j]) || literal[1 + j] == '_') && k < 70)
             nm[k++] = literal[1 + j++];
           if (brace && j < n && literal[1 + j] == '}') j++;
+          if (!brace) { /* $a[1], $h{k}, $r->[$i]{k}: an element, parsed as code (an index or key that looks like one) */
+            long e = j, s2;
+            for (;;) {
+              long q;
+              s2 = e;
+              if (e + 1 < n && literal[1 + e] == '-' && literal[2 + e] == '>') e += 2;
+              if (e < n && (literal[1 + e] == '[' || literal[1 + e] == '{')) {
+                char cl = literal[1 + e] == '[' ? ']' : '}';
+                int okk = 1;
+                q = e + 1;
+                if (q < n && literal[1 + q] == '-' && cl == ']') q++;
+                int dol = q < n && literal[1 + q] == '$';
+                if (dol) q++;
+                if (q < n && (literal[1 + q] == '\'' || literal[1 + q] == '"') && cl == '}') {
+                  char qc = literal[1 + q++];
+                  while (q < n && literal[1 + q] != qc) q++;
+                  q++;
+                } else {
+                  long w = q;
+                  while (q < n && (isalnum((unsigned char)literal[1 + q]) || literal[1 + q] == '_')) q++;
+                  if (q == w) okk = 0;
+                  if (cl == ']' && !dol) { long d; for (d = w; d < q; d++) if (!isdigit((unsigned char)literal[1 + d])) okk = 0; }
+                }
+                if (okk && q < n && literal[1 + q] == cl) { e = q + 1; continue; }
+              }
+              e = s2;
+              break;
+            }
+            if (e > j) {
+              PN code = p2_parse(P, PN_STRCAT(PN_STR_PTR(PN_STRN(literal + 1 + i, e - i)), ";"), "<@{[]}>"), first = PN_NIL;
+              if (PN_IS_PTR(code) && potion_ptr_type(code) == PN_TSOURCE && PN_IS_TUPLE(PN_S(code, 0)) && PN_TUPLE_LEN(PN_S(code, 0)) > 0)
+                first = PN_TUPLE_AT(PN_S(code, 0), 0);
+              acc = p5_cat2(P, lineno, P->line, acc,
+                      potion_source(P, AST_VALUE, PN_STRN(literal + 1 + start, i - start), PN_NIL, PN_NIL, lineno, P->line));
+              if (first != PN_NIL) acc = p5_cat2(P, lineno, P->line, acc, first);
+              start = e; i = e - 1;
+              continue;
+            }
+          }
           acc = p5_cat2(P, lineno, P->line, acc,
                   potion_source(P, AST_VALUE, PN_STRN(literal + 1 + start, i - start), PN_NIL, PN_NIL, lineno, P->line));
           nm[k] = 0;
@@ -7940,12 +7979,12 @@ expr = o:fhop - "STDERR" !utfw - l:listexprs
     | "printf" !utfw - l:listexprs                           { $$ = p5_printf(P, G->lineno, P->line, l) }
     | "open" !utfw - list-start - t:fhtarget - (comma | fatcomma) - l:listexprs - list-end -
         { $$ = p5_open(P, G->lineno, P->line, t, l) }
-    | "open" !utfw - t:fhtarget - (comma | fatcomma) - l:listexprs   # open my $fh => "> file"
+    | "open" !utfw - t:fhtarget - (comma | fatcomma) - &{ p5_nw_push(G) } ( l:listexprs &{ p5_nw_pop(1) } | &{ p5_nw_pop(0) } )   # open my $fh => "> file"; `open FH, F or die`: or ends the list
         { $$ = p5_open(P, G->lineno, P->line, t, l) }
     | "opendir" !utfw - list-start - t:fhtarget - comma - e:eqs - list-end -
         { $$ = potion_source(P, AST_ASSIGN, t, potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("opendir"),
             potion_source(P, AST_LIST, PN_TUP(p5_unparen(P, e)), PN_NIL, PN_NIL, G->lineno, P->line), PN_NIL, G->lineno, P->line)), PN_NIL, PN_NIL, G->lineno, P->line), PN_NIL, G->lineno, P->line) }
-    | "opendir" !utfw - t:fhtarget - comma - e:eqs
+    | "opendir" !utfw - t:fhtarget - comma - &{ p5_nw_push(G) } ( e:eqs &{ p5_nw_pop(1) } | &{ p5_nw_pop(0) } )
         { $$ = potion_source(P, AST_ASSIGN, t, potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("opendir"),
             potion_source(P, AST_LIST, PN_TUP(p5_unparen(P, e)), PN_NIL, PN_NIL, G->lineno, P->line), PN_NIL, G->lineno, P->line)), PN_NIL, PN_NIL, G->lineno, P->line), PN_NIL, G->lineno, P->line) }
     | "fileno" !utfw - list-start - "STDIN" !utfw - list-end -  { $$ = PN_AST(VALUE, PN_NUM(0)) }
