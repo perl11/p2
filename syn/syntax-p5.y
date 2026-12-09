@@ -8573,6 +8573,7 @@ specialscalar = < '$' ( [[@%!"$()0<>&`'+|/,.;?\\\]~=] | ':' !':' | '-' | special
   { $$ = PN_STRN(yytext, yyleng) }  # without it 'i:specialscalar' read a stale slot
 # send the value a msg, every global is a closure (see name)
 # the symbol table hash of a package: $Pkg::{k}, $::{k}, ${Pkg::}{k} (the package name, "" for main)
+dbrace = '${' | '$' [ \t]+ '{'   # ${ / $ {: perl allows space between the sigil and the block
 stashname = '${' - < ( IDFIRST utfw* ( '::' IDFIRST utfw* )* )? > '::' - '}' - { $$ = PN_STRN(yytext, yyleng) }
           | '$' < ( IDFIRST utfw* ( '::' IDFIRST utfw* )* )? > '::' &'{' { $$ = PN_STRN(yytext, yyleng) }
 stashslice = '@{' - < ( IDFIRST utfw* ( '::' IDFIRST utfw* )* )? > '::' - '}' - { $$ = PN_STRN(yytext, yyleng) }
@@ -8590,15 +8591,15 @@ scalar  = s:stashname k:stashkey !(assign)   # $Pkg::{name} / ${Pkg::}{name}: th
 	| '$' [ \t]+ i:gid - !'[' !'{'
 	  { $$ = p5_sread(P, G->lineno, P->line, p5_vn(P, "$", i)) }
 	# ${^NAME}: a special variable with a long name (${^UTF8CACHE}, ${^OPEN}), a plain global here
-	| '${^' < [A-Z] [A-Z0-9_]* > '}' - !'[' !'{'
+	| ( '${^' | '$' [ \t]+ '{^' ) < [A-Z_] [A-Za-z0-9_]* > '}' - !'[' !'{'   # $ {^XY}, ${^Quixote}: the space is allowed
 	  { if (!strcmp(yytext, "GLOBAL_PHASE")) { p5_end_root(P); p5_phase_used = 1; }
 	    $$ = PN_AST(MSG, p5_caret_var(P, yytext)) }
 	# $$r / ${$r}: the scalar a reference points to
 	| d:dscalar !'[' !'{' { $$ = d }
-	| < '${' - i:gid - '}' > - !'[' !'{'     # ${name}: the scalar $name
+	| < dbrace - i:gid - '}' > - !'[' !'{'     # ${name} / $ {name}: the scalar $name
 	  { $$ = p5_sread(P, G->lineno, P->line, p5_vn(P, "$", i)) }
-	| '${' - b:plainscalar - '}' - !'[' !'{' { $$ = p5_deref(P, G->lineno, P->line, b) }
-	| '${' - e:eqs - '}' - !'[' !'{' { $$ = p5_deref(P, G->lineno, P->line, e) }   # ${ EXPR }: the scalar a reference points to
+	| dbrace - b:plainscalar - '}' - !'[' !'{' { $$ = p5_deref(P, G->lineno, P->line, b) }
+	| dbrace - e:eqs - '}' - !'[' !'{' { $$ = p5_deref(P, G->lineno, P->line, e) }   # ${ EXPR }: the scalar a reference points to
 	| i:specialscalar - !'[' !'{'
 	  { if (PN_STR_PTR(i)[0] == '^') i = PN_STRCAT("$", PN_STR_PTR(i)); /* the nested capture of specialcaratscalar replaced yytext */
 	    $$ = !strcmp(PN_STR_PTR(i), "$^H") ? p5_hints_read(P, G->lineno, P->line) : PN_AST(MSG, i) }
@@ -8963,7 +8964,7 @@ escc = esc < utf8 > { P->pbuf = potion_asm_write(P, P->pbuf, yytext, yyleng) }
 
 q2 = ["]
 e2 = '\\' ["] { P->pbuf = potion_asm_write(P, P->pbuf, "\"", 1) }
-c2 = < (!q2 !esc !(('$' (IDFIRST | '::' IDFIRST | '$' IDFIRST | '{^' [A-Z] | '{$' IDFIRST | '{' IDFIRST | '{' [1-9] | '{' [ \t]* '\\' | [1-9] | '0' ![0-9] | '&' | '@' | '!' | '?' | '^' [A-Z] | ',' | ';' | '.' | '/' | '`' | ['] | '$' !'{' | '+' [{\[] | '-' '[' | '#' (IDFIRST | '$' IDFIRST | '{$' IDFIRST))) | ('@' (IDFIRST | '$' IDFIRST | '{[' | '{$'))) utf8)+ > { P->pbuf = potion_asm_write(P, P->pbuf, yytext, yyleng) }
+c2 = < (!q2 !esc !(('$' (IDFIRST | '::' IDFIRST | '$' IDFIRST | '{^' [A-Z_] | '{$' IDFIRST | '{' IDFIRST | '{' [1-9] | '{' [ \t]* '\\' | [ \t]+ '{' ('^' [A-Z_] | IDFIRST) | [1-9] | '0' ![0-9] | '&' | '@' | '!' | '?' | '^' [A-Z] | ',' | ';' | '.' | '/' | '`' | ['] | '$' !'{' | '+' [{\[] | '-' '[' | '#' (IDFIRST | '$' IDFIRST | '{$' IDFIRST))) | ('@' (IDFIRST | '$' IDFIRST | '{[' | '{$'))) utf8)+ > { P->pbuf = potion_asm_write(P, P->pbuf, yytext, yyleng) }
 # "$a[1]" / "$a[$i]" / "$h{key}" / "$h{$k}": subscripted interpolation,
 # same AST as the listel/hashel code rules but without their trailing
 # whitespace skipping (which would eat literal spaces in the string).
@@ -9204,14 +9205,14 @@ dqspecial = '$' < ( '^' [A-Z] | ',' | ';' | '.' | '/' | '`' | ['] | '$' !'{' | '
 }
 # "${name}": the scalar $name
 # "${^NAME}": a special variable with a long name
-dqcaret = '${^' < [A-Z] [A-Z0-9_]* > '}' {
+dqcaret = ( '${^' | '$' [ \t]+ '{^' ) < [A-Z_] [A-Za-z0-9_]* > '}' {
   PN nm = p5_caret_var(P, yytext);
   if (!strcmp(yytext, "GLOBAL_PHASE")) { p5_end_root(P); p5_phase_used = 1; }
   P->dqpieces = PN_PUSH(P->dqpieces, PN_AST(VALUE, potion_bytes_string(P, PN_NIL, (PN)P->pbuf)));
   P->dqpieces = PN_PUSH(P->dqpieces, PN_AST(MSG, nm));
   P->pbuf = potion_asm_clear(P, P->pbuf);
 }
-dqbrace = '${' < IDFIRST utfw* ('::' utfw+)* > '}' {
+dqbrace = ( '${' | '$' [ \t]+ '{' ) < IDFIRST utfw* ('::' utfw+)* > '}' {
   PN nm = PN_STRN(yytext, yyleng);
   P->dqpieces = PN_PUSH(P->dqpieces, PN_AST(VALUE, potion_bytes_string(P, PN_NIL, (PN)P->pbuf)));
   P->dqpieces = PN_PUSH(P->dqpieces, PN_AST(MSG, p5_vn(P, "$", nm)));
@@ -9444,7 +9445,8 @@ dqid = < IDFIRST utfw* ('::' utfw+)* > { $$ = PN_STRN(yytext, yyleng) }
 id = < IDFIRST utfw* > { $$ = p5_uni_warn(P, yytext, yyleng) }
 # Foo::bar function name: package namespaces are not modelled, it is one flat name
 qid = < IDFIRST utfw* ('::' IDFIRST utfw*)* > !'::::' { $$ = p5_idname(P, G->filename, G->lineno, yytext, yyleng) }
-    | a:qid0 '::::' b:qid0 { PN ab = PN_STRCAT(PN_STR_PTR(a), "::"); $$ = PN_STRCAT(PN_STR_PTR(ab), PN_STR_PTR(b)) }   # Bear::::baz: baz of package Bear:: (package Bear here)
+    | a:qid0 c:qcolons b:qid0 { PN ab = PN_STRCAT(PN_STR_PTR(a), PN_STR_PTR(c)); $$ = PN_STRCAT(PN_STR_PTR(ab), PN_STR_PTR(b)) }   # Bear::::baz: baz of package Bear:: (package Bear here); foo::::::bar
+qcolons = < '::::' ('::')* > { $$ = PN_STRN(yytext + 2, yyleng - 2) }
 qid0 = < IDFIRST utfw* ('::' IDFIRST utfw*)* > { $$ = p5_idname(P, G->filename, G->lineno, yytext, yyleng) }
 # package-qualified variable name: $::x, $Foo::Bar::x
 gid = < '::'? IDFIRST utfw* ('::' utfw+)* > { $$ = p5_idname(P, G->filename, G->lineno, yytext, yyleng) }

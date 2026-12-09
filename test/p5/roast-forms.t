@@ -181,3 +181,4 @@ push @pushviv, 1; print scalar(@pushviv), "\n";   #=> 1
 my $mlx = 666; { ("const", my $mlx) ||= 1; print "$mlx "; } { my $mlv = *mlfoo; (my $mld, *$mlv) = (2, []); $_ = *mlhon; *$_ = undef; print "$mld $_\n"; }   #=> 1 2 *main::mlhon
 my $mcx = my $mcy = 3; sub mcf { scalar(@_) } my $mcok = 0; $mcok = 1 while my $mcv = glob("0"); my $mcn = mcf(my $mcz = 2, 3);
 print "$mcx$mcy $mcn $mcz $mcok\n";   #=> 33 2 2 1
+${^Quixote} = 5; $ {sspx} = 3; sub sspf::::::bar { "q" } print "$ {^Quixote} $ {sspx} ", $ {^Quixote} + $ {sspx}, " ", sspf::::::bar(), "\n";   #=> 5 3 8 q
