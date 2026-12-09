@@ -1742,8 +1742,9 @@ static int p5_is_call_item(PN e) {
 }
 /* the `my` variables in scope at the current place of the parse (actions run in source order; a block end
    drops its own, p5_local_blockend): eval STRING passes them to the string (p5_evalstr_ast) */
-static char p5_lex_names[512][64];
-static int p5_lex_depth[512], p5_lex_n;
+#define P5_LEX_MAX 4096
+static char p5_lex_names[P5_LEX_MAX][64];
+static int p5_lex_depth[P5_LEX_MAX], p5_lex_n;
 static PN p5_scalar_ref(Potion *P, long lineno, PN line, PN var);
 /* eval STRING: a site with active compile time hints (%^H, $^H) passes the index of a snapshot, p5evalstrh compiles with it.
    Both pass the visible lexicals: their names ("$a @b") and a reference to each (\$a, the array, the hash), so that the
@@ -2287,9 +2288,11 @@ static PN p5_vn(Potion *P, const char *sigil, PN name) {
       if (!strcmp(p5_state_keys[i], key)) return potion_str(P, p5_state_globals[i]);
   }
   if (p5_in_my && !p5_repl && (sigil[0] == '$' || sigil[0] == '@' || sigil[0] == '%') && !strstr(nm, "::") && strncmp(nm, "__", 2) &&
-      strlen(nm) < 60 && p5_lex_n < 512) { /* a lexical: eval STRING at a later place in its scope sees it (p5_evalstr_ast) */
+      strlen(nm) < 60 && p5_lex_n < P5_LEX_MAX) { /* a lexical: eval STRING at a later place in its scope sees it (p5_evalstr_ast) */
+    int li;
     snprintf(p5_lex_names[p5_lex_n], sizeof p5_lex_names[0], "%s%s", sigil, nm);
-    p5_lex_depth[p5_lex_n++] = p5_local_depth;
+    for (li = p5_lex_n - 1; li >= 0 && p5_lex_depth[li] == p5_local_depth && strcmp(p5_lex_names[li], p5_lex_names[p5_lex_n]); li--) ;
+    if (li < 0 || p5_lex_depth[li] != p5_local_depth) p5_lex_depth[p5_lex_n++] = p5_local_depth; /* a second `my $x` in the same scope: one entry */
   }
   if (p5_evlex && !p5_repl && (sigil[0] == '$' || sigil[0] == '@' || sigil[0] == '%') && !strstr(nm, "::") && strlen(nm) < 60) {
     char key[64];
@@ -3674,6 +3677,58 @@ static int p5_begin_end(void) {
   p5_begin_depth--;
   return p5_begin_depth >= 0 && p5_begin_depth < 16 &&
          p5_require_seen != p5_begin_marks[p5_begin_depth];
+}
+/* `my $x; BEGIN { $x = .. }`: the block runs at parse time as its own program, without the locals of the file. The
+ * visible lexicals it mentions become the globals $REPL::__bg_x (core/compile.c stores $REPL:: names with OP_GLOBAL)
+ * and the BEGIN's place in the program gets `$x = p5begcopy($x, $REPL::__bg_x)` for each: the BEGIN value, unless
+ * the variable has a value already (perl: a `my $x = 5` before the block runs later, at run time, and wins). */
+struct p5_bgst { int n; char names[64][64]; };
+static void p5_bg_cb(Potion *P, PN t, void *ud) {
+  struct p5_bgst *bg = ud;
+  const char *nm;
+  char full[80];
+  int i, j;
+  if (PN_PART(t) != AST_MSG || !PN_IS_STR(PN_S(t, 0))) return;
+  nm = PN_STR_PTR(PN_S(t, 0));
+  if (!(nm[0] == '$' || nm[0] == '@' || nm[0] == '%')) return;
+  for (i = p5_lex_n - 1; i >= 0 && strcmp(p5_lex_names[i], nm); i--) ;
+  if (i < 0) return;
+  for (j = 0; j < bg->n && strcmp(bg->names[j], nm); j++) ;
+  if (j == bg->n) { if (bg->n >= 64) return; strcpy(bg->names[bg->n++], nm); }
+  snprintf(full, sizeof full, "%cREPL::__bg_%s", nm[0], nm + 1);
+  PN_SRC(t)->a[0] = PN_SRC(potion_str(P, full)); /* nm is not used after this allocation */
+  PN_TOUCH(t);
+}
+static void p5_top_args(Potion *P, PN t);
+/* run BEGIN block B at parse time; the statements for its place in the program */
+static PN p5_begin_run(Potion *P, long lineno, PN line, PN b) {
+  struct p5_bgst bg;
+  PN out = PN_TUP0();
+  int i;
+  bg.n = 0;
+  p5_top_args(P, b); /* a bare shift in BEGIN is @ARGV */
+  if (p5_lex_n) potion_ast_walk(P, b, 0, p5_bg_cb, &bg);
+  for (i = 0; i < bg.n; i++) {
+    char full[80];
+    snprintf(full, sizeof full, "%cREPL::__bg_%s", bg.names[i][0], bg.names[i] + 1);
+    potion_define_global(P, potion_str(P, full), bg.names[i][0] == '$' ? PN_NIL : bg.names[i][0] == '@' ? PN_TUP0() : potion_table_empty(P));
+  }
+  p2_eval(P, b);
+  for (i = 0; i < bg.n; i++) {
+    char full[80];
+    PN k, v, src;
+    snprintf(full, sizeof full, "%cREPL::__bg_%s", bg.names[i][0], bg.names[i] + 1);
+    k = potion_str(P, full);
+    v = potion_send(P->lobby, k);
+    /* a scalar value is a constant of the program, so a compiled program (.b, -c) has it too */
+    src = bg.names[i][0] == '$' && (v == PN_NIL || PN_IS_INT(v) || PN_IS_STR(v) || PN_IS_DBL(v))
+      ? potion_source(P, AST_VALUE, v, PN_NIL, PN_NIL, lineno, line) : potion_source(P, AST_MSG, k, PN_NIL, PN_NIL, lineno, line);
+    out = PN_PUSH(out, potion_source(P, AST_ASSIGN, potion_source(P, AST_MSG, potion_str(P, bg.names[i]), PN_NIL, PN_NIL, lineno, line),
+            potion_source(P, AST_MSG, PN_STR("p5begcopy"), potion_source(P, AST_LIST,
+              PN_PUSH(PN_TUP(potion_source(P, AST_MSG, potion_str(P, bg.names[i]), PN_NIL, PN_NIL, lineno, line)), src),
+              PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line), PN_NIL, lineno, line));
+  }
+  return out;
 }
 /* cperl macros (t/comp/macro.t). `macro NAME [:attr] [(sig)] {..}` is run at parse time: the body is
  * compiled and evaluated when the declaration action runs (greg actions run in source order, so
@@ -6960,7 +7015,7 @@ stmt = dataend
         { $$ = p5_state_decl(P, G->lineno, P->line, "%", n, PN_NIL) }
     | pkgdecl
     | BEGIN begin-mark b:block  { if (p5_begin_end()) $$ = b;
-                                  else { p2_eval(P, b); $$ = PN_TUP0(); } }
+                                  else { $$ = p5_begin_run(P, G->lineno, P->line, b); } }
     | END b:block               { p5_end_add(P, b); $$ = PN_TUP0(); }
     | "CHECK" !utfw - b:block   { p5_check_add(P, b); $$ = PN_TUP0(); }
     | "INIT" !utfw - b:block    { p5_init_add(P, b); $$ = PN_TUP0(); }

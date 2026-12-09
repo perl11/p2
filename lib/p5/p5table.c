@@ -784,7 +784,15 @@ static PN p5_smartmatch1(Potion *P, PN cl, PN self, PN a, PN b) {
     return PN_BOOL(PN_STR_LEN(sa) == PN_STR_LEN(sb) && !memcmp(PN_STR_PTR(sa), PN_STR_PTR(sb), PN_STR_LEN(sa))); }
 }
 
+/* p5begcopy(CUR, BEG): the value a BEGIN block gave a file lexical (syn/syntax-p5.y p5_begin_lexicals), unless the
+   run time declaration gave one: an undef scalar, an empty array or hash takes the BEGIN value */
+static PN p5_begcopy(Potion *P, PN cl, PN self, PN cur, PN beg) {
+  if (cur == PN_NIL || (PN_IS_TUPLE(cur) && !PN_TUPLE_LEN(cur))) return beg;
+  if (PN_IS_TABLE(cur) && potion_send(cur, PN_STR("length")) == PN_ZERO) return beg;
+  return cur;
+}
 void p5_table_init(Potion *P) {
+  potion_method(P->lobby, "p5begcopy", p5_begcopy, "cur=o,beg=o");
   potion_method(PN_VTABLE(PN_TTUPLE), "p5exists", p5_aexists, "key=o");
   potion_method(PN_VTABLE(PN_TTUPLE), "p5delete", p5_adelete, "key=o");
   potion_method(P->lobby, "p5smartmatch", p5_smartmatch, "a=o,b=o");

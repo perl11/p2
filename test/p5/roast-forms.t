@@ -202,3 +202,4 @@ print UNIVERSAL::isa([], "ARRAY") ? 1 : 0, UNIVERSAL::isa(\42, "SCALAR") ? 1 : 0
 { my %hdh = (k => 1); my $hdr = \%hdh; %$hdr = (z => 2); print join(",", keys %hdh), "|"; %{$hdr} = (q => 3, w => 4); print join(",", sort keys %hdh), "|"; %$hdr = (); print scalar(keys %hdh), "\n"; }   #=> z|q,w|0
 { my $nen = 0; eval q{ eval q{$nen++}; $nen++ }; my @nea = (1); eval q{ @nea = (7, 8); push @nea, 9 }; sub nef { my $l = shift; return $l if $l > 3; eval q{nef($l + 1)} } print "$nen @nea ", nef(0), "\n"; }   #=> 2 7 8 9 4
 { my @tfo = (); my $tfn = eval q{$tfo[-1] =~ tr/N/N/}; my $tfa = "abcab"; my $tfc = ($tfa =~ tr/ab//); my $tfe = "x"; eval q{substr($tfe, 0, 0, "") = "abc"}; print "[$@]" =~ /Can't modify substr/ ? "e" : "-", scalar(@tfo), " $tfc $tfe ", join("-" => 1, 2), "\n"; }   #=> e0 4 x 1-2
+{ my $bgi; my $bgk = 5; BEGIN { $bgi = 7; $bgk = 9 } print "$bgi $bgk ", ("bbbbXXaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" =~ /.X(.+)+[X]/ ? "y" : "n"), "\n"; }   #=> 7 5 n

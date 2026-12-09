@@ -7,7 +7,7 @@ the "p5/roast5" section below it). TODO items only — for what's already
 been fixed, read `git log`, not this file.
 
 `python3 test/sweep5.py` runs every roast5 file and buckets the failures (pass count, top messages).
-Current state (2026-12-10): 450 of 482 roast5 files exit 0 (2026-12-06: 688 of 1463 roast6 files); about 750 roast6 files stop on a p6 parse error, a long tail of constructs (a full roast5 sweep takes ~45s since the
+Current state (2026-12-10): 451 of 482 roast5 files exit 0 (2026-12-06: 688 of 1463 roast6 files); about 750 roast6 files stop on a p6 parse error, a long tail of constructs (a full roast5 sweep takes ~45s since the
 parser memo below). `sub { $a, $b }` comma-body fix was reverted — it broke `eval "{ 'a', 1 }"` (hash ref with comma parsed as block stmt).
 The p5 grammar memoizes the `block` and `eqs` rules (packrat, `p5_bm_*` in `syn/syntax-p5.y`): without it nested blocks and
 brackets were exponential (op/do.t took 18s to parse). GOTCHA: a new parse-time state read by a predicate (`&{ }`) inside
@@ -1200,8 +1200,9 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   string mentions to the lobby global `$REPL::x` while it runs and lists them in `$P2::evlex`, which `p5_vn` maps
   like the `p2 -d` variables; scalars are stored back after the eval, also after a die). Open: `our` variables at
   the top level are locals of the main proto, an eval does not see them; a `my $x` in the string shadows the site's
-  `$x` for the whole string, not only its block; BEGIN blocks do not share the file's lexicals (`my $i; BEGIN { $i =
-  shift }`: re/regexp.t's `$iters`).
+  `$x` for the whole string, not only its block. BEGIN blocks see the file's lexicals the same way
+  (`p5_begin_lexicals`: `$REPL::__bg_x` globals, copied back by `p5begcopy` unless the run time declaration gave a
+  value).
 - **`eval`/`die`:** `eval { BLOCK }` (setjmp frame in `potion_p5_eval`,
   `core/objmodel.c`) returns the block value; `die`/`warn` are lobby
   methods, `$@` is a lobby global; an uncaught `die` exits 255. `die`/`warn` without a trailing newline say ` at FILE line N.` (the line of the statement: a statement that mentions them

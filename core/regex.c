@@ -20,7 +20,26 @@ int potion_regex_prepost = 1;
  * counting on from the previous offset keeps @- / @+ linear */
 static PN rx_cnt_subj;
 static long rx_cnt_byte, rx_cnt_char;
-static PN rx_valid_subj; /* the last subject that passed PCRE2's UTF-8 check (potion_regex_match_at) */
+static PN rx_valid_subj;
+/* every match runs with a lower backtracking limit than PCRE2's 10 million: a nested quantifier that cannot
+   match (re_tests: `.X(.+)+[X]` on 40 characters) is exponential without perl's super-linear cache, and gives up
+   as "no match" (the answer perl finds) after about a tenth of a second instead of a second */
+#define RX_MATCH_LIMIT 1000000
+static pcre2_match_context *rx_limit_ctx;
+static int rx_match(const pcre2_code *re, PCRE2_SPTR subj, PCRE2_SIZE len, PCRE2_SIZE off, uint32_t opts,
+                    pcre2_match_data *data, pcre2_match_context *mctx) {
+  int rc;
+  if (!mctx) {
+    if (!rx_limit_ctx) {
+      rx_limit_ctx = pcre2_match_context_create(NULL);
+      if (rx_limit_ctx) pcre2_set_match_limit(rx_limit_ctx, RX_MATCH_LIMIT);
+    }
+    mctx = rx_limit_ctx;
+  } else pcre2_set_match_limit(mctx, RX_MATCH_LIMIT);
+  rc = pcre2_match(re, subj, len, off, opts, data, mctx);
+  return rc == PCRE2_ERROR_MATCHLIMIT ? PCRE2_ERROR_NOMATCH : rc;
+}
+ /* the last subject that passed PCRE2's UTF-8 check (potion_regex_match_at) */
 static long rx_chars(PN subject, long byte) {
   const char *t = PN_STR_PTR(subject);
   long k = 0, c = 0;
@@ -160,7 +179,7 @@ static PN potion_regex_run_match(Potion *P, pcre2_code *regex, PN subject) {
   if (data == NULL)
     return potion_error(P, potion_str(P, "Unable to allocate regex match data"),
                         0, 0, PN_NIL);
-  rc = pcre2_match(regex, (PCRE2_SPTR)PN_STR_PTR(subject), PN_STR_LEN(subject),
+  rc = rx_match(regex, (PCRE2_SPTR)PN_STR_PTR(subject), PN_STR_LEN(subject),
                    0, 0, data, NULL);
   if (rc >= 0)
     potion_regex_publish(P, subject, regex, data, rc);
@@ -374,7 +393,7 @@ PN potion_regex_captures(Potion *P, PN cl, PN subject, PN pattern) {
     return potion_error(P, potion_str(P, "Unable to allocate regex match data"),
                         0, 0, PN_NIL);
   }
-  rc = pcre2_match(regex, (PCRE2_SPTR)PN_STR_PTR(subject), PN_STR_LEN(subject),
+  rc = rx_match(regex, (PCRE2_SPTR)PN_STR_PTR(subject), PN_STR_LEN(subject),
                    0, 0, data, NULL);
   if (rc >= 0) {
     ovector = pcre2_get_ovector_pointer(data);
@@ -421,7 +440,7 @@ PN potion_regex_all(Potion *P, PN cl, PN subject, PN pattern, PN limit) {
   len = PN_STR_LEN(subject);
   while (off <= len && (max <= 0 || found < max)) {
     PN rec;
-    rc = pcre2_match(regex, (PCRE2_SPTR)PN_STR_PTR(subject), len, off, 0, data, NULL);
+    rc = rx_match(regex, (PCRE2_SPTR)PN_STR_PTR(subject), len, off, 0, data, NULL);
     if (rc < 0) {
       if (rc != PCRE2_ERROR_NOMATCH) all = potion_regex_runtime_error(P, rc);
       break;
@@ -473,7 +492,7 @@ PN potion_regex_match_at(Potion *P, PN cl, PN subject, PN pattern, PN off) {
   }
   /* PCRE2 checks the whole subject for valid UTF-8 on every call: an m//g loop over a long string was
    * quadratic. A subject that passed once (the previous one) is matched without the check */
-  rc = pcre2_match(regex, (PCRE2_SPTR)PN_STR_PTR(subject), PN_STR_LEN(subject), o,
+  rc = rx_match(regex, (PCRE2_SPTR)PN_STR_PTR(subject), PN_STR_LEN(subject), o,
                    subject == rx_valid_subj ? PCRE2_NO_UTF_CHECK : 0, data, NULL);
   if (rc >= 0 || rc == PCRE2_ERROR_NOMATCH) rx_valid_subj = subject;
   if (rc >= 0) {
@@ -536,7 +555,7 @@ PN potion_regex_exec(Potion *P, PN subject, PN pattern, long off, potion_regex_c
     mctx = pcre2_match_context_create(NULL);
     pcre2_set_callout(mctx, rx_callout_tramp, &ctx);
   }
-  rc = pcre2_match(regex, (PCRE2_SPTR)(copy ? copy : PN_STR_PTR(subject)), len, (PCRE2_SIZE)off, 0, data, mctx);
+  rc = rx_match(regex, (PCRE2_SPTR)(copy ? copy : PN_STR_PTR(subject)), len, (PCRE2_SIZE)off, 0, data, mctx);
   if (rc >= 0) {
     int n;
     ovector = pcre2_get_ovector_pointer(data);
