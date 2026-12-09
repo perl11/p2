@@ -8118,7 +8118,7 @@ expr = o:fhop - "STDERR" !utfw - l:listexprs
         { $$ = PN_AST(EXPR, PN_PUSH(PN_TUPIF(e), u)) }
     | &(("keys" | "values" | "each") !utfw - [A-Za-z_]) u:p5unary e:bitshift    # keys CONST_HASH, 3 / keys hash_sub, 3: a constant or sub returning a hashref is the operand, the comma ends it
         { $$ = PN_AST(EXPR, PN_PUSH(PN_TUPIF(e), u)) }
-    | u:p5unary e:bitshift !(- (comma|fatcomma))
+    | u:p5unary !(("if" | "unless" | "while" | "until" | "for" | "foreach" | "and" | "or" | "xor" | "x" | "cmp" | "eq" | "ne" | "lt" | "gt" | "le" | "ge") !utfw) e:bitshift !(- (comma|fatcomma))   # `$x = shift if @_`: if is the modifier, no operand
         { $$ = PN_AST(EXPR, PN_PUSH(PN_TUPIF(e), u)) }
     # bare 'shift' / 'pop' operate on @_, bare each/keys/values die, the other named unary operators on $_
     | u:p5unary
