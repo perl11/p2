@@ -3,6 +3,7 @@
 #define PCRE2_STATIC
 #include <pcre2.h>
 
+#include <ctype.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -125,6 +126,45 @@ static char *rx_fix_ranges(const char *p, size_t n, size_t *outn) {
   return o;
 }
 
+/* perl's charset modifiers (?d) (?u) (?l) (?a) (?aa) and the no-ops p, o in an inline group: PCRE2 knows none
+ * of them (its \w is Unicode already). The copy without them, NULL if there is none */
+static char *rx_fix_flags(const char *p, size_t n, size_t *outn) {
+  char *o = malloc(n + 1);
+  size_t i = 0, k = 0;
+  int cls = 0, changed = 0;
+  if (!o) return NULL;
+  while (i < n) {
+    if (p[i] == '\\' && i + 1 < n) { o[k++] = p[i++]; o[k++] = p[i++]; continue; }
+    if (cls) { if (p[i] == ']') cls = 0; o[k++] = p[i++]; continue; }
+    if (p[i] == '[') { cls = 1; o[k++] = p[i++]; if (i < n && p[i] == '^') o[k++] = p[i++]; if (i < n && p[i] == ']') o[k++] = p[i++]; continue; }
+    if (p[i] == '(' && i + 1 < n && p[i + 1] == '?') {
+      size_t j = i + 2;
+      while (j < n && (isalpha((unsigned char)p[j]) || p[j] == '^' || p[j] == '-')) j++;
+      if (j < n && j > i + 2 && (p[j] == ')' || p[j] == ':')) { /* a flag group */
+        size_t m, k0 = k;
+        o[k++] = '('; o[k++] = '?';
+        for (m = i + 2; m < j; m++) {
+          if (strchr("dulapo", p[m])) { changed = 1; continue; }
+          o[k++] = p[m];
+        }
+        if (k == k0 + 2 || (k == k0 + 3 && o[k - 1] == '-')) { /* nothing left: (?d) is no group, (?d:..) a plain one */
+          k = k0;
+          if (p[j] == ':') { o[k++] = '('; o[k++] = '?'; o[k++] = ':'; }
+          i = j + 1;
+          continue;
+        }
+        i = j;
+        continue;
+      }
+    }
+    o[k++] = p[i++];
+  }
+  if (!changed) { free(o); return NULL; }
+  o[k] = 0;
+  *outn = k;
+  return o;
+}
+
 static pcre2_code *potion_regex_compile_code(Potion *P, PN pattern,
                                               uint32_t options, PN *error) {
   int code;
@@ -138,15 +178,23 @@ static pcre2_code *potion_regex_compile_code(Potion *P, PN pattern,
   regex = pcre2_compile((PCRE2_SPTR)PN_STR_PTR(pattern), PN_STR_LEN(pattern),
                         options | PCRE2_UTF | PCRE2_UCP | PCRE2_DUPNAMES, /* perl allows (?<A>..)..(?<A>..) */
                         &code, &offset, NULL);
-  if (regex == NULL && code == PCRE2_ERROR_CLASS_INVALID_RANGE) {
-    size_t fn;
-    char *fixed = rx_fix_ranges(PN_STR_PTR(pattern), PN_STR_LEN(pattern), &fn);
-    if (fixed) {
-      int code2;
-      PCRE2_SIZE off2;
-      regex = pcre2_compile((PCRE2_SPTR)fixed, fn, options | PCRE2_UTF | PCRE2_UCP | PCRE2_DUPNAMES, &code2, &off2, NULL);
-      free(fixed);
+  if (regex == NULL && (code == PCRE2_ERROR_CLASS_INVALID_RANGE || code == PCRE2_ERROR_INVALID_AFTER_PARENS_QUERY)) {
+    /* perl syntax PCRE2 rejects: a fixed copy, maybe twice (both kinds) */
+    char *cur = NULL;
+    size_t cn = PN_STR_LEN(pattern);
+    int code2 = code, tries;
+    PCRE2_SIZE off2;
+    for (tries = 0; tries < 4 && regex == NULL; tries++) {
+      size_t fn;
+      const char *src = cur ? cur : PN_STR_PTR(pattern);
+      char *fixed = code2 == PCRE2_ERROR_CLASS_INVALID_RANGE ? rx_fix_ranges(src, cn, &fn)
+                  : code2 == PCRE2_ERROR_INVALID_AFTER_PARENS_QUERY ? rx_fix_flags(src, cn, &fn) : NULL;
+      if (!fixed) break;
+      free(cur);
+      cur = fixed; cn = fn;
+      regex = pcre2_compile((PCRE2_SPTR)cur, cn, options | PCRE2_UTF | PCRE2_UCP | PCRE2_DUPNAMES, &code2, &off2, NULL);
     }
+    free(cur);
   }
   if (regex == NULL) {
     if (potion_regex_error_hook) {

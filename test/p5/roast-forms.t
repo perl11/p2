@@ -207,3 +207,4 @@ print UNIVERSAL::isa([], "ARRAY") ? 1 : 0, UNIVERSAL::isa(\42, "SCALAR") ? 1 : 0
 { my $prx = 1; my $prq = \($prx); $$prq = 9; my $prr = \ (7); "1" =~ /^(?:(\d)x)?\d$/; my @prc = map { "za-9z" =~ /([a-\d]+)/ ? $1 : "n" } 1; "ab" =~ /(a)(b)?/; print ref($prq), "$prx $$prr ${\(defined($1)?1:0)} @prc $+|$^N ", ("b" =~ m'$b' ? "y" : "n"), "\n"; }   #=> SCALAR9 7 1 a-9 b|b n
 { my @ech = ("A", "b"); my %ehh = (k => "c"); my $ehr = { k => ["e"] }; my $ei = 1; print "xAb" =~ /\Q$ech[0]\E$ech[$ei]/i ? "y" : "n", "c" =~ /^$ehh{k}$/ ? "y" : "n", "e" =~ /$ehr->{k}[0]/ ? "y" : "n", (open(EFH, "<", "/nonexistent/x") ? "o" : "f"), "\n"; open EFH, "<", "/nonexistent/x" or print "died\n"; }   #=> yyyf
 #=> died
+{ my $fa = "A"; print $fa !~ qr/ (?d: \W ) /x ? "y" : "n", "ab" =~ /(?u)a(?aa:b)/ ? "y" : "n", "Ab" =~ /(?id:a)b/ ? "y" : "n", "x" =~ /(?^u:x)/ ? "y" : "n", "\n"; }   #=> yyyy
