@@ -238,6 +238,9 @@ static PN p5_sprintf(Potion *P, PN cl, PN self, PN fmt, PN a, PN b, PN c, PN d, 
   if (!PN_IS_STR(fmt)) { if (args != fixed) free((void *)args); return PN_NIL; }
   p5buf_add(&out, "", 0);
 #define P5_NEXTARG() (ai < (long)nargs ? args[ai++] : (ai++, PN_NIL))
+/* * or *N$ (an explicit argument index) of a width or precision; p is at the * */
+#define P5_STARARG(dst) do { const char *q_ = p + 1; long n_ = 0; while (isdigit((unsigned char)*q_)) n_ = n_ * 10 + (*q_++ - '0'); \
+    if (q_ > p + 1 && *q_ == '$') { dst = n_ > 0 && n_ <= (long)nargs ? args[n_ - 1] : PN_NIL; p = q_ + 1; } else { dst = P5_NEXTARG(); p++; } } while (0)
   for (p = PN_STR_PTR(fmt); *p; ) {
     const char *dir = p;
     int left = 0, zero = 0, plus = 0, space = 0, alt = 0, vec = 0, hasprec = 0;
@@ -263,11 +266,11 @@ static PN p5_sprintf(Potion *P, PN cl, PN self, PN fmt, PN a, PN b, PN c, PN d, 
       if (*p == '0') zero = 1; else if (*p == '-') left = 1; else if (*p == '+') plus = 1; else if (*p == ' ') space = 1; else alt = 1;
       p++;
     }
-    if (*p == '*') { long w = (long)p5_fmt_int(P5_NEXTARG()); p++; if (w < 0) { left = 1; w = -w; } width = w; }
+    if (*p == '*') { PN wa; long w; P5_STARARG(wa); w = (long)p5_fmt_int(wa); if (w < 0) { left = 1; w = -w; } width = w; }
     else while (isdigit((unsigned char)*p)) width = width * 10 + (*p++ - '0');
     if (*p == '.') {
       p++; hasprec = 1;
-      if (*p == '*') { long pr = (long)p5_fmt_int(P5_NEXTARG()); p++; if (pr < 0) hasprec = 0; else prec = pr; }
+      if (*p == '*') { PN pa; long pr; P5_STARARG(pa); pr = (long)p5_fmt_int(pa); if (pr < 0) hasprec = 0; else prec = pr; }
       else while (isdigit((unsigned char)*p)) prec = prec * 10 + (*p++ - '0');
     }
     while (*p && strchr("hlqLVzt", *p)) p++;
@@ -368,6 +371,7 @@ static PN p5_sprintf(Potion *P, PN cl, PN self, PN fmt, PN a, PN b, PN c, PN d, 
     p++;
   }
 #undef P5_NEXTARG
+#undef P5_STARARG
   r = potion_str2(P, out.p, out.len); free(out.p);
   if (args != fixed) free((void *)args);
   return r;
