@@ -6513,6 +6513,14 @@ static PN p5_scalar_ref(Potion *P, long lineno, PN line, PN var) {
  * VALUES (not nil) makes it the assignment @a[1,2] = LIST: INDICES.p5sliceset(container, values) */
 static PN p5_slice_op(Potion *P, long lineno, PN line, PN container, PN items, PN values) {
   PN lst = potion_source(P, AST_LIST, items, PN_NIL, PN_NIL, lineno, line);
+  if (values != PN_NIL && PN_IS_STR(container) && PN_STR_LEN(container) < 32 && (PN_STR_PTR(container)[0] == '@' || PN_STR_PTR(container)[0] == '%') &&
+      p5_viv_depth > 0 && !p5_is_session(container) && !strstr(PN_STR_PTR(container), "::") && !p5_repl_special("@", PN_STR_PTR(container) + 1)) {
+    /* @a[1, 2] = LIST on an array the program has not created yet: it exists from the start (as for push) */
+    int vi, have = 0;
+    for (vi = 0; vi < p5_viv_n && !have; vi++) if (!strcmp(p5_viv[vi], PN_STR_PTR(container))) have = 1;
+    for (vi = 0; vi < p5_lex_n && !have; vi++) if (!strcmp(p5_lex_name(vi), PN_STR_PTR(container))) have = 1; /* a `my @a` */
+    if (!have) p5_viv_add(PN_STR_PTR(container));
+  }
   PN cont = potion_source(P, AST_EXPR,
               PN_TUP(potion_source(P, AST_MSG, container, PN_NIL, PN_NIL, lineno, line)),
               PN_NIL, PN_NIL, lineno, line);
