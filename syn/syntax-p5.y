@@ -6987,6 +6987,10 @@ stmt = dataend
         { $$ = PN_AST(EXPR, PN_TUP(p5_list_items(P, G->lineno, P->line, k))) }
     | k:sets { $$ = k = PN_TUP(k) } ( - comma - b:sets { $$ = k = PN_PUSH(k, b) } )+ &(- '}')   # a, b: the comma list as the last statement of a bare block (p5_lb_zero kept the depth at 0)
         { $$ = PN_AST(EXPR, PN_TUP(p5_list_items(P, G->lineno, P->line, k))) }
+    | s:sets - &lowlist "and" !utfw -- k:sets { $$ = k = PN_TUP(k) } ( - comma - b:sets { $$ = k = PN_PUSH(k, b) } )+ sep?   # X and f(1), return;
+        { $$ = PN_OP(AST_AND, p5_unparen(P, s), PN_AST(EXPR, k)) }
+    | s:sets - &lowlist "or" !utfw -- k:sets { $$ = k = PN_TUP(k) } ( - comma - b:sets { $$ = k = PN_PUSH(k, b) } )+ sep?
+        { $$ = PN_OP(AST_OR, p5_unparen(P, s), PN_AST(EXPR, k)) }
     | k:sets { $$ = k = PN_TUP(k) } ( - comma - b:sets { $$ = k = PN_PUSH(k, b) } )+ sep { $$ = PN_AST(EXPR, k) }   # a, b;: the comma operator at statement level
     | k:sets { $$ = k = PN_TUP(k) } ( - comma - b:sets { $$ = k = PN_PUSH(k, b) } )+ { $$ = PN_AST(EXPR, k) }   # a, b when 0: the list ends at a bareword, the command is the next statement
     | x:rangeonly sep?     { $$ = x }   # 3 .. 5; a range as a (void) statement (x is already an EXPR; an extra wrap crashes asmb)
@@ -7545,13 +7549,15 @@ eqterm = c:cmps
       { $$ = c }
 
 # && binds tighter than || // xor
-andeqs = c:eqterm ( !lowassign and !'=' x:eqterm { c = PN_OP(AST_AND, p5_ffop(P, G->lineno, P->line, c), p5_ffop(P, G->lineno, P->line, x)) } )*
+andeqs = c:eqterm ( !lowassign !lowlist and !'=' x:eqterm { c = PN_OP(AST_AND, p5_ffop(P, G->lineno, P->line, c), p5_ffop(P, G->lineno, P->line, x)) } )*
       { $$ = c }
 # `X or $v = Y` / `X and $v = Y`: the word operators bind looser than =, the statement level `or` takes them
 lowassign = ("or" | "and") !utfw -- MY? (global | balparen) - '=' ![=~>]
+# `X and f(1), return;`: the word operators bind looser than the comma of a statement list
+lowlist = ("or" | "and") !utfw -- eqterm (- ',' - eqterm)+ - (';' | '}')
 eqs = &{ p5_bm_hit(G, 1) } | &{ p5_bm_begin(G, 1) } ( eqsraw &{ p5_bm_done(G, 1) } | &{ p5_bm_done(G, 0) } )
 eqsraw = c:andeqs
-      ( !lowassign or !'=' x:andeqs       { c = PN_OP(AST_OR, p5_ffop(P, G->lineno, P->line, c), p5_ffop(P, G->lineno, P->line, x)) }
+      ( !lowassign !lowlist or !'=' x:andeqs       { c = PN_OP(AST_OR, p5_ffop(P, G->lineno, P->line, c), p5_ffop(P, G->lineno, P->line, x)) }
       | "xor" !utfw &{ p5_nw_word_ok(G) } - x:andeqs { c = p5_bitop(P, G->lineno, P->line, "p5lxor", c, x) }
       | "//" !'=' - x:andeqs   { c = p5_defor(P, G->lineno, P->line, c, x) })*
       ( '?' - t:eqs - ':' - f:eqs -
@@ -8439,6 +8445,7 @@ pkgword = !keyword < IDFIRST utfw* ('::' IDFIRST utfw*)* > '::' ![A-Za-z_0-9:] -
 vstring = < ( 'v' [0-9]+ ('.' [0-9_]+)+ | [0-9]+ '.' [0-9]+ ('.' [0-9]+)+ ) > !utfw !'.'   # v5.10.1 / 5.10.1: a v-string, one character per number (v1.2_3: underscores are ignored)
           { $$ = PN_AST(VALUE, p5_vstring(P, yytext, yyleng)) }
 value = e:vstring - { $$ = e }
+      | RETURN &(semi | '}' | ')' | !.) { $$ = PN_AST(EXPR, PN_TUP(PN_AST(MSG, PN_return))) }   # f(1), return;: a bare return as the last list item
       | i:immed - { $$ = PN_AST(VALUE, i) }
       | e:str2 -   { $$ = e }
       | e:pkgword  { $$ = e }

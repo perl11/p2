@@ -172,3 +172,4 @@ sub symsub { "s@_" } my $symn = "symsub"; my $symc = sub { "c@_" }; print &$symn
 { package TiedCnt; my $c = 0; sub TIESCALAR { bless [5] } sub FETCH { $c++; $_[0][0] } sub STORE { $_[0][0] = $_[1] } sub count { $c } }
 tie my $tcv, "TiedCnt"; my $tca = $tcv++; my $tcb = ++$tcv; $tcv--; print "$tca $tcb $tcv\n";   #=> 5 7 6
 my $gms = {values => [1, 2, 3]}; my $gmr = [4, 5]; my $gmq = \$gmr; ${ (), $$gmq }[0] = 73; print $#{ $gms->{values} }, " ", $gms->{values}[$#{ $gms->{values} }], " @$gmr ", sub { [6, 7, 8] }->()->[2], "\n";   #=> 2 3 73 5 8
+sub lowlf { print "f@_ " } sub lowlg { $_[0] == 0 and lowlf(1), return; print "after " } lowlg(0); lowlg(1); my $lowx = 0; $lowx or print("a"), print("b\n");   #=> f1 after ab
