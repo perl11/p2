@@ -1102,6 +1102,37 @@ static void p5_rx_error(Potion *P, const char *msg, PN pattern, size_t off) {
   potion_send(P->lobby, PN_STR("die"), potion_str_format(P, "%s in regex; marked by <-- HERE in m/%.*s <-- HERE %s/",
                                                        pmsg, (int)off, pat, pat + off));
 }
+/* qr/$x/flags: "(?^flags:" . $x . ")", but a $x that is a qr already (no flags given) is that pattern (perl returns the
+ * same Regexp) */
+static PN p5_qrwrap(Potion *P, PN cl, PN self, PN flags, PN pat) {
+  PN s = p5_tostr(P, pat);
+  const char *p = PN_STR_PTR(s), *f = PN_STR_PTR(p5_tostr(P, flags));
+  size_t n = PN_STR_LEN(s);
+  if (!*f && n >= 5 && !strncmp(p, "(?^", 3) && p[n - 1] == ')') {
+    size_t i; long depth = 0; int whole = 1;
+    for (i = 0; i < n; i++) {
+      if (p[i] == '\\') { i++; continue; }
+      if (p[i] == '(') depth++;
+      else if (p[i] == ')' && --depth == 0 && i != n - 1) { whole = 0; break; }
+    }
+    if (whole && depth == 0) return s;
+  }
+  {
+    char *buf = malloc(n + strlen(f) + 8);
+    PN r;
+    if (!buf) potion_allocation_error();
+    int l = sprintf(buf, "(?^%s:", f), nl = 0;
+    size_t k;
+    memcpy(buf + l, PN_STR_PTR(s), n); /* re-read: sprintf does not allocate */
+    if (strchr(f, 'x')) /* a # comment runs to the end of the line: perl ends the pattern with a newline */
+      for (k = 0; k < n; k++) { if (buf[l + k] == '\\') k++; else if (buf[l + k] == '#') { nl = 1; break; } }
+    if (nl) buf[l + n++] = '\n';
+    buf[l + n] = ')';
+    r = potion_str2(P, buf, l + n + 1);
+    free(buf);
+    return r;
+  }
+}
 void p5_string_init(Potion *P) {
   potion_regex_error_hook = p5_rx_error;
   { int vi; PN nv[4] = { PN_VTABLE(PN_TNUMBER), PN_VTABLE(PN_TINTEGER), PN_VTABLE(PN_TDOUBLE), PN_VTABLE(PN_TBIGINT) };
@@ -1136,6 +1167,7 @@ void p5_string_init(Potion *P) {
     potion_method(PN_VTABLE(PN_TSTRING), "quotemeta", p5_quotemeta, 0);
   }
   potion_method(P->lobby, "split", p5_split, "pat=o,str=o,limit=o");
+  potion_method(P->lobby, "p5qrwrap", p5_qrwrap, "flags=o,pat=o");
   potion_method(P->lobby, "p5lprint", p5_lprint, 0);
   potion_method(P->lobby, "p5lsay", p5_lsay, 0);
   potion_method(P->lobby, "p5oprint", p5_oprint, 0); /* print STDOUT: not to the select()ed handle */

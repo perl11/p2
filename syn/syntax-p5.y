@@ -5716,6 +5716,43 @@ static PN p5_re_lit(Potion *P, long lineno, PN body, PN flags) {
   return r;
 }
 
+/* qr/PAT/flags: the string perl gives it, (?^flags:PAT) (PCRE2 knows (?^); a charset flag u/a/l is removed by
+ * rx_fix_flags when the pattern compiles) */
+static PN p5_qr_value(Potion *P, long lineno, PN body, PN flags) {
+  char fl[16], rest[16];
+  const char *f = PN_STR_PTR(flags);
+  size_t n = 0, rn = 0, i;
+  int a = 0;
+  PN r;
+  for (i = 0; f[i]; i++) if (f[i] == 'a') a++;
+  if (strchr(f, 'u')) fl[n++] = 'u';
+  else if (strchr(f, 'l')) fl[n++] = 'l';
+  else if (a) { fl[n++] = 'a'; if (a > 1) fl[n++] = 'a'; }
+  if (strchr(f, 'm')) fl[n++] = 'm';
+  if (strchr(f, 's')) fl[n++] = 's';
+  if (strchr(f, 'i')) fl[n++] = 'i';
+  if (strchr(f, 'x')) { fl[n++] = 'x'; if (strstr(f, "xx")) fl[n++] = 'x'; }
+  if (strchr(f, 'n')) fl[n++] = 'n';
+  fl[n] = 0;
+  for (i = 0; f[i] && rn < sizeof rest - 1; i++) if (!strchr("imsxnual", f[i])) rest[rn++] = f[i];
+  rest[rn] = 0;
+  r = p5_re_lit(P, lineno, body, PN_STR(rest));
+  {
+    char pre[24];
+    int pl = snprintf(pre, sizeof pre, "(?^%s:", fl);
+    if (PN_IS_PTR(r) && PN_VTYPE(r) == PN_TSOURCE && PN_PART(r) == AST_VALUE && PN_IS_STR(PN_S(r, 0))) {
+      const char *b = PN_STR_PTR(PN_S(r, 0)), *close = ")";
+      long k;
+      if (strchr(fl, 'x')) /* a # comment runs to the end of the line: perl ends the pattern with a newline */
+        for (k = 0; b[k]; k++) { if (b[k] == '\\' && b[k + 1]) k++; else if (b[k] == '#') { close = "\n)"; break; } }
+      return potion_source(P, AST_VALUE, PN_STRCAT(pre, PN_STR_PTR(PN_STRCAT(PN_STR_PTR(PN_S(r, 0)), close))), PN_NIL, PN_NIL, lineno, P->line);
+    }
+    (void)pl;
+    return potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5qrwrap"),
+             potion_source(P, AST_LIST, PN_PUSH(PN_TUP(potion_source(P, AST_VALUE, PN_STR(fl), PN_NIL, PN_NIL, lineno, P->line)), r), PN_NIL, PN_NIL, lineno, P->line),
+             PN_NIL, lineno, P->line)), PN_NIL, PN_NIL, lineno, P->line);
+  }
+}
 /* m?pat?: like m/pat/ but matches only once until reset (perl's PMf_ONCE).
  * The pattern text carries a \001<id>; marker prefix, unique per textual
  * occurrence (perl's once state is per op, not per pattern text);
@@ -9475,7 +9512,7 @@ rxm = "m" rxkwsp !utfw a:rxmbody f:rxflags { $$ = p5_re_lit(P, G->lineno, a, f) 
 rxm_an = d:rxad a:rxb_an &{ p5_rxad_at(G) } [A-Za-z0-9_] { $$ = p5_rxad_body(P, d, a) }   # \0 in m 0..0 is the character 0, not NUL
 rxad = &{ p5_rxad_open(G) } < [A-Za-z0-9_] > { $$ = PN_STRN(yytext, yyleng) }
 rxb_an = < ('\\' . | &{ !p5_rxad_at(G) } .)* > { $$ = PN_STRN(yytext, yyleng) }
-rxqr = "qr" rxkwsp !utfw a:rxmbody f:rxflags { $$ = p5_re_lit(P, G->lineno, a, f) }
+rxqr = "qr" rxkwsp !utfw a:rxmbody f:rxflags { $$ = p5_qr_value(P, G->lineno, a, f) }
 # s/PAT/REPL/flags and tr/FROM/TO/flags: (pattern, replacement, flags)
 rxs = "s" rxkwsp !utfw a:rxsbody f:rxsflags { $$ = PN_PUSH(a, f) }
 # tr/y take no space between keyword and delimiter as a bare expression; after =~ / !~ they may

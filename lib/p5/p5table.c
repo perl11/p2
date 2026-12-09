@@ -740,7 +740,7 @@ static int p5_sm_numish(PN v) {
 /* p5smartmatch(A, B): A ~~ B and when (B) with A = $_ (perl 5.10..5.40 rules, the common ones): a boolean B
  * is itself, undef tests definedness, code is called with A, an array matches any element (two arrays
  * element by element), a hash tests the key, a number compares numerically, anything else as strings.
- * qr// values are strings in p2: a regex B compares as a string (a literal /re/ was a match already). */
+ * qr// values are strings in p2: a B of the form (?^flags:..) is matched as a regex (a literal /re/ was a match already). */
 static int p5_sm_depth;
 static PN p5_smartmatch1(Potion *P, PN cl, PN self, PN a, PN b);
 static PN p5_smartmatch(Potion *P, PN cl, PN self, PN a, PN b) {
@@ -778,6 +778,8 @@ static PN p5_smartmatch1(Potion *P, PN cl, PN self, PN a, PN b) {
     return a == PN_NIL ? PN_FALSE : PN_BOOL(PN_TEST(potion_send(b, PN_STR("p5exists"), p5_tostr(P, a))));
   }
   if (a == PN_NIL) return PN_FALSE;
+  if (PN_IS_STR(b) && PN_STR_LEN(b) >= 5 && !strncmp(PN_STR_PTR(b), "(?^", 3) && PN_STR_PTR(b)[PN_STR_LEN(b) - 1] == ')') /* a qr// */
+    return PN_BOOL(PN_TEST(potion_send(p5_tostr(P, a), PN_STR("p5match"), b)));
   if ((PN_IS_INT(b) || PN_IS_DBL(b) || PN_IS_BIG(b)) || (p5_sm_numish(b) && (PN_IS_INT(a) || PN_IS_DBL(a) || PN_IS_BIG(a))))
     return p5_sm_numish(a) ? PN_BOOL(PN_TEST(potion_send(P->lobby, PN_STR("p5numeq"), a, b))) : PN_FALSE;
   { PN sa = p5_tostr(P, a), sb = p5_tostr(P, b);
