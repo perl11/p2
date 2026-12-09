@@ -75,6 +75,8 @@ static PN p5_ref(Potion *P, PN cl, PN self) {
   if (PN_IS_PTR(self) && PN_TYPE(self) == PN_TTABLE) return PN_STR("HASH");
   if (PN_IS_PTR(self) && PN_TYPE(self) == PN_TCLOSURE) return PN_STR("CODE");
   if (PN_IS_PTR(self) && PN_TYPE(self) == PN_TFILE) return PN_STR("GLOB"); /* open(my $fh, ..): a glob ref in perl */
+  if (PN_IS_STR(self) && PN_STR_LEN(self) >= 5 && !strncmp(PN_STR_PTR(self), "(?^", 3) && PN_STR_PTR(self)[PN_STR_LEN(self) - 1] == ')')
+    return PN_STR("Regexp"); /* a qr// value (a string in p2) */
   return PN_STR("");
 }
 
