@@ -565,6 +565,27 @@ void potion_source_asmb(Potion *P, struct PNProto * volatile f, struct PNLoop *l
       creg opcode = OP_GETUPVAL, breg = reg;
       int fresh_local = 0; /* this assignment creates the local: a new variable each time it runs */
       int sess_elem = 0;   /* an element of a p2 -d session array or hash: its container is a lobby global */
+#ifdef P2
+      if (t->a[2] == (vPN(Source))PN_NUM(2) && lhs->part == AST_MSG && lhs->a[1] == PN_NIL && PN_IS_STR(PN_S(lhs,0))) {
+        /* `my $x = E` (p5_decl_mark): a local of this function, also when a function around it has a $x;
+         * E is compiled first, it still sees the outer $x (perl's `my $x = $x`) */
+        potion_source_asmb(P, f, loop, 0, t->a[1], reg);
+        num = PN_GET(f->locals, PN_S(lhs,0));
+        if (num == PN_NONE) num = PN_PUTF(f, locals, PN_S(lhs,0));
+        { /* a fresh variable each time (a closure of a loop body gets its own), unless a sub made before
+           * captured it (a predeclared sub of the file reads this variable) */
+          int captured = potion_has_proto(P, (PN)t->a[1]);
+          PN_SIZE pi;
+          for (pi = 0; !captured && PN_IS_TUPLE(f->protos) && pi < PN_TUPLE_LEN(f->protos); pi++) {
+            PN pr = PN_TUPLE_AT(f->protos, pi);
+            if (PN_IS_PROTO(pr) && PN_GET(PN_PROTO(pr)->upvals, PN_S(lhs,0)) != PN_NONE) captured = 1;
+          }
+          PN_ASM2(captured ? OP_SETLOCAL : OP_NEWLOCAL, reg, num);
+        }
+        PN_REG(f, reg);
+        break;
+      }
+#endif
 
       if (lhs->part == AST_EXPR) {
         unsigned long i = 0;

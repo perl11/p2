@@ -213,3 +213,5 @@ sub _bnd($) { $_[0] & "+0" }
 #=> 10.257|A
 sub sw_w { print $_ }
 { $| = 1; $_ = 5; for (1, 2) { sw_w() } my $su = ""; my @sa = ("a", 9); for (@sa) { my $v; eval { $v = $_++ }; $su .= "[$v][$_]" } print "|$_|$su|"; local $_ = sub { "<@_>" }; print $_->(1, 2), "\n"; }   #=> 12|5|[a][b][9][10]|<1 2>
+my $dmi = 1; sub dmt { my $dmi = 7; $dmi } sub dmu { my $dmi = 5; my $dmi2 = $dmi; sub { $dmi = shift if @_; $dmi } }
+{ dmt(); my $dmf = dmu(); my $dmg = dmu(); $dmf->(8); my @dmq; my $dmk = "1"; $dmq[$dmk] = 5; print "$dmi ", $dmf->(), $dmg->(), " ", scalar(@dmq), "$dmq[1]\n"; }   #=> 1 85 25

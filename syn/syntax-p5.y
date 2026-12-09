@@ -1745,6 +1745,36 @@ static int p5_is_call_item(PN e) {
 #define P5_LEX_MAX 4096
 static char p5_lex_names[P5_LEX_MAX][64];
 static int p5_lex_depth[P5_LEX_MAX], p5_lex_n;
+/* the `my` variables of the statement being parsed (p5_vn): p5_decl_mark marks the first assignment of each as a
+ * declaration (ASSIGN a[2] = 2), which core/compile.c makes a local of the function even when an enclosing
+ * function has a variable of that name (`my $i = 1; sub f { my $i = 7 }` assigned the outer $i) */
+static char p5_declp[16][64];
+static int p5_declp_n;
+struct p5_dmark { int done[16]; };
+static void p5_decl_cb(Potion *P, PN t, void *ud) {
+  struct p5_dmark *dm = ud;
+  PN l;
+  int i;
+  if (PN_PART(t) != AST_ASSIGN || PN_S(t, 2) != PN_NIL) return;
+  l = PN_S(t, 0);
+  if (!(PN_IS_PTR(l) && PN_VTYPE(l) == PN_TSOURCE && PN_PART(l) == AST_MSG && PN_S(l, 1) == PN_NIL && PN_IS_STR(PN_S(l, 0)))) return;
+  for (i = 0; i < p5_declp_n; i++)
+    if (!dm->done[i] && !strcmp(p5_declp[i], PN_STR_PTR(PN_S(l, 0)))) {
+      dm->done[i] = 1;
+      PN_SRC(t)->a[2] = PN_SRC(PN_NUM(2));
+      PN_TOUCH(t);
+      break;
+    }
+}
+static PN p5_decl_mark(Potion *P, PN s) {
+  if (p5_declp_n) {
+    struct p5_dmark dm;
+    memset(&dm, 0, sizeof dm);
+    potion_ast_walk(P, s, PN_AST_NOPROTO, p5_decl_cb, &dm);
+    p5_declp_n = 0;
+  }
+  return s;
+}
 static PN p5_scalar_ref(Potion *P, long lineno, PN line, PN var);
 /* eval STRING: a site with active compile time hints (%^H, $^H) passes the index of a snapshot, p5evalstrh compiles with it.
    Both pass the visible lexicals: their names ("$a @b") and a reference to each (\$a, the array, the hash), so that the
@@ -2312,6 +2342,7 @@ static PN p5_vn(Potion *P, const char *sigil, PN name) {
     snprintf(p5_lex_names[p5_lex_n], sizeof p5_lex_names[0], "%s%s", sigil, nm);
     for (li = p5_lex_n - 1; li >= 0 && p5_lex_depth[li] == p5_local_depth && strcmp(p5_lex_names[li], p5_lex_names[p5_lex_n]); li--) ;
     if (li < 0 || p5_lex_depth[li] != p5_local_depth) p5_lex_depth[p5_lex_n++] = p5_local_depth; /* a second `my $x` in the same scope: one entry */
+    if (p5_in_my != 3 && p5_declp_n < 16) snprintf(p5_declp[p5_declp_n++], sizeof p5_declp[0], "%s%s", sigil, nm);
   }
   if (p5_evlex && !p5_repl && (sigil[0] == '$' || sigil[0] == '@' || sigil[0] == '%') && !strstr(nm, "::") && strlen(nm) < 60) {
     char key[64];
@@ -7082,8 +7113,8 @@ perl5 = vivstart -- repl-mark s:statements end-of-file
 
 stmt-line = '' { $$ = PN_NUM(G->lineno) }
 statements =
-    l1:stmt-line s1:stmt    { $$ = s1 = PN_IS_TUPLE(s1) ? s1 : p5_with_loc(P, G->filename, PN_INT(l1), p5_voidctx(P, s1)) }
-        (sep? l2:stmt-line s2:stmt { PN w = PN_IS_TUPLE(s2) ? s2 : p5_with_loc(P, G->filename, PN_INT(l2), p5_voidctx(P, s2)); PN_SIZE wi; for (wi = 0; wi < PN_TUPLE_LEN(w); wi++) s1 = PN_PUSH(s1, PN_TUPLE_AT(w, wi)); $$ = s1 } )* sep?
+    l1:stmt-line s1:stmt    { s1 = p5_decl_mark(P, s1); $$ = s1 = PN_IS_TUPLE(s1) ? s1 : p5_with_loc(P, G->filename, PN_INT(l1), p5_voidctx(P, s1)) }
+        (sep? l2:stmt-line s2:stmt { PN w; s2 = p5_decl_mark(P, s2); w = PN_IS_TUPLE(s2) ? s2 : p5_with_loc(P, G->filename, PN_INT(l2), p5_voidctx(P, s2)); PN_SIZE wi; for (wi = 0; wi < PN_TUPLE_LEN(w); wi++) s1 = PN_PUSH(s1, PN_TUPLE_AT(w, wi)); $$ = s1 } )* sep?
     | ''              { $$ = PN_NIL }
 begin-mark = '' { p5_begin_start(); }
 vivstart = '' { p5_viv_begin(P); }

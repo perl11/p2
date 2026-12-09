@@ -372,6 +372,11 @@ PN_SIZE potion_tuple_push_unless(Potion *P, PN tuple, PN value) {
  \return tuple element at index */
 PN potion_tuple_at(Potion *P, PN cl, PN self, PN index) {
   DBG_CHECK_TUPLE(self);
+#ifdef P2
+  /* perl numifies the index: $a["1"] (qw() and keys give strings), $a[1.5] */
+  if (PN_IS_STR(index)) index = PN_NUM(strtol(PN_STR_PTR(index), NULL, 10));
+  else if (PN_IS_PTR(index) && PN_IS_NUM(index)) index = PN_NUM((long)PN_DBL(index));
+#endif
   long i = PN_INT(index), len = PN_TUPLE_LEN(self);
   if (i < 0) i += len;
   if (i >= len || i < 0) return PN_NIL; /* $a[-5] of a shorter array: before the start */
@@ -550,6 +555,7 @@ PN potion_tuple_put(Potion *P, PN cl, PN self, PN key, PN value) {
 #ifdef P2
   /* perl indexes truncate: $a[1.0], or an index computed from a numeric string */
   if (PN_IS_PTR(key) && PN_IS_NUM(key)) key = PN_NUM((long)PN_DBL(key));
+  else if (PN_IS_STR(key)) key = PN_NUM(strtol(PN_STR_PTR(key), NULL, 10));
 #endif
   if (PN_IS_INT(key)) {
     DBG_CHECK_TUPLE(self);
