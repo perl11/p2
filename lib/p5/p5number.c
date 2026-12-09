@@ -267,6 +267,12 @@ static PN p5_numify(Potion *P, PN n) {
   if (PN_IS_PTR(n) && PN_IS_NUM(n)) return n;
   return PN_NUM(n == PN_TRUE ? 1 : 0);
 }
+/* chr of a string, undef or boolean: chr of its number */
+static PN p5_str_chr(Potion *P, PN cl, PN self) {
+  PN n = p5_numify(P, self);
+  if (!PN_IS_INT(n) && !PN_IS_DBL(n)) n = PN_ZERO;
+  return potion_send(n, PN_STR("chr"));
+}
 
 #define P5_NUMRCV(name, fn) \
 static PN name(Potion *P, PN cl, PN self, PN num) { return fn(P, cl, p5_numify(P, self), num); }
@@ -628,6 +634,10 @@ void p5_number_init(Potion *P) {
   potion_method(PN_VTABLE(PN_TTUPLE), "p5join", p5_join_items, 0);
   potion_method(PN_VTABLE(PN_TTABLE), "p5join", p5_join_items, 0);
   potion_method(PN_VTABLE(PN_TSTRING), "p5join", p5_join_items, 0); /* print reverse("abc"): one item */
+  { /* chr "-1" / chr undef: the numeric value of the string */
+    PN cv[3] = { PN_VTABLE(PN_TSTRING), PN_VTABLE(PN_TNIL), PN_VTABLE(PN_TBOOLEAN) };
+    for (i = 0; i < 3; i++) potion_method(cv[i], "chr", p5_str_chr, 0);
+  }
   /* '+' is numeric in p5, strings concatenate with '.': string, undef and bool
    * receivers numify */
   {

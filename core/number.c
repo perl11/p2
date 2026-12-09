@@ -336,10 +336,18 @@ static PN potion_int_step(Potion *P, PN cl, PN self, PN end, PN step, PN block) 
   "chr" of int only, no UTF-8 multi-byte sequence yet.
  \return PNString one char <255 */
 static PN potion_int_chr(Potion *P, PN cl, PN self) {
-  char c = PN_INT(self);
+  char c;
+  if (PN_IS_DBL(self)) { /* the double vtable shares this method: its integer part */
+#ifdef P2
+    if (PN_DBL(self) < 0) return PN_STRN("\xEF\xBF\xBD", 3); /* chr(-0.1): U+FFFD like any negative (perl) */
+#endif
+    self = PN_NUM((long)PN_DBL(self));
+  }
+  c = PN_INT(self);
   DBG_CHECK_INT(self);
 #ifdef P2 /* perl: chr(N) beyond ASCII is the character U+N, UTF-8 encoded like the string
             literals (N 0x80-0xFF must be the 2-byte form, not a lone continuation byte) */
+  if (PN_INT(self) < 0) return PN_STRN("\xEF\xBF\xBD", 3); /* chr(-1): the replacement character U+FFFD */
   if (PN_INT(self) > 0x7F && PN_INT(self) <= 0xFFFFFFFFFL) {
     unsigned long code = PN_INT(self);
     char u[8];

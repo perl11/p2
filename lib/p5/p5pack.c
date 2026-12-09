@@ -286,6 +286,8 @@ static PN p5unpack_parse(Potion *P, PN self, PN tpl) {
   #define PUSHVAL(x) (out = PN_PUSH(out, (x)))
   int csum = 0;          /* %N: the next directive gives the N-bit checksum of its values */
   size_t csum_mark = 0;
+  struct p5grp { size_t start, end, after, lastpos; long count; int star; } gfr[16];
+  int gdepth = 0;
 
   for (size_t i = 0; i < tlen; ) {
     char c = t[i];
@@ -295,7 +297,30 @@ static PN p5unpack_parse(Potion *P, PN self, PN tpl) {
     if (c == '%') { size_t j = i + 1; int n = 0;
       while (j < tlen && t[j] >= '0' && t[j] <= '9') n = n * 10 + (t[j++] - '0');
       csum = n ? n : 16; csum_mark = PN_TUPLE_LEN(out); i = j; continue; }
-    if (c == '(' || c == ')' || c == '!') { i++; continue; }
+    if (c == '(') { /* a group: (X)N repeats X N times, (X)* while there is data */
+      size_t j = i + 1, after; int nest = 1;
+      while (j < tlen && nest) { if (t[j] == '(') nest++; else if (t[j] == ')') nest--; if (nest) j++; }
+      if (j >= tlen || gdepth >= 16) { i++; continue; }
+      after = j + 1;
+      gfr[gdepth].star = after < tlen && t[after] == '*';
+      gfr[gdepth].count = 0;
+      if (gfr[gdepth].star) after++;
+      else { while (after < tlen && t[after] >= '0' && t[after] <= '9') gfr[gdepth].count = gfr[gdepth].count * 10 + (t[after++] - '0');
+             if (after == j + 1) gfr[gdepth].count = 1; }
+      gfr[gdepth].start = i + 1; gfr[gdepth].end = j; gfr[gdepth].after = after; gfr[gdepth].lastpos = pos;
+      if (!gfr[gdepth].star && gfr[gdepth].count == 0) { i = after; continue; }
+      if (gfr[gdepth].star && pos >= blen) { i = after; continue; }
+      gdepth++; i++; continue;
+    }
+    if (c == ')') {
+      if (gdepth == 0 || gfr[gdepth - 1].end != i) { i++; continue; }
+      { struct p5grp *g = &gfr[gdepth - 1];
+        int again = g->star ? pos < blen && pos != g->lastpos : --g->count > 0;
+        if (again) { g->lastpos = pos; i = g->start; }
+        else { i = g->after; gdepth--; } }
+      continue;
+    }
+    if (c == '!') { i++; continue; }
     if (c == '.') { pos = 0; i++; continue; }
     if (c == '@') { size_t j = i + 1;
       while (j < tlen && t[j] >= '0' && t[j] <= '9') j++;
@@ -313,6 +338,7 @@ static PN p5unpack_parse(Potion *P, PN self, PN tpl) {
     int adv = p5dir_parse(t, tlen, i, &d);
     if (adv <= 0) { i++; continue; }
     i += adv;
+    if ((d.type == 'U' || d.type == 'C') && !d.star && t[i - 1] == '0') continue; /* U0 / C0: a mode switch (UTF-8 / bytes), no value */
 
     if (p5pk_onestr(d.type)) {
       long want = d.star ? (long)(blen - pos) : (d.count > 0 ? d.count : 1);
