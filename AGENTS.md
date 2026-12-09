@@ -7,7 +7,7 @@ the "p5/roast5" section below it). TODO items only — for what's already
 been fixed, read `git log`, not this file.
 
 `python3 test/sweep5.py` runs every roast5 file and buckets the failures (pass count, top messages).
-Current state (2026-12-06): 420 of 482 roast5 files exit 0, 688 of 1463 roast6 files; about 750 roast6 files stop on a p6 parse error, a long tail of constructs (a full roast5 sweep takes ~45s since the
+Current state (2026-12-09): 441 of 482 roast5 files exit 0 (2026-12-06: 688 of 1463 roast6 files); about 750 roast6 files stop on a p6 parse error, a long tail of constructs (a full roast5 sweep takes ~45s since the
 parser memo below). `sub { $a, $b }` comma-body fix was reverted — it broke `eval "{ 'a', 1 }"` (hash ref with comma parsed as block stmt).
 The p5 grammar memoizes the `block` and `eqs` rules (packrat, `p5_bm_*` in `syn/syntax-p5.y`): without it nested blocks and
 brackets were exponential (op/do.t took 18s to parse). GOTCHA: a new parse-time state read by a predicate (`&{ }`) inside
@@ -975,8 +975,8 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   (`yy_uni` predicate); `potion_uni_ident_check` (TR39 mixed scripts/confusables) only warns:
   `p5_uni_warn`, `pn_uni_warn` (potion), `p6_uni_warn`. No NFC normalization of identifiers yet.
   Method `AUTOLOAD` (sets `$Pkg::AUTOLOAD`), `@Pkg::ISA` as a global array (also `@{"Pkg::ISA"}`, `push`),
-  symbolic `@{"name"}`/`%{"name"}`/`&{"name"}(..)` (`&$name(..)` with a string does not work: a string
-  called with args is an index) and operator overloading of `+ - * / % ** ==` (left operand an object;
+  symbolic `@{"name"}`/`%{"name"}`/`&{"name"}(..)`/`&$name(..)` (through `p5callv`) and
+  operator overloading of `+ - * / % ** ==` (left operand an object;
   `==` only for plain variable operands, `<=>`/`cmp`/`neg`/`bool`/`.`/`x` are not dispatched) are done.
   Missing: DESTROY (the gc has no refcounts), function (not method) AUTOLOAD, `local *glob`.
 - **AST node mutation needs a write barrier**: grammar actions that assign

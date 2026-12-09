@@ -168,3 +168,4 @@ my %dqfoo = (BAR => "BAZ"); my $dqbar = "BAR"; my @dqary = ("ABC"); print "${dqf
 open(my $swo, ">", "sysio_$$.tmp"); print syswrite($swo, "abcdef", 3, 1), " "; eval { syswrite($swo, "x", 1, 5) }; print $@ =~ /^Offset outside string/ ? "off " : "nooff "; close $swo;
 open(my $swi, "<", "sysio_$$.tmp"); my $swb = "xy"; eval { sysread($swi, $swb, -1) }; print $@ =~ /^Negative length/ ? "neg " : "noneg "; print sysread($swi, $swb, 2, 1), " $swb ", sysseek($swi, 1, 0), " ", sysseek($swi, 0, 0), "\n"; close $swi; unlink "sysio_$$.tmp";   #=> 3 off neg 2 xbc 1 0 but true
 my @semiblk = @{; [1, 2, 3] }; my $stg = **; print "@semiblk $stg ", 2 ** 3, "\n";   #=> 1 2 3 *main::* 8
+sub symsub { "s@_" } my $symn = "symsub"; my $symc = sub { "c@_" }; print &$symn (1, 2), &{$symn}(3), &$symc(4), "\n";   #=> s1 2s3c4

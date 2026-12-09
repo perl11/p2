@@ -8162,9 +8162,9 @@ p5coderef0 = s:scalar arrow l:list -
             { $$ = PN_TUP(p5_callv_node(P, G->lineno, P->line, PN_AST(EXPR, PN_TUP(s)), l)); }
           # &$c(ARGS) / &{$c}(ARGS) / &$c: call the code reference
           | '&' s:plainscalar l:list -
-            { PN_SRC(s)->a[1] = PN_SRC(l); PN_TOUCH(s); $$ = PN_TUP(s) }
+            { $$ = PN_TUP(p5_callv_node(P, G->lineno, P->line, PN_AST(EXPR, PN_TUP(s)), l)) }   # p5callv: a code ref, or a string naming a sub
           | '&{' - s:plainscalar - '}' - l:list -
-            { PN_SRC(s)->a[1] = PN_SRC(l); PN_TOUCH(s); $$ = PN_TUP(s) }
+            { $$ = PN_TUP(p5_callv_node(P, G->lineno, P->line, PN_AST(EXPR, PN_TUP(s)), l)) }
           | '&{' - e:eqs - '}' - l:list -
             { $$ = PN_TUP(p5_callv_node(P, G->lineno, P->line, e, l)) }
           | '&{' - e:eqs - '}' - &(semi | '}' | !. | ')' | ',')       # &{$c}; / is(&{$c}, ..): calls with the current @_
