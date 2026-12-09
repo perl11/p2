@@ -1744,7 +1744,10 @@ static int p5_is_call_item(PN e) {
    drops its own, p5_local_blockend): eval STRING passes them to the string (p5_evalstr_ast) */
 #define P5_LEX_MAX 4096
 static char p5_lex_names[P5_LEX_MAX][64];
-static int p5_lex_depth[P5_LEX_MAX], p5_lex_n;
+static char p5_lex_alias[P5_LEX_MAX][72]; /* a `my $x` that shadows a $x of an enclosing block: its own name "$x\002N" */
+static int p5_lex_depth[P5_LEX_MAX], p5_lex_n, p5_lex_aliasn;
+static char p5_lex_pend[P5_LEX_MAX]; /* declared by the statement being parsed: `my $x = $x` reads the outer $x */
+static const char *p5_lex_name(int i) { return p5_lex_alias[i][0] ? p5_lex_alias[i] : p5_lex_names[i]; }
 /* the `my` variables of the statement being parsed (p5_vn): p5_decl_mark marks the first assignment of each as a
  * declaration (ASSIGN a[2] = 2), which core/compile.c makes a local of the function even when an enclosing
  * function has a variable of that name (`my $i = 1; sub f { my $i = 7 }` assigned the outer $i) */
@@ -1767,6 +1770,7 @@ static void p5_decl_cb(Potion *P, PN t, void *ud) {
     }
 }
 static PN p5_decl_mark(Potion *P, PN s) {
+  memset(p5_lex_pend, 0, (size_t)p5_lex_n); /* the statement's `my` variables are visible from the next one on */
   if (p5_declp_n) {
     struct p5_dmark dm;
     memset(&dm, 0, sizeof dm);
@@ -1789,7 +1793,7 @@ static PN p5_evalstr_ast(Potion *P, long lineno, PN line, PN e) {
     for (j = p5_lex_n - 1; j > i && !dup; j--) if (!strcmp(p5_lex_names[j], p5_lex_names[i])) dup = 1;
     if (dup || nn + strlen(p5_lex_names[i]) + 2 >= sizeof names) continue;
     nn += snprintf(names + nn, sizeof names - nn, "%s%s", nn ? " " : "", p5_lex_names[i]);
-    { PN var = potion_source(P, AST_MSG, potion_str(P, p5_lex_names[i]), PN_NIL, PN_NIL, lineno, line);
+    { PN var = potion_source(P, AST_MSG, potion_str(P, p5_lex_name(i)), PN_NIL, PN_NIL, lineno, line);
       refs = PN_PUSH(refs, p5_lex_names[i][0] == '$' ? p5_scalar_ref(P, lineno, line, var) : var); }
     cnt++;
   }
@@ -2316,13 +2320,14 @@ static int p5_sess_var(PN e) {
 static PN p5_vn(Potion *P, const char *sigil, PN name) {
   char buf[160];
   const char *nm;
-  int len;
+  int len, in_my = p5_in_my;
+  if (p5_in_my == 1) p5_in_my = 0; /* `my $x`: only this name is declared (\$y in `open(my $h, "<", \$y)` is no `my`) */
   /* the lobby tables are built on first use; they allocate, so the name pointer is taken after it */
   if (sigil[0] == '%' && !strcmp(PN_STR_PTR(name), "Config::Config")) name = PN_STR("Config"); /* Config.pm's %Config::Config */
   if (sigil[0] == '%' && (!strcmp(PN_STR_PTR(name), "ENV") || !strcmp(PN_STR_PTR(name), "Config") || !strcmp(PN_STR_PTR(name), "SIG"))) p5_env_touch(P);
   nm = PN_STR_PTR(name);
   p5_my_last[0] = 0;
-  if (p5_my_fresh || p5_in_my == 2) { /* `my %h` / `my ($a, $b)` declares a new variable: an earlier `tie my %h` of another block no longer applies */
+  if (p5_my_fresh || in_my == 2) { /* `my %h` / `my ($a, $b)` declares a new variable: an earlier `tie my %h` of another block no longer applies */
     int i;
     p5_my_fresh = 0;
     snprintf(p5_my_last, sizeof p5_my_last, "%s%s", sigil, nm);
@@ -2336,18 +2341,29 @@ static PN p5_vn(Potion *P, const char *sigil, PN name) {
     for (i = p5_state_n - 1; i >= 0; i--)
       if (!strcmp(p5_state_keys[i], key)) return potion_str(P, p5_state_globals[i]);
   }
-  if (p5_in_my && !p5_repl && (sigil[0] == '$' || sigil[0] == '@' || sigil[0] == '%') && !strstr(nm, "::") && strncmp(nm, "__", 2) &&
+  if (in_my && !p5_repl && (sigil[0] == '$' || sigil[0] == '@' || sigil[0] == '%') && !strstr(nm, "::") && strncmp(nm, "__", 2) &&
       strlen(nm) < 60 && p5_lex_n < P5_LEX_MAX) { /* a lexical: eval STRING at a later place in its scope sees it (p5_evalstr_ast) */
-    int li;
+    int li, k = p5_lex_n, dep = p5_local_depth + (in_my == 3); /* for my $x: a variable of the loop body's scope */
     snprintf(p5_lex_names[p5_lex_n], sizeof p5_lex_names[0], "%s%s", sigil, nm);
-    for (li = p5_lex_n - 1; li >= 0 && p5_lex_depth[li] == p5_local_depth && strcmp(p5_lex_names[li], p5_lex_names[p5_lex_n]); li--) ;
-    if (li < 0 || p5_lex_depth[li] != p5_local_depth) p5_lex_depth[p5_lex_n++] = p5_local_depth; /* a second `my $x` in the same scope: one entry */
-    if (p5_in_my != 3 && p5_declp_n < 16) snprintf(p5_declp[p5_declp_n++], sizeof p5_declp[0], "%s%s", sigil, nm);
+    for (li = p5_lex_n - 1; li >= 0 && p5_lex_depth[li] == dep && strcmp(p5_lex_names[li], p5_lex_names[p5_lex_n]); li--) ;
+    if (li < 0 || p5_lex_depth[li] != dep) { /* a second `my $x` in the same scope: one entry */
+      int j;
+      p5_lex_alias[k][0] = 0;
+      for (j = p5_lex_n - 1; j >= 0; j--) /* an enclosing block has its own $x: this one is another variable */
+        if (p5_lex_depth[j] < dep && !strcmp(p5_lex_names[j], p5_lex_names[k])) {
+          snprintf(p5_lex_alias[k], sizeof p5_lex_alias[0], "%s\002%d", p5_lex_names[k], ++p5_lex_aliasn);
+          break;
+        }
+      p5_lex_pend[k] = in_my != 3; /* for my $x: visible in the body at once */
+      p5_lex_depth[p5_lex_n++] = dep;
+    } else k = li;
+    if (in_my != 3 && p5_declp_n < 16) snprintf(p5_declp[p5_declp_n++], sizeof p5_declp[0], "%s", p5_lex_name(k));
+    if (p5_lex_alias[k][0]) return potion_str(P, p5_lex_alias[k]); /* the declared variable itself */
   }
   if (p5_evlex && !p5_repl && (sigil[0] == '$' || sigil[0] == '@' || sigil[0] == '%') && !strstr(nm, "::") && strlen(nm) < 60) {
     char key[64];
     int i, decl = 0, kl = snprintf(key, sizeof key, "%s%s", sigil, nm);
-    if (p5_in_my) { if (p5_rdecl_n < 4096) strcpy(p5_rdecl[p5_rdecl_n++], key); decl = 1; } /* the string's own lexical */
+    if (in_my) { if (p5_rdecl_n < 4096) strcpy(p5_rdecl[p5_rdecl_n++], key); decl = 1; } /* the string's own lexical */
     for (i = 0; i < p5_rdecl_n && !decl; i++) if (!strcmp(p5_rdecl[i], key)) decl = 1;
     if (!decl && p5_word_set(p5_evlex, key, kl)) {
       char full[170];
@@ -2360,8 +2376,8 @@ static PN p5_vn(Potion *P, const char *sigil, PN name) {
     char key[64];
     int i, decl = 0, kl = snprintf(key, sizeof key, "%s%s", sigil, nm);
     if (kl < 64) {
-      if (p5_in_my) { /* the name after `my`: a lexical in a block, the session variable at the top level of the input */
-        if (p5_in_my == 3 || p5_local_depth > 1) { /* depth 1 is the input itself (repl-mark) */
+      if (in_my) { /* the name after `my`: a lexical in a block, the session variable at the top level of the input */
+        if (in_my == 3 || p5_local_depth > 1) { /* depth 1 is the input itself (repl-mark) */
           if (p5_rdecl_n < 4096) strcpy(p5_rdecl[p5_rdecl_n++], key);
           decl = 1;
         }
@@ -2382,6 +2398,16 @@ static PN p5_vn(Potion *P, const char *sigil, PN name) {
         return k;
       }
     }
+  }
+  if (p5_lex_aliasn && !strstr(nm, "::") && strlen(nm) < 60) { /* the innermost `my` of the name: maybe a shadowing one */
+    char key[64];
+    int i;
+    snprintf(key, sizeof key, "%s%s", sigil, nm);
+    for (i = p5_lex_n - 1; i >= 0; i--)
+      if (!p5_lex_pend[i] && !strcmp(p5_lex_names[i], key)) {
+        if (p5_lex_alias[i][0]) return potion_str(P, p5_lex_alias[i]);
+        break;
+      }
   }
   if (p5_pkg[0] && !strstr(nm, "::") && strlen(nm) < 60) {
     char key[160];
@@ -3754,7 +3780,7 @@ static void p5_bg_cb(Potion *P, PN t, void *ud) {
   if (PN_PART(t) != AST_MSG || !PN_IS_STR(PN_S(t, 0))) return;
   nm = PN_STR_PTR(PN_S(t, 0));
   if (!(nm[0] == '$' || nm[0] == '@' || nm[0] == '%')) return;
-  for (i = p5_lex_n - 1; i >= 0 && strcmp(p5_lex_names[i], nm); i--) ;
+  for (i = p5_lex_n - 1; i >= 0 && strcmp(p5_lex_name(i), nm); i--) ;
   if (i < 0) return;
   for (j = 0; j < bg->n && strcmp(bg->names[j], nm); j++) ;
   if (j == bg->n) { if (bg->n >= 64) return; strcpy(bg->names[bg->n++], nm); }
@@ -8868,8 +8894,8 @@ lexglobal = MY t:name i:global { PN_SRC(i)->a[2] = PN_SRC(t); PN_TOUCH(i); p5_le
           | OUR i:global       { p5_lex_my = 0; $$ = i }   # for our $i (..): the package variable
           | i:global           { p5_lex_my = 0; $$ = i }
 # the variable of a foreach: `for my $i` is always a lexical, also at the top level of a p2 -d input (p5_vn)
-lexglobalf = MYFOR t:name i:global { PN_SRC(i)->a[2] = PN_SRC(t); PN_TOUCH(i); p5_lex_my = 1; $$ = p5_for_my(P, i) }
-          | MYFOR i:global     { p5_lex_my = 1; $$ = p5_for_my(P, i) }
+lexglobalf = MYFOR t:name i:global { PN_SRC(i)->a[2] = PN_SRC(t); PN_TOUCH(i); p5_lex_my = 1; p5_in_my = 0; $$ = p5_for_my(P, i) }
+          | MYFOR i:global     { p5_lex_my = 1; p5_in_my = 0; $$ = p5_for_my(P, i) }   # the body's $x is no declaration
           | OUR i:global       { p5_lex_my = 0; $$ = i }
           | i:global           { p5_lex_my = 0; $$ = i }
 
