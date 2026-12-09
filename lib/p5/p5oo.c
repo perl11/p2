@@ -805,9 +805,11 @@ static PN p5_overload(Potion *P, PN cl, PN self, PN pkg, PN list) {
   PN t = potion_table_at(P, PN_NIL, p5_ovl, pkg);
   PN_SIZE i;
   if (t == PN_NIL) { t = potion_table_empty(P); potion_table_set(P, p5_ovl, pkg, t); }
+  if (PN_IS_TUPLE(list) && PN_TUPLE_LEN(list) == 1 && PN_IS_TUPLE(PN_TUPLE_AT(list, 0))) list = PN_TUPLE_AT(list, 0); /* use overload (qw(..)) */
   for (i = 0; PN_IS_TUPLE(list) && i + 1 < PN_TUPLE_LEN(list); i += 2) {
     PN k = PN_TUPLE_AT(list, i), v = PN_TUPLE_AT(list, i + 1);
-    if (PN_IS_STR(k) && PN_IS_PTR(v) && PN_TYPE(v) == PN_TCLOSURE) {
+    if (PN_IS_STR(k) && strcmp(PN_STR_PTR(k), "fallback") &&
+        ((PN_IS_PTR(v) && PN_TYPE(v) == PN_TCLOSURE) || (PN_IS_STR(v) && PN_STR_LEN(v) > 0))) { /* code, or a method name */
       t = potion_table_at(P, PN_NIL, p5_ovl, pkg);
       potion_table_set(P, t, k, v);
     }
@@ -827,6 +829,10 @@ PN p5_overload_find(Potion *P, PN obj, const char *key) {
     PN t = potion_table_at(P, PN_NIL, p5_ovl, lin[i]), m;
     if (t == PN_NIL) continue;
     m = potion_table_at(P, PN_NIL, t, k);
+    if (m != PN_NIL && PN_IS_STR(m) && PN_STR_LEN(m) > 0) { /* use overload '""' => 'method': the method by name */
+      PN c = p5_find(P, cls, m, 0);
+      if (c != PN_NIL) return c;
+    }
     if (m != PN_NIL) return m;
   }
   return PN_NIL;
@@ -842,7 +848,15 @@ PN p5_overload_str(Potion *P, PN obj) {
  * the code called as (a, b, swapped) */
 static PN p5_ovl_binop(Potion *P, PN self, PN other, const char *op) {
   PN m = p5_overload_find(P, self, op);
-  if (m == PN_NIL) return PN_NIL;
+  if (m == PN_NIL) { /* no such operator: the object's number (0+, or "" as a number) */
+    PN n;
+    m = p5_overload_find(P, self, "0+");
+    if (m != PN_NIL) n = p5_invoke(P, m, self, PN_PUSH(PN_PUSH(PN_TUP0(), PN_NIL), PN_STR0));
+    else if ((n = p5_overload_str(P, self)) == PN_NIL) return PN_NIL;
+    if (n == self || (PN_IS_PTR(n) && !PN_IS_STR(n) && !PN_IS_NUM(n))) return PN_NIL;
+    if (PN_IS_STR(n)) n = potion_send(n, PN_STR("+"), PN_ZERO); /* the string's number */
+    return potion_send(n, PN_STR(op), other);
+  }
   return p5_invoke(P, m, self, PN_PUSH(PN_PUSH(PN_TUP0(), other), PN_STR0));
 }
 #define P5_OVL_OP(NAME, OP) static PN NAME(Potion *P, PN cl, PN self, PN other) { return p5_ovl_binop(P, self, other, OP); }

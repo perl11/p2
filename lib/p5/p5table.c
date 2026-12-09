@@ -48,7 +48,7 @@ static PN p5_map(Potion *P, PN cl, PN self, PN block) {
     PN r;
     p5_set_global(P, "$_", PN_TUPLE_AT(self, i));
     r = PN_CLOSURE_CALL2(P, block, P->lobby, PN_TUPLE_AT(self, i)); /* the block's $_ parameter */
-    if (PN_IS_TUPLE(r)) {
+    if (PN_IS_TUPLE(r) && p5_class_of(P, r) == PN_NIL) { /* a list; a blessed array is one object */
       PN_SIZE j;
       for (j = 0; j < PN_TUPLE_LEN(r); j++) out = PN_PUSH(out, PN_TUPLE_AT(r, j));
     } else {

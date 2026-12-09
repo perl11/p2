@@ -7359,6 +7359,8 @@ stmt = dataend
     # use integer / no integer: a global flag read by the p5 number methods
     | USE "integer" !utfw - sep?   { $$ = p5_integer_pragma(P, G->lineno, P->line, 1) }
     | NO "integer" !utfw - sep?    { $$ = p5_integer_pragma(P, G->lineno, P->line, 0) }
+    | USE "overload" !utfw - '(' - l:listexprs - ')' - sep?   # use overload (qw("" str 0+ num))
+        { $$ = p5_use_overload(P, G->lineno, P->line, l) }
     | USE "overload" !utfw - l:listexprs - sep?
         { $$ = p5_use_overload(P, G->lineno, P->line, l) }
     | USE "mro" !utfw - l:listexprs - sep?
@@ -8586,6 +8588,8 @@ expr = o:fhop - "STDERR" !utfw - l:listexprs
     | &( < [a-z_] [A-Za-z0-9_]* > !utfw &{ p5_indir_ok(G, yytext) } ) n:id [ \t]+ r:indirrecv - l:list
         { $$ = p5_indirect(P, G->lineno, P->line, n, r, l) }
     | &( < [a-z_] [A-Za-z0-9_]* > !utfw &{ p5_indir_ok(G, yytext) } ) n:id [ \t]+ r:indirrecv - &(['"] | [0-9]) l:listexprs   # a literal right after $obj is no call argument
+        { $$ = p5_indirect(P, G->lineno, P->line, n, r, PN_AST(LIST, l)) }
+    | &( < [a-z_] [A-Za-z0-9_]* > !utfw &{ p5_indir_ok(G, yytext) } ) n:id [ \t]+ r:indirclass [ \t]+ &[$@] l:listexprs   # new Foo $x, $y
         { $$ = p5_indirect(P, G->lineno, P->line, n, r, PN_AST(LIST, l)) }
     | &( < [a-z_] [A-Za-z0-9_]* > !utfw &{ p5_indir_ok(G, yytext) } ) n:id [ \t]+ r:indirclass - &(',' | ')' | semi | '}' | !.)
         { $$ = p5_indirect(P, G->lineno, P->line, n, r, PN_NIL) }

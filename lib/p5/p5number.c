@@ -188,8 +188,23 @@ static PN p5_bigres(Potion *P, PN r) {
   if (PN_IS_BIG(r) && !potion_big_in64(r)) return potion_double(P, PN_DBL(r));
   return r;
 }
+/* an object in numeric context: its overloaded 0+ (or "" as a number), else itself */
+static PN p5_numify(Potion *P, PN n);
+static PN p5_objnum(Potion *P, PN v) {
+  PN m, r;
+  if (!PN_IS_PTR(v) || PN_IS_STR(v) || PN_IS_NUM(v)) return v;
+  m = p5_overload_find(P, v, "0+");
+  if (m != PN_NIL) {
+    r = potion_send(m, PN_STR("p5callv"), PN_PUSH(PN_PUSH(PN_TUP(v), PN_NIL), PN_STR0)); /* ($obj, undef, "") */
+    return r == v ? PN_ZERO : p5_objnum(P, r);
+  }
+  r = p5_overload_str(P, v);
+  return r == PN_NIL ? v : p5_numify(P, r);
+}
 #define P5_ARITH(name, op, builtin, bigfn) \
 static PN name(Potion *P, PN cl, PN self, PN num) { \
+  if (PN_IS_PTR(self) && !PN_IS_STR(self) && !PN_IS_NUM(self)) self = p5_objnum(P, self); \
+  if (PN_IS_PTR(num) && !PN_IS_STR(num) && !PN_IS_NUM(num)) num = p5_objnum(P, num); \
   if (PN_IS_INT(self) && PN_IS_INT(num)) { \
     intptr_t r; \
     if (!builtin(PN_INT(self), PN_INT(num), &r) && r >= -(INTPTR_MAX >> 1) - 1 && r <= (INTPTR_MAX >> 1)) return PN_NUM(r); \
