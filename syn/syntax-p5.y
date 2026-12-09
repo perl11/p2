@@ -3334,11 +3334,17 @@ static int p5_is_readline(PN e) {
   return PN_IS_PTR(last) && PN_VTYPE(last) == PN_TSOURCE && PN_PART(last) == AST_MSG && PN_IS_STR(PN_S(last, 0)) &&
          (!strcmp(PN_STR_PTR(PN_S(last, 0)), "p5readline") || !strcmp(PN_STR_PTR(PN_S(last, 0)), "p5argvread"));
 }
+static PN p5_cond(Potion *P, long lineno, PN line, PN e);
 static PN p5_while_mod(Potion *P, long lineno, PN line, PN cond, PN stmt) {
-  PN condlist;
+  PN condlist, ca = cond;
+  while (PN_IS_PTR(ca) && PN_VTYPE(ca) == PN_TSOURCE && PN_PART(ca) == AST_EXPR && PN_IS_TUPLE(PN_S(ca, 0)) && PN_TUPLE_LEN(PN_S(ca, 0)) == 1)
+    ca = PN_TUPLE_AT(PN_S(ca, 0), 0);
   if (p5_is_readline(cond)) /* STMT while <FH>: while (defined($_ = <FH>)) */
     cond = potion_source(P, AST_NEQ, potion_source(P, AST_ASSIGN, potion_source(P, AST_MSG, PN_STR("$_"), PN_NIL, PN_NIL, lineno, line), cond, PN_NIL, lineno, line),
                          potion_source(P, AST_VALUE, PN_NIL, PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line);
+  else if (PN_IS_PTR(ca) && PN_VTYPE(ca) == PN_TSOURCE && PN_PART(ca) == AST_ASSIGN && PN_IS_PTR(PN_S(ca, 0)) && PN_VTYPE(PN_S(ca, 0)) == PN_TSOURCE &&
+           PN_PART(PN_S(ca, 0)) == AST_MSG) /* STMT while $f = glob(..): as while (COND) */
+    cond = p5_cond(P, lineno, line, ca);
   condlist = potion_source(P, AST_LIST, PN_TUP(cond), PN_NIL, PN_NIL, lineno, line);
   PN body = potion_source(P, AST_BLOCK, PN_TUP(stmt), PN_NIL, PN_NIL, lineno, line);
   PN whilemsg = potion_source(P, AST_MSG, PN_while, condlist, body, lineno, line);
@@ -4255,6 +4261,13 @@ static PN p5_cond(Potion *P, long lineno, PN line, PN e) {
     if (r != PN_S(u, 1)) {
       PN_SRC(u)->a[1] = PN_SRC(r); PN_TOUCH(u);
       u = potion_source(P, AST_NEQ, u, potion_source(P, AST_VALUE, PN_NIL, PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line);
+    } else { /* $f = glob(..) / readdir(D): also defined($f = ..), a file named "0" is no end */
+      PN m = r;
+      while (PN_IS_PTR(m) && PN_VTYPE(m) == PN_TSOURCE && PN_PART(m) == AST_EXPR && PN_IS_TUPLE(PN_S(m, 0)) && PN_TUPLE_LEN(PN_S(m, 0)) >= 1)
+        m = PN_TUPLE_AT(PN_S(m, 0), PN_TUPLE_LEN(PN_S(m, 0)) - 1);
+      if (PN_IS_PTR(m) && PN_VTYPE(m) == PN_TSOURCE && PN_PART(m) == AST_MSG && PN_IS_STR(PN_S(m, 0)) &&
+          (!strcmp(PN_STR_PTR(PN_S(m, 0)), "glob") || !strcmp(PN_STR_PTR(PN_S(m, 0)), "p5readdir")))
+        u = potion_source(P, AST_NEQ, u, potion_source(P, AST_VALUE, PN_NIL, PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line);
     }
   }
   return u;
@@ -7068,7 +7081,7 @@ myassign = MY i:global d:declattrs assign e:eqs -  { PN rhs = p5_each_scalar(P, 
 mylassign = MY l:list d:declattrs assign r:cond-rhs -  { $$ = p5_aasign_count(P, G->lineno, P->line, l, r) }
 cond-rhs = r:listrhs &(- ')') &(!("or" | "and") !utfw) { $$ = r }
          | e:eqs             { $$ = PN_AST(LIST, PN_TUP(e)) }
-listitem = fatkey | mylassign | myassign | myopassign | listasg | rangeset
+listitem = fatkey | mylassign | m:myassign { $$ = PN_AST(EXPR, PN_TUP(m)) } | myopassign | listasg | rangeset   # f(my $z = 2): an assignment, not a named argument
 # map EXPR, (%h, $x) = LIST: a list assignment as an item; its value is the target list after the assignment
 listasg = countasg
         | &(balparen - '=' ![=~>]) l:list - assign r:listrhs -
@@ -8504,6 +8517,8 @@ value = e:vstring - { $$ = e }
       | RETURN &(semi | '}' | ')' | !.) { $$ = PN_AST(EXPR, PN_TUP(PN_AST(MSG, PN_return))) }   # f(1), return;: a bare return as the last list item
       | MY &'$' s:scalar !(- '=' ![=~>])   # (my $k, my $p) = LIST, f(my $x): the declared variable as a list item
           { p5_in_my = 0; $$ = p5_my_term(P, s) }
+      | MY &'$' s:scalar - '=' ![=~>] - e:eqs   # my $x = my $y = 3, f(my $x = 2): the assignment as a term
+          { p5_in_my = 0; $$ = PN_AST(EXPR, PN_TUP(PN_AST2(ASSIGN, s, p5_unparen(P, e)))) }
       | MY &'@' s:listvar !(- '=' ![=~>]) { p5_in_my = 0; $$ = p5_top_decl(P, s) ? s : PN_AST(EXPR, PN_TUP(PN_AST2(ASSIGN, s, PN_AST(LIST, PN_NIL)))) }   # my @raw, @upgraded; (an empty array)
       | MY &'%' s:hashvar !(- '=' ![=~>]) { p5_in_my = 0; $$ = p5_top_decl(P, s) ? s : PN_AST(EXPR, PN_TUP(PN_AST2(ASSIGN, s, PN_AST(EXPR, PN_PUSH(PN_TUP(PN_AST(LIST, PN_NIL)), PN_AST(MSG, PN_STR("table"))))))) }
       | i:immed - { $$ = PN_AST(VALUE, i) }
@@ -8769,6 +8784,7 @@ not = ("!" | "not" !utfw) --
 # only compiler specific keywords
 keyword = (("and" | "or" | "not" | "sub" | "return" | "quasi") !utfw)
         | "my" !utfw &(- [$@%] [A-Za-z_] [A-Za-z_0-9]* - [,)])   # (my $k, my $p) = .., my @raw, @up;: the declared variable is a list item (value)
+        | "my" !utfw &(- '$' [A-Za-z_] [A-Za-z_0-9]* - '=' ![=~>])   # $x = my $y = 3: an assignment term
 
 ftletter = < [edfrwxoRWXOszlpSbcugktTBMAC] > { $$ = PN_STRN(yytext, yyleng) }
 

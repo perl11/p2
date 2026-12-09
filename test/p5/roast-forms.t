@@ -179,3 +179,5 @@ my @mlraw, @mlup; push @mlraw, 1; sub mlg { my @q, $mlz; push @q, 2; "@q" } prin
 my $u8 = "\x{1F4A9}"; print utf8::upgrade($u8), " "; utf8::encode($u8); print length($u8), " ", ($u8 eq "\x{1F4A9}" ? "eq":"ne"), " "; my $u8ok = utf8::decode($u8); print length($u8), " $u8ok "; my $u8b = "\xff"; print utf8::decode($u8b) ? "y":"n", length($u8b), "\n";   #=> 4 4 ne 1 1 n1
 push @pushviv, 1; print scalar(@pushviv), "\n";   #=> 1
 my $mlx = 666; { ("const", my $mlx) ||= 1; print "$mlx "; } { my $mlv = *mlfoo; (my $mld, *$mlv) = (2, []); $_ = *mlhon; *$_ = undef; print "$mld $_\n"; }   #=> 1 2 *main::mlhon
+my $mcx = my $mcy = 3; sub mcf { scalar(@_) } my $mcok = 0; $mcok = 1 while my $mcv = glob("0"); my $mcn = mcf(my $mcz = 2, 3);
+print "$mcx$mcy $mcn $mcz $mcok\n";   #=> 33 2 2 1
