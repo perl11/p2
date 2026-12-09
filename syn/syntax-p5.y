@@ -8120,7 +8120,7 @@ call = m:name - { $$ = PN_TUP(p5_qualify_call(P, m)) }
 elemel = b:listel { $$ = b } | b:hashel { $$ = b }
 elemchain = b:scalar k:elemstep1 { $$ = k = PN_PUSH(PN_TUP(b), k) }
             ( k2:elemstep { $$ = k = PN_PUSH(k, k2) } )*
-          | '${' - b:eqs - '}' k:elemkey { $$ = k = PN_PUSH(PN_TUP(p5_deref_ref(P, b)), k) }   # ${$ref[1]}[0]: an element of the array the block returns
+          | '${' - ( '(' - ')' - ',' - )* b:eqs - '}' k:elemkey { $$ = k = PN_PUSH(PN_TUP(p5_deref_ref(P, b)), k) }   # ${$ref[1]}[0]: an element of the array the block returns (${ (), $r }: the empty list items are nothing)
             ( k2:elemstep { $$ = k = PN_PUSH(k, k2) } )*
           # $a[0]{k} / $h{a}{b} / $a[0]->[1]: after an element the arrow between subscripts is
           # optional (one parse of the element, a second alternative on the base is exponential)
@@ -8164,7 +8164,8 @@ anonhash = !('{' - '{') '{' - s:listexprs - '}' -  { $$ = p5_anonhash(P, G->line
 # (MSG "$cb" with an arg LIST), which compile.c turns into
 # getlocal/self/args/call.
 p5coderef = k:p5coderef0 { $$ = k }
-            ( arrow? l2:list - { $$ = k = PN_TUP(p5_callv_node(P, G->lineno, P->line, PN_AST(EXPR, k), l2)); } )*   # $f->()(2): the arrow is optional between subscripts
+            ( arrow? l2:list - { $$ = k = PN_TUP(p5_callv_node(P, G->lineno, P->line, PN_AST(EXPR, k), l2)); }   # $f->()(2): the arrow is optional between subscripts
+            | arrow kk:elemkey { $$ = k = PN_TUP(p5_elem_chain(P, G->lineno, P->line, PN_PUSH(PN_TUP(PN_AST(EXPR, k)), kk), PN_NIL)); } )*   # sub {..}->()->[3]
 p5coderef0 = s:scalar arrow l:list -
             { if (PN_PART(s) == AST_MSG) { PN_SRC(s)->a[1] = PN_SRC(l); PN_TOUCH(s); $$ = PN_TUP(s); }
               else $$ = PN_TUP(p5_callv_node(P, G->lineno, P->line, s, l)) }
@@ -8528,6 +8529,9 @@ scalar  = s:stashname k:stashkey !(assign)   # $Pkg::{name} / ${Pkg::}{name}: th
 	               PN_AST(EXPR, PN_TUP(PN_AST(VALUE, PN_NUM(1))))) }
 	| '$#{' - '[]' '}' -   # $#{ [] }: last index of an empty array; always -1 (building the EXPR(TUP0) form trips a register bug)
 	  { $$ = PN_AST(VALUE, PN_NUM(-1)) }
+	| '$#{' - ![0-9] r:eqs - '}' -   # $#{ $s->{values} }: last index of the array an expression refers to
+	  { $$ = PN_OP(AST_MINUS, PN_AST(EXPR, PN_PUSH(PN_TUP(PN_AST(EXPR, PN_TUP(r))), PN_AST(MSG, PN_STR("p5alen")))),
+	               PN_AST(EXPR, PN_TUP(PN_AST(VALUE, PN_NUM(1))))) }
 	# $#+ / $#-: last index of the @+ / @- match offset arrays
 	| '$#' ( '+' | '-' ) -
 	  { $$ = PN_OP(AST_MINUS,
