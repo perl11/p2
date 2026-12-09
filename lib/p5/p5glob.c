@@ -16,6 +16,8 @@
  * *a = *b aliases every slot, *a = \@x / \%x / sub {..} / \&f sets that slot, *a = \$x copies the value
  * (a scalar slot is no real alias), `local *a = ..` does not restore. ---- */
 static PN p5_glob_vt;
+/* a glob object (*name) */
+int p5_is_glob(Potion *P, PN v) { return p5_glob_vt && PN_IS_PTR(v) && PN_TYPE(v) == potion_class_type(P, p5_glob_vt); }
 static PN p5_globs; /* qualified name => the glob object */
 
 /* NAME qualified in package PKG ("" or main: plain), "main::x" is "x" */

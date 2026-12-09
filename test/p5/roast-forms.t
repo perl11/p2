@@ -235,3 +235,4 @@ sub hs_outer { my $v = 5; sub hs_inner { 7 } sub hs_cap { $v } hs_cap() }
 { my $ovc = 0; my @ovl = map { new OvlNm $_, $ovc++ } qw(A B); print "$ovl[1] ", 0 + $ovl[1], " ", $ovl[1] + 1, "\n"; }   #=> B 1 2
 sub srt_rt { "one", "two" }
 { my @sra = sort(srt_rt(1)); my $sro = reverse sort qw(a c b); my $srp = reverse("ab", "cd"); print "@sra $sro $srp\n"; }   #=> one two cba dcba
+{ my $gvr = *main::gvx; print ref(\$gvr), " $gvr\n"; }   #=> GLOB *main::gvx

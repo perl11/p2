@@ -44,6 +44,7 @@ static PN p5_sref_ref(Potion *P, PN cl, PN self) {
   if (blessed != PN_NIL) return blessed; /* bless \$x, 'Class' */
   PN v = PN_DEREF(((struct PNObject *)self)->ivars[0]);
   PNType t = PN_IS_PTR(v) ? PN_TYPE(v) : 0;
+  if (p5_is_glob(P, v)) return PN_STR("GLOB"); /* $x = *foo; ref \$x */
   return (t == PN_TTUPLE || t == PN_TTABLE || t == PN_TCLOSURE || t == potion_class_type(P, p5_sref_vt))
     ? PN_STR("REF") : PN_STR("SCALAR");
 }
