@@ -2325,6 +2325,14 @@ static int p5_sess_var(PN e) {
     e = PN_TUPLE_AT(PN_S(e, 0), 0);
   return PN_IS_PTR(e) && PN_VTYPE(e) == PN_TSOURCE && PN_PART(e) == AST_MSG && PN_S(e, 1) == PN_NIL && p5_is_session(PN_S(e, 0));
 }
+/* the `my` variables declared in the subs being parsed (p5_subnest levels): a named sub inside a sub that uses one
+ * of the enclosing sub's variables stays where it is (p5_subnest_out) */
+static int p5_subnest, p5_lexsub_next, p5_lexsub_lv[64];
+static char p5_sublex[256][64];
+static int p5_sublex_lv[256], p5_sublex_n;
+static void p5_sublex_add(const char *sigil, const char *nm) {
+  if (p5_sublex_n < 256) { snprintf(p5_sublex[p5_sublex_n], sizeof p5_sublex[0], "%s%s", sigil, nm); p5_sublex_lv[p5_sublex_n++] = p5_subnest; }
+}
 static PN p5_vn(Potion *P, const char *sigil, PN name) {
   char buf[160];
   const char *nm;
@@ -2349,6 +2357,7 @@ static PN p5_vn(Potion *P, const char *sigil, PN name) {
     for (i = p5_state_n - 1; i >= 0; i--)
       if (!strcmp(p5_state_keys[i], key)) return potion_str(P, p5_state_globals[i]);
   }
+  if (in_my && p5_subnest > 0 && (sigil[0] == '$' || sigil[0] == '@' || sigil[0] == '%') && strlen(nm) < 60) p5_sublex_add(sigil, nm);
   if (in_my && !p5_repl && (sigil[0] == '$' || sigil[0] == '@' || sigil[0] == '%') && !strstr(nm, "::") && strncmp(nm, "__", 2) &&
       strlen(nm) < 60 && p5_lex_n < P5_LEX_MAX) { /* a lexical: eval STRING at a later place in its scope sees it (p5_evalstr_ast) */
     int li, k = p5_lex_n, dep = p5_local_depth + (in_my == 3); /* for my $x: a variable of the loop body's scope */
@@ -2366,7 +2375,7 @@ static PN p5_vn(Potion *P, const char *sigil, PN name) {
       p5_lex_depth[p5_lex_n++] = dep;
     } else k = li;
     if (in_my != 3 && p5_declp_n < 16) snprintf(p5_declp[p5_declp_n++], sizeof p5_declp[0], "%s", p5_lex_name(k));
-    if (p5_lex_alias[k][0]) return potion_str(P, p5_lex_alias[k]); /* the declared variable itself */
+    if (p5_lex_alias[k][0]) { if (p5_subnest > 0) p5_sublex_add("", p5_lex_alias[k]); return potion_str(P, p5_lex_alias[k]); } /* the declared variable itself */
   }
   if (p5_evlex && !p5_repl && (sigil[0] == '$' || sigil[0] == '@' || sigil[0] == '%') && !strstr(nm, "::") && strlen(nm) < 60) {
     char key[64];
@@ -2444,6 +2453,79 @@ static PN p5_qname(Potion *P, PN n) {
 static PN p5_str_value(Potion *P, PN s) { return potion_source(P, AST_VALUE, s, PN_NIL, PN_NIL, 0, PN_NIL); }
 /* sub NAME {..} in a package or sub Pkg::NAME: the closure is also registered under its
  * qualified name (p5defsub) for method resolution */
+/* sub NAME {..} inside another sub: perl defines it when the file is compiled, not when the outer sub runs. The
+ * definition is moved in front of the outermost enclosing sub (its lexicals are then not visible: perl's "will not
+ * stay shared" variables, undef until the outer sub ran). p5_subnest counts the subs being parsed (mid-rule action). */
+static PN p5_hoist, p5_hoist_groups; /* the pending definitions; the statements made of them and the outer sub */
+static void p5_subnest_in(void) { p5_subnest++; if (p5_subnest < 64) p5_lexsub_lv[p5_subnest] = p5_lexsub_next; p5_lexsub_next = 0; }
+static void p5_scan(PN n, PN name, int *mention, int *assigned);
+/* a parse inside the actions of another one (BEGIN, use, eval STRING run in a sub body) starts outside any sub */
+static int p5_subnest_stk[16][2], p5_subnest_sp;
+static PN p5_hoist_saved[16];
+static void p5_subnest_save(Potion *P) {
+  if (p5_subnest_sp < 16) {
+    static int rooted;
+    if (!rooted) { int r; for (r = 0; r < 16; r++) potion_gc_root(P, &p5_hoist_saved[r]); rooted = 1; }
+    p5_subnest_stk[p5_subnest_sp][0] = p5_subnest; p5_subnest_stk[p5_subnest_sp][1] = p5_sublex_n;
+    p5_hoist_saved[p5_subnest_sp] = p5_hoist;
+    p5_hoist = 0;
+  }
+  p5_subnest_sp++;
+  p5_subnest = 0;
+}
+static void p5_subnest_restore(Potion *P) {
+  if (p5_subnest_sp <= 0) return;
+  if (--p5_subnest_sp < 16) {
+    p5_subnest = p5_subnest_stk[p5_subnest_sp][0]; p5_sublex_n = p5_subnest_stk[p5_subnest_sp][1];
+    p5_hoist = p5_hoist_saved[p5_subnest_sp];
+    p5_hoist_saved[p5_subnest_sp] = 0;
+  }
+}
+static PN p5_subnest_out(Potion *P, long lineno, PN line, PN def, int named) {
+  PN seq;
+  int lv = p5_subnest, i, outer = 0;
+  if (named && lv < 64 && p5_lexsub_lv[lv]) named = 0; /* my sub / state sub: not moved */
+  if (named && lv > 1)
+    for (i = 0; i < p5_sublex_n && !outer; i++) if (p5_sublex_lv[i] < lv) { /* a variable of an enclosing sub */
+      int m = 0, a = 0;
+      p5_scan(def, PN_STR(p5_sublex[i]), &m, &a);
+      if (m) outer = 1;
+    }
+  while (p5_sublex_n > 0 && p5_sublex_lv[p5_sublex_n - 1] >= lv) p5_sublex_n--; /* this sub's own variables */
+  if (p5_subnest > 0) p5_subnest--;
+  if (named && p5_subnest > 0) {
+    { static int rooted; if (!rooted) { potion_gc_root(P, &p5_hoist); rooted = 1; } }
+    if (!p5_hoist) p5_hoist = PN_TUP0();
+    if (!outer) { p5_hoist = PN_PUSH(p5_hoist, def); return PN_TUP0(); }
+    p5_hoist = PN_PUSH(p5_hoist, p5_ast_copy(P, def)); /* defined at the start, and again with the variables of the outer sub when it runs */
+    return def;
+  }
+  if (p5_subnest > 0 || !p5_hoist || PN_TUPLE_LEN(p5_hoist) == 0) return def;
+  seq = potion_source(P, AST_EXPR, PN_PUSH(p5_hoist, def), PN_NIL, PN_NIL, lineno, line);
+  p5_hoist = PN_TUP0();
+  if (!p5_hoist_groups) { p5_hoist_groups = PN_TUP0(); potion_gc_root(P, &p5_hoist_groups); }
+  p5_hoist_groups = PN_PUSH(p5_hoist_groups, seq);
+  return seq;
+}
+/* a top level statement made by p5_subnest_out is its sub definitions: p5_predeclare sees each of them */
+static PN p5_hoist_splice(Potion *P, PN stmts) {
+  PN out;
+  long i, j, any = 0;
+  if (!p5_hoist_groups || !PN_IS_TUPLE(stmts)) return stmts;
+  for (i = 0; i < (long)PN_TUPLE_LEN(stmts) && !any; i++)
+    for (j = 0; j < (long)PN_TUPLE_LEN(p5_hoist_groups); j++) if (PN_TUPLE_AT(p5_hoist_groups, j) == PN_TUPLE_AT(stmts, i)) { any = 1; break; }
+  if (!any) return stmts;
+  out = PN_TUP0();
+  for (i = 0; i < (long)PN_TUPLE_LEN(stmts); i++) {
+    PN st = PN_TUPLE_AT(stmts, i);
+    for (j = 0; j < (long)PN_TUPLE_LEN(p5_hoist_groups); j++) if (PN_TUPLE_AT(p5_hoist_groups, j) == st) break;
+    if (j < (long)PN_TUPLE_LEN(p5_hoist_groups)) {
+      PN_SIZE k;
+      for (k = 0; k < PN_TUPLE_LEN(PN_S(st, 0)); k++) out = PN_PUSH(out, PN_TUPLE_AT(PN_S(st, 0), k));
+    } else out = PN_PUSH(out, st);
+  }
+  return out;
+}
 static PN p5_sub_def(Potion *P, long lineno, PN line, PN name, PN proto) {
   PN qn = p5_qname(P, name);
   PN rhs = potion_source(P, AST_EXPR, PN_TUP(proto), PN_NIL, PN_NIL, lineno, line);
@@ -2831,12 +2913,14 @@ static void p5_top_scalar(PN e) {
   else p5_viv_scalar(PN_S(lhs, 0));
 }
 static void p5_viv_begin(Potion *P) {
+  p5_subnest_save(P);
   p5_pkg_save(); p5_hh_save(P, 1); p5_pkg[0] = 0; /* a file starts in main */ if (p5_viv_depth < 16) { p5_viv_subs[p5_viv_depth] = p5_sub_defs; p5_viv_base[p5_viv_depth++] = p5_viv_n; } }
 /* `%h = {}` / `@a = ()` statements for the containers first mentioned by an element assignment
  * in this parse, in front of the program */
 static int p5_parse_depth;
 static PN p5_viv_prologue(Potion *P, PN stmts) {
   PN pre = PN_TUP0();
+  p5_subnest_restore(P);
   p5_pkg_restore(); p5_hh_restore(P);
   int i, base = p5_viv_depth > 0 ? p5_viv_base[--p5_viv_depth] : 0;
   long n = PN_IS_TUPLE(stmts) ? (long)PN_TUPLE_LEN(stmts) : 0;
@@ -3315,6 +3399,7 @@ static int p5_parse_depth;
 static PN p5_predeclare(Potion *P, PN stmts) {
   PN pre = PN_TUP0(), subs = PN_TUP0(), rest = PN_TUP0(), seen = PN_TUP0();
   long i, j, k;
+  stmts = p5_hoist_splice(P, stmts);
   /* not for a required file: its subs are spliced into a BEGIN block, and
    * hoisting there breaks compiled (.tc) programs (not root-caused) */
   if (p5_parse_depth > 1 || !PN_IS_TUPLE(stmts) || !p5_has_forward_ref(P, stmts)) return stmts;
@@ -7233,6 +7318,7 @@ stmt = dataend
     | "..." - &(semi | '}' | !.)  sep?  # the yada yada statement: dies when run
         { $$ = PN_TUP(PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("die"), PN_AST(LIST, PN_TUP(p5_str_value(P, PN_STR("Unimplemented")))))))) }
     | subdecl
+    | ("my" | "state" | "our") !utfw - &SUB { p5_lexsub_next = 1; } s:subrout { $$ = s }   # a lexical sub: defined where it is
     | subrout
     | macrodecl
     | classdecl
@@ -7523,12 +7609,12 @@ declattrs = ( ':' - !':' [A-Za-z0-9_] [A-Za-z0-9_]* ( '(' [^)]* ')' )? - )*
             ( ':' - !':' )?
 # a forward declaration: sub name; / sub name($$);
 subdecl = SUB qid - ( p5proto )? subattrs ';' - { $$ = PN_TUP0() }
-subrout = SUB n:qid { p5_set_cursub(n); } - p5proto subattrs b:lbblock
-          { $$ = p5_sub_def(P, G->lineno, P->line, n, p5_sub_proto(P, G->lineno, P->line, p5_cursub_named(P, G->lineno, P->line, b))) }
-        | SUB n:qid { p5_set_cursub(n); } - l:p5-siglist subattrs b:lbblock
-          { $$ = p5_sub_def(P, G->lineno, P->line, n, PN_AST2(PROTO, l, p5_cursub_named(P, G->lineno, P->line, b))) }
-        | SUB n:qid { p5_set_cursub(n); } - subattrs b:lbblock
-          { $$ = p5_sub_def(P, G->lineno, P->line, n, p5_sub_proto(P, G->lineno, P->line, p5_cursub_named(P, G->lineno, P->line, b))) }
+subrout = SUB n:qid { p5_set_cursub(n); p5_subnest_in(); } - p5proto subattrs b:lbblock
+          { $$ = p5_subnest_out(P, G->lineno, P->line, p5_sub_def(P, G->lineno, P->line, n, p5_sub_proto(P, G->lineno, P->line, p5_cursub_named(P, G->lineno, P->line, b))), 1) }
+        | SUB n:qid { p5_set_cursub(n); p5_subnest_in(); } - l:p5-siglist subattrs b:lbblock
+          { $$ = p5_subnest_out(P, G->lineno, P->line, p5_sub_def(P, G->lineno, P->line, n, PN_AST2(PROTO, l, p5_cursub_named(P, G->lineno, P->line, b))), 1) }
+        | SUB n:qid { p5_set_cursub(n); p5_subnest_in(); } - subattrs b:lbblock
+          { $$ = p5_subnest_out(P, G->lineno, P->line, p5_sub_def(P, G->lineno, P->line, n, p5_sub_proto(P, G->lineno, P->line, p5_cursub_named(P, G->lineno, P->line, b))), 1) }
 # macro NAME [:infix|:prefix|:postfix|:circumfix|:postcircumfix] [(sig)] BLOCK; NAME may be a
 # quoted operator. The optional parts have explicit empty alternatives (stale greg slots).
 macroname = !keyword m:qid { $$ = m }
@@ -7548,12 +7634,12 @@ unquote = '`' s:statements '`' -
         { $$ = PN_AST(EXPR, PN_TUP(PN_AST3(MSG, PN_STR("p5unquote"), PN_NIL, PN_AST(BLOCK, s)))) }
 # no optional 'l:p5-siglist?' here: when the siglist is absent greg leaves
 # the previous anonsub's stale 'l' in the slot (segfault in sig_compile).
-anonsub = SUB p5proto subattrs b:lbblock
-        { $$ = p5_cursub_anon(P, G->lineno, P->line, p5_sub_proto(P, G->lineno, P->line, b)) }
-        | SUB l:p5-siglist b:lbblock
-        { $$ = p5_cursub_anon(P, G->lineno, P->line, PN_AST2(PROTO, l, b)) }
-        | SUB subattrs b:lbblock
-        { $$ = p5_cursub_anon(P, G->lineno, P->line, p5_sub_proto(P, G->lineno, P->line, b)) }
+anonsub = SUB { p5_subnest_in(); } p5proto subattrs b:lbblock
+        { $$ = p5_subnest_out(P, G->lineno, P->line, p5_cursub_anon(P, G->lineno, P->line, p5_sub_proto(P, G->lineno, P->line, b)), 0) }
+        | SUB { p5_subnest_in(); } l:p5-siglist b:lbblock
+        { $$ = p5_subnest_out(P, G->lineno, P->line, p5_cursub_anon(P, G->lineno, P->line, PN_AST2(PROTO, l, b)), 0) }
+        | SUB { p5_subnest_in(); } subattrs b:lbblock
+        { $$ = p5_subnest_out(P, G->lineno, P->line, p5_cursub_anon(P, G->lineno, P->line, p5_sub_proto(P, G->lineno, P->line, b)), 0) }
 # so far no difference in global or lex assignment
 #subrout = SUB n:id - l:p5-siglist? a:subattrlist? b:block
 #lexsubrout = MY - SUB n:subname p:proto? a:subattrlist? b:subbody
