@@ -303,6 +303,12 @@ sub warning_like {
     return like(join('', @w), $re, $name);
 }
 
+# an ASCII platform: the native code points are the Latin-1 / Unicode ones (perl's t/test.pl)
+sub latin1_to_native { $_[0] }
+sub native_to_latin1 { $_[0] }
+sub uni_to_native { $_[0] }
+sub native_to_uni { $_[0] }
+
 END { if ($NOPLAN) { done_testing(); } }
 
 1;

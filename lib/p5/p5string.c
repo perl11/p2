@@ -62,18 +62,6 @@ static int p5_substr_range(long n, PN off, PN len, long *op, long *lp) {
   *op = o; *lp = p2 - o;
   return 1;
 }
-/* substr(str, off [, len]): negative off/len count from the end; outside of the string it is undef (and a warning) */
-static PN p5_substr(Potion *P, PN cl, PN self, PN str, PN off, PN len) {
-  long n, o, l;
-  str = p5_tostr(P, str); /* substr($num, ..) */
-  if (!PN_IS_STR(str)) return PN_NIL;
-  n = (long)PN_STR_LEN(str);
-  if (!p5_substr_range(n, off, len, &o, &l)) {
-    if (p5_warn_enabled(P)) potion_send(P->lobby, PN_STR("warn"), PN_STR("substr outside of string"));
-    return PN_NIL;
-  }
-  return potion_str2(P, PN_STR_PTR(str) + o, l);
-}
 /* character <-> byte positions of a UTF-8 string (a continuation byte 0x80-0xBF is no character start) */
 static long p5_u8_bytes(const char *s, long n, long chars) {
   long i = 0;
@@ -85,6 +73,20 @@ static long p5_u8_chars(const char *s, long bytes) {
   long i, c = 0;
   for (i = 0; i < bytes; i++) if (((unsigned char)s[i] & 0xC0) != 0x80) c++;
   return c;
+}
+/* substr(str, off [, len]): negative off/len count from the end; outside of the string it is undef (and a warning) */
+static PN p5_substr(Potion *P, PN cl, PN self, PN str, PN off, PN len) {
+  long nb, n, o, l, bo, be;
+  str = p5_tostr(P, str); /* substr($num, ..) */
+  if (!PN_IS_STR(str)) return PN_NIL;
+  nb = (long)PN_STR_LEN(str);
+  n = p5_u8_chars(PN_STR_PTR(str), nb); /* the offsets count characters */
+  if (!p5_substr_range(n, off, len, &o, &l)) {
+    if (p5_warn_enabled(P)) potion_send(P->lobby, PN_STR("warn"), PN_STR("substr outside of string"));
+    return PN_NIL;
+  }
+  bo = p5_u8_bytes(PN_STR_PTR(str), nb, o); be = p5_u8_bytes(PN_STR_PTR(str), nb, o + l);
+  return potion_str2(P, PN_STR_PTR(str) + bo, be - bo);
 }
 /* index(STR, SUB [, POS]) / rindex: character positions, a NUL is an ordinary character */
 static PN p5_index(Potion *P, PN cl, PN self, PN str, PN sub, PN pos) {
@@ -564,20 +566,24 @@ static PN p5_chomp(Potion *P, PN cl, PN self) {
   if (rl == 0) { /* paragraph mode: all trailing newlines */
     k = n;
     while (k > 0 && PN_STR_PTR(self)[k - 1] == '\n') k--;
-  } else if (n >= rl && !memcmp(PN_STR_PTR(self) + n - rl, PN_STR_PTR(rs), rl)) k = n - rl;
+  } else if (n >= rl && !memcmp(PN_STR_PTR(self) + n - rl, PN_STR_PTR(rs), rl) &&
+             (n == rl || ((unsigned char)PN_STR_PTR(self)[n - rl] & 0xC0) != 0x80)) k = n - rl; /* at a character start */
   else k = n;
   if (k == n) { potion_define_global(P, PN_STR("$^CHOMPED"), PN_ZERO); return self; }
-  potion_define_global(P, PN_STR("$^CHOMPED"), PN_NUM(n - k));
+  { long rc = p5_u8_chars(PN_STR_PTR(self) + k, n - k); /* the number of characters removed */
+    potion_define_global(P, PN_STR("$^CHOMPED"), PN_NUM(rc)); }
   return PN_STRN(PN_STR_PTR(self), k);
 }
 /* substr($s, OFF, LEN) = R: the string with that part replaced (LEN nil: to the end); outside of the string it dies */
 static PN p5_substrset(Potion *P, PN cl, PN self, PN off, PN len, PN repl) {
-  long n = PN_STR_LEN(self), o, l;
+  long nb = PN_STR_LEN(self), n = p5_u8_chars(PN_STR_PTR(self), nb), o, l;
   PN r, out;
   char *buf;
   if (!p5_substr_range(n, off, len, &o, &l))
     return potion_send(P->lobby, PN_STR("die"), PN_STR("substr outside of string"));
   r = p5_tostr(P, repl);
+  { long bo = p5_u8_bytes(PN_STR_PTR(self), nb, o), be = p5_u8_bytes(PN_STR_PTR(self), nb, o + l); /* character offsets to bytes */
+    o = bo; l = be - bo; n = nb; }
   buf = (char *)malloc(n - l + PN_STR_LEN(r) + 1);
   if (!buf) potion_allocation_error();
   memcpy(buf, PN_STR_PTR(self), o);

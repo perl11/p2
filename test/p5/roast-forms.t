@@ -193,3 +193,5 @@ printf("[%s][%s][%s]\n", sprintf('%*2$d', 12, 3), sprintf('%2$*3$d %d', 12, 34, 
 binmode STDOUT, ":utf8"; printf("[%1.1s][%5s][%-4.1s][%.2s]\n", "\x{20ac}\x{20ac}", "\x{20ac}b", "\x{20ac}\x{20ac}", "abc");   #=> [€][   €b][€   ][ab]
 print join(" ", unpack("U0 (H2)*", chr(0x100))), "|", join(",", unpack("(A2)3", "aabbccdd")), "|", join(",", unpack("(a1 x)*", "a-b-c-")), "|", (chr(-1) eq "\x{FFFD}" ? 1 : 0), (chr("-2.5") eq chr(-1) ? 1 : 0), ord(chr(66.7)), "\n";   #=> c4 80|aa,bb,cc|a,b,c|1166
 my $ixa = "foo \x{1234}bar"; print index($ixa, "\x{1234}"), index($ixa, "bar"), rindex($ixa, "\x{1234}"), "|", index("a\0b\0c", "\0"), rindex("a\0b\0c", "\0"), "|", index("abc", "", 5), rindex("abc", "", -1), rindex("abcabc", "b", 3), "\n";   #=> 454|13|301
+binmode STDOUT, ":utf8"; my $sus = "a\x{1234}b\x{5678}c"; print substr($sus, 1, 1) eq "\x{1234}" ? "ok" : "no", substr($sus, -2), "|"; substr($sus, 2, 1) = "XY"; print $sus, "|", length($sus), "\n";   #=> ok噸c|aሴXY噸c|6
+{ local $/ = "\xd4"; my $chs = "N\xd4"; my $chr = chomp($chs); print "$chr ", length($chs), "\n"; }   #=> 1 1
