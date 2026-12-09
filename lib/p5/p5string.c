@@ -342,7 +342,16 @@ static PN p5_sprintf(Potion *P, PN cl, PN self, PN fmt, PN a, PN b, PN c, PN d, 
       p5_fmt_c(&out, spec, p5_fmt_dbl(P, v));
       break;
     }
-    default: p5buf_add(&out, dir, (size_t)(p - dir) + 1); break; /* an unknown conversion is kept as written */
+    default: /* an unknown conversion is kept as written */
+      p5buf_add(&out, dir, (size_t)(p - dir) + 1);
+      if (p5_warn_enabled(P)) {
+        char dbuf[64];
+        long off = (long)(p - PN_STR_PTR(fmt)); /* the warn handler may allocate: the collector moves the format */
+        snprintf(dbuf, sizeof dbuf, "Invalid conversion in sprintf: \"%.*s\"", (int)((p - dir) + 1 < 50 ? (p - dir) + 1 : 50), dir);
+        potion_send(P->lobby, PN_STR("warn"), potion_str(P, dbuf));
+        p = PN_STR_PTR(fmt) + off;
+      }
+      break;
     }
     p++;
   }
