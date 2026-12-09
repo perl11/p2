@@ -74,32 +74,46 @@ static PN p5_substr(Potion *P, PN cl, PN self, PN str, PN off, PN len) {
   }
   return potion_str2(P, PN_STR_PTR(str) + o, l);
 }
+/* character <-> byte positions of a UTF-8 string (a continuation byte 0x80-0xBF is no character start) */
+static long p5_u8_bytes(const char *s, long n, long chars) {
+  long i = 0;
+  if (chars <= 0) return 0;
+  while (i < n) { i++; while (i < n && ((unsigned char)s[i] & 0xC0) == 0x80) i++; if (--chars == 0) break; }
+  return i;
+}
+static long p5_u8_chars(const char *s, long bytes) {
+  long i, c = 0;
+  for (i = 0; i < bytes; i++) if (((unsigned char)s[i] & 0xC0) != 0x80) c++;
+  return c;
+}
+/* index(STR, SUB [, POS]) / rindex: character positions, a NUL is an ordinary character */
 static PN p5_index(Potion *P, PN cl, PN self, PN str, PN sub, PN pos) {
-  long n, o;
-  const char *f;
+  long n, m, o, i;
+  const char *s, *u;
   str = p5_tostr(P, str); sub = p5_tostr(P, sub);
   if (!PN_IS_STR(str) || !PN_IS_STR(sub)) return PN_NUM(-1);
-  n = (long)PN_STR_LEN(str);
+  s = PN_STR_PTR(str); u = PN_STR_PTR(sub);
+  n = (long)PN_STR_LEN(str); m = (long)PN_STR_LEN(sub);
   o = PN_IS_INT(pos) ? PN_INT(pos) : 0;
   if (o < 0) o = 0;
-  if (o > n) o = n;
-  f = strstr(PN_STR_PTR(str) + o, PN_STR_PTR(sub));
-  return PN_NUM(f ? f - PN_STR_PTR(str) : -1);
+  o = p5_u8_bytes(s, n, o);
+  for (i = o; i + m <= n; i++)
+    if (((unsigned char)s[i] & 0xC0) != 0x80 && !memcmp(s + i, u, m)) return PN_NUM(p5_u8_chars(s, i));
+  return PN_NUM(m == 0 ? p5_u8_chars(s, n) : -1);
 }
 static PN p5_rindex(Potion *P, PN cl, PN self, PN str, PN sub, PN pos) {
-  long n, m, o;
+  long n, m, o, i;
+  const char *s, *u;
   str = p5_tostr(P, str); sub = p5_tostr(P, sub);
   if (!PN_IS_STR(str) || !PN_IS_STR(sub)) return PN_NUM(-1);
+  s = PN_STR_PTR(str); u = PN_STR_PTR(sub);
   n = (long)PN_STR_LEN(str); m = (long)PN_STR_LEN(sub);
-  o = PN_IS_INT(pos) ? PN_INT(pos) : n - m;
-  if (m == 0) { /* empty matches everywhere: the clamped position (perl) */
-    if (o < 0) o = 0;
-    if (o > n) o = n;
-    return PN_NUM(o);
-  }
+  o = PN_IS_INT(pos) ? (PN_INT(pos) < 0 ? -1 : p5_u8_bytes(s, n, PN_INT(pos))) : n;
+  if (m == 0) /* empty matches everywhere: the clamped position (perl) */
+    return PN_NUM(o < 0 ? 0 : p5_u8_chars(s, o));
   if (o > n - m) o = n - m;
-  for (; o >= 0; o--)
-    if (!memcmp(PN_STR_PTR(str) + o, PN_STR_PTR(sub), m)) return PN_NUM(o);
+  for (i = o; i >= 0; i--)
+    if (((unsigned char)s[i] & 0xC0) != 0x80 && !memcmp(s + i, u, m)) return PN_NUM(p5_u8_chars(s, i));
   return PN_NUM(-1);
 }
 typedef struct { char *p; size_t len, cap; } p5buf;
