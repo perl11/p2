@@ -10,6 +10,62 @@
 #include <string.h>
 #include "p5.h"
 
+/* uc / lc / ucfirst / lcfirst / fc. ASCII letters always change; the other characters only in a string with a
+ * character beyond U+00FF, perl's utf8 flag approximated (a string of Latin-1 characters is a byte string there and
+ * keeps \xE9 / \xDF without `use feature 'unicode_strings'`). The full mappings: ß -> SS, İ -> i\x{307}. */
+struct p5case { unsigned cp; const char *s; };
+#include "p5case.h"
+static const char *p5case_find(const struct p5case *t, long n, unsigned long cp) {
+  long lo = 0, hi = n - 1;
+  while (lo <= hi) {
+    long mid = (lo + hi) / 2;
+    if (t[mid].cp == cp) return t[mid].s;
+    if (t[mid].cp < cp) lo = mid + 1; else hi = mid - 1;
+  }
+  return NULL;
+}
+enum { P5C_UPPER, P5C_LOWER, P5C_TITLE, P5C_FOLD };
+static PN p5_case(Potion *P, PN self, int kind, int first) {
+  long n = PN_STR_LEN(self), i = 0, o = 0, k;
+  int wide = 0;
+  char *buf;
+  PN out;
+  for (k = 0; k + 1 < n; k++) /* a character beyond U+00FF: a lead byte of 3 or more bytes, or 0xC4..0xDF */
+    if ((unsigned char)PN_STR_PTR(self)[k] >= 0xC4) { wide = 1; break; }
+  buf = malloc(n * 3 + 4);
+  if (!buf) potion_allocation_error();
+  while (i < n) {
+    const unsigned char *s = (const unsigned char *)PN_STR_PTR(self) + i;
+    long cl = s[0] < 0x80 ? 1 : s[0] >= 0xF0 ? 4 : s[0] >= 0xE0 ? 3 : s[0] >= 0xC0 ? 2 : 1;
+    if (i + cl > n) cl = n - i;
+    if (first && i > 0) { memcpy(buf + o, s, n - i); o += n - i; break; }
+    if (s[0] < 0x80) buf[o++] = kind == P5C_UPPER || kind == P5C_TITLE ? toupper(s[0]) : tolower(s[0]);
+    else {
+      const char *m = NULL;
+      if (wide && cl > 1) {
+        unsigned long cp = cl == 2 ? ((s[0] & 0x1F) << 6) | (s[1] & 0x3F)
+                         : cl == 3 ? ((s[0] & 0x0F) << 12) | ((s[1] & 0x3F) << 6) | (s[2] & 0x3F)
+                         : ((unsigned long)(s[0] & 0x07) << 18) | ((s[1] & 0x3F) << 12) | ((s[2] & 0x3F) << 6) | (s[3] & 0x3F);
+        m = kind == P5C_UPPER ? p5case_find(p5case_upper, sizeof p5case_upper / sizeof *p5case_upper, cp)
+          : kind == P5C_LOWER ? p5case_find(p5case_lower, sizeof p5case_lower / sizeof *p5case_lower, cp)
+          : kind == P5C_TITLE ? p5case_find(p5case_title, sizeof p5case_title / sizeof *p5case_title, cp)
+          : p5case_find(p5case_fold, sizeof p5case_fold / sizeof *p5case_fold, cp);
+      }
+      if (m) { size_t ml = strlen(m); buf = realloc(buf, n * 3 + 4 + o + ml); memcpy(buf + o, m, ml); o += (long)ml; }
+      else { memcpy(buf + o, s, cl); o += cl; }
+    }
+    i += cl;
+  }
+  out = PN_STRN(buf, o);
+  free(buf);
+  return out;
+}
+static PN p5_uc(Potion *P, PN cl, PN self) { return p5_case(P, self, P5C_UPPER, 0); }
+static PN p5_lc(Potion *P, PN cl, PN self) { return p5_case(P, self, P5C_LOWER, 0); }
+static PN p5_ucfirst(Potion *P, PN cl, PN self) { return p5_case(P, self, P5C_TITLE, 1); }
+static PN p5_lcfirst(Potion *P, PN cl, PN self) { return p5_case(P, self, P5C_LOWER, 1); }
+static PN p5_fc(Potion *P, PN cl, PN self, PN s) { s = p5_tostr(P, s); return PN_IS_STR(s) ? p5_case(P, s, P5C_FOLD, 0) : PN_STR(""); }
+
 /* ref($x): "ARRAY" (tuple), "HASH" (table), "CODE" (closure), "GLOB" (file handle), "" otherwise.
  * Registered on each of those vtables, so 'ref $x' self-chains. */
 static PN p5_ref(Potion *P, PN cl, PN self) {
@@ -1040,6 +1096,11 @@ void p5_string_init(Potion *P) {
   potion_method(P->lobby, "p5trcount", p5_trcount, 0);
   potion_method(str_vt, "p5chomp", p5_chomp, 0);
   potion_method(str_vt, "p5chop", p5_chop, 0);
+  potion_method(str_vt, "uc", p5_uc, 0);
+  potion_method(str_vt, "lc", p5_lc, 0);
+  potion_method(str_vt, "ucfirst", p5_ucfirst, 0);
+  potion_method(str_vt, "lcfirst", p5_lcfirst, 0);
+  potion_method(P->lobby, "fc", p5_fc, "s=o");
   potion_method(P->lobby, "p5utf8encode", p5_utf8_encode, "s=o");
   potion_method(P->lobby, "p5utf8decode", p5_utf8_decode, "s=o");
   potion_method(P->lobby, "utf8::encode", p5_utf8_encode, "s=o");
