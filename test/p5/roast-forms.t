@@ -263,3 +263,4 @@ sub evg_f { my ($evg_a, @evg_r) = @_; $evg_a = "inner"; eval q{$evg_z = 7}; }
 { sub ecl_s { my $c = caller; my ($p) = caller; "$c$p" } my $ecx = 'xyz'; 'cde' =~ /[^ab]*/; $ecx =~ //; my $ecs = 0; $ecs += $_ for ((10, 2..4, 1)); print ecl_s(), " $& $ecs ", join(",", unpack("C*", pack("U0a*", "ab"))), "\n"; }   #=> mainmain xyz 20 97,98
 { my ($ela, $elb) = eval { map { $_ * 2 } 1, 2 }; my $epk = eval { pack "h<" }; my @eup = unpack("C # a comment
   C", "AB"); print "$ela $elb ", ($@ =~ /^'<' allowed only after types/ ? "err" : "no:$@"), " @eup\n"; }   #=> 2 4 err 65 66
+{ ($lva, $lvb[1], $lvc{2}, $lvd) = (1, 2, 3, 4); @lvh = 1+2+3; print "$lva $lvb[1] $lvc{2} $lvd @lvh\n"; }   #=> 1 2 3 4 6

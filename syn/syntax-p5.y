@@ -1493,6 +1493,7 @@ static PN p5_while_assign_cond(Potion *P, long lineno, PN line, PN l, PN e) {
   return cnd;
 }
 /* one `target = value` of a list assignment: an element target ($h{k}, $a[i]) needs p5_fix_assign (the put message) as in `$h{k} = v` */
+static void p5_viv_store(PN container);
 static PN p5_aa_asg(Potion *P, long lineno, PN line, PN v, PN value) {
   PN a;
   /* a list item wraps the element read once more: EXPR[ EXPR[%ENV, at(k)] ] */
@@ -1513,6 +1514,9 @@ static PN p5_aa_asg(Potion *P, long lineno, PN line, PN v, PN value) {
                PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
     }
   }
+  { PN e = v; /* ($a, $b[1]) = ..: @b exists from the start */
+    while (PN_IS_PTR(e) && PN_VTYPE(e) == PN_TSOURCE && PN_PART(e) == AST_EXPR && PN_IS_TUPLE(PN_S(e, 0)) && PN_TUPLE_LEN(PN_S(e, 0)) == 1) e = PN_TUPLE_AT(PN_S(e, 0), 0);
+    if (PN_IS_PTR(e) && PN_VTYPE(e) == PN_TSOURCE && PN_PART(e) == AST_MSG && PN_S(e, 1) != PN_NIL) p5_viv_store(PN_S(e, 0)); }
   a = potion_source(P, AST_ASSIGN, v, value, PN_NIL, lineno, line);
   if (PN_IS_PTR(v) && PN_VTYPE(v) == PN_TSOURCE &&
       ((PN_PART(v) == AST_MSG && PN_S(v, 1) != PN_NIL) || (PN_PART(v) == AST_EXPR && PN_IS_TUPLE(PN_S(v, 0)) && PN_TUPLE_LEN(PN_S(v, 0)) >= 2) ||
@@ -3239,6 +3243,7 @@ static PN p5_fix_assign(Potion *P, long lineno, PN line, PN n) {
     while (PN_IS_PTR(r) && PN_VTYPE(r) == PN_TSOURCE && PN_PART(r) == AST_EXPR && PN_IS_TUPLE(PN_S(r, 0)) && PN_TUPLE_LEN(PN_S(r, 0)) == 1)
       r = PN_TUPLE_AT(PN_S(r, 0), 0);
     konst = PN_IS_PTR(r) && PN_VTYPE(r) == PN_TSOURCE && PN_PART(r) == AST_VALUE && PN_S(r, 0) != PN_NIL && !PN_IS_TUPLE(PN_S(r, 0));
+    if (PN_IS_PTR(r) && PN_VTYPE(r) == PN_TSOURCE && ((PN_PART(r) >= AST_CMP && PN_PART(r) <= AST_POW) || PN_PART(r) == AST_NOT)) konst = 1; /* @a = 1+2+3: a scalar operator */
     if (PN_IS_PTR(r) && PN_VTYPE(r) == PN_TSOURCE && PN_PART(r) == AST_EXPR && PN_IS_TUPLE(PN_S(r, 0)) && PN_TUPLE_LEN(PN_S(r, 0)) == 2) {
       PN i0 = PN_TUPLE_AT(PN_S(r, 0), 0), i1 = PN_TUPLE_AT(PN_S(r, 0), 1);   /* @a = COND ? X : $s: a scalar branch is one element */
       if (PN_IS_PTR(i0) && PN_VTYPE(i0) == PN_TSOURCE && PN_PART(i0) == AST_MSG && PN_S(i0, 0) == PN_if &&
@@ -6978,16 +6983,20 @@ static PN p5_scalar_ref(Potion *P, long lineno, PN line, PN var) {
 
 /* @a[1,2] / @h{'a','b'}: the index list is the receiver, the container the argument.
  * VALUES (not nil) makes it the assignment @a[1,2] = LIST: INDICES.p5sliceset(container, values) */
-static PN p5_slice_op(Potion *P, long lineno, PN line, PN container, PN items, PN values) {
-  PN lst = potion_source(P, AST_LIST, items, PN_NIL, PN_NIL, lineno, line);
-  if (values != PN_NIL && PN_IS_STR(container) && PN_STR_LEN(container) < 32 && (PN_STR_PTR(container)[0] == '@' || PN_STR_PTR(container)[0] == '%') &&
+/* a store into an element or slice of the array/hash CONTAINER (a name) the program has not created yet:
+   it exists from the start (as for push) */
+static void p5_viv_store(PN container) {
+  if (PN_IS_STR(container) && PN_STR_LEN(container) < 32 && (PN_STR_PTR(container)[0] == '@' || PN_STR_PTR(container)[0] == '%') &&
       p5_viv_depth > 0 && !p5_is_session(container) && !strstr(PN_STR_PTR(container), "::") && !p5_repl_special("@", PN_STR_PTR(container) + 1)) {
-    /* @a[1, 2] = LIST on an array the program has not created yet: it exists from the start (as for push) */
     int vi, have = 0;
     for (vi = 0; vi < p5_viv_n && !have; vi++) if (!strcmp(p5_viv[vi], PN_STR_PTR(container))) have = 1;
     for (vi = 0; vi < p5_lex_n && !have; vi++) if (!strcmp(p5_lex_name(vi), PN_STR_PTR(container))) have = 1; /* a `my @a` */
     if (!have) p5_viv_add(PN_STR_PTR(container));
   }
+}
+static PN p5_slice_op(Potion *P, long lineno, PN line, PN container, PN items, PN values) {
+  PN lst = potion_source(P, AST_LIST, items, PN_NIL, PN_NIL, lineno, line);
+  if (values != PN_NIL) p5_viv_store(container); /* @a[1, 2] = LIST */
   PN cont = potion_source(P, AST_EXPR,
               PN_TUP(potion_source(P, AST_MSG, container, PN_NIL, PN_NIL, lineno, line)),
               PN_NIL, PN_NIL, lineno, line);
