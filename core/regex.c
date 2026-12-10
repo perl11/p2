@@ -243,6 +243,35 @@ static char *rx_fix_backrefs(const char *p, size_t n, size_t *outn) {
   return o;
 }
 
+/* X{5,2}: in perl a quantifier whose numbers are out of order never matches, PCRE2 refuses it. The copy with
+ * X{0}(?!) for it, NULL if there is none */
+static char *rx_fix_quant(const char *p, size_t n, size_t *outn) {
+  char *o = malloc(n * 4 + 8);
+  size_t i = 0, k = 0;
+  int cls = 0, changed = 0;
+  if (!o) return NULL;
+  while (i < n) {
+    if (p[i] == '\\' && i + 1 < n) { o[k++] = p[i++]; o[k++] = p[i++]; continue; }
+    if (cls) { if (p[i] == ']') cls = 0; o[k++] = p[i++]; continue; }
+    if (p[i] == '[') { cls = 1; o[k++] = p[i++]; if (i < n && p[i] == '^') o[k++] = p[i++]; if (i < n && p[i] == ']') o[k++] = p[i++]; continue; }
+    if (p[i] == '{' && i + 1 < n && isdigit((unsigned char)p[i + 1])) {
+      size_t j = i + 1;
+      long a = 0, b = 0;
+      while (j < n && isdigit((unsigned char)p[j])) a = a * 10 + (p[j++] - '0');
+      if (j < n && p[j] == ',' && j + 1 < n && isdigit((unsigned char)p[j + 1])) {
+        j++;
+        while (j < n && isdigit((unsigned char)p[j])) b = b * 10 + (p[j++] - '0');
+        if (j < n && p[j] == '}' && b < a) { memcpy(o + k, "{0}(?!)", 7); k += 7; i = j + 1; changed = 1; continue; }
+      }
+    }
+    o[k++] = p[i++];
+  }
+  if (!changed) { free(o); return NULL; }
+  o[k] = 0;
+  *outn = k;
+  return o;
+}
+
 /* the pattern being compiled, and the last one that matched: perl's empty pattern // is the last
    successful pattern (potion_regex_last, the p5 match natives) */
 static PN rx_cur_pat, rx_last_ok;
@@ -263,7 +292,7 @@ static pcre2_code *potion_regex_compile_code(Potion *P, PN pattern,
                         options | PCRE2_UTF | PCRE2_UCP | PCRE2_DUPNAMES, /* perl allows (?<A>..)..(?<A>..) */
                         &code, &offset, NULL);
   if (regex == NULL && (code == PCRE2_ERROR_CLASS_INVALID_RANGE || code == PCRE2_ERROR_INVALID_AFTER_PARENS_QUERY ||
-                        code == PCRE2_ERROR_BAD_SUBPATTERN_REFERENCE)) {
+                        code == PCRE2_ERROR_BAD_SUBPATTERN_REFERENCE || code == PCRE2_ERROR_QUANTIFIER_OUT_OF_ORDER)) {
     /* perl syntax PCRE2 rejects: a fixed copy, maybe twice (both kinds) */
     char *cur = NULL;
     size_t cn = PN_STR_LEN(pattern);
@@ -274,7 +303,8 @@ static pcre2_code *potion_regex_compile_code(Potion *P, PN pattern,
       const char *src = cur ? cur : PN_STR_PTR(pattern);
       char *fixed = code2 == PCRE2_ERROR_CLASS_INVALID_RANGE ? rx_fix_ranges(src, cn, &fn)
                   : code2 == PCRE2_ERROR_INVALID_AFTER_PARENS_QUERY ? rx_fix_flags(src, cn, &fn)
-                  : code2 == PCRE2_ERROR_BAD_SUBPATTERN_REFERENCE ? rx_fix_backrefs(src, cn, &fn) : NULL;
+                  : code2 == PCRE2_ERROR_BAD_SUBPATTERN_REFERENCE ? rx_fix_backrefs(src, cn, &fn)
+                  : code2 == PCRE2_ERROR_QUANTIFIER_OUT_OF_ORDER ? rx_fix_quant(src, cn, &fn) : NULL;
       if (!fixed) break;
       free(cur);
       cur = fixed; cn = fn;
