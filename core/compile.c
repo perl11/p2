@@ -1719,11 +1719,8 @@ PN potion_source_load(Potion *P, PN cl, PN buf) {
     } else if (PN_IS_DBL(val)) { \
       /* no allocation here: a collection would move the output buffer under start/ptr */ \
       char dbuf[400]; \
-      int dlen = snprintf(dbuf, sizeof dbuf, "%.16f", ((struct PNDouble *)val)->value); \
+      int dlen = snprintf(dbuf, sizeof dbuf, "%.17g", ((struct PNDouble *)val)->value); /* round trips, also 1e-102 (%.16f was 0) */ \
       PN count; \
-      while (dlen > 0 && dbuf[dlen - 1] == '0') dlen--; \
-      if (dbuf[dlen - 1] == '.') dlen++; \
-      dbuf[dlen] = '\0'; \
       count = (((PN)dlen+1) << 4) | 2; \
       WRITE_PN(count, ptr); \
       PN_MEMCPY_N(ptr, dbuf, char, dlen); \

@@ -26,8 +26,12 @@ PN potion_double(Potion *P, double v) {
 
 /// Convert string to double
 PN potion_strtod(Potion *P, char *str, int len) {
-  char *ptr = str + len;
-  return potion_double(P, strtod(str, &ptr));
+  char buf[512]; /* the text is not NUL terminated after LEN (bytecode constants, parser text): strtod would read on */
+  if (len < 0) len = 0;
+  if (len >= (int)sizeof buf) len = sizeof buf - 1;
+  memcpy(buf, str, (size_t)len);
+  buf[len] = '\0';
+  return potion_double(P, strtod(buf, NULL));
 }
 /**\memberof PNNumber
   "**" method.
