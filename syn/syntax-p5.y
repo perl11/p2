@@ -8313,6 +8313,9 @@ assigndecl0 =
       | p:slicepair assign r:list !(- [\[?])           # @a[1,2] = LIST; @h{qw(a b)} = LIST
           { PN f = p5_flatten_multi(P, G->lineno, P->line, r); PN rhs = f != r ? f : p5_flatten1(P, r);
             $$ = p5_slice_op(P, G->lineno, P->line, PN_TUPLE_AT(p, 0), PN_TUPLE_AT(p, 1), rhs) }
+      | p:slicepair assign !'(' e:eqs -           # @a[1,2] = @b / = @a[2,1] / = f(): the list of the value
+          { $$ = p5_slice_op(P, G->lineno, P->line, PN_TUPLE_AT(p, 0), PN_TUPLE_AT(p, 1),
+                   PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5aslist"), PN_AST(LIST, PN_TUP(p5_listctx(P, e))))))) }
       | MY? l:listvar d:declattrs assign r:list !(- [\[?])       { PN f, rhs; p5_sub_global(PN_S(l, 0)); p5_list_assigns(P, PN_S(r, 0)); f = p5_flatten_multi(P, G->lineno, P->line, r); rhs = p5_copy_rhs(P, l, f != r ? f : p5_flatten1(P, r)); $$ = p5_isa_assign(P, G->lineno, P->line, l, rhs, PN_AST2(ASSIGN, l, rhs)) }   # not `@a = (COND) ? X : Y`; @a = (1, $x = 5): the item assigns
       | MY? l:hashvar d:declattrs assign r:list !(- [\[?])
           { PN m = PN_AST(MSG, PN_STR("table")), fm;
@@ -8445,6 +8448,8 @@ assigndecl0 =
       | c:elemchain assign e:eqs -  { $$ = p5_elem_chain(P, G->lineno, P->line, c, p5_unparen(P, e)) }
       | MY? lv:lexglobal assign '(' - ')' - assign r:cond-rhs -   # $n = () = LIST: the element count
           { $$ = PN_AST2(ASSIGN, lv, p5_aasign_count(P, G->lineno, P->line, PN_AST(LIST, PN_TUP0()), r)) }
+      | MY? lv:lexglobal assign '(' - &('(' - !')') l:list - assign r:cond-rhs - ')' -   # $n = (($a, $b) = LIST): the count of the right side
+          { $$ = PN_AST2(ASSIGN, lv, p5_aasign_count(P, G->lineno, P->line, l, r)) }
       | l:lexglobal d:declattrs assign e:sets -  { PN asg = PN_AST2(ASSIGN, l, p5_split_scalar(P, G->lineno, P->line, l, p5_scalar_rhs(P, G->lineno, P->line, l, e))); if (!p5_lex_my) p5_top_scalar(asg); $$ = p5_fix_assign(P, G->lineno, P->line, asg) }  # sets: $a = $b = 0, my $x :attr = 0
       | l:global assign r:list      { YY_ERROR("** Assignment error") } # @x = () nyi
 
