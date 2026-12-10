@@ -271,3 +271,4 @@ sub evg_f { my ($evg_a, @evg_r) = @_; $evg_a = "inner"; eval q{$evg_z = 7}; }
 { print join(",", ("b" =~ /^(?(1)a|b)$/) ? 1 : 0, ("A" =~ /^\101$/) ? 1 : 0, ("aa" =~ /^(a)\1$/) ? 1 : 0), "\n"; }   #=> 1,1,1
 { print "ABC" =~ /((def){37,17})?ABC/ ? "$&\n" : "no\n"; }   #=> ABC
 { sub sh_s { wantarray ? 1 : 2 } sub sh_i { my $a = wantarray ? sh_s() : sh_s(); $a } sub sh_f { my $x = shift(); my $y = pop(); "$x$y" } my @shb = sh_i(); print sh_f(1, 2, 3), " @shb\n"; }   #=> 13 2
+{ sub el_g { return () } sub el_h { return } sub el_e {} my @elx = el_h(); my @ely = el_e(); print join(",", (el_g() ? "t" : "f"), scalar(@elx), scalar(@ely), (defined(el_h()) ? "d" : "u"), (el_h() // "dor"), "x" . el_h()), "\n"; }   #=> f,0,0,u,dor,x

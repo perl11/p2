@@ -254,6 +254,7 @@ static PN p5_join_items(Potion *P, PN cl, PN self) {
 /* a string/undef/bool receiver in numeric context: parse its numeric prefix */
 static PN p5_numify(Potion *P, PN n) {
   if (PN_IS_INT(n)) return n;
+  if (p5_is_listret(n)) return p5_numify(P, p5_listret_scalar(n)); /* f() + 1: a sub's list result in scalar context */
   if (PN_IS_PTR(n) && PN_IS_STR(n)) {
     char *e;
     const char *str = PN_STR_PTR(n);

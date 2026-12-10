@@ -3902,6 +3902,7 @@ static int p5_dor_n;
 static PN p5_defor(Potion *P, long lineno, PN line, PN a, PN b) {
   PN nil, cond, thn, els, mif, mel, tmp = PN_NIL, first = a;
   int simple;
+  if (p5_is_callish(a)) a = p5_want_wrap(P, lineno, line, a); /* f() // 1: scalar context, an empty list result is undef */
   if (PN_IS_PTR(a) && PN_VTYPE(a) == PN_TSOURCE && PN_PART(a) == AST_VALUE) /* `undef // 2`: a bare constant compares wrongly */
     a = potion_source(P, AST_EXPR, PN_TUP(a), PN_NIL, PN_NIL, lineno, line);
   simple = PN_IS_PTR(a) && PN_VTYPE(a) == PN_TSOURCE &&
@@ -4525,8 +4526,8 @@ static PN p5_sub_proto(Potion *P, long lineno, PN line, PN body) {
   PN sig = PN_TUP0(), args = PN_TUP0(), stmts, call, assign;
   int i;
   char nm[16];
-  if (PN_S(body, 0) == PN_NIL || (PN_IS_TUPLE(PN_S(body, 0)) && PN_TUPLE_LEN(PN_S(body, 0)) == 0)) /* sub f {}: returns undef */
-    body = potion_source(P, AST_BLOCK, PN_TUP(potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_VALUE, PN_NIL, PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
+  if (PN_S(body, 0) == PN_NIL || (PN_IS_TUPLE(PN_S(body, 0)) && PN_TUPLE_LEN(PN_S(body, 0)) == 0)) /* sub f {}: the empty list (undef in scalar context) */
+    body = potion_source(P, AST_BLOCK, PN_TUP(p5_listret_wrap(P, lineno, line, potion_source(P, AST_LIST, PN_NIL, PN_NIL, PN_NIL, lineno, line), 1)), PN_NIL, PN_NIL, lineno, line);
   else body = p5_listret_last(P, lineno, line, body);
   if (p5_want_used && PN_S(body, 0) != PN_NIL && PN_IS_TUPLE(PN_S(body, 0))) { /* my $__wa = the caller's context */
     PN caps[PN_AST_CAPS];
@@ -4838,6 +4839,7 @@ static PN p5_cond(Potion *P, long lineno, PN line, PN e) {
         u = potion_source(P, AST_NEQ, u, potion_source(P, AST_VALUE, PN_NIL, PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line);
     }
   }
+  if (p5_is_callish(u)) return p5_want_wrap(P, lineno, line, u); /* if (f()): scalar context, an empty list result is false */
   return u;
 }
 /* local $h{k} OP= EXPR: the element is localized (its new value is undef), then `$h{k} = $h{k} OP EXPR` runs */
@@ -4931,6 +4933,7 @@ static PN p5_preinc_assign(Potion *P, long lineno, PN line, PN e) {
  * The assignment sits under (..) / EXPR wrappers; p5_cond rewrites the ASSIGN node in place. */
 static PN p5_defined_arg(Potion *P, long lineno, PN line, PN e) {
   PN u = p5_unparen(P, e);
+  if (p5_is_callish(u)) return p5_want_wrap(P, lineno, line, u); /* defined(f()): scalar context, an empty list result is undef */
   while (PN_IS_PTR(u) && PN_VTYPE(u) == PN_TSOURCE && (PN_PART(u) == AST_EXPR || PN_PART(u) == AST_LIST) && PN_IS_TUPLE(PN_S(u, 0)) &&
          PN_TUPLE_LEN(PN_S(u, 0)) == 1)
     u = PN_TUPLE_AT(PN_S(u, 0), 0);
@@ -8258,8 +8261,10 @@ returnstmt = RETURN !(("if" | "unless" | "for" | "foreach" | "while" | "until") 
                      PN_AST2(MSG, PN_STR("p5callv"), PN_AST(LIST, PN_TUP(PN_AST(EXPR, PN_TUP(PN_AST(MSG, PN_STR("@_"))))))));
                  PN_SRC(m)->a[1] = PN_SRC(PN_AST(LIST, PN_TUP(PN_AST(EXPR, call)))); PN_TOUCH(m);
                  $$ = PN_AST(EXPR, PN_TUP(m)) }
-           | RETURN -
-               { $$ = PN_AST(EXPR, PN_TUP(PN_AST(MSG, PN_return))) }
+           | RETURN -   # return;: the empty list (undef in scalar context)
+               { PN m = PN_AST(MSG, PN_return);
+                 PN_SRC(m)->a[1] = PN_SRC(PN_AST(LIST, PN_TUP(p5_listret_wrap(P, G->lineno, P->line, PN_AST(LIST, PN_NIL), 1)))); PN_TOUCH(m);
+                 $$ = PN_AST(EXPR, PN_TUP(m)) }
 
 assigndecl = a:assigndecl0 { $$ = p5_tie_aggr(P, G->lineno, P->line, p5_aref_assign(P, G->lineno, P->line, a)) }
 assigndecl0 =

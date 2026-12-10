@@ -1135,8 +1135,9 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   the list whose uniq is `P5_LISTUNIQ`, so it is told apart from an array reference (`[..]`, `\@a`, `return $r`).
   join, print, `@_` (`p5args`), `p5ext` (list literals with a sub call item: `p5_flatten_multi`), hashes from lists and
   foreach and sub call arguments (`p5_spread_call`) splice it; `@a = f()` (`p5aslist`) takes it over and unmarks it.
-  In scalar context (`$n = f()`, `scalar(f())`: `p5wantend`) a `(a, b)` list (`P5_LISTUNIQ_C`) is its last element,
-  another list its count. `map { [..] } LIST` is `p5mapr` (the block value is no list to flatten). Open: the
+  In scalar context (`$n = f()`, `scalar(f())`, conditions, `defined(f())`, `f() // x`: `p5wantend`; strings and
+  numbers: `p5_tostr`, `p5_numify`) a `(a, b)` list (`P5_LISTUNIQ_C`) is its last element, another list its count;
+  `return;` and an empty sub body return the empty list (undef in scalar context). `map { [..] } LIST` is `p5mapr` (the block value is no list to flatten). Open: the
   arguments of natives, `[f(), 1]`, `return %h`, other scalar contexts (`f() + 1`, `if (f())`).
 - **p5 builtins** `lc uc reverse substr index rindex join sprintf` exist
   (`core/string.c`, byte oriented; `sprintf` is `p5_sprintf` in `lib/p5/p5string.c`: `%c %s %d %i %u %o %x %X %b %B %e %f %g`,
