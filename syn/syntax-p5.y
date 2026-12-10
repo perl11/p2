@@ -1550,6 +1550,11 @@ static int p5_is_my_term(PN s) {
   return 0;
 }
 static int p5_isa_dyn;
+/* the file level variables (no `my`) of a main program that has an eval STRING: created at its start and registered
+ * with their references (p5evglobals), so that the string sees and assigns them (lib/p5/p5eval.c) */
+static int p5_eval_used, p5_mainvars_n, p5_mainparse;
+static int p5_parse_depth;
+static char p5_mainvars[512][64];
 static void p5_sub_global(PN name);
 static PN p5_flatten_multi(Potion *P, long lineno, PN line, PN list_ast);
 static PN p5_aasign(Potion *P, long lineno, PN line, PN lhs, PN r) {
@@ -1776,6 +1781,8 @@ static void p5_decl_cb(Potion *P, PN t, void *ud) {
   int i;
   if (PN_PART(t) != AST_ASSIGN || PN_S(t, 2) != PN_NIL) return;
   l = PN_S(t, 0);
+  while (PN_IS_PTR(l) && PN_VTYPE(l) == PN_TSOURCE && PN_PART(l) == AST_EXPR && PN_IS_TUPLE(PN_S(l, 0)) && PN_TUPLE_LEN(PN_S(l, 0)) == 1)
+    l = PN_TUPLE_AT(PN_S(l, 0), 0); /* my ($a, @b) = ..: the targets of the list assignment */
   if (!(PN_IS_PTR(l) && PN_VTYPE(l) == PN_TSOURCE && PN_PART(l) == AST_MSG && PN_S(l, 1) == PN_NIL && PN_IS_STR(PN_S(l, 0)))) return;
   for (i = 0; i < p5_declp_n; i++)
     if (!dm->done[i] && !strcmp(p5_declp[i], PN_STR_PTR(PN_S(l, 0)))) {
@@ -2466,6 +2473,16 @@ static PN p5_vn(Potion *P, const char *sigil, PN name) {
   if (!strncmp(nm, "main::", 6) && nm[6]) nm += 6; /* $main::x is the global $x */
   else if (nm[0] == ':' && nm[1] == ':' && nm[2]) nm += 2;
   len = snprintf(buf, sizeof buf, "%s%s", sigil, nm);
+  if (p5_eval_used && p5_mainparse && !in_my && !p5_repl && p5_subnest == 0 && p5_parse_depth == 1 && len < 64 && p5_mainvars_n < 512 &&
+      (sigil[0] == '$' || sigil[0] == '@' || sigil[0] == '%') && !strstr(buf, "::") && !p5_repl_special(sigil, buf + 1) &&
+      strcmp(buf, "$a") && strcmp(buf, "$b")) {
+    int i;
+    for (i = 0; i < p5_lex_n; i++) if (!p5_lex_pend[i] && !strcmp(p5_lex_names[i], buf)) break;
+    if (i == p5_lex_n) {
+      for (i = 0; i < p5_mainvars_n; i++) if (!strcmp(p5_mainvars[i], buf)) break;
+      if (i == p5_mainvars_n) strcpy(p5_mainvars[p5_mainvars_n++], buf);
+    }
+  }
   return potion_str2(P, buf, len);
 }
 /* NAME qualified with the current package (a name with :: stays) */
@@ -2956,9 +2973,11 @@ static void p5_viv_begin(Potion *P) {
  * in this parse, in front of the program */
 static int p5_parse_depth;
 static PN p5_viv_prologue(Potion *P, PN stmts) {
-  PN pre = PN_TUP0();
+  PN pre = PN_TUP0(), mv_refs = PN_TUP0();
+  int mainvars = p5_eval_used && p5_mainparse && p5_mainvars_n > 0 && p5_parse_depth == 1 && !p5_repl && p5_viv_depth == 1;
   p5_subnest_restore(P);
   p5_pkg_restore(); p5_hh_restore(P);
+  if (mainvars) { int m; for (m = 0; m < p5_mainvars_n; m++) p5_viv_once(p5_mainvars[m]); } /* they exist from the start */
   int i, base = p5_viv_depth > 0 ? p5_viv_base[--p5_viv_depth] : 0;
   long n = PN_IS_TUPLE(stmts) ? (long)PN_TUPLE_LEN(stmts) : 0;
   for (i = base; i < p5_viv_n; i++) {
@@ -2971,6 +2990,22 @@ static PN p5_viv_prologue(Potion *P, PN stmts) {
     pre = PN_PUSH(pre, potion_source(P, AST_ASSIGN, lhs, init, PN_NIL, 1, P->line));
   }
   p5_viv_n = base;
+  if (mainvars) { /* p5evglobals("$x @a ..", (\$x, @a, ..)): eval STRING binds them (lib/p5/p5eval.c) */
+    char *names = malloc((size_t)p5_mainvars_n * 65 + 1);
+    size_t nl = 0;
+    int m;
+    if (!names) potion_allocation_error();
+    for (m = 0; m < p5_mainvars_n; m++) {
+      PN var = potion_source(P, AST_MSG, PN_STR(p5_mainvars[m]), PN_NIL, PN_NIL, 1, P->line);
+      nl += sprintf(names + nl, "%s%s", nl ? " " : "", p5_mainvars[m]);
+      mv_refs = PN_PUSH(mv_refs, p5_mainvars[m][0] == '$' ? p5_scalar_ref(P, 1, P->line, var) : var);
+    }
+    pre = PN_PUSH(pre, potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5evglobals"),
+            potion_source(P, AST_LIST, PN_PUSH(PN_TUP(potion_source(P, AST_VALUE, potion_str2(P, names, nl), PN_NIL, PN_NIL, 1, P->line)),
+              potion_source(P, AST_LIST, mv_refs, PN_NIL, PN_NIL, 1, P->line)), PN_NIL, PN_NIL, 1, P->line), PN_NIL, 1, P->line)), PN_NIL, PN_NIL, 1, P->line));
+    free(names);
+    p5_mainvars_n = 0;
+  }
   if (p5_isa_dyn)
     pre = PN_PUSH(pre, potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5isalive"),
             potion_source(P, AST_LIST, PN_TUP0(), PN_NIL, PN_NIL, 1, P->line), PN_NIL, 1, P->line)), PN_NIL, PN_NIL, 1, P->line));
@@ -6428,6 +6463,20 @@ static PN p5_chomp(Potion *P, long lineno, PN line, PN var) {
   return potion_source(P, AST_OR, potion_source(P, AST_AND, asg, g1, PN_NIL, lineno, line), g2, PN_NIL, lineno, line);
 }
 /* chop's value is the removed character (p5chop leaves it in $^CHOPPED): (var = var->p5chop) && G || G */
+static PN p5_chop(Potion *P, long lineno, PN line, PN v);
+static PN p5_chomp(Potion *P, long lineno, PN line, PN v);
+/* chop($a, $b, @c) / chomp(..): each variable in turn (arrays and hashes as a whole) */
+static PN p5_chop_list(Potion *P, long lineno, PN line, PN first, PN rest, int chomp) {
+  PN seq = PN_TUP(chomp ? p5_chomp(P, lineno, line, first) : p5_chop(P, lineno, line, first));
+  PN_SIZE i;
+  for (i = 0; PN_IS_TUPLE(rest) && i < PN_TUPLE_LEN(rest); i++) {
+    PN v = PN_TUPLE_AT(rest, i);
+    while (PN_IS_PTR(v) && PN_VTYPE(v) == PN_TSOURCE && PN_PART(v) == AST_EXPR && PN_IS_TUPLE(PN_S(v, 0)) && PN_TUPLE_LEN(PN_S(v, 0)) == 1)
+      v = PN_TUPLE_AT(PN_S(v, 0), 0);
+    seq = PN_PUSH(seq, potion_source(P, AST_EXPR, PN_TUP(chomp ? p5_chomp(P, lineno, line, v) : p5_chop(P, lineno, line, v)), PN_NIL, PN_NIL, lineno, line));
+  }
+  return potion_source(P, AST_BLOCK, seq, PN_NIL, PN_NIL, lineno, line);
+}
 static PN p5_chop(Potion *P, long lineno, PN line, PN var) {
   PN asg = p5_chompx(P, lineno, line, var, "p5chop");
   PN g1 = potion_source(P, AST_MSG, PN_STR("$^CHOPPED"), PN_NIL, PN_NIL, lineno, line);
@@ -8605,6 +8654,7 @@ expr = o:fhop - "STDERR" !utfw - l:listexprs
     | "chop" !utfw - '(' - e:elemlike - ')' -   { $$ = p5_chomp_elem(P, G->lineno, P->line, e, 0) }
     | "chop" !utfw - e:elemlike                 { $$ = p5_chomp_elem(P, G->lineno, P->line, e, 0) }
     | "chop" !utfw - '(' - l:listvar - ')' -   { $$ = p5_chop(P, G->lineno, P->line, l) }
+    | "chop" !utfw - '(' - s:plainscalar - comma - l:listexprs - ')' -   { $$ = p5_chop_list(P, G->lineno, P->line, s, l, 0) }   # chop($a, $b): each one
     | "chop" !utfw - '(' - s:plainscalar ')' -   { $$ = p5_chop(P, G->lineno, P->line, s) }
     | "chop" !utfw - s:plainscalar               { $$ = p5_chop(P, G->lineno, P->line, s) }
     | "chomp" !utfw - '(' - ')' -   { $$ = p5_chomp(P, G->lineno, P->line, PN_AST(MSG, PN_STR("$_"))) }
@@ -8614,6 +8664,7 @@ expr = o:fhop - "STDERR" !utfw - l:listexprs
     | "chomp" !utfw - '(' - e:elemlike - ')' -   { $$ = p5_chomp_elem(P, G->lineno, P->line, e, 1) }
     | "chomp" !utfw - e:elemlike                 { $$ = p5_chomp_elem(P, G->lineno, P->line, e, 1) }
     | "chomp" !utfw - '(' - l:listvar - ')' -   { $$ = p5_chomp(P, G->lineno, P->line, l) }
+    | "chomp" !utfw - '(' - s:plainscalar - comma - l:listexprs - ')' -   { $$ = p5_chop_list(P, G->lineno, P->line, s, l, 1) }
     | "chomp" !utfw - '(' - s:plainscalar ')' -   { $$ = p5_chomp(P, G->lineno, P->line, s) }
     | "chomp" !utfw - s:plainscalar               { $$ = p5_chomp(P, G->lineno, P->line, s) }
     | e:blockeval              { $$ = e }
@@ -10417,6 +10468,9 @@ PN p2_parse(Potion *P, PN code, char *filename) {
   p5_ofs_used = strstr(PN_STR_PTR(code), "$,") != NULL;
   p5_want_used = strstr(PN_STR_PTR(code), "wantarray") != NULL;
   p5_caller_used = strstr(PN_STR_PTR(code), "caller") != NULL;
+  int old_mainparse = p5_mainparse;
+  p5_mainparse = p5_parse_depth == 0 && filename && filename[0] != '<'; /* the program itself: not an eval string, a snippet, a required file */
+  if (p5_mainparse) { p5_eval_used = strstr(PN_STR_PTR(code), "eval") != NULL; p5_mainvars_n = 0; }
   p5_isa_dyn = strstr(PN_STR_PTR(code), "ISA") && (strstr(PN_STR_PTR(code), "local @") || strstr(PN_STR_PTR(code), "local *") || strstr(PN_STR_PTR(code), "$#"));
   p5_pos_used = p5_mentions_pos(PN_STR_PTR(code));
   p5_lsep_used = strstr(PN_STR_PTR(code), "$\"") != NULL;
@@ -10454,7 +10508,7 @@ PN p2_parse(Potion *P, PN code, char *filename) {
   p5_bm_reset(NULL);
   YY_NAME(parse_free)(G);
   p5_ofs_used = old_ofs; p5_want_used = old_want; p5_caller_used = old_caller; p5_isa_dyn = old_isadyn; p5_pos_used = old_pos; p5_lsep_used = old_lsep; p5_cursub_line = old_cursub_line; p5_goto_used = old_goto;
-  p5_repl = old_repl; p5_in_my = old_in_my; p5_rdecl_n = old_rdecl_n;
+  p5_repl = old_repl; p5_in_my = old_in_my; p5_rdecl_n = old_rdecl_n; p5_mainparse = old_mainparse;
   p5_evlex = old_evlex; free(own_evlex); p5_lex_n = old_lex_n;
 
   code = P->source;

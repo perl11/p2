@@ -62,12 +62,26 @@ static int p5_word_in(const char *s, long n, const char *w, long wl) {
       return 1;
   return 0;
 }
+/* the bindings of the eval strings running (nested: an eval string that runs another one) */
+static struct p5_evlex *p5_evlex_stack[64];
+static int p5_evlex_sp;
+/* the scalars of the running eval strings are copies: store them back before a nested eval binds its own (it reads
+ * the variables through the references) */
+static void p5_evlex_flush(Potion *P) {
+  int f, i;
+  for (f = 0; f < p5_evlex_sp && f < 64; f++) {
+    struct p5_evlex *e = p5_evlex_stack[f];
+    for (i = 0; i < e->n; i++)
+      if (e->sig[i] == '$') { PN cur = potion_send(P->lobby, e->keys[i]); potion_send(e->refs[i], PN_STR("p5assign"), cur); }
+  }
+}
 static void p5_evlex_bind(Potion *P, PN code, PN names, PN refs, struct p5_evlex *ev) {
   char nm[P5_EVLEX_MAX][64], *set;
   long idx[P5_EVLEX_MAX], k = 0, n = 0, i, j, sl;
   const char *p, *src;
   PN fk, old;
   ev->n = 0;
+  if (p5_evlex_sp > 0) p5_evlex_flush(P);
   if (!PN_IS_STR(names) || !PN_IS_TUPLE(refs) || !PN_IS_STR(code)) return;
   /* no allocation while the string pointers are used */
   src = PN_STR_PTR(code); p = PN_STR_PTR(names);
@@ -104,17 +118,38 @@ static void p5_evlex_bind(Potion *P, PN code, PN names, PN refs, struct p5_evlex
   }
   potion_define_global(P, fk, potion_str2(P, set, sl));
   free(set);
+  if (p5_evlex_sp < 64) p5_evlex_stack[p5_evlex_sp] = ev;
+  p5_evlex_sp++;
 }
 static void p5_evlex_unbind(Potion *P, struct p5_evlex *ev) {
-  int i;
+  int i, f;
+  if (ev->n && p5_evlex_sp > 0) p5_evlex_sp--;
   for (i = 0; i < ev->n; i++) {
-    PN cur = potion_send(P->lobby, ev->keys[i]);
+    PN cur = potion_send(P->lobby, ev->keys[i]), back = ev->old[i];
     if (ev->sig[i] == '$') potion_send(ev->refs[i], PN_STR("p5assign"), cur);
     else if (cur != ev->refs[i]) potion_send(ev->refs[i], PN_STR(ev->sig[i] == '@' ? "p5asetall" : "p5hsetall"), cur);
-    potion_define_global(P, ev->keys[i], ev->old[i]);
+    if (ev->sig[i] == '$') /* the enclosing eval string's binding of the name: the current value of its variable */
+      for (f = (p5_evlex_sp < 64 ? p5_evlex_sp : 64) - 1; f >= 0; f--) {
+        struct p5_evlex *e = p5_evlex_stack[f];
+        int k;
+        for (k = 0; k < e->n; k++)
+          if (e->keys[k] == ev->keys[i] || (PN_STR_LEN(e->keys[k]) == PN_STR_LEN(ev->keys[i]) &&
+              !memcmp(PN_STR_PTR(e->keys[k]), PN_STR_PTR(ev->keys[i]), PN_STR_LEN(ev->keys[i])))) break;
+        if (k < e->n) { back = potion_send(e->refs[k], PN_STR("p5deref")); break; }
+      }
+    potion_define_global(P, ev->keys[i], back);
   }
   if (ev->n) potion_define_global(P, PN_STR("$P2::evlex"), PN_IS_STR(ev->set_old) ? ev->set_old : PN_STR(""));
   ev->n = 0;
+}
+/* the file level variables of the main program and their references (p5evglobals, emitted by the parser at the program
+ * start when it has an eval STRING): an eval string sees them after the lexicals of its site */
+static PN p5_mv_names = PN_NIL, p5_mv_refs = PN_NIL;
+static PN p5_evglobals(Potion *P, PN cl, PN self, PN names, PN refs) {
+  static int rooted;
+  if (!rooted) { potion_gc_root(P, &p5_mv_names); potion_gc_root(P, &p5_mv_refs); rooted = 1; }
+  p5_mv_names = names; p5_mv_refs = refs;
+  return PN_NIL;
 }
 static int eval_str;
 static PN p5_evalstr(Potion *P, PN cl, PN self, PN names, PN refs) {
@@ -129,6 +164,16 @@ static PN p5_evalstr(Potion *P, PN cl, PN self, PN names, PN refs) {
                              is an error, not a stack overflow */
     p5_set_errsv(P, PN_STR("Deep recursion in eval STRING (3000 levels)\n"));
     return PN_NIL;
+  }
+  if (PN_IS_STR(p5_mv_names) && PN_IS_TUPLE(p5_mv_refs)) { /* the site's lexicals first, then the program's globals */
+    if (PN_IS_STR(names) && PN_IS_TUPLE(refs) && PN_STR_LEN(names)) {
+      PN_SIZE i;
+      PN all = PN_TUP0();
+      for (i = 0; i < PN_TUPLE_LEN(refs); i++) all = PN_PUSH(all, PN_TUPLE_AT(refs, i));
+      for (i = 0; i < PN_TUPLE_LEN(p5_mv_refs); i++) all = PN_PUSH(all, PN_TUPLE_AT(p5_mv_refs, i));
+      names = potion_strcat(P, PN_STR_PTR(potion_strcat(P, PN_STR_PTR(names), " ")), PN_STR_PTR(p5_mv_names));
+      refs = all;
+    } else { names = p5_mv_names; refs = p5_mv_refs; }
   }
   p5_evlex_bind(P, self, names, refs, &ev);
   frame.prev = eval_top;
@@ -723,6 +768,7 @@ void p5_eval_init(Potion *P) {
   potion_method(P->lobby, "p5requiresoft", p5_requiresoft, "file=o");
   potion_method(P->lobby, "p5requirestatic", p5_requirestatic, "file=o");
   potion_method(P->lobby, "caller", p5_caller, "|n=o");
+  potion_method(P->lobby, "p5evglobals", p5_evglobals, "names=o,refs=o");
   potion_method(P->lobby, "p5setlocf", p5_setlocf, "file=o,line=o,pkg=o,frame=o");
   potion_method(P->lobby, "p5callerenter", p5_callerenter, "name=o");
   potion_method(P->lobby, "die",  p5_die, "|msg=o");

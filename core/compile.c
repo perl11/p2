@@ -566,6 +566,10 @@ void potion_source_asmb(Potion *P, struct PNProto * volatile f, struct PNLoop *l
       int fresh_local = 0; /* this assignment creates the local: a new variable each time it runs */
       int sess_elem = 0;   /* an element of a p2 -d session array or hash: its container is a lobby global */
 #ifdef P2
+      if (t->a[2] == (vPN(Source))PN_NUM(2)) /* my ($a, @b) = ..: a list target is EXPR[MSG] */
+        while (lhs->part == AST_EXPR && PN_IS_TUPLE(PN_S(lhs,0)) && PN_TUPLE_LEN(PN_S(lhs,0)) == 1 &&
+               PN_IS_PTR(PN_TUPLE_AT(PN_S(lhs,0), 0)) && PN_VTYPE(PN_TUPLE_AT(PN_S(lhs,0), 0)) == PN_TSOURCE)
+          lhs = (vPN(Source))PN_TUPLE_AT(PN_S(lhs,0), 0);
       if (t->a[2] == (vPN(Source))PN_NUM(2) && lhs->part == AST_MSG && lhs->a[1] == PN_NIL && PN_IS_STR(PN_S(lhs,0))) {
         /* `my $x = E` (p5_decl_mark): a local of this function, also when a function around it has a $x;
          * E is compiled first, it still sees the outer $x (perl's `my $x = $x`) */
