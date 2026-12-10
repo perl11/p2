@@ -538,6 +538,7 @@ static PN p5_oct(Potion *P, PN cl, PN self) {
   else if (str[0] == '0' && (str[1] == 'o' || str[1] == 'O')) { base = 8; str += 2; }
   else if (str[0] == 'x' || str[0] == 'X') { base = 16; str++; }
   else if (str[0] == 'b' || str[0] == 'B') { base = 2; str++; }
+  else if (str[0] == 'o' || str[0] == 'O') str++; /* oct("o17") */
   /* a second prefix (0x0x, 0b0b) is invalid: perl gives 0 (strtoull would re-skip it) */
   if (str[0] == '0' && (str[1] == 'x' || str[1] == 'X' || str[1] == 'b' || str[1] == 'B' || str[1] == 'o' || str[1] == 'O'))
     return PN_NUM(0);

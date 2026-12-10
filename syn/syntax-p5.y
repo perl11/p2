@@ -4414,6 +4414,13 @@ static PN p5_cf_proto(Potion *P, long lineno, PN line, PN proto) {
 }
 static int p5_is_listlit(Potion *P, PN item);
 /* p5listret(E, COMMA): COMMA for a (a, b) list, whose scalar value is the last element, else the count */
+/* \my @a / \my %h: the assignment of the new empty aggregate, which is its value */
+static PN p5_my_ref(Potion *P, PN v) {
+  PN nm = PN_S(v, 0), init = potion_source(P, AST_LIST, PN_NIL, PN_NIL, PN_NIL, 0, PN_NIL);
+  if (PN_IS_STR(nm) && PN_STR_PTR(nm)[0] == '%')
+    init = potion_source(P, AST_EXPR, PN_PUSH(PN_TUP(init), potion_source(P, AST_MSG, PN_STR("table"), PN_NIL, PN_NIL, 0, PN_NIL)), PN_NIL, PN_NIL, 0, PN_NIL);
+  return potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_ASSIGN, v, init, PN_NIL, 0, PN_NIL)), PN_NIL, PN_NIL, 0, PN_NIL);
+}
 static PN p5_listret_wrap(Potion *P, long lineno, PN line, PN e, int comma) {
   return potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5listret"),
            potion_source(P, AST_LIST, PN_PUSH(PN_TUP(e), potion_source(P, AST_VALUE, comma ? PN_TRUE : PN_FALSE, PN_NIL, PN_NIL, lineno, line)),
@@ -8922,6 +8929,8 @@ opexpr = c:countasg { $$ = c }   # COND ? () = EXPR : 0
         { $$ = PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5subref"), PN_AST(LIST, PN_PUSH(PN_TUP(p5_str_value(P, PN_STR("main"))), p5_str_value(P, i)))))) }
     | '\\' '&' i:qid - !'('  { $$ = p5_code_ref(P, G->lineno, P->line, i) }   # \&f: the sub itself (of the package; an XSUB: the registry's); \&f(..) is a reference to the call's value
     | '\\' '&' '{' - e:eqs - '}' - { $$ = PN_AST(EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5subref"), potion_source(P, AST_LIST, PN_PUSH(PN_TUP(p5_str_value(P, potion_str(P, p5_pkg[0] ? p5_pkg : "main"))), PN_AST(EXPR, PN_TUP(e))), PN_NIL, PN_NIL, G->lineno, P->line), PN_NIL, G->lineno, P->line))) }   # \&{"name"}: the sub a computed name refers tokage)
+    | '\\' - MY ( l:listvar | l:hashvar )   # \my @a / \my %h: the new (empty) aggregate, which the assignment returns
+        { $$ = p5_my_ref(P, l) }
     | '\\' - '(' - e:eqs - ')' -   # \(EXPR): a reference to the one value (\($x) aliases $x)
         { $$ = p5_paren_ref(P, G->lineno, P->line, e) }
     | '\\' - &'\\' e:expr		{ $$ = PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5mkvref"), PN_AST(LIST, PN_TUP(e))))) }   # \\$x: a reference to the reference
@@ -9626,7 +9635,8 @@ hexl = [0-9A-Fa-f]
 # a '_' may lead the digits (0x_1234, 0b_101), perl treats it as a digit separator
 hex = '0' [xX] < ('_')* hexl (hexl | '_')* >
 bin = '0' [bB] < ('_')* [01] [01_]* >
-oct = '0' < [0-7_] [0-7_]* > ![0-9.eE]
+oct = '0' [oO] < ('_')* [0-7] [0-7_]* >   # 0o17 (perl 5.34)
+    | '0' < [0-7_] [0-7_]* > ![0-9.eE]
 # TODO allow _
 dec = < !('-' '0' [0-9xXbB_]) '-'? ('0' | [1-9][0-9_]* )
         ('.' [0-9] [0-9_]* { $$ = YY_TDEC } | '.' ![.0-9A-Za-z_=] { $$ = YY_TDEC })?
