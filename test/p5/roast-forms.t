@@ -294,3 +294,4 @@ sub dor_v { my $v = do { return 9 if $_[0]; 4 }; $v + 1 }
 { our @dra7 = (7, 8); my $drx = sub { do { return do { @dra7 } }; 2 }->(); my @dry = sub { return do { @dra7 } }->(); print "$drx @dry\n"; }   #=> 2 7 8
 { my $gq = "aaa"; pos($gq) = 1; my @gqa = ($gq =~ /\Ga/g); my $gs = "abcde"; pos($gs) = 2; my $gm = ($gs =~ /\G../) ? $& : "no"; my $gt = "xyz"; pos($gt) = 1; my @gtc = ($gt =~ /./g); print scalar(@gqa), " $gm ", pos($gs), " @gtc ", (defined pos($gt) ? "def" : "undef"), "\n"; }   #=> 2 cd 2 y z undef
 { my $sru; my $srb = $sru =~ s/left/right/r; local $_ = "david"; my @srl = s/david/rules/r; my @sru = uc("ab"); print defined $srb ? "def" : "undef", " ", scalar(@srl), " $srl[0] ", scalar(@sru), "\n"; }   #=> undef 1 rules 1
+{ my $scf = "lskjdf"; my ($sc1, $sc2, $scn); my $scr = !($scn = (($sc1, $sc2) = ($scf =~ /^(x)(y)/))); my $scs = ("a", "b", "c", "d")[0, 2]; my @sca = (1, 2, 3); my $sct = @sca[0, 1]; print "$scr $scn $scs $sct\n"; }   #=> 1 0 c 2

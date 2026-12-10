@@ -3302,8 +3302,11 @@ static PN p5_scalar_of(Potion *P, long lineno, PN line, PN e) {
     st = PN_IS_PTR(w) && PN_VTYPE(w) == PN_TSOURCE && PN_PART(w) == AST_EXPR ? PN_S(w, 0) : PN_NIL;
     last = PN_IS_TUPLE(st) && PN_TUPLE_LEN(st) ? PN_TUPLE_AT(st, PN_TUPLE_LEN(st) - 1) : PN_NIL;
     if (PN_IS_PTR(last) && PN_VTYPE(last) == PN_TSOURCE && PN_PART(last) == AST_MSG && PN_IS_STR(PN_S(last, 0))
-        && (!strcmp(PN_STR_PTR(PN_S(last, 0)), "p5unpack") || !strcmp(PN_STR_PTR(PN_S(last, 0)), "glob")
-            || !strcmp(PN_STR_PTR(PN_S(last, 0)), "p5slice") || !strcmp(PN_STR_PTR(PN_S(last, 0)), "p5sliceof")))
+        && (!strcmp(PN_STR_PTR(PN_S(last, 0)), "p5slice") || !strcmp(PN_STR_PTR(PN_S(last, 0)), "p5sliceof")))
+      return potion_source(P, AST_EXPR, PN_PUSH(PN_TUP(potion_source(P, AST_EXPR, PN_TUPIF(u), PN_NIL, PN_NIL, lineno, line)),
+               potion_source(P, AST_MSG, PN_STR("p5lastel"), PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
+    if (PN_IS_PTR(last) && PN_VTYPE(last) == PN_TSOURCE && PN_PART(last) == AST_MSG && PN_IS_STR(PN_S(last, 0))
+        && (!strcmp(PN_STR_PTR(PN_S(last, 0)), "p5unpack") || !strcmp(PN_STR_PTR(PN_S(last, 0)), "glob")))
       return potion_source(P, AST_EXPR, PN_TUPIF(u), PN_NIL, PN_NIL, lineno, line);
   }
   /* u, not e: (@a) is the array, (5) / (not 1) no one element list to count */
@@ -4849,6 +4852,9 @@ static PN p5_scalar_rhs(Potion *P, long lineno, PN line, PN l, PN e) {
       if (PN_IS_PTR(last) && PN_VTYPE(last) == PN_TSOURCE && PN_PART(last) == AST_MSG && PN_IS_STR(PN_S(last, 0)) && PN_S(last, 1) == PN_NIL
           && (!strcmp(PN_STR_PTR(PN_S(last, 0)), "reverse") || !strcmp(PN_STR_PTR(PN_S(last, 0)), "p5lreverse")))
         return p5_scalar_of(P, lineno, line, e);
+      if (PN_IS_PTR(last) && PN_VTYPE(last) == PN_TSOURCE && PN_PART(last) == AST_MSG && PN_IS_STR(PN_S(last, 0))
+          && (!strcmp(PN_STR_PTR(PN_S(last, 0)), "p5slice") || !strcmp(PN_STR_PTR(PN_S(last, 0)), "p5sliceof")))
+        return p5_scalar_of(P, lineno, line, e); /* $x = (LIST)[1, 2] / @a[0, 1]: the last element */
     }
     { /* $p = caller / caller(N): the package name, the first element of the frame */
       PN c = w;
@@ -8710,7 +8716,11 @@ listrhs = l:list { p5_list_assigns(P, PN_S(l, 0)); $$ = l }   # my @a = (1, $x =
 
 #TODO most of these stack-like assign-expr cases can probably go away
 sets = e:eqs
-       ( assign s:sets ( - d:dots - b:eqs { s = p5_range_note(P, PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5range"), PN_AST(LIST, PN_PUSH(PN_TUP(s), b))))), d) } )?
+       ( assign '(' - &('(' - !')') l:list - assign r:cond-rhs - ')' - &(semi | ')' | ',' | '}' | !. | or | and)   # !($n = (($a, $b) = LIST)): the count of the right side
+                             { e = PN_AST2(ASSIGN, e, p5_aasign_count(P, G->lineno, P->line, l, r)) }
+       | assign '(' - ')' - assign r:cond-rhs &(- (semi | ')' | ',' | '}' | !. | or | and))   # ($n = () = LIST)
+                             { e = PN_AST2(ASSIGN, e, p5_aasign_count(P, G->lineno, P->line, PN_AST(LIST, PN_TUP0()), r)) }
+       | assign s:sets ( - d:dots - b:eqs { s = p5_range_note(P, PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5range"), PN_AST(LIST, PN_PUSH(PN_TUP(s), b))))), d) } )?
                              { e = PN_AST2(ASSIGN, e, p5_copy_rhs(P, e, p5_scalar_range(P, G->lineno, P->line, e, s))) }   # $x = a..b: the flip-flop
        | or assign s:sets    { e = PN_AST2(ASSIGN, e, PN_OP(AST_OR, e, s)) }
        | and assign s:sets   { e = PN_AST2(ASSIGN, e, PN_OP(AST_AND, e, s)) }
