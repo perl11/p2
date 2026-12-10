@@ -244,3 +244,4 @@ sub clr_g { my @c = caller(1); @c[0, 3] }
 { my @cfa = (1, 2); my @cfb = ("x", "y"); my $cfd = sub { my $p = shift; scalar(@_) . "/" . scalar(@$p) }; print $cfd->(\@cfa, @cfb), " ", $cfd->([], @cfb, "z"), "\n"; }   #=> 2/2 3/0
 { local $/ = "x"; local $, = "-"; print qq{[$/]}, qq([$/ $,]), "\n"; }   #=> [x]-[x -]-
 { my @aac = ("c1", "c2"); my ($aax, $aay, $aaz) = ("A", @aac); my %aad = ("" => 4, a => 5); print "$aax $aay $aaz [$aad{'a'}] [$aad{''}]\n"; }   #=> A c1 c2 [5] [4]
+{ @LIa::ISA = "LIb"; @LIb::ISA = "LIc"; sub LIc::d {"c"} sub LIb::d {"b"} my $r = LIa->d; { local @LIa::ISA = qw(LIc); $r .= LIa->d; $#LIa::ISA = -1; $r .= eval { LIa->d } || "-"; } print $r, LIa->d, "\n"; }   #=> bc-b

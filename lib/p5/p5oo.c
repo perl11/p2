@@ -155,6 +155,24 @@ static PN p5_isapush(Potion *P, PN cl, PN self, PN pkg, PN item) {
   return t;
 }
 
+/* the parents of CLS: the global array @CLS::ISA (local @ISA, $#ISA = -1 and stores change it), else the registry */
+static PN p5_isanames;
+static int p5_isa_live; /* the program localizes or truncates an @ISA (p5isalive, emitted by the parser): read the global */
+static PN p5_isalive(Potion *P, PN cl, PN self) { p5_isa_live = 1; return PN_NIL; }
+static PN p5_isa_of(Potion *P, PN cls) {
+  PN nm, g;
+  if (!p5_isa_live || !PN_IS_STR(cls)) return potion_table_at(P, PN_NIL, p5_isa, cls);
+  if (!p5_isanames) { p5_isanames = potion_table_empty(P); potion_gc_root(P, &p5_isanames); }
+  nm = potion_table_at(P, PN_NIL, p5_isanames, cls);
+  if (nm == PN_NIL) {
+    char buf[200];
+    snprintf(buf, sizeof buf, "@%s::ISA", PN_STR_PTR(cls));
+    nm = potion_str(P, buf);
+    potion_table_set(P, p5_isanames, cls, nm);
+  }
+  g = potion_bind(P, P->lobby, nm) == PN_NIL ? PN_NIL : potion_send(P->lobby, nm);
+  return PN_IS_TUPLE(g) ? g : potion_table_at(P, PN_NIL, p5_isa, cls);
+}
 #define P5_MAXLIN 64
 /* depth first linearization of a class, each class once: out[0] is the class itself */
 static int p5_linear(Potion *P, PN cls, PN *out, int n, int depth) {
@@ -164,14 +182,14 @@ static int p5_linear(Potion *P, PN cls, PN *out, int n, int depth) {
   if (depth > 32 || n >= P5_MAXLIN) return n;
   for (k = 0; k < n; k++) if (out[k] == cls) return n;
   out[n++] = cls;
-  parents = potion_table_at(P, PN_NIL, p5_isa, cls);
+  parents = p5_isa_of(P, cls);
   if (PN_IS_TUPLE(parents))
     for (i = 0; i < PN_TUPLE_LEN(parents); i++) n = p5_linear(P, PN_TUPLE_AT(parents, i), out, n, depth + 1);
   return n;
 }
 
 static PN p5_parents(Potion *P, PN cls, void *ud) {
-  return potion_table_at(P, PN_NIL, p5_isa, cls);
+  return p5_isa_of(P, cls);
 }
 /* the method resolution order of CLASS: dfs, or c3 for a class that said use mro 'c3' */
 static int p5_mro(Potion *P, PN cls, PN *out) {
@@ -1007,6 +1025,7 @@ void p5_oo_init(Potion *P) {
   potion_method(P->lobby, "p5defsub", p5_defsub, "name=o,cl=o");
   potion_method(P->lobby, "p5setisa", p5_setisa, "pkg=o,list=o");
   potion_method(P->lobby, "p5isapush", p5_isapush, "pkg=o,item=o");
+  potion_method(P->lobby, "p5isalive", p5_isalive, 0);
   potion_method(PN_VTABLE(PN_TSTRING), "p5aref", p5_str_aref, 0);
   potion_method(PN_VTABLE(PN_TSTRING), "p5deref", p5_str_sref, 0);
   potion_method(PN_VTABLE(PN_TSTRING), "p5href", p5_str_href, 0);
