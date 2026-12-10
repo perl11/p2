@@ -351,6 +351,13 @@ static PN p5_hkey(Potion *P, PN cont, PN idx) {
   if (PN_IS_NUM(idx) && potion_table_exists(P, PN_NIL, cont, k) != PN_TRUE && potion_table_exists(P, PN_NIL, cont, idx) == PN_TRUE) return idx;
   return k;
 }
+/* an array index: an integer, a numeric string ("2"), a double (2.7 is 2) */
+static long p5_slidx(PN idx) {
+  if (PN_IS_INT(idx)) return PN_INT(idx);
+  if (idx == PN_NIL) return 0;
+  if (PN_IS_STR(idx)) return strtol(PN_STR_PTR(idx), NULL, 10);
+  return PN_IS_PTR(idx) && PN_IS_NUM(idx) ? (long)PN_DBL(idx) : 0;
+}
 static PN p5_slice_pick(Potion *P, PN cont, PN idx, PN out) {
   if (PN_IS_TUPLE(idx)) {
     PN_SIZE i;
@@ -358,7 +365,7 @@ static PN p5_slice_pick(Potion *P, PN cont, PN idx, PN out) {
     return out;
   }
   if (PN_IS_TUPLE(cont)) {
-    long n = (long)PN_TUPLE_LEN(cont), k = PN_IS_INT(idx) ? PN_INT(idx) : (idx == PN_NIL ? 0 : (long)PN_DBL(idx));
+    long n = (long)PN_TUPLE_LEN(cont), k = p5_slidx(idx);
     if (k < 0) k += n;
     return PN_PUSH(out, (k >= 0 && k < n) ? PN_TUPLE_AT(cont, k) : PN_NIL);
   }
@@ -384,7 +391,7 @@ static long p5_sliceset_at(Potion *P, PN cont, PN idx, PN vals, long vi) {
   {
     PN v = vi < (long)PN_TUPLE_LEN(vals) ? PN_TUPLE_AT(vals, vi) : PN_NIL;
     if (PN_IS_TUPLE(cont)) {
-      long n = (long)PN_TUPLE_LEN(cont), k = PN_IS_INT(idx) ? PN_INT(idx) : (idx == PN_NIL ? 0 : (long)PN_DBL(idx));
+      long n = (long)PN_TUPLE_LEN(cont), k = p5_slidx(idx);
       if (k < 0) k += n;
       if (k >= 0) {
         while ((long)PN_TUPLE_LEN(cont) <= k) potion_tuple_push(P, cont, PN_NIL);

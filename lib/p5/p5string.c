@@ -102,6 +102,13 @@ static int p5_warn_enabled(Potion *P) {
 }
 /* the start and length of substr(STR, OFF [, LEN]) in a string of N characters, perl's
    Perl_translate_substr_offsets: 0 when the substring is outside of the string */
+/* a numeric argument given as a string or a double ("3" from split, 2.7): its integer; undef and the missing
+   argument stay what they are */
+static PN p5_intarg(PN v) {
+  if (PN_IS_STR(v)) return PN_NUM(strtol(PN_STR_PTR(v), NULL, 10));
+  if (PN_IS_PTR(v) && PN_IS_NUM(v) && !PN_IS_INT(v)) return PN_NUM((long)PN_DBL(v));
+  return v;
+}
 static int p5_substr_range(long n, PN off, PN len, long *op, long *lp) {
   long o = PN_IS_INT(off) ? PN_INT(off) : PN_IS_DBL(off) ? (long)PN_DBL(off) : 0, p2;
   int neg1 = 0, neg2 = 0, haslen = len != PN_NIL && len != PN_P5NOARG;
@@ -137,6 +144,7 @@ static PN p5_substr(Potion *P, PN cl, PN self, PN str, PN off, PN len) {
   long nb, n, o, l, bo, be;
   str = p5_tostr(P, str); /* substr($num, ..) */
   if (!PN_IS_STR(str)) return PN_NIL;
+  off = p5_intarg(off); len = p5_intarg(len);
   nb = (long)PN_STR_LEN(str);
   n = p5_u8_chars(PN_STR_PTR(str), nb); /* the offsets count characters */
   if (!p5_substr_range(n, off, len, &o, &l)) {
@@ -152,6 +160,7 @@ static PN p5_index(Potion *P, PN cl, PN self, PN str, PN sub, PN pos) {
   const char *s, *u;
   str = p5_tostr(P, str); sub = p5_tostr(P, sub);
   if (!PN_IS_STR(str) || !PN_IS_STR(sub)) return PN_NUM(-1);
+  pos = p5_intarg(pos);
   s = PN_STR_PTR(str); u = PN_STR_PTR(sub);
   n = (long)PN_STR_LEN(str); m = (long)PN_STR_LEN(sub);
   o = PN_IS_INT(pos) ? PN_INT(pos) : 0;
@@ -166,6 +175,7 @@ static PN p5_rindex(Potion *P, PN cl, PN self, PN str, PN sub, PN pos) {
   const char *s, *u;
   str = p5_tostr(P, str); sub = p5_tostr(P, sub);
   if (!PN_IS_STR(str) || !PN_IS_STR(sub)) return PN_NUM(-1);
+  pos = p5_intarg(pos);
   s = PN_STR_PTR(str); u = PN_STR_PTR(sub);
   n = (long)PN_STR_LEN(str); m = (long)PN_STR_LEN(sub);
   o = PN_IS_INT(pos) ? (PN_INT(pos) < 0 ? -1 : p5_u8_bytes(s, n, PN_INT(pos))) : n;

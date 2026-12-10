@@ -583,7 +583,7 @@ static PN potion_str_lcfirst(Potion *P, PN cl, PN self) {
 
 /* "ab" x 3 */
 static PN potion_str_repeat(Potion *P, PN cl, PN self, PN count) {
-  long i, c = PN_IS_NUM(count) ? (long)PN_DBL(count) : 0;
+  long i, c = PN_IS_NUM(count) ? (long)PN_DBL(count) : PN_IS_STR(count) ? strtol(PN_STR_PTR(count), NULL, 10) : 0; /* "x" x "3" */
   size_t n = PN_STR_LEN(self);
   char *b;
   PN r;
