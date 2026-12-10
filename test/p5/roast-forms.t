@@ -266,3 +266,4 @@ sub evg_f { my ($evg_a, @evg_r) = @_; $evg_a = "inner"; eval q{$evg_z = 7}; }
 { ($lva, $lvb[1], $lvc{2}, $lvd) = (1, 2, 3, 4); @lvh = 1+2+3; print "$lva $lvb[1] $lvc{2} $lvd @lvh\n"; }   #=> 1 2 3 4 6
 { my $pku = pack('U', 0xF1); print length($pku), " ", ord($pku), " ", join(",", unpack("U*", pack("U*", 0x391, 65))), "\n"; }   #=> 1 241 913,65
 { no warnings; my %smh = (foo => 1, bar => 2); my @smf = qw(foo or); print join(",", (\@smf ~~ sub { $_[0] =~ /^(foo|or)$/ }) ? 1 : 0, (0 ~~ sub { shift }) ? 1 : 0, ({a => 1} ~~ {a => 2}) ? 1 : 0, (\%smh ~~ ["foo"]) ? 1 : 0, (qr/^ba/ ~~ \%smh) ? 1 : 0, (eval '{} ~~ {}') ? 1 : 0), "\n"; }   #=> 1,0,1,1,1,1
+{ my $lvs; my @lva = (1, 2, 3); sub lv_s :lvalue { $lvs } sub lv_n : lvalue { $#lva } lv_s = 7; ++lv_s; lv_s() += 2; lv_n()--; print "$lvs ", scalar(@lva), " ", lv_s, "\n"; }   #=> 10 2 10

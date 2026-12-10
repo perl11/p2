@@ -501,6 +501,63 @@ static void p5_const_emit(P5Text *o, const char *s, const char *name, long nlen,
   p5_note_noarg(name, nlen);
   if (list && nlen < 32 && p5_listconsts_n < 64) { memcpy(p5_listconsts[p5_listconsts_n], name, nlen); p5_listconsts[p5_listconsts_n++][nlen] = 0; }
 }
+/* `sub NAME :lvalue { EXPR }` on one line: an lvalue use of NAME (`NAME() = v`, `NAME()--`, `++NAME`, `NAME += 2`)
+   is the expression itself (a text rewrite before the parse, like use constant); a plain call stays a call */
+static int p5_lv_idch(char c) { return isalnum((unsigned char)c) || c == '_'; }
+static PN p5_expand_lvsubs(Potion *P, PN code) {
+  long len = (long)PN_STR_LEN(code), i, n = 0;
+  const char *in = PN_STR_PTR(code);
+  char names[16][32], bodies[16][96];
+  P5Text out = {0, 0, 0};
+  int changed = 0;
+  if (!strstr(in, "lvalue")) return code; /* (strings are NUL terminated) */
+  for (i = 0; i + 4 < len && n < 16; i++) { /* the definitions */
+    long b, f, q, c, e;
+    if (strncmp(in + i, "sub", 3) || (i > 0 && p5_lv_idch(in[i - 1])) || (in[i + 3] != ' ' && in[i + 3] != '\t')) continue;
+    b = i + 3; while (b < len && (in[b] == ' ' || in[b] == '\t')) b++;
+    f = b; while (f < len && p5_lv_idch(in[f])) f++;
+    if (f == b || f - b >= 32) continue;
+    q = f; while (q < len && (in[q] == ' ' || in[q] == '\t')) q++;
+    if (q >= len || in[q] != ':') continue;
+    q++; while (q < len && (in[q] == ' ' || in[q] == '\t')) q++;
+    if (strncmp(in + q, "lvalue", 6) || p5_lv_idch(in[q + 6])) continue;
+    q += 6; while (q < len && (in[q] == ' ' || in[q] == '\t')) q++;
+    if (q >= len || in[q] != '{') continue;
+    c = q + 1; while (c < len && (in[c] == ' ' || in[c] == '\t')) c++;
+    e = c; while (e < len && in[e] != '}' && in[e] != '\n' && in[e] != ';' && in[e] != '{') e++;
+    if (e < len && in[e] == ';') { long t = e + 1; while (t < len && (in[t] == ' ' || in[t] == '\t')) t++; if (t < len && in[t] == '}') { long z = e; e = t; t = z; while (t > c && (in[t - 1] == ' ' || in[t - 1] == '\t')) t--; memcpy(bodies[n], in + c, (size_t)(t - c)); bodies[n][t - c] = 0; goto have; } }
+    if (e >= len || in[e] != '}') continue;
+    { long t = e; while (t > c && (in[t - 1] == ' ' || in[t - 1] == '\t')) t--;
+      if (t == c || t - c >= 96) continue;
+      memcpy(bodies[n], in + c, (size_t)(t - c)); bodies[n][t - c] = 0; }
+  have:
+    if (!bodies[n][0] || (bodies[n][0] != '$' && bodies[n][0] != '@' && bodies[n][0] != '%')) continue; /* a variable or element */
+    memcpy(names[n], in + b, (size_t)(f - b)); names[n][f - b] = 0; n++;
+  }
+  if (!n) return code;
+  for (i = 0; i < len; ) {
+    int k, done = 0;
+    if ((i == 0 || (!p5_lv_idch(in[i - 1]) && in[i - 1] != '$' && in[i - 1] != '@' && in[i - 1] != '%' && in[i - 1] != '&' && in[i - 1] != '>' && in[i - 1] != ':')))
+      for (k = 0; k < n && !done; k++) {
+        long nl = (long)strlen(names[k]), j, a, pre;
+        if (strncmp(in + i, names[k], (size_t)nl) || (i + nl < len && p5_lv_idch(in[i + nl]))) continue;
+        pre = i; while (pre > 0 && (in[pre - 1] == ' ' || in[pre - 1] == '\t')) pre--;
+        if (pre >= 3 && !strncmp(in + pre - 3, "sub", 3)) continue; /* the definition */
+        j = i + nl; while (j < len && (in[j] == ' ' || in[j] == '\t')) j++;
+        if (j + 1 < len && in[j] == '(' && in[j + 1] == ')') { j += 2; } else if (j < len && in[j] == '(') continue; /* arguments: a call */
+        a = j; while (a < len && (in[a] == ' ' || in[a] == '\t')) a++;
+        if (!((a + 1 < len && ((in[a] == '+' && in[a + 1] == '+') || (in[a] == '-' && in[a + 1] == '-'))) ||
+              (a < len && in[a] == '=' && in[a + 1] != '=' && in[a + 1] != '~' && in[a + 1] != '>') ||
+              (a + 1 < len && strchr("+-*/.x|&", in[a]) && in[a + 1] == '=') ||
+              (pre >= 2 && ((in[pre - 1] == '+' && in[pre - 2] == '+') || (in[pre - 1] == '-' && in[pre - 2] == '-'))))) continue;
+        p5_text_add(&out, bodies[k], (long)strlen(bodies[k]));
+        i = j; done = 1; changed = 1;
+      }
+    if (!done) { p5_text_add(&out, in + i, 1); i++; }
+  }
+  if (!changed) { free(out.p); return code; }
+  { PN r = potion_str2(P, out.p, (size_t)out.len); free(out.p); return r; }
+}
 static PN p5_expand_constants(Potion *P, PN code) {
   long len = (long)PN_STR_LEN(code), pos = 0;
   char *in = malloc((size_t)len + 1);
@@ -10553,6 +10610,7 @@ PN p2_parse(Potion *P, PN code, char *filename) {
   code = p5_expand_formats(P, code);
   code = p5_expand_heredocs(P, code);
   code = p5_expand_constants(P, code);
+  code = p5_expand_lvsubs(P, code);
   P->yypos = 0;
   P->input = code;
   P->source = PN_NIL;

@@ -1124,6 +1124,10 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   and from `sub NAME()` lines of the pre-scan) makes the parser give such a name no arguments (`A + B` is a sum, `CONST->[1]` a chain);
   `p5_listconsts` makes `(LISTCONST)` flatten. Limits: a `use constant` inside a string or a heredoc line is rewritten too,
   `+NAME => v` quotes nothing here (perl keeps the bareword).
+- **lvalue subs** are a text rewrite too (`p5_expand_lvsubs`): for `sub NAME :lvalue { EXPR }` on one line with a
+  variable or element EXPR, an lvalue use of NAME (`NAME = v`, `NAME() += 2`, `NAME()--`, `++NAME`) becomes EXPR; a
+  plain call stays a call. Open: lvalue subs with arguments or several statements (op/sub_lval.t), `substr`/`local`
+  lvalue returns.
 - **List results of subs** (`p5listret`, `p5_is_listret`/`p5_flatlist` in `lib/p5/p5table.c`; `p5_return_items`,
   `p5_listret_last` in `syn/syntax-p5.y`): `return LIST` / `return @a` / a list valued last statement returns a copy of
   the list whose uniq is `P5_LISTUNIQ`, so it is told apart from an array reference (`[..]`, `\@a`, `return $r`).
