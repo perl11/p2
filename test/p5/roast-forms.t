@@ -299,3 +299,4 @@ sub dor_v { my $v = do { return 9 if $_[0]; 4 }; $v + 1 }
 { my @spw; local $SIG{__WARN__} = sub { push @spw, $_[0] }; use warnings; my $spx = sprintf("%s-%s", "a"); my $spr = [1]; my $sps = sprintf("%s", $spr); print "$spx ", scalar(@spw), " ", ($sps =~ /^ARRAY/ ? "ref" : "no"), "\n"; }   #=> a- 1 ref
 { my @spl = (1 .. 4); my @spr = splice(@spl, @spl, 0, 5, 6); my @spq = splice(@spl, -1); print "@spl|@spq|", join(",", -"foo", -"-bar", -"+baz", -"10x", -(3 + 4)), "\n"; }   #=> 1 2 3 4 5|6|-foo,+bar,-baz,-10,-7
 { my $qlu = "\L\upERL"; my $qul = "\U\lPerl"; print "$qlu $qul\n"; }   #=> Perl pERL
+{ local $_ = "ref \$wxr"; my ($wo, $wv) = /^(\w+) \$(\w+)/ or die "mis"; my $wr = 0 or my $wl = "low"; my ($wa) = (0) or $wl .= "2"; my $ws = 0 || 7; print "$wo $wv $wr $wl $wa $ws\n"; }   #=> ref wxr 0 low 0 7

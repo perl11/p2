@@ -2118,6 +2118,35 @@ static PN p5_neg_ast(Potion *P, long lineno, PN line, PN e) {
   return potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5neg"),
            potion_source(P, AST_LIST, PN_TUP(e), PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
 }
+/* `X or Y` / `X and Y` with the words: marked (a[2], no child of AND/OR) because they bind looser than an
+   assignment, the rhs parse takes them: p5_wordop_asg turns ASSIGN(l, X or Y) into (l = X) or Y */
+static PN p5_wordop(PN op) { PN_SRC(op)->a[2] = PN_SRC(PN_TRUE); return op; }
+static int p5_is_wordop(PN e) {
+  return PN_IS_PTR(e) && PN_VTYPE(e) == PN_TSOURCE && (PN_PART(e) == AST_OR || PN_PART(e) == AST_AND) && (PN)PN_SRC(e)->a[2] == PN_TRUE;
+}
+static PN p5_wordop_root(PN e) { /* the word operator at the top of E (through single EXPR wrappers), else nil */
+  while (PN_IS_PTR(e) && PN_VTYPE(e) == PN_TSOURCE && PN_PART(e) == AST_EXPR && PN_IS_TUPLE(PN_S(e, 0)) && PN_TUPLE_LEN(PN_S(e, 0)) == 1)
+    e = PN_TUPLE_AT(PN_S(e, 0), 0);
+  return p5_is_wordop(e) ? e : PN_NIL;
+}
+/* the word operator chain of E whose left operand is the leftmost leaf: *PARENT gets the op holding it */
+static PN p5_wordop_leaf(PN root, PN *parent) {
+  PN n = root;
+  for (;;) {
+    PN l = PN_S(n, 0), w = p5_wordop_root(l);
+    if (w == PN_NIL) { *parent = n; return l; }
+    n = w;
+  }
+}
+/* MK(LEFT) is the assignment of the leftmost operand; the word operators stay around it */
+static PN p5_wordop_asg(Potion *P, PN rhs, PN (*mk)(Potion *, void *, PN), void *ud) {
+  PN root = p5_wordop_root(rhs), parent, leaf, a;
+  if (root == PN_NIL) return mk(P, ud, rhs);
+  leaf = p5_wordop_leaf(root, &parent);
+  a = mk(P, ud, leaf);
+  PN_SRC(parent)->a[0] = PN_SRC(a); PN_TOUCH(parent);
+  return root;
+}
 /* do BLOCK: a closure run by p5do; a block with a return (of the enclosing sub) is inline, if (1) BLOCK */
 static int p5_subnest;
 static PN p5_do_block(Potion *P, long lineno, PN line, PN b) {
@@ -7979,6 +8008,34 @@ static PN p5_data_stmts(Potion *P, PN s) {
   return out;
 }
 
+/* the assignments of the statement rules, made by p5_wordop_asg: `L = X or Y` is (L = X) or Y */
+struct p5_asgud { long lineno; PN line; PN l; };
+static PN p5_mk_scalar_asg(Potion *P, void *ud, PN e) { /* $x = E, my $x :attr = E */
+  struct p5_asgud *u = ud;
+  PN asg = potion_source(P, AST_ASSIGN, u->l, p5_split_scalar(P, u->lineno, u->line, u->l, p5_scalar_rhs(P, u->lineno, u->line, u->l, e)), PN_NIL, u->lineno, u->line);
+  if (!p5_lex_my) p5_top_scalar(asg);
+  return p5_fix_assign(P, u->lineno, u->line, asg);
+}
+static PN p5_mk_my_asg(Potion *P, void *ud, PN e) { /* my $x = E */
+  struct p5_asgud *u = ud;
+  PN rhs = p5_each_scalar(P, u->lineno, u->line, p5_unparen(P, e));
+  if (p5_is_callish(rhs) || (p5_want_used && p5_is_ternary(rhs))) rhs = p5_want_wrap(P, u->lineno, u->line, rhs);
+  return potion_source(P, AST_ASSIGN, u->l, rhs, PN_NIL, u->lineno, u->line);
+}
+static PN p5_mk_list_asg(Potion *P, void *ud, PN e) { /* ($a, $b) = E */
+  struct p5_asgud *u = ud;
+  return p5_aasign(P, u->lineno, u->line, u->l, potion_source(P, AST_LIST, PN_TUP(p5_listctx(P, e)), PN_NIL, PN_NIL, u->lineno, u->line));
+}
+static PN p5_mk_list_asgc(Potion *P, void *ud, PN e) { /* (($a, $b) = E) or ..: the count is the condition */
+  struct p5_asgud *u = ud;
+  return p5_aasign_count(P, u->lineno, u->line, u->l, potion_source(P, AST_LIST, PN_TUP(e), PN_NIL, PN_NIL, u->lineno, u->line));
+}
+static PN p5_asg_stmt(Potion *P, long lineno, PN line, PN l, PN e, PN (*mk)(Potion *, void *, PN)) {
+  struct p5_asgud u = { lineno, line, l };
+  if (mk == p5_mk_list_asg && p5_wordop_root(e) != PN_NIL) mk = p5_mk_list_asgc;
+  return p5_wordop_asg(P, e, mk, &u);
+}
+
 static int p5_synfail(Potion *P, int line, const char *msg, const char *file, int eof) {
   if (p5_soft_parse && p5_soft_parse == p5_parse_depth) { p5_soft_failed = 1; return 1; } /* a module of use/require: p5_use_module drops it */
   return potion_send(P->lobby, potion_str(P, "p5synfail"), potion_str(P, msg), PN_NUM(line),
@@ -8212,7 +8269,7 @@ stmt = dataend
         $$ = p5_while_mod(P, G->lineno, P->line, e, body) }
     | a:assigndecl - ',' - b:sets sep?    # $x = 1, "\n"; the comma operator after an assignment
       { $$ = PN_AST(EXPR, PN_PUSH(PN_TUP(a), b)) }
-    | a:assigndecl - &lowassign ( or (x:assigndecl | x:sets) { a = PN_OP(AST_OR, a, p5_unparen(P, x)) }
+    | a:assigndecl - &(wordor | wordand) ( or (x:assigndecl | x:sets) { a = PN_OP(AST_OR, a, p5_unparen(P, x)) }
                                | and (x:assigndecl | x:sets) { a = PN_OP(AST_AND, a, p5_unparen(P, x)) } )+ sep? { $$ = a }   # $r = f() or $ok = 0;
     | assigndecl sep?
     | &{ p5_lb_bare_block_guard(G) } ( b:blockbody &{ p5_lb_unzero() } | &{ p5_lb_unzero_fail() } ) ( - "continue" !utfw - cb:block sep? { $$ = p5_bare_cont(P, G->lineno, P->line, b, cb) }
@@ -8270,7 +8327,7 @@ fatkey = i:id &(- fatcomma) { $$ = PN_AST(VALUE, i) }
        | '-' < [A-Za-z_] [A-Za-z0-9_]* > &(- fatcomma) { $$ = PN_AST(VALUE, PN_STRCAT("-", yytext)) }   # -X => .., -foo => ..: the string "-foo"
 
 # 'my $x = EXPR' as an expression (e.g. '(my $x = f()) > 1')
-myassign = MY i:global d:declattrs assign e:eqs -  { PN rhs = p5_each_scalar(P, G->lineno, P->line, p5_unparen(P, e)); if (p5_is_callish(rhs) || (p5_want_used && p5_is_ternary(rhs))) rhs = p5_want_wrap(P, G->lineno, P->line, rhs); $$ = PN_AST2(ASSIGN, i, rhs) }
+myassign = MY i:global d:declattrs assign e:eqs -  { $$ = p5_asg_stmt(P, G->lineno, P->line, i, e, p5_mk_my_asg) }
 mylassign = MY l:list d:declattrs assign r:cond-rhs -  { $$ = p5_aasign_count(P, G->lineno, P->line, l, r) }
 cond-rhs = r:listrhs &(- ')') &(!("or" | "and") !utfw) { $$ = r }
          | e:eqs             { $$ = PN_AST(LIST, PN_TUP(e)) }
@@ -8624,12 +8681,14 @@ assigndecl0 =
           { PN in = p5_aasign(P, G->lineno, P->line, l2, r);
             PN out = p5_aasign(P, G->lineno, P->line, l, l2);
             $$ = PN_AST(EXPR, PN_PUSH(PN_TUP(in), out)) }
+      | MY? l:list assign r:listrhs !(- '[') !(- ("=~" | "!~")) &(- (wordor | wordand))   # (($a) = (0)) or ..: the count is the condition
+          { $$ = p5_aasign_count(P, G->lineno, P->line, l, r) }
       | MY? l:list assign r:listrhs !(- '[') !(- ("=~" | "!~"))      # aasign; `() = (EXPR) =~ /re/` is a match, the next alternative
           { $$ = p5_aasign(P, G->lineno, P->line, l, r) }
       | MY? l:list assign x:rangeonly -   # ($a, @b) = 1..10: the range is the list
           { $$ = p5_aasign(P, G->lineno, P->line, l, PN_AST(LIST, PN_TUP(p5_listctx(P, x)))) }
       | MY? l:list d:declattrs assign e:eqs -   # my ($a, $b) :attr = split ...; = f(); = "str"
-          { $$ = p5_aasign(P, G->lineno, P->line, l, PN_AST(LIST, PN_TUP(p5_listctx(P, e)))) }
+          { $$ = p5_asg_stmt(P, G->lineno, P->line, l, e, p5_mk_list_asg) }
       | lo:localkw '*' n:qid - assign '*' gs:qid !'{' -          # *a = *b: every slot (not *b{FORMAT})
           { if (lo != PN_NIL) p5_local_glob(P, n);
             $$ = PN_AST(EXPR, PN_TUP(p5_globset_ast(P, G->lineno, P->line, p5_str_value(P, p5_qname(P, n)), PN_STR(""),
@@ -8718,7 +8777,7 @@ assigndecl0 =
           { $$ = PN_AST2(ASSIGN, lv, p5_aasign_count(P, G->lineno, P->line, PN_AST(LIST, PN_TUP0()), r)) }
       | MY? lv:lexglobal assign '(' - &('(' - !')') l:list - assign r:cond-rhs - ')' -   # $n = (($a, $b) = LIST): the count of the right side
           { $$ = PN_AST2(ASSIGN, lv, p5_aasign_count(P, G->lineno, P->line, l, r)) }
-      | l:lexglobal d:declattrs assign e:sets -  { PN asg = PN_AST2(ASSIGN, l, p5_split_scalar(P, G->lineno, P->line, l, p5_scalar_rhs(P, G->lineno, P->line, l, e))); if (!p5_lex_my) p5_top_scalar(asg); $$ = p5_fix_assign(P, G->lineno, P->line, asg) }  # sets: $a = $b = 0, my $x :attr = 0
+      | l:lexglobal d:declattrs assign e:sets -  { $$ = p5_asg_stmt(P, G->lineno, P->line, l, e, p5_mk_scalar_asg) }  # sets: $a = $b = 0, my $x :attr = 0
       | l:global assign r:list      { YY_ERROR("** Assignment error") } # @x = () nyi
 
 # `my $x OP= v`: declare $x (undef), then run the compound assignment on it
@@ -8822,7 +8881,8 @@ eqterm = c:cmps
       { $$ = c }
 
 # && binds tighter than || // xor
-andeqs = c:eqterm ( !lowassign !lowlist and !'=' x:eqterm { c = PN_OP(AST_AND, p5_ffop(P, G->lineno, P->line, c), p5_ffop(P, G->lineno, P->line, x)) } )*
+andeqs = c:eqterm ( !lowassign !lowlist wordand !'=' x:eqterm { c = p5_wordop(PN_OP(AST_AND, p5_ffop(P, G->lineno, P->line, c), p5_ffop(P, G->lineno, P->line, x))) }
+                   | !lowassign !lowlist and !'=' x:eqterm { c = PN_OP(AST_AND, p5_ffop(P, G->lineno, P->line, c), p5_ffop(P, G->lineno, P->line, x)) } )*
       { $$ = c }
 # `X or $v = Y` / `X and $v = Y`: the word operators bind looser than =, the statement level `or` takes them
 lowassign = ("or" | "and") !utfw -- MY? (global | balparen) - '=' ![=~>]
@@ -8830,7 +8890,8 @@ lowassign = ("or" | "and") !utfw -- MY? (global | balparen) - '=' ![=~>]
 lowlist = ("or" | "and") !utfw -- eqterm (- ',' - eqterm)+ - (';' | '}')
 eqs = &{ p5_bm_hit(G, 1) } | &{ p5_bm_begin(G, 1) } ( eqsraw &{ p5_bm_done(G, 1) } | &{ p5_bm_done(G, 0) } )
 eqsraw = c:andeqs
-      ( !lowassign !lowlist or !'=' x:andeqs       { c = PN_OP(AST_OR, p5_ffop(P, G->lineno, P->line, c), p5_ffop(P, G->lineno, P->line, x)) }
+      ( !lowassign !lowlist wordor !'=' x:andeqs   { c = p5_wordop(PN_OP(AST_OR, p5_ffop(P, G->lineno, P->line, c), p5_ffop(P, G->lineno, P->line, x))) }
+      | !lowassign !lowlist or !'=' x:andeqs       { c = PN_OP(AST_OR, p5_ffop(P, G->lineno, P->line, c), p5_ffop(P, G->lineno, P->line, x)) }
       | "xor" !utfw &{ p5_nw_word_ok(G) } - x:andeqs { c = p5_bitop(P, G->lineno, P->line, "p5lxor", c, x) }
       | "//" !'=' - x:andeqs   { c = p5_defor(P, G->lineno, P->line, c, x) })*
       ( '?' - t:eqs - ':' - f:eqs -
@@ -10056,6 +10117,8 @@ sortsub = !"CORE::" !(("keys" | "values" | "map" | "grep" | "reverse" | "sort" |
 p5unary = <( "length" | "ord" | "abs" | "chr" | "shift" | "pop" | "keys" | "values" | "each" | "int" | "sqrt" | "sin" | "cos" | "exp" | "log" | "hex" | "oct" | "sleep" | "ucfirst" | "lcfirst" | "lc" | "uc" | "reverse" | "ref" )> !utfw - { $$ = PN_AST(MSG, (yyleng == 4 && !strncmp(yytext, "each", 4)) ? PN_STR("p5each") : PN_STRN(yytext, yyleng)) }
 and = ("&&" | "and" !utfw &{ p5_nw_word_ok(G) }) --   # `f LIST and X`: the word operators end the argument list of a call without parens
 or = ("||" | "or" !utfw &{ p5_nw_word_ok(G) }) --
+wordand = "and" !utfw &{ p5_nw_word_ok(G) } --   # the word forms bind looser than =: `$x = 0 or f()` is ($x = 0) or f() (p5_wordop)
+wordor = "or" !utfw &{ p5_nw_word_ok(G) } --
 not = ("!" | "not" !utfw) --
 # only compiler specific keywords
 keyword = (("and" | "or" | "not" | "sub" | "return" | "quasi") !utfw)
