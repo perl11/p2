@@ -282,3 +282,5 @@ sub evg_f { my ($evg_a, @evg_r) = @_; $evg_a = "inner"; eval q{$evg_z = 7}; }
 { my @clc; eval { @clc = caller(0) }; my $cl1 = $clc[3]; sub { @clc = caller(0) }->(); sub cl_f { my $x = eval { (caller(0))[3] }; my @d = caller(0); "$x|$d[3]" } print "$cl1 $clc[3] ", cl_f(), "\n"; }   #=> (eval) main::__ANON__ (eval)|main::cl_f
 { my @rgb = eval "0x7ffffffffffffffe..0x7fffffffffffffff"; my @rgs = ("-2\n".."0\n"); my @rgu = (undef.."B"); my $rgd = eval { my @x = (1 .. 1e20); 1 } ? "ok" : "died"; print "@rgb|@rgs|", scalar(@rgu), "[$rgu[0]]|$rgd\n"; }   #=> 9223372036854775806 9223372036854775807|-2 -1 0|1[]|died
 { "7" =~ /(.+)/; my $rgl; { local $1; "3" =~ /(.+)/; $rgl = $1; } print "$rgl\n"; }   #=> 3
+sub srt_bs($$) { my ($x, $y) = @_; $y cmp $x }
+{ my $srt_r = \&srt_bs; my @srt1 = sort $srt_r 1, 3, 2; my @srt2 = sort ::srt_bs 1, 3, 2; sub srt_rev { reverse sort @_; } my $srt_s = srt_rev(qw(b a c)); print "@srt1|@srt2|$srt_s\n"; }   #=> 3 2 1|3 2 1|cba

@@ -622,6 +622,12 @@ static PN p5_sreverse(Potion *P, PN cl, PN self) {
   PN s = PN_IS_TUPLE(self) ? potion_send(self, PN_STR("p5join")) : p5_tostr(P, self);
   return PN_IS_STR(s) ? potion_send(s, PN_STR("reverse")) : PN_STR0;
 }
+/* reverse LIST as the value of a sub: the reversed string when the sub was called in scalar context */
+static PN p5_creverse(Potion *P, PN cl, PN self) {
+  if (p5_want_ctx() == 0) return p5_sreverse(P, cl, self);
+  return PN_IS_TUPLE(self) ? potion_send(self, PN_STR("reverse")) : PN_IS_PTR(self) && PN_TYPE(self) == PN_TTABLE ? p5_table_reverse(P, cl, self)
+       : self == PN_NIL ? self : PN_TUP(self);
+}
 static PN p5_pushall(Potion *P, PN cl, PN self, PN l) {
   PN_SIZE i, n;
   if (!PN_IS_TUPLE(l)) return potion_tuple_push(P, self, l), self;
@@ -1027,6 +1033,8 @@ void p5_table_init(Potion *P) {
   potion_method(tpl_vt, "p5lreverse", p5_lreverse_list, 0);
   potion_method(PN_VTABLE(PN_TTABLE), "p5lreverse", p5_table_reverse, 0);
   potion_method(PN_VTABLE(PN_TOBJECT), "p5sreverse", p5_sreverse, 0);
+  potion_method(PN_VTABLE(PN_TOBJECT), "p5creverse", p5_creverse, 0);
+  potion_method(PN_VTABLE(PN_TNIL), "p5creverse", p5_creverse, 0);
   potion_method(PN_VTABLE(PN_TTABLE), "p5viv", p5_viv_self, 0);
   potion_method(PN_VTABLE(PN_TOBJECT), "p5viv", p5_viv_self, 0);
   potion_method(tpl_vt, "p5unshiftall", p5_unshiftall, "l=o");

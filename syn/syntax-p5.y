@@ -4596,6 +4596,13 @@ static PN p5_listret_last(Potion *P, long lineno, PN line, PN body) {
   if (PN_IS_PTR(last) && PN_VTYPE(last) == PN_TSOURCE && PN_PART(last) == AST_EXPR && p5_arrayish(P, last)) {
     PN nb = PN_TUP0(); PN_SIZE i;
     for (i = 0; i + 1 < PN_TUPLE_LEN(st); i++) nb = PN_PUSH(nb, PN_TUPLE_AT(st, i));
+    if (PN_IS_TUPLE(PN_S(last, 0)) && PN_TUPLE_LEN(PN_S(last, 0)) >= 2) { /* sub { reverse LIST }: a string in scalar context */
+      PN m = PN_TUPLE_AT(PN_S(last, 0), PN_TUPLE_LEN(PN_S(last, 0)) - 1);
+      if (PN_IS_PTR(m) && PN_VTYPE(m) == PN_TSOURCE && PN_PART(m) == AST_MSG && PN_S(m, 1) == PN_NIL && PN_IS_STR(PN_S(m, 0)) &&
+          (!strcmp(PN_STR_PTR(PN_S(m, 0)), "reverse") || !strcmp(PN_STR_PTR(PN_S(m, 0)), "p5lreverse"))) {
+        PN_SRC(m)->a[0] = PN_SRC(PN_STR("p5creverse")); PN_TOUCH(m);
+      }
+    }
     nb = PN_PUSH(nb, p5_listret_wrap(P, lineno, line, last, p5_is_listlit(P, last)));
     return potion_source(P, AST_BLOCK, nb, PN_NIL, PN_NIL, lineno, line);
   }
@@ -5589,11 +5596,21 @@ static PN p5_syswrite_ast(Potion *P, long lineno, PN line, PN h, PN l) {
            potion_source(P, AST_LIST, args, PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
 }
 /* sort NAME LIST: the comparator block calls NAME, with ($a, $b) when its prototype is ($$) */
+/* sort $subref LIST: ($a, $b) are also the arguments, for a sub with the ($$) prototype (perl decides at run time) */
+static PN p5_sort_ab(Potion *P) {
+  return potion_source(P, AST_LIST, PN_PUSH(PN_TUP(potion_source(P, AST_MSG, PN_STR("$a"), PN_NIL, PN_NIL, 0, PN_NIL)),
+           potion_source(P, AST_MSG, PN_STR("$b"), PN_NIL, PN_NIL, 0, PN_NIL)), PN_NIL, PN_NIL, 0, PN_NIL);
+}
 static PN p5_sort_by(Potion *P, long lineno, PN line, PN n) {
-  const char *pr = PN_IS_STR(n) ? p5_proto_of(PN_STR_PTR(n), PN_STR_LEN(n)) : NULL;
+  const char *nm = PN_IS_STR(n) ? PN_STR_PTR(n) : NULL, *pr;
+  long nl = nm ? (long)PN_STR_LEN(n) : 0;
+  if (nm && nl > 2 && !strncmp(nm, "::", 2)) nm += 2, nl -= 2;           /* sort ::name LIST */
+  else if (nm && nl > 6 && !strncmp(nm, "main::", 6)) nm += 6, nl -= 6;
+  pr = nm ? p5_proto_of(nm, nl) : NULL;
   PN args = pr && !strcmp(pr, "$$") /* perl passes no arguments to the others: `sort rec 1, 2` of a recursive sub */
     ? PN_PUSH(PN_TUP(potion_source(P, AST_MSG, PN_STR("$a"), PN_NIL, PN_NIL, lineno, line)), potion_source(P, AST_MSG, PN_STR("$b"), PN_NIL, PN_NIL, lineno, line))
     : PN_NIL;
+  if (nm && nl != (long)PN_STR_LEN(n)) n = potion_str2(P, nm, nl); /* main's subs have their plain names */
   return potion_source(P, AST_BLOCK, PN_TUP(potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, n,
            potion_source(P, AST_LIST, args, PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
 }
@@ -8941,10 +8958,10 @@ expr = o:fhop - "STDERR" !utfw - l:listexprs
         { $$ = p5_listop(P, G->lineno, P->line, "p5sort", p5_sort_by(P, G->lineno, P->line, n), l) }
     | "sort" !utfw - list-start - '$' v:gid - !',' l:listexprs - list-end -
         { $$ = p5_listop(P, G->lineno, P->line, "p5sort",
-                 PN_AST(BLOCK, PN_TUP(p5_callv_node(P, G->lineno, P->line, PN_AST(MSG, p5_vn(P, "$", v)), PN_AST(LIST, PN_NIL)))), l) }
+                 PN_AST(BLOCK, PN_TUP(p5_callv_node(P, G->lineno, P->line, PN_AST(MSG, p5_vn(P, "$", v)), p5_sort_ab(P)))), l) }
     | "sort" !utfw - '$' v:gid - !',' l:listexprs
         { $$ = p5_listop(P, G->lineno, P->line, "p5sort",
-                 PN_AST(BLOCK, PN_TUP(p5_callv_node(P, G->lineno, P->line, PN_AST(MSG, p5_vn(P, "$", v)), PN_AST(LIST, PN_NIL)))), l) }
+                 PN_AST(BLOCK, PN_TUP(p5_callv_node(P, G->lineno, P->line, PN_AST(MSG, p5_vn(P, "$", v)), p5_sort_ab(P)))), l) }
     | "sort" !utfw - list-start - l:listexprs - list-end -
         { $$ = p5_listop(P, G->lineno, P->line, "p5sort", PN_NIL, l) }
     | "sort" !utfw - l:listexprs
@@ -9852,6 +9869,8 @@ sortsub = !"CORE::" !(("keys" | "values" | "map" | "grep" | "reverse" | "sort" |
             | "lc" | "uc" | "scalar" | "join" | "sprintf" | "shift" | "pop" | "splice" | "glob" | "readdir" | "ucfirst" | "pack" | "unpack"
             | "lcfirst" | "sub" | "values" | "delete" | "exists" | "defined" | "ref" | "length" | "abs" | "int" | "hex" | "oct") !utfw)
           i:fhid !'(' - !','   # sort(f(1)) sorts what f returns, sort f (1) sorts (1) by f
+          { $$ = i }
+        | '::' i:fhid !'(' - !','   # sort ::name LIST: a sub of main
           { $$ = i }
 p5unary = <( "length" | "ord" | "abs" | "chr" | "shift" | "pop" | "keys" | "values" | "each" | "int" | "sqrt" | "sin" | "cos" | "exp" | "log" | "hex" | "oct" | "sleep" | "ucfirst" | "lcfirst" | "lc" | "uc" | "reverse" | "ref" )> !utfw - { $$ = PN_AST(MSG, (yyleng == 4 && !strncmp(yytext, "each", 4)) ? PN_STR("p5each") : PN_STRN(yytext, yyleng)) }
 and = ("&&" | "and" !utfw &{ p5_nw_word_ok(G) }) --   # `f LIST and X`: the word operators end the argument list of a call without parens

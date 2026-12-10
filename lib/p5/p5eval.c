@@ -562,6 +562,7 @@ static PN p5_want_end(Potion *P, PN cl, PN self, PN a, PN b) {
   p5_want = 1;
   return a == PN_NUM(0) ? p5_listret_scalar(b) : b; /* $n = f(): the count of a list result */
 }
+int p5_want_ctx(void) { return p5_want; } /* the context of the running sub when it did not take it (p5wantget) */
 static PN p5_want_get(Potion *P, PN cl, PN self) {
   int w = p5_want;
   p5_want = 1;
