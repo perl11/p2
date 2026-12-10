@@ -1171,6 +1171,16 @@ static PN p5_dq_finish(Potion *P, long lineno) {
       if (c == 'E') {
         if (sp > 0) { sp--; out = p5_dq_group(P, lineno, out, starts[sp], kinds[sp], gone[sp]); }
       } else if (c) {
+        if (c == 'U' || c == 'L') { /* \L\u is \u\L (perl swaps them); empty pieces between them do not count */
+          int j = i + 1, c2 = 0;
+          while (j < (int)PN_TUPLE_LEN(items)) {
+            PN nx = PN_TUPLE_AT(items, j);
+            if (PN_IS_PTR(nx) && PN_VTYPE(nx) == PN_TSOURCE && PN_PART(nx) == AST_VALUE && PN_IS_STR(PN_S(nx, 0)) && PN_STR_LEN(PN_S(nx, 0)) == 0) { j++; continue; }
+            c2 = p5_dq_marker(nx);
+            break;
+          }
+          if (c2 == 'u' || c2 == 'l') { one = c2; i = j; }
+        }
         if ((c == 'U' || c == 'L') && sp > 0 && (kinds[sp - 1] == 'U' || kinds[sp - 1] == 'L')) { sp--; out = p5_dq_group(P, lineno, out, starts[sp], kinds[sp], gone[sp]); }
         if (sp < 16) { kinds[sp] = (char)c; gone[sp] = (char)one; one = 0; starts[sp] = PN_TUPLE_LEN(out); sp++; }
       } else out = PN_PUSH(out, it);
