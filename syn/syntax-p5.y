@@ -7947,6 +7947,8 @@ stmt = dataend
         { p5_local_note_of(P, l); $$ = PN_OP(AST_AND, PN_AST(NOT, c), PN_AST2(ASSIGN, l, p5_each_scalar(P, G->lineno, P->line, p5_unparen(P, e)))) }
     | LOCAL l:scalar assign e:eqs - sep?
         { p5_local_note_of(P, l); $$ = PN_AST2(ASSIGN, l, p5_each_scalar(P, G->lineno, P->line, p5_unparen(P, e))) }
+    | LOCAL '$' [1-9] [0-9]* !utfw - &(semi | '}' | !.) sep?   # local $1: the match variables are read from the last match
+        { $$ = PN_AST(VALUE, PN_NIL) }
     | LOCAL l:scalar - sep?
         { p5_local_note_of(P, l); $$ = PN_AST2(ASSIGN, l, PN_AST(VALUE, PN_NIL)) }
     | LOCAL '*' < [@!/\\,;.] > - &(semi | '}' | !.) sep?   # local *@: the scalar slot of a punctuation glob ($@) is saved and undef

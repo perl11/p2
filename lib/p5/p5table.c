@@ -6,6 +6,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
+#include <errno.h>
+#include <stdint.h>
 #include "p5.h"
 #include "khash.h"
 #include "table.h"
@@ -203,43 +205,75 @@ static PN p5_magic_inc(Potion *P, const char *s, long n) {
   free(buf);
   return r;
 }
+/* perl's looks_like_number for a range operand: a number with optional surrounding white space */
 static int p5_numlike(PN v) {
   char *e;
   if (!PN_IS_STR(v)) return 1;
-  if (PN_STR_LEN(v) == 0 || (PN_STR_PTR(v)[0] == '0' && PN_STR_LEN(v) > 1 && isdigit((unsigned char)PN_STR_PTR(v)[1]))) return 0; /* "01".."03" counts as a string range */
+  if (PN_STR_LEN(v) == 0) return 0;
   strtod(PN_STR_PTR(v), &e);
-  return e != PN_STR_PTR(v) && *e == 0;
+  if (e == PN_STR_PTR(v)) return 0;
+  while (isspace((unsigned char)*e)) e++;
+  return *e == 0;
+}
+/* a numeric range bound as an int64: 0 if it is beyond that range */
+static int p5_range_bound(Potion *P, PN v, int64_t *out) {
+  double d;
+  if (PN_IS_INT(v)) { *out = PN_INT(v); return 1; }
+  if (PN_IS_PTR(v) && PN_TYPE(v) == PN_TBIGINT) {
+    uint64_t u;
+    if (!potion_big_to_u64(v, &u)) return 0;
+    if (potion_big_cmp(v, PN_NUM(0)) < 0 ? (int64_t)u >= 0 : (int64_t)u < 0) return 0; /* 2**63.. */
+    *out = (int64_t)u; return 1;
+  }
+  if (PN_IS_STR(v)) {
+    char *e; long long ll;
+    errno = 0; ll = strtoll(PN_STR_PTR(v), &e, 10);
+    if (errno == ERANGE) return 0;
+    if (*e != '.' && *e != 'e' && *e != 'E') { *out = ll; return 1; }
+    d = strtod(PN_STR_PTR(v), NULL);
+  } else if (PN_IS_PTR(v) && PN_IS_DBL(v)) d = PN_DBL(v);
+  else { *out = v == PN_TRUE ? 1 : 0; return 1; }
+  if (!(d >= -9223372036854775808.0 && d < 9223372036854775808.0)) return 0;
+  *out = (int64_t)d; return 1;
 }
 static PN p5_range(Potion *P, PN cl, PN self, PN lo, PN hi) {
   PN t;
   long i, n;
-  if (PN_IS_STR(lo) && !p5_numlike(lo)) { /* 'a'..'e', 'aa'..'zz': the magic string increment up to hi */
-    PN out = PN_TUP0(), cur = lo;
+  /* perl's RANGE_IS_NUMERIC: a number on either side, or an undef or numeric looking left side that does not
+     start with "0" and a numeric looking (or undef) right side; else 'a'..'e', 'aa'..'zz', '09'..'12': the magic
+     string increment up to the length of hi */
+#define P5_RISNUM(v) ((v) != PN_NIL && !PN_IS_STR(v))
+  if (!(P5_RISNUM(lo) || P5_RISNUM(hi) ||
+        (((lo == PN_NIL && hi != PN_NIL) || (PN_IS_STR(lo) && p5_numlike(lo) && PN_STR_PTR(lo)[0] != '0')) &&
+         (hi == PN_NIL || p5_numlike(hi))))) {
+#undef P5_RISNUM
+    PN out = PN_TUP0(), cur = lo == PN_NIL ? PN_STR("") : lo;
     long hl;
     hi = p5_tostr(P, hi);
     hl = PN_STR_LEN(hi);
-    if (!p5_magic_ok(PN_STR_PTR(lo), PN_STR_LEN(lo))) return PN_PUSH(out, lo);
     while ((long)PN_STR_LEN(cur) <= hl) {
       out = PN_PUSH(out, cur);
       if (PN_STR_LEN(cur) == PN_STR_LEN(hi) && !memcmp(PN_STR_PTR(cur), PN_STR_PTR(hi), hl)) break;
+      if (!p5_magic_ok(PN_STR_PTR(cur), PN_STR_LEN(cur))) break; /* the increment would make it a number */
       cur = p5_magic_inc(P, PN_STR_PTR(cur), PN_STR_LEN(cur));
     }
     return out;
   }
-  { /* numbers, numeric strings, doubles (truncated), undef (0): PN_DBL of undef was a NULL dereference */
-    long a, b;
-#define P5_RNUM(v) (PN_IS_INT(v) ? PN_INT(v) : PN_IS_STR(v) ? (long)strtod(PN_STR_PTR(v), NULL) : \
-                    PN_IS_PTR(v) && PN_IS_DBL(v) ? (long)PN_DBL(v) : (v) == PN_TRUE ? 1 : 0)
-    a = P5_RNUM(lo); b = P5_RNUM(hi);
-#undef P5_RNUM
+  { /* numbers, numeric strings, doubles (truncated), undef (0): PN_DBL of undef was a NULL dereference;
+       a bound beyond the 64-bit integers dies, as in perl */
+    int64_t a, b;
+    if (!p5_range_bound(P, lo, &a) || !p5_range_bound(P, hi, &b))
+      return potion_send(P->lobby, PN_STR("die"), PN_STR("Range iterator outside integer range"));
     if (a > b) return PN_TUP0();
-    lo = PN_NUM(a); hi = PN_NUM(b);
+    if ((uint64_t)b - (uint64_t)a >= 0x10000000) return potion_send(P->lobby, PN_STR("die"), PN_STR("Out of memory in range"));
+    n = (long)(b - a) + 1;
+    t = potion_tuple_with_size(P, n); /* one allocation, not n pushes */
+    if (a >= -(int64_t)(INTPTR_MAX >> 1) - 1 && b <= (int64_t)(INTPTR_MAX >> 1)) {
+      for (i = 0; i < n; i++) PN_TUPLE_AT(t, i) = PN_NUM(a + i);
+    } else
+      for (i = 0; i < n; i++) { PN v = potion_big_from_i64(P, a + i); PN_TUPLE_AT(t, i) = v; PN_TOUCH(t); }
+    return t;
   }
-  n = PN_INT(hi) - PN_INT(lo) + 1;
-  t = potion_tuple_with_size(P, n); /* one allocation, not n pushes */
-  for (i = 0; i < n; i++)
-    PN_TUPLE_AT(t, i) = PN_NUM(PN_INT(lo) + i);
-  return t;
 }
 
 /* A..B / A...B in scalar context: the flip-flop. p5flip(ID, THREE, A, B, KA, KB): ID is the source site
