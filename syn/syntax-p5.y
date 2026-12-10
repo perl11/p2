@@ -1015,6 +1015,11 @@ static PN p5_readpipe_node(Potion *P, PN str) {
 /* Start and finish a double-quote-like operator. The grammar rules for qq
  * share the same escape/interpolation actions as str2, but have several
  * possible delimiters. */
+/* the text of the string so far is a piece (before an element key that is parsed with P->pbuf, a 'string') */
+static void p5_dq_flush(Potion *P) {
+  P->dqpieces = PN_PUSH(P->dqpieces, potion_source(P, AST_VALUE, potion_bytes_string(P, PN_NIL, (PN)P->pbuf), PN_NIL, PN_NIL, 0, PN_NIL));
+  P->pbuf = potion_asm_clear(P, P->pbuf);
+}
 static void p5_dq_start(Potion *P) {
   P->pbuf = potion_asm_clear(P, P->pbuf);
   P->dqpieces = PN_TUP0();
@@ -1545,6 +1550,7 @@ static int p5_is_my_term(PN s) {
   return 0;
 }
 static void p5_sub_global(PN name);
+static PN p5_flatten_multi(Potion *P, long lineno, PN line, PN list_ast);
 static PN p5_aasign(Potion *P, long lineno, PN line, PN lhs, PN r) {
   static int ctr = 0;
   if (PN_IS_TUPLE(PN_S(lhs, 0)) && PN_TUPLE_LEN(PN_S(lhs, 0)) == 1 && PN_IS_TUPLE(PN_S(r, 0)) && PN_TUPLE_LEN(PN_S(r, 0)) == 1) {
@@ -1623,6 +1629,7 @@ static PN p5_aasign(Potion *P, long lineno, PN line, PN lhs, PN r) {
     });
     return potion_source(P, AST_EXPR, s1, PN_NIL, PN_NIL, lineno, line);
   }
+  if (PN_IS_PTR(r) && PN_VTYPE(r) == PN_TSOURCE && PN_PART(r) == AST_LIST) r = p5_flatten_multi(P, lineno, line, r); /* ($x, $y) = ($a, @c) */
 pairs:
   tmp = potion_source(P, AST_MSG, PN_STRN(nb, nn), PN_NIL, PN_NIL, lineno, line);
   s1 = PN_PUSH(s1, potion_source(P, AST_ASSIGN, tmp, r, PN_NIL, lineno, line));
@@ -9594,8 +9601,7 @@ c2 = < (!q2 !esc !(('$' (IDFIRST | '::' IDFIRST | '$' IDFIRST | '{^' [A-Z_] | '{
 # "$a[1]" / "$a[$i]" / "$h{key}" / "$h{$k}": subscripted interpolation,
 # same AST as the listel/hashel code rules but without their trailing
 # whitespace skipping (which would eat literal spaces in the string).
-dqel = '$' n:dqid '[' - i:mvalue - ']' {
-  P->dqpieces = PN_PUSH(P->dqpieces, PN_AST(VALUE, potion_bytes_string(P, PN_NIL, (PN)P->pbuf)));
+dqel = '$' n:dqid '[' { p5_dq_flush(P); } - i:mvalue - ']' {
   P->dqpieces = PN_PUSH(P->dqpieces, p5_tel(P, G->lineno, P->line, p5_vn(P, "@", n), PN_AST(LIST, PN_TUP(i))));
   P->pbuf = potion_asm_clear(P, P->pbuf);
 }
@@ -9604,8 +9610,8 @@ dqel = '$' n:dqid '[' - i:mvalue - ']' {
   P->dqpieces = PN_PUSH(P->dqpieces, p5_tel(P, G->lineno, P->line, p5_vn(P, "%", n), PN_AST(LIST, PN_TUP(PN_AST(VALUE, k)))));
   P->pbuf = potion_asm_clear(P, P->pbuf);
 }
-     | '$' n:dqid '{' - k:mvalue - '}' {
-  P->dqpieces = PN_PUSH(P->dqpieces, PN_AST(VALUE, potion_bytes_string(P, PN_NIL, (PN)P->pbuf)));
+     # the text before an element is a piece first (p5_dq_flush): a 'key' string literal uses P->pbuf
+     | '$' n:dqid '{' { p5_dq_flush(P); } - k:mvalue - '}' {
   P->dqpieces = PN_PUSH(P->dqpieces, p5_tel(P, G->lineno, P->line, p5_vn(P, "%", n), PN_AST(LIST, PN_TUP(k))));
   P->pbuf = potion_asm_clear(P, P->pbuf);
 }
