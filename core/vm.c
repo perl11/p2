@@ -615,6 +615,7 @@ static int potion_vm_numval(PN v, double *d) {
   if (PN_IS_DBL(v) || PN_IS_BIG(v)) { *d = PN_DBL(v); return 1; }
 #ifdef P2 /* perl: a string numifies (leading space, trailing garbage ignored; "Inf", "NaN") */
   if (PN_IS_STR(v)) { *d = strtod(PN_STR_PTR(v), NULL); return 1; }
+  if (PN_IS_PTR(v)) { *d = (double)((struct PNObject *)potion_fwd(v))->uniq; return 1; } /* a reference: its address, the 0x.. of ARRAY(0x..) */
 #endif
   return 0;
 }

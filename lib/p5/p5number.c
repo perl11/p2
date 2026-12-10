@@ -199,7 +199,8 @@ static PN p5_objnum(Potion *P, PN v) {
     return r == v ? PN_ZERO : p5_objnum(P, r);
   }
   r = p5_overload_str(P, v);
-  return r == PN_NIL ? v : p5_numify(P, r);
+  if (r == PN_NIL) return p5_is_sref(P, v) ? p5_numify(P, v) : v; /* \$x + 0: the address */
+  return p5_numify(P, r);
 }
 #define P5_ARITH(name, op, builtin, bigfn) \
 static PN name(Potion *P, PN cl, PN self, PN num) { \
@@ -282,6 +283,7 @@ static PN p5_numify(Potion *P, PN n) {
     return potion_double(P, strtod(str, NULL));
   }
   if (PN_IS_PTR(n) && PN_IS_NUM(n)) return n;
+  if (p5_is_sref(P, n)) return PN_NUM((long)((struct PNObject *)potion_fwd(n))->uniq); /* \$x + 0: its address, as in SCALAR(0x..) */
   return PN_NUM(n == PN_TRUE ? 1 : 0);
 }
 /* chr of a string, undef or boolean: chr of its number */

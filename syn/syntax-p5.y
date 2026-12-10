@@ -3121,12 +3121,12 @@ static int p5_is_callish(PN e) {
  * Such a reference points to a copy (perl: \"x" / \f() are SCALAR or REF refs to a temporary) */
 static int p5_is_rvalue(PN e) {
   static const char *const fns[] = { "p5do", "uc", "lc", "ucfirst", "lcfirst", "join", "p5sprintf", "sprintf", "p5substr", "substr", "p5join", "select",
-                                     "p5subref", 0 };   /* \\&f: a REF to the code */
+                                     "p5subref", "p5alen", "length", 0 };   /* \\&f: a REF to the code; \\scalar @a */
   PN n = e;
   int i;
   while (PN_IS_PTR(n) && PN_VTYPE(n) == PN_TSOURCE && PN_PART(n) == AST_EXPR && PN_IS_TUPLE(PN_S(n, 0)) && PN_TUPLE_LEN(PN_S(n, 0)) == 1)
     n = PN_TUPLE_AT(PN_S(n, 0), 0);
-  if (PN_IS_PTR(n) && PN_VTYPE(n) == PN_TSOURCE && PN_PART(n) == AST_VALUE) return PN_IS_STR(PN_S(n, 0)) || PN_IS_NUM(PN_S(n, 0));
+  if (PN_IS_PTR(n) && PN_VTYPE(n) == PN_TSOURCE && PN_PART(n) == AST_VALUE) return PN_IS_STR(PN_S(n, 0)) || PN_IS_NUM(PN_S(n, 0)) || PN_S(n, 0) == PN_NIL; /* \undef */
   if (p5_is_callish(e)) return 1;
   while (PN_IS_PTR(n) && PN_VTYPE(n) == PN_TSOURCE && PN_PART(n) == AST_EXPR && PN_IS_TUPLE(PN_S(n, 0)) && PN_TUPLE_LEN(PN_S(n, 0)) >= 1)
     n = PN_TUPLE_AT(PN_S(n, 0), PN_TUPLE_LEN(PN_S(n, 0)) - 1);
@@ -4494,6 +4494,25 @@ static PN p5_my_ref(Potion *P, PN v) {
   if (PN_IS_STR(nm) && PN_STR_PTR(nm)[0] == '%')
     init = potion_source(P, AST_EXPR, PN_PUSH(PN_TUP(init), potion_source(P, AST_MSG, PN_STR("table"), PN_NIL, PN_NIL, 0, PN_NIL)), PN_NIL, PN_NIL, 0, PN_NIL);
   return potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_ASSIGN, v, init, PN_NIL, 0, PN_NIL)), PN_NIL, PN_NIL, 0, PN_NIL);
+}
+/* \EXPR: an array or hash is its own reference (created when the program did not yet), a scalar variable ($0, $x)
+   the aliasing p5_scalar_ref, a value (\"x", \f(), \undef, \*foo) a reference to a copy */
+static int p5_is_arrvar(PN n);
+static int p5_is_rvalue(PN e);
+static void p5_viv_store(PN container);
+static PN p5_scalar_ref(Potion *P, long lineno, PN line, PN var);
+static PN p5_ref_of(Potion *P, long lineno, PN line, PN e) {
+  PN n = e;
+  if (p5_is_arrvar(e)) return potion_source(P, AST_EXPR, PN_PUSH(PN_TUP(e), potion_source(P, AST_MSG, PN_STR("p5refid"), PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
+  while (PN_IS_PTR(n) && PN_VTYPE(n) == PN_TSOURCE && PN_PART(n) == AST_EXPR && PN_IS_TUPLE(PN_S(n, 0)) && PN_TUPLE_LEN(PN_S(n, 0)) == 1) n = PN_TUPLE_AT(PN_S(n, 0), 0);
+  if (PN_IS_PTR(n) && PN_VTYPE(n) == PN_TSOURCE && PN_PART(n) == AST_MSG && PN_S(n, 1) == PN_NIL && PN_IS_STR(PN_S(n, 0)) && PN_STR_LEN(PN_S(n, 0)) > 1) {
+    const char *nm = PN_STR_PTR(PN_S(n, 0));
+    if (nm[0] == '%') p5_viv_store(PN_S(n, 0)); /* \%whatever: the hash exists from the start */
+    else if (nm[0] == '$' && nm[1] != '_' && !isalpha((unsigned char)nm[1])) return p5_scalar_ref(P, lineno, line, n); /* \$0, \$; */
+  }
+  if (p5_is_rvalue(e))
+    return potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5mkvref"), potion_source(P, AST_LIST, PN_TUP(e), PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
+  return potion_source(P, AST_EXPR, PN_TUP(e), PN_NIL, PN_NIL, lineno, line);
 }
 static PN p5_listret_wrap(Potion *P, long lineno, PN line, PN e, int comma) {
   return potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5listret"),
@@ -9091,7 +9110,7 @@ opexpr = c:countasg { $$ = c }   # COND ? () = EXPR : 0
     | '\\' - '(' - e:eqs - ')' -   # \(EXPR): a reference to the one value (\($x) aliases $x)
         { $$ = p5_paren_ref(P, G->lineno, P->line, e) }
     | '\\' - &'\\' e:expr		{ $$ = PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5mkvref"), PN_AST(LIST, PN_TUP(e))))) }   # \\$x: a reference to the reference
-    | '\\' - e:expr		{ $$ = p5_is_arrvar(e) ? PN_AST(EXPR, PN_PUSH(PN_TUP(e), PN_AST(MSG, PN_STR("p5refid")))) : p5_is_rvalue(e) ? PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5mkvref"), PN_AST(LIST, PN_TUP(e))))) : PN_AST(EXPR, PN_TUP(e)) }  # \@a, \%h, \&f: the object itself (wrapped: not a count); \"str" / \f(): a reference to a copy of the value
+    | '\\' - e:expr		{ $$ = p5_ref_of(P, G->lineno, P->line, e) }  # \@a, \%h, \&f: the object itself (wrapped: not a count); \"str" / \f(): a reference to a copy of the value
     | "not" !utfw - e:eqs	{ $$ = PN_AST(NOT, p5_cond(P, G->lineno, P->line, e)) }   # low precedence: not $a eq $b
     | not e:expr		{ $$ = PN_AST(NOT, p5_cond(P, G->lineno, P->line, e)) }
     | bitnot e:expr		{ $$ = PN_AST(WAVY, e) }
