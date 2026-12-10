@@ -3858,14 +3858,17 @@ static PN p5_pad_args(Potion *P, PN name, PN items) {
              potion_source(P, AST_MSG, PN_STR("p5joins"), potion_source(P, AST_LIST, PN_TUP(potion_source(P, AST_VALUE, PN_STR(""), PN_NIL, PN_NIL, 0, PN_NIL)), PN_NIL, PN_NIL, 0, PN_NIL), PN_NIL, 0, PN_NIL)),
              PN_NIL, PN_NIL, 0, PN_NIL));
   }
-  if (PN_STR_LEN(nm) == 7 && !memcmp(PN_STR_PTR(nm), "sprintf", 7) && PN_TUPLE_LEN(items) >= 2) {
-    /* sprintf FMT, @list: the arguments after the format become one tuple, spread by the native */
-    int any = PN_TUPLE_LEN(items) > 7; long k; /* more arguments than the native has slots: one tuple */
-    for (k = 1; k < (long)PN_TUPLE_LEN(items); k++) if (p5_arrayish(P, PN_TUPLE_AT(items, k)) && !p5_is_listlit(P, PN_TUPLE_AT(items, k))) any = 1;
-    if (any) {
+  if (PN_STR_LEN(nm) == 7 && !memcmp(PN_STR_PTR(nm), "sprintf", 7) && PN_TUPLE_LEN(items) >= 1) {
+    /* sprintf FMT, LIST: the arguments after the format are one tuple, spread by the native (it knows their number:
+       a missing argument warns, an array reference argument is no list) */
+    long k;
+    if (PN_TUPLE_LEN(items) == 1) items = PN_PUSH(PN_TUP(PN_TUPLE_AT(items, 0)), potion_source(P, AST_LIST, PN_NIL, PN_NIL, PN_NIL, 0, PN_NIL));
+    else {
       PN rest = PN_TUP0();
+      int arr1;
       for (k = 1; k < (long)PN_TUPLE_LEN(items); k++) rest = PN_PUSH(rest, PN_TUPLE_AT(items, k));
-      items = PN_PUSH(PN_TUP(PN_TUPLE_AT(items, 0)), potion_source(P, AST_EXPR, PN_TUP(PN_TUPLE_LEN(rest) == 1 ? PN_TUPLE_AT(rest, 0) : p5_flatten_multi(P, 0, PN_NIL, potion_source(P, AST_LIST, rest, PN_NIL, PN_NIL, 0, PN_NIL))), PN_NIL, PN_NIL, 0, PN_NIL));
+      arr1 = PN_TUPLE_LEN(rest) == 1 && p5_arrayish(P, PN_TUPLE_AT(rest, 0)) && !p5_is_listlit(P, PN_TUPLE_AT(rest, 0)); /* sprintf FMT, @a */
+      items = PN_PUSH(PN_TUP(PN_TUPLE_AT(items, 0)), potion_source(P, AST_EXPR, PN_TUP(arr1 ? PN_TUPLE_AT(rest, 0) : p5_flatten_multi(P, 0, PN_NIL, potion_source(P, AST_LIST, rest, PN_NIL, PN_NIL, 0, PN_NIL))), PN_NIL, PN_NIL, 0, PN_NIL));
     }
   }
   for (i = 0; pads[i].n; i++)
@@ -6913,11 +6916,11 @@ static PN p5_chomp_elem(Potion *P, long lineno, PN line, PN e, int chomp) {
 }
 
 /* chomp(my $x = EXPR)  =>  $x = ($x = EXPR)->p5chomp */
-static PN p5_chomp_assign(Potion *P, long lineno, PN line, PN var, PN e) {
+static PN p5_chomp_assign(Potion *P, long lineno, PN line, PN var, PN e, const char *op) {
   PN inner = potion_source(P, AST_ASSIGN, var, e, PN_NIL, lineno, line);
   PN call = potion_source(P, AST_EXPR,
               PN_PUSH(PN_TUP(potion_source(P, AST_EXPR, PN_TUP(inner), PN_NIL, PN_NIL, lineno, line)),
-                      potion_source(P, AST_MSG, PN_STR("p5chomp"), PN_NIL, PN_NIL, lineno, line)),
+                      potion_source(P, AST_MSG, PN_STR(op), PN_NIL, PN_NIL, lineno, line)),
               PN_NIL, PN_NIL, lineno, line);
   return potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_ASSIGN, var, call, PN_NIL, lineno, line)),
                        PN_NIL, PN_NIL, lineno, line);
@@ -8856,7 +8859,7 @@ product = p:power
           | div x:power             { p = p5_opmacro(P, G->lineno, P->line, "/", p, x, PN_OP(AST_DIV, P5N(p), P5N(x))) }
           | rep x:power             { int ll = p5_is_listlit(P, p); p = p5_listlit_array(P, p);
                                       p = PN_AST(EXPR, PN_PUSH(PN_TUP(p),
-                                        PN_AST2(MSG, PN_STR(ll ? "p5lrepeat" : "repeat"), PN_AST(LIST, PN_TUP(x))))) }
+                                        PN_AST2(MSG, PN_STR(ll ? "p5lrepeat" : "repeat"), PN_AST(LIST, PN_TUP(P5N(p5_unparen(P, x))))))) }   # x (2): the count is a number
           | rem x:power             { p = PN_OP(AST_REM, P5N(p), P5N(x)) })*
           { $$ = p }
 
@@ -9119,6 +9122,7 @@ expr = o:fhop - "STDERR" !utfw - l:listexprs
     | "chop" !utfw - '(' - ')' -   { $$ = p5_chop(P, G->lineno, P->line, PN_AST(MSG, PN_STR("$_"))) }
     | "chop" !utfw - &(semi | '}' | FOR | FOREACH | IF | UNLESS | WHILE | UNTIL | !.)
         { $$ = p5_chop(P, G->lineno, P->line, PN_AST(MSG, PN_STR("$_"))) }
+    | "chop" !utfw - '(' - MY? s:plainscalar - assign e:eqs - ')' -   { $$ = p5_chomp_assign(P, G->lineno, P->line, s, p5_unparen(P, e), "p5chop") }   # chop(my $x = EXPR)
     | "chop" !utfw - '(' - e:elemlike - ')' -   { $$ = p5_chomp_elem(P, G->lineno, P->line, e, 0) }
     | "chop" !utfw - e:elemlike                 { $$ = p5_chomp_elem(P, G->lineno, P->line, e, 0) }
     | "chop" !utfw - '(' - l:listvar - ')' -   { $$ = p5_chop(P, G->lineno, P->line, l) }
@@ -9128,7 +9132,7 @@ expr = o:fhop - "STDERR" !utfw - l:listexprs
     | "chomp" !utfw - '(' - ')' -   { $$ = p5_chomp(P, G->lineno, P->line, PN_AST(MSG, PN_STR("$_"))) }
     | "chomp" !utfw - &(semi | '}' | FOR | FOREACH | IF | UNLESS | WHILE | UNTIL | !.)
         { $$ = p5_chomp(P, G->lineno, P->line, PN_AST(MSG, PN_STR("$_"))) }
-    | "chomp" !utfw - '(' - MY? s:plainscalar - assign e:eqs - ')' -   { $$ = p5_chomp_assign(P, G->lineno, P->line, s, p5_unparen(P, e)) }
+    | "chomp" !utfw - '(' - MY? s:plainscalar - assign e:eqs - ')' -   { $$ = p5_chomp_assign(P, G->lineno, P->line, s, p5_unparen(P, e), "p5chomp") }
     | "chomp" !utfw - '(' - e:elemlike - ')' -   { $$ = p5_chomp_elem(P, G->lineno, P->line, e, 1) }
     | "chomp" !utfw - e:elemlike                 { $$ = p5_chomp_elem(P, G->lineno, P->line, e, 1) }
     | "chomp" !utfw - '(' - l:listvar - ')' -   { $$ = p5_chomp(P, G->lineno, P->line, l) }
@@ -9268,6 +9272,8 @@ expr = o:fhop - "STDERR" !utfw - l:listexprs
         { $$ = p5_unary_call(P, G->lineno, P->line, c, e) }
     | u:p5nunary e:bitshift
         { $$ = PN_AST(EXPR, PN_PUSH(PN_TUPIF(e), u)) }
+    | n:randop !'(' !(("if" | "unless" | "while" | "until" | "for" | "foreach" | "and" | "or" | "xor" | "x" | "cmp" | "eq" | "ne" | "lt" | "gt" | "le" | "ge") !utfw) &[-+$@%0-9.a-zA-Z_] e:bitshift
+        { $$ = PN_AST(EXPR, PN_TUP(PN_AST2(MSG, n, PN_AST(LIST, PN_TUP(e))))) }   # rand 10, 1..5: a named unary operator, the comma ends its operand
     | &(("keys" | "values" | "each") !utfw - [%@$]) u:p5unary e:bitshift    # keys %h, "\n": the comma ends the operand
         { $$ = PN_AST(EXPR, PN_PUSH(PN_TUPIF(e), u)) }
     | &(("keys" | "values" | "each") !utfw - [A-Za-z_]) u:p5unary e:bitshift    # keys CONST_HASH, 3 / keys hash_sub, 3: a constant or sub returning a hashref is the operand, the comma ends it
@@ -10009,6 +10015,7 @@ strneq = "ne" !utfw --
 numcmp = "<=>" --
 smartmatch = "~~" --
 strcmpop = "cmp" !utfw --
+randop = < ("rand" | "srand") > !utfw - { $$ = PN_STRN(yytext, yyleng) }
 p5nunary = <( "length" | "ord" | "abs" | "chr" | "ucfirst" | "lcfirst" | "lc" | "uc" | "ref" | "int" | "sqrt" | "sin" | "cos" | "exp" | "log" | "hex" | "oct" | "sleep" | "quotemeta" )> !utfw - { $$ = PN_AST(MSG, PN_STRN(yytext, yyleng)) }
 # the comparator name of 'sort NAME LIST': a bareword that is no builtin, followed by the list
 sortsub = !"CORE::" !(("keys" | "values" | "map" | "grep" | "reverse" | "sort" | "split" | "qw" | "my" | "do" | "uniq" | "each"

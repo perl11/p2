@@ -291,6 +291,24 @@ static PN p5_numify(Potion *P, PN n) {
     return PN_NUM((long)PN_UNIQ(n)); /* [] + 0, {} == $h, \&f: the address of ARRAY(0x..), HASH(0x..), CODE(0x..) */
   return PN_NUM(n == PN_TRUE ? 1 : 0);
 }
+/* rand([MAX]): a double in [0, MAX), MAX 1 when it is missing or 0 (perl) */
+static PN p5_rand(Potion *P, PN cl, PN self, PN max) {
+  double m = 1.0;
+  if (max != PN_NIL && max != PN_P5NOARG) {
+    PN n = p5_numify(P, max);
+    m = PN_IS_INT(n) ? (double)PN_INT(n) : PN_IS_DBL(n) ? PN_DBL(n) : 0.0;
+    if (m == 0.0) m = 1.0;
+  }
+  return potion_double(P, m * potion_rand_double());
+}
+/* srand([SEED]): seeds rand, returns the seed (a new one without an argument) */
+static PN p5_srand(Potion *P, PN cl, PN self, PN seed) {
+  unsigned long s;
+  if (seed == PN_NIL || seed == PN_P5NOARG) s = (unsigned long)time(NULL) ^ ((unsigned long)getpid() << 8);
+  else { PN n = p5_numify(P, seed); s = PN_IS_INT(n) ? (unsigned long)PN_INT(n) : PN_IS_DBL(n) ? (unsigned long)PN_DBL(n) : 0; }
+  potion_srand(P, cl, self, PN_NUM((long)(s & 0x7fffffff)));
+  return s == 0 ? PN_STR("0 but true") : PN_NUM((long)(s & 0x7fffffff));
+}
 /* chr of a string, undef or boolean: chr of its number */
 static PN p5_str_chr(Potion *P, PN cl, PN self) {
   PN n = p5_numify(P, self);
@@ -735,6 +753,9 @@ void p5_number_init(Potion *P) {
       potion_method(rv[i], "**", p5_str_pow, "value=o");
     }
   }
+  potion_srand(P, PN_NIL, P->lobby, PN_NUM((long)(((unsigned long)time(NULL) ^ ((unsigned long)getpid() << 8)) & 0x7fffffff))); /* perl seeds rand at startup */
+  potion_method(P->lobby, "rand", p5_rand, "|max=o");
+  potion_method(P->lobby, "srand", p5_srand, "|seed=o");
   { /* \&f + 0: a code reference is its address (p5_numify) */
     PN rv[1] = { PN_VTABLE(PN_TCLOSURE) }; /* tuples and tables: p5_ovl_binop */
     for (i = 0; i < 1; i++) {

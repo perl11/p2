@@ -263,7 +263,7 @@ PN potion_proto_string(Potion *P, PN cl, PN self) {
   }
 #else
 #define PN_ARG(n, reg) \
-  if (PN_PART(t->a[n]) == AST_EXPR && PN_PART(PN_TUPLE_AT(PN_S(t->a[n],0), 0)) == AST_LIST) { \
+  if (PN_PART(t->a[n]) == AST_EXPR && PN_TUPLE_LEN(PN_S(t->a[n],0)) == 1 && PN_PART(PN_TUPLE_AT(PN_S(t->a[n],0), 0)) == AST_LIST) { \
     PN test = PN_S(PN_TUPLE_AT(PN_S(t->a[n],0), 0), 0);			\
     if (!PN_IS_NIL(test)) {						\
       DBG_c("expr (list %s) => %s\n", AS_STR(test), AS_STR(test));	\

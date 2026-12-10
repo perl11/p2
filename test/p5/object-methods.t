@@ -24,11 +24,11 @@ say $kind; #=> Mixin
 my $lobby_str = self->string;
 say $lobby_str; #=> P2
 
-# Lobby rand/srand (mt19937, seeded rand is deterministic)
+# Lobby rand/srand (mt19937, seeded rand is deterministic; perl semantics: a double in [0, 1))
 srand(42);
 my $rand1 = rand;
-say $rand1; #=> 1608637542
+say $rand1; #=> 0.374540118847362
 
 srand(42);
 my $rand2 = rand;
-say $rand2; #=> 1608637542
+say $rand2; #=> 0.374540118847362
