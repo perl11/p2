@@ -194,6 +194,10 @@ static char *rx_fix_flags(const char *p, size_t n, size_t *outn) {
   return o;
 }
 
+/* the pattern being compiled, and the last one that matched: perl's empty pattern // is the last
+   successful pattern (potion_regex_last, the p5 match natives) */
+static PN rx_cur_pat, rx_last_ok;
+PN potion_regex_last(void) { return rx_last_ok; }
 static pcre2_code *potion_regex_compile_code(Potion *P, PN pattern,
                                               uint32_t options, PN *error) {
   int code;
@@ -204,6 +208,8 @@ static pcre2_code *potion_regex_compile_code(Potion *P, PN pattern,
     *error = potion_type_error(P, pattern);
     return NULL;
   }
+  if (!rx_cur_pat) { rx_cur_pat = rx_last_ok = PN_NIL; potion_gc_root(P, &rx_cur_pat); potion_gc_root(P, &rx_last_ok); }
+  rx_cur_pat = pattern;
   regex = pcre2_compile((PCRE2_SPTR)PN_STR_PTR(pattern), PN_STR_LEN(pattern),
                         options | PCRE2_UTF | PCRE2_UCP | PCRE2_DUPNAMES, /* perl allows (?<A>..)..(?<A>..) */
                         &code, &offset, NULL);
@@ -248,6 +254,7 @@ static void potion_regex_publish(Potion *P, PN subject, pcre2_code *code, pcre2_
    * every allocation and the text is not copied (a copy made every match of m//g quadratic) */
   size_t len = PN_STR_LEN(subject);
   long i, n = rc > 0 ? rc : 1;
+  if (rx_cur_pat) rx_last_ok = rx_cur_pat;
   PN val, groups;
 
   groups = PN_TUP0();

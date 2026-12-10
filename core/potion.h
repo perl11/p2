@@ -1153,6 +1153,7 @@ PN potion_regex_match(Potion *, PN, PN, PN);
 typedef int (*potion_regex_callout_fn)(Potion *, void *, const char *, long, long, const size_t *, int);
 PN potion_regex_exec(Potion *, PN, PN, long, potion_regex_callout_fn, void *);
 extern long potion_regex_nsubst; ///< substitutions made by the last subst
+PN potion_regex_last(void); ///< the last pattern that matched (nil before any): perl's empty pattern //
 extern int potion_regex_prepost; ///< publish $` and $' after a match (p5 clears it when no source mentions them)
 extern void (*potion_regex_error_hook)(Potion *, const char *, PN, size_t); ///< a pattern that does not compile: (message, pattern, offset); p5 dies
 /// p5 (?{ code }) blocks: the callout of every match whose pattern has callouts (set by libp5, with its interpreter);

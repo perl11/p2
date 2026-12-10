@@ -599,9 +599,20 @@ static PN p5_reset(Potion *P, PN cl, PN self, PN arg) {
   }
   return PN_NIL;
 }
+/* the empty pattern // is the last pattern that matched (perl): the parser marks a literal // as (?#empty)
+   (p5_regexp). An interpolated empty string is not: perl scopes the last match dynamically (a sub's matches
+   end with it), here it is global, so test.pl's like($x, '') would see a match made inside is() */
+static PN p5_rx_empty(PN pattern) {
+  PN last;
+  size_t n;
+  if (!PN_IS_STR(pattern) || (n = PN_STR_LEN(pattern)) < 9 || memcmp(PN_STR_PTR(pattern) + n - 9, "(?#empty)", 9)) return pattern;
+  last = potion_regex_last();
+  return PN_IS_STR(last) ? last : pattern;
+}
 static PN p5_match_m(Potion *P, PN cl, PN self, PN pattern) {
   PN real, r;
   if (!p5_once_gate(P, pattern, &real)) return PN_FALSE;
+  real = p5_rx_empty(real);
   r = potion_regex_match(P, cl, p5_tostr(P, self), real);
   if (PN_TEST(r)) p5_once_mark(P, pattern);
   return r;
@@ -611,6 +622,7 @@ static PN p5_matchl(Potion *P, PN cl, PN self, PN pattern) {
   PN real, subject, rec, out = PN_TUP0();
   PN_SIZE i;
   if (!p5_once_gate(P, pattern, &real)) return out;
+  real = p5_rx_empty(real);
   subject = p5_tostr(P, self);
   rec = potion_send(subject, potion_str(P, "match_at"), real, PN_NUM(0));
   if (!PN_IS_TUPLE(rec)) return out;
@@ -800,6 +812,7 @@ static PN p5_posrec(Potion *P, PN subject, long off, int empty, long chars) {
 /* SUBJECT.p5matchg(PATTERN, KEY): the next match after pos(KEY): true and the new pos, else false and pos reset */
 static PN p5_matchg(Potion *P, PN cl, PN self, PN pattern, PN key, PN keep) {
   PN subject = p5_tostr(P, self), rec, e;
+  pattern = p5_rx_empty(pattern);
   long off = p5_pos_of(P, key, subject), start, end, chars = 0;
   int again = 0;
   PN tab = p5_postab(P);
@@ -854,7 +867,7 @@ static PN p5_posset(Potion *P, PN cl, PN self, PN key, PN subject, PN val) {
 /* SUBJECT.p5matchall(PATTERN): m//g in list context: the groups of every match, or the matches
  * when the pattern has no groups */
 static PN p5_matchall(Potion *P, PN cl, PN self, PN pattern) {
-  PN subject = p5_tostr(P, self), all = potion_regex_all(P, PN_NIL, subject, pattern, PN_NUM(0)), out = PN_TUP0();
+  PN subject = p5_tostr(P, self), all = potion_regex_all(P, PN_NIL, subject, p5_rx_empty(pattern), PN_NUM(0)), out = PN_TUP0();
   PN_SIZE i, j;
   if (!PN_IS_TUPLE(all)) return out;
   for (i = 0; i < PN_TUPLE_LEN(all); i++) {
@@ -873,7 +886,7 @@ static PN p5_matchall(Potion *P, PN cl, PN self, PN pattern) {
 /* STR.p5subst(PATTERN, REPLACEMENT, GLOBAL): the new string; p5subcount is the number of substitutions */
 static PN p5_subst_m(Potion *P, PN cl, PN self, PN pattern, PN repl, PN global) {
   PN str = p5_tostr(P, self);
-  PN r = potion_send(str, potion_str(P, "subst"), pattern, repl, global);
+  PN r = potion_send(str, potion_str(P, "subst"), p5_rx_empty(pattern), repl, global);
   return r;
 }
 /* STR.p5substf(PATTERN, CLOSURE, GLOBAL): s/// whose replacement is computed for every match by
@@ -886,6 +899,7 @@ static PN p5_substf(Potion *P, PN cl, PN self, PN pattern, PN closure, PN global
   PN result;
   if (!src) potion_allocation_error();
   memcpy(src, PN_STR_PTR(subject), len);
+  pattern = p5_rx_empty(pattern);
 #define P5_APPEND(p, n) do { size_t nn_ = (n); if (blen + nn_ + 1 > bcap) { bcap = (blen + nn_ + 1) * 2; buf = realloc(buf, bcap); if (!buf) potion_allocation_error(); } memcpy(buf + blen, (p), nn_); blen += nn_; } while (0)
   while (pos <= len) {
     PN rec = potion_send(subject, potion_str(P, "match_at"), pattern, PN_NUM(pos)), r;

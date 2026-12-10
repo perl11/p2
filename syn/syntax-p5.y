@@ -1557,6 +1557,11 @@ static int p5_parse_depth;
 static char p5_mainvars[512][64];
 static void p5_sub_global(PN name);
 static PN p5_flatten_multi(Potion *P, long lineno, PN line, PN list_ast);
+/* is E (in single EXPRs) the call NAME(..)? */
+static int p5_is_named_call(PN e, const char *name) {
+  while (PN_IS_PTR(e) && PN_VTYPE(e) == PN_TSOURCE && PN_PART(e) == AST_EXPR && PN_IS_TUPLE(PN_S(e, 0)) && PN_TUPLE_LEN(PN_S(e, 0)) == 1) e = PN_TUPLE_AT(PN_S(e, 0), 0);
+  return PN_IS_PTR(e) && PN_VTYPE(e) == PN_TSOURCE && PN_PART(e) == AST_MSG && PN_IS_STR(PN_S(e, 0)) && !strcmp(PN_STR_PTR(PN_S(e, 0)), name) && PN_S(e, 1) != PN_NIL;
+}
 static PN p5_aasign(Potion *P, long lineno, PN line, PN lhs, PN r) {
   static int ctr = 0;
   if (PN_IS_TUPLE(PN_S(lhs, 0)) && PN_TUPLE_LEN(PN_S(lhs, 0)) == 1 && PN_IS_TUPLE(PN_S(r, 0)) && PN_TUPLE_LEN(PN_S(r, 0)) == 1) {
@@ -1626,7 +1631,7 @@ static PN p5_aasign(Potion *P, long lineno, PN line, PN lhs, PN r) {
   if (!PN_IS_TUPLE(items) || PN_TUPLE_LEN(items) < 2) {
     PN_SIZE nt = PN_IS_TUPLE(PN_S(lhs, 0)) ? PN_TUPLE_LEN(PN_S(lhs, 0)) : 0;
     int firstel = nt == 1 && PN_IS_TUPLE(items) && PN_TUPLE_LEN(items) == 1 &&
-                  (p5_is_callish(PN_TUPLE_AT(items, 0)) || p5_is_range(PN_TUPLE_AT(items, 0)));   /* my ($x) = (5..9) */
+                  (p5_is_callish(PN_TUPLE_AT(items, 0)) || p5_is_range(PN_TUPLE_AT(items, 0)) || p5_is_named_call(PN_TUPLE_AT(items, 0), "caller"));   /* my ($x) = (5..9) / caller */
     PN_TUPLE_EACH(PN_S(lhs, 0), i, v, {
     if (p5_undef_target(P, v)) continue;
       PN el = p5_list_elem(P, lineno, line, r, i);
@@ -4591,6 +4596,13 @@ static PN p5_scalar_rhs(Potion *P, long lineno, PN line, PN l, PN e) {
           && (!strcmp(PN_STR_PTR(PN_S(last, 0)), "reverse") || !strcmp(PN_STR_PTR(PN_S(last, 0)), "p5lreverse")))
         return p5_scalar_of(P, lineno, line, e);
     }
+    { /* $p = caller / caller(N): the package name, the first element of the frame */
+      PN c = w;
+      while (PN_IS_PTR(c) && PN_VTYPE(c) == PN_TSOURCE && PN_PART(c) == AST_EXPR && PN_IS_TUPLE(PN_S(c, 0)) && PN_TUPLE_LEN(PN_S(c, 0)) == 1) c = PN_TUPLE_AT(PN_S(c, 0), 0);
+      if (PN_IS_PTR(c) && PN_VTYPE(c) == PN_TSOURCE && PN_PART(c) == AST_MSG && PN_IS_STR(PN_S(c, 0)) && !strcmp(PN_STR_PTR(PN_S(c, 0)), "caller") && PN_S(c, 1) != PN_NIL)
+        return potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5firstel"),
+                 potion_source(P, AST_LIST, PN_TUP(w), PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
+    }
   }
   return scalar ? p5_cond(P, lineno, line, e) : p5_unparen(P, p5_listctx(P, e));
 }
@@ -5877,10 +5889,16 @@ static PN p5_caret_var(Potion *P, const char *name) {
 /* /g and /c of the regex literal parsed last: not part of the pattern, the callers choose the match */
 static int p5_re_g, p5_re_c;
 /* LITERAL is "/pat/flags": the flags g and c are removed and noted in p5_re_g / p5_re_c */
+static int p5_rx_nomark;
 static PN p5_regexp(Potion *P, long lineno, char *literal, long len) {
-  char buf[len + 1];
   long close = len - 1, n = 0, i;
+  char ebuf[len + 16];
   while (close > 0 && literal[close] != '/') close--;
+  if (close == 1 && literal[0] == '/' && !p5_rx_nomark) { /* //: the last successful pattern (perl), a marked empty pattern (p5_rx_empty, lib/p5/p5string.c) */
+    memcpy(ebuf, "/(?#empty)", 10); memcpy(ebuf + 10, literal + 1, len - 1);
+    literal = ebuf; len += 9; close = 10;
+  }
+  char buf[len + 1];
   memcpy(buf, literal, close + 1); n = close + 1;
   p5_re_g = p5_re_c = 0;
   for (i = close + 1; i < len; i++) {
@@ -5931,7 +5949,9 @@ static PN p5_qr_value(Potion *P, long lineno, PN body, PN flags) {
   fl[n] = 0;
   for (i = 0; f[i] && rn < sizeof rest - 1; i++) if (!strchr("imsxnual", f[i])) rest[rn++] = f[i];
   rest[rn] = 0;
+  p5_rx_nomark = 1; /* qr//: no last-pattern marker */
   r = p5_re_lit(P, lineno, body, PN_STR(rest));
+  p5_rx_nomark = 0;
   {
     char pre[24];
     int pl = snprintf(pre, sizeof pre, "(?^%s:", fl);
@@ -6053,7 +6073,7 @@ static PN p5_forlist(Potion *P, long lineno, PN line, PN loopvar, PN list_ast, P
         for_rhs = potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5aslist"),
                     potion_source(P, AST_LIST, PN_TUP(PN_TUPLE_AT(items0, 0)), PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
     } else if (PN_PART(only) == AST_LIST) {
-      for_rhs = only;
+      for_rhs = p5_flatten_multi(P, lineno, line, only); /* for ((100, 2..99, 1)): the range is spread */
     }
   }
 
@@ -8520,6 +8540,8 @@ expr = o:fhop - "STDERR" !utfw - l:listexprs
     | o:fhop !'(' - l:listexprs &(- (semi | '}' | ')' | !. | IF | UNLESS | FOR | FOREACH | WHILE | UNTIL))
         { $$ = PN_AST(EXPR, PN_PUSH(PN_TUPIF(p5_cat(P, G->lineno, P->line, l)),
                                     PN_AST(MSG, PN_STR(PN_STR_LEN(o) == 8 ? "p5lsay" : "p5lprint")))) }
+    | "caller" !utfw - !'(' !"=>" !'->' !'::' &(semi | '}' | ')' | comma | !. | IF | UNLESS | "or" !utfw | "and" !utfw | "||" | "&&")   # bare caller: the call (a list for ($p, $f, $l) = caller)
+        { $$ = PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("caller"), PN_AST(LIST, PN_TUP0())))) }
     | "wantarray" !utfw - ( '(' - ')' - )?
         { $$ = PN_AST(EXPR, PN_TUP(PN_AST(MSG, PN_STR("$__wa")))) }
     | "times" !utfw - ( '(' - ')' - )?   # (user, system, child user, child system) CPU seconds

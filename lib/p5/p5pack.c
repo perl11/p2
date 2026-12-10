@@ -191,6 +191,7 @@ static PN p5pack(Potion *P, PN cl, PN self, PN tpl) {
     int adv = p5dir_parse(t, tlen, i, &d);
     if (adv <= 0) { i++; continue; }
     i += adv;
+    if ((d.type == 'U' || d.type == 'C') && !d.star && t[i - 1] == '0') continue; /* U0 / C0: a mode switch, no value */
 
     if (p5pk_onestr(d.type)) {
       PN v = (vi < nvals) ? PN_TUPLE_AT(self, vi++) : PN_NIL;
