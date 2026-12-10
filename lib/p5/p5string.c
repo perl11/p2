@@ -839,6 +839,13 @@ static PN p5_matchg(Potion *P, PN cl, PN self, PN pattern, PN key, PN keep) {
   potion_table_put(P, PN_NIL, tab, key, e);
   return PN_TRUE;
 }
+/* SUBJECT.p5matchpos(PATTERN, KEY): a match without /g of a pattern with \G: it starts at pos(KEY), which stays */
+static PN p5_matchpos(Potion *P, PN cl, PN self, PN pattern, PN key) {
+  PN subject = p5_tostr(P, self), rec;
+  long off = PN_IS_STR(key) && PN_STR_LEN(key) ? p5_pos_of(P, key, subject) : -1; /* "": no variable */
+  rec = potion_send(subject, potion_str(P, "match_at"), p5_rx_empty(pattern), PN_NUM(off > 0 ? off : 0));
+  return PN_IS_TUPLE(rec) ? PN_TRUE : PN_FALSE;
+}
 /* pos($s): the character position after the last /g match, undef if none (KEY is "$s") */
 static PN p5_pos(Potion *P, PN cl, PN self, PN key, PN subject) {
   PN s = p5_tostr(P, subject), e;
@@ -866,9 +873,25 @@ static PN p5_posset(Potion *P, PN cl, PN self, PN key, PN subject, PN val) {
 }
 /* SUBJECT.p5matchall(PATTERN): m//g in list context: the groups of every match, or the matches
  * when the pattern has no groups */
-static PN p5_matchall(Potion *P, PN cl, PN self, PN pattern) {
-  PN subject = p5_tostr(P, self), all = potion_regex_all(P, PN_NIL, subject, p5_rx_empty(pattern), PN_NUM(0)), out = PN_TUP0();
+static PN p5_matchall(Potion *P, PN cl, PN self, PN pattern, PN key) {
+  PN subject = p5_tostr(P, self), all, out = PN_TUP0();
+  long off = PN_IS_STR(key) && PN_STR_LEN(key) ? p5_pos_of(P, key, subject) : -1;   /* the matches start at pos() of a variable (\G is there), which they reset */
   PN_SIZE i, j;
+  if (off >= 0) potion_table_put(P, PN_NIL, p5_postab(P), key, PN_NIL);
+  pattern = p5_rx_empty(pattern);
+  if (off > 0) { /* from pos(): match_at walks the matches (potion_regex_all starts at 0) */
+    long o = off, len = PN_STR_LEN(subject);
+    all = PN_TUP0();
+    while (o <= len) {
+      PN rec = potion_send(subject, potion_str(P, "match_at"), pattern, PN_NUM(o));
+      long st, en;
+      if (!PN_IS_TUPLE(rec)) break;
+      all = PN_PUSH(all, rec);
+      st = PN_INT(PN_TUPLE_AT(rec, 0)); en = PN_INT(PN_TUPLE_AT(rec, 1));
+      if (en > st) o = en;
+      else { o = en + 1; while (o < len && (((unsigned char)PN_STR_PTR(subject)[o]) & 0xC0) == 0x80) o++; }
+    }
+  } else all = potion_regex_all(P, PN_NIL, subject, pattern, PN_NUM(0));
   if (!PN_IS_TUPLE(all)) return out;
   for (i = 0; i < PN_TUPLE_LEN(all); i++) {
     PN rec = PN_TUPLE_AT(all, i);
@@ -1284,7 +1307,8 @@ void p5_string_init(Potion *P) {
   potion_method(P->lobby, "p5matchg", p5_matchg, "pattern=o,key=o,keep=o");
   potion_method(P->lobby, "p5pos", p5_pos, "key=o,subject=o");
   potion_method(P->lobby, "p5posset", p5_posset, "key=o,subject=o,val=o");
-  potion_method(P->lobby, "p5matchall", p5_matchall, "pattern=o");
+  potion_method(P->lobby, "p5matchall", p5_matchall, "pattern=o|key=o");
+  potion_method(P->lobby, "p5matchpos", p5_matchpos, "pattern=o,key=o");
   potion_method(P->lobby, "p5subst", p5_subst_m, "pattern=o,repl=o,global=o");
   potion_method(P->lobby, "p5substf", p5_substf, "pattern=o,closure=o,global=o");
   potion_method(P->lobby, "p5subcount", p5_subcount, 0);

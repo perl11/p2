@@ -6932,6 +6932,20 @@ static PN p5_pos_key(Potion *P, PN subject) {
 }
 /* a /g match is the walking p5matchg(pattern, pos key) in scalar context; a list context
  * (p5_listctx) turns it into p5matchall(pattern) */
+/* a literal pattern with \G */
+static int p5_rx_has_G(PN pattern) {
+  PN v = pattern;
+  const char *s;
+  long i, n;
+  while (PN_IS_PTR(v) && PN_VTYPE(v) == PN_TSOURCE && PN_PART(v) == AST_EXPR && PN_IS_TUPLE(PN_S(v, 0)) && PN_TUPLE_LEN(PN_S(v, 0)) == 1) v = PN_TUPLE_AT(PN_S(v, 0), 0);
+  if (!(PN_IS_PTR(v) && PN_VTYPE(v) == PN_TSOURCE && PN_PART(v) == AST_VALUE && PN_IS_STR(PN_S(v, 0)))) return 0;
+  s = PN_STR_PTR(PN_S(v, 0)); n = PN_STR_LEN(PN_S(v, 0));
+  for (i = 0; i + 1 < n; i++) {
+    if (s[i] == '\\' && s[i + 1] == 'G') return 1;
+    if (s[i] == '\\') i++;
+  }
+  return 0;
+}
 static PN p5_matchval(Potion *P, long lineno, PN line, PN subject,
                       PN pattern, int negate) {
   int g = p5_re_g, c = p5_re_c;
@@ -6943,6 +6957,11 @@ static PN p5_matchval(Potion *P, long lineno, PN line, PN subject,
   args = potion_source(P, AST_LIST, g ? PN_PUSH(PN_PUSH(PN_TUP(pattern), potion_source(P, AST_VALUE, p5_pos_key(P, subject), PN_NIL, PN_NIL, lineno, line)),
                                                  potion_source(P, AST_VALUE, c ? PN_TRUE : PN_FALSE, PN_NIL, PN_NIL, lineno, line)) : PN_TUP(pattern),
                        PN_NIL, PN_NIL, lineno, line);
+  if (!g && p5_rx_has_G(pattern)) { /* /\G../ without /g: the match starts at pos() */
+    args = potion_source(P, AST_LIST, PN_PUSH(PN_TUP(pattern), potion_source(P, AST_VALUE, p5_pos_key(P, subject), PN_NIL, PN_NIL, lineno, line)),
+                         PN_NIL, PN_NIL, lineno, line);
+    msg = potion_source(P, AST_MSG, PN_STR("p5matchpos"), args, PN_NIL, lineno, line);
+  } else
   msg = potion_source(P, AST_MSG, PN_STR(g ? "p5matchg" : "p5match"), args, PN_NIL, lineno, line);
   call = potion_source(P, AST_EXPR, PN_PUSH(PN_TUP(subject), msg), PN_NIL, PN_NIL, lineno, line);
   return negate
@@ -7043,7 +7062,7 @@ static PN p5_listctx(Potion *P, PN item) {
     if (PN_IS_PTR(m) && PN_VTYPE(m) == PN_TSOURCE && PN_PART(m) == AST_MSG && PN_IS_STR(PN_S(m, 0)) && !strcmp(PN_STR_PTR(PN_S(m, 0)), "p5matchg")) {
       PN args = PN_S(m, 1), items = PN_S(args, 0);
       { PN nm = PN_STR("p5matchall"); PN_SRC(m)->a[0] = PN_SRC(nm); PN_TOUCH(m); }
-      { PN a0 = PN_TUP(PN_TUPLE_AT(items, 0)); PN_SRC(args)->a[0] = PN_SRC(a0); PN_TOUCH(args); }
+      { PN a0 = PN_PUSH(PN_TUP(PN_TUPLE_AT(items, 0)), PN_TUPLE_AT(items, 1)); PN_SRC(args)->a[0] = PN_SRC(a0); PN_TOUCH(args); }   /* pattern, pos key */
       PN_TOUCH(args); PN_TOUCH(m);
     }
     break;

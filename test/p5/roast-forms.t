@@ -292,3 +292,4 @@ sub dor_ary { do { return (1,2,3); (3,2,1); }; 0; }
 sub dor_v { my $v = do { return 9 if $_[0]; 4 }; $v + 1 }
 { my $dra = join(":", &dor_ary); my $drb = &dor_ary eq 3 ? "three" : "other"; print "$dra $drb ", dor_v(1), dor_v(0), "\n"; }   #=> 1:2:3 three 95
 { our @dra7 = (7, 8); my $drx = sub { do { return do { @dra7 } }; 2 }->(); my @dry = sub { return do { @dra7 } }->(); print "$drx @dry\n"; }   #=> 2 7 8
+{ my $gq = "aaa"; pos($gq) = 1; my @gqa = ($gq =~ /\Ga/g); my $gs = "abcde"; pos($gs) = 2; my $gm = ($gs =~ /\G../) ? $& : "no"; my $gt = "xyz"; pos($gt) = 1; my @gtc = ($gt =~ /./g); print scalar(@gqa), " $gm ", pos($gs), " @gtc ", (defined pos($gt) ? "def" : "undef"), "\n"; }   #=> 2 cd 2 y z undef
