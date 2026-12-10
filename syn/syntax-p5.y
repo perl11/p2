@@ -3141,6 +3141,7 @@ static PN p5_want_call(Potion *P, long lineno, PN line, int ctx) {
            potion_source(P, AST_LIST, ctx < 0 ? PN_TUP0() : PN_TUP(potion_source(P, AST_VALUE, PN_NUM(ctx), PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line),
            PN_NIL, lineno, line);
 }
+static int p5_is_ternary(PN e);
 static PN p5_want_wrap(Potion *P, long lineno, PN line, PN rhs) {
   /* p5wantend(p5want(0), RHS): the arguments run left to right, p5wantend resets the context and returns RHS */
   PN set = potion_source(P, AST_EXPR, PN_TUP(p5_want_call(P, lineno, line, 0)), PN_NIL, PN_NIL, lineno, line);
@@ -3334,8 +3335,8 @@ static PN p5_fix_assign(Potion *P, long lineno, PN line, PN n) {
   if (PN_IS_PTR(n) && PN_VTYPE(n) == PN_TSOURCE && PN_PART(n) == AST_ASSIGN) {
     PN lhs = PN_S(n, 0);
     if (PN_IS_PTR(lhs) && PN_VTYPE(lhs) == PN_TSOURCE && PN_PART(lhs) == AST_MSG && PN_S(lhs, 1) == PN_NIL && PN_IS_STR(PN_S(lhs, 0)) &&
-        PN_STR_LEN(PN_S(lhs, 0)) > 1 && PN_STR_PTR(PN_S(lhs, 0))[0] == '$' && p5_is_callish(PN_S(n, 1))) {
-      PN_SRC(n)->a[1] = PN_SRC(p5_want_wrap(P, lineno, line, PN_S(n, 1))); PN_TOUCH(n);
+        PN_STR_LEN(PN_S(lhs, 0)) > 1 && PN_STR_PTR(PN_S(lhs, 0))[0] == '$' && (p5_is_callish(PN_S(n, 1)) || (p5_want_used && p5_is_ternary(PN_S(n, 1))))) {
+      PN_SRC(n)->a[1] = PN_SRC(p5_want_wrap(P, lineno, line, PN_S(n, 1))); PN_TOUCH(n);   /* $x = c ? f() : g(): the calls are in scalar context */
     }
   }
   if (PN_IS_PTR(n) && PN_VTYPE(n) == PN_TSOURCE && PN_PART(n) == AST_ASSIGN && p5_is_elem(P, PN_S(n, 0)) && PN_PART(PN_S(n, 0)) == AST_EXPR)
@@ -7994,7 +7995,7 @@ fatkey = i:id &(- fatcomma) { $$ = PN_AST(VALUE, i) }
        | '-' < [A-Za-z_] [A-Za-z0-9_]* > &(- fatcomma) { $$ = PN_AST(VALUE, PN_STRCAT("-", yytext)) }   # -X => .., -foo => ..: the string "-foo"
 
 # 'my $x = EXPR' as an expression (e.g. '(my $x = f()) > 1')
-myassign = MY i:global d:declattrs assign e:eqs -  { PN rhs = p5_each_scalar(P, G->lineno, P->line, p5_unparen(P, e)); if (p5_is_callish(rhs)) rhs = p5_want_wrap(P, G->lineno, P->line, rhs); $$ = PN_AST2(ASSIGN, i, rhs) }
+myassign = MY i:global d:declattrs assign e:eqs -  { PN rhs = p5_each_scalar(P, G->lineno, P->line, p5_unparen(P, e)); if (p5_is_callish(rhs) || (p5_want_used && p5_is_ternary(rhs))) rhs = p5_want_wrap(P, G->lineno, P->line, rhs); $$ = PN_AST2(ASSIGN, i, rhs) }
 mylassign = MY l:list d:declattrs assign r:cond-rhs -  { $$ = p5_aasign_count(P, G->lineno, P->line, l, r) }
 cond-rhs = r:listrhs &(- ')') &(!("or" | "and") !utfw) { $$ = r }
          | e:eqs             { $$ = PN_AST(LIST, PN_TUP(e)) }
@@ -9112,7 +9113,9 @@ special = < ( "foreach"|"for"|"while"|"class"|"if"|"elseif" ) > - { $$ = PN_AST(
 # form (length $s == $s.length), otherwise calllist builds a bare
 # PN_TUP(msg) sent to the lobby and silently returns undef. Whitelisted
 # per name so user-defined subs called as foo(5) keep lobby semantics.
-calllist = u:p5nunary - list-start - list-end -   # length(): the function of $_
+calllist = &(("shift" | "pop") !utfw) u:p5unary - list-start - list-end -   # shift(): @_ (@ARGV outside of a sub)
+           { $$ = PN_TUP(p5_bare_unary(P, G->lineno, P->line, u)) }
+         | u:p5nunary - list-start - list-end -   # length(): the function of $_
            { $$ = PN_PUSH(PN_TUP(PN_AST(MSG, PN_STR("$_"))), u) }
          | u:p5unary - list-start e:callitem - list-end -
            { $$ = PN_PUSH(PN_TUPIF(e), u) }

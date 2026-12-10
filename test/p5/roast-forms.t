@@ -270,3 +270,4 @@ sub evg_f { my ($evg_a, @evg_r) = @_; $evg_a = "inner"; eval q{$evg_z = 7}; }
 { my $dre = "x+"; print join(",", ("aa" =~ /^(??{"a+"})a/) ? 1 : 0, ("zxxy" =~ /z(??{$dre})y/) ? 1 : 0, ("ab" =~ /^a(??{"(?!)"})b/) ? 1 : 0), " ", ("abcd" =~ /^(.)(??{"(.)(.)"})(.)$/ ? "$1-$2" : "no"), "\n"; }   #=> 1,1,0 a-d
 { print join(",", ("b" =~ /^(?(1)a|b)$/) ? 1 : 0, ("A" =~ /^\101$/) ? 1 : 0, ("aa" =~ /^(a)\1$/) ? 1 : 0), "\n"; }   #=> 1,1,1
 { print "ABC" =~ /((def){37,17})?ABC/ ? "$&\n" : "no\n"; }   #=> ABC
+{ sub sh_s { wantarray ? 1 : 2 } sub sh_i { my $a = wantarray ? sh_s() : sh_s(); $a } sub sh_f { my $x = shift(); my $y = pop(); "$x$y" } my @shb = sh_i(); print sh_f(1, 2, 3), " @shb\n"; }   #=> 13 2
