@@ -2033,7 +2033,17 @@ static PN p5_scalar_ref(Potion *P, long lineno, PN line, PN var);
 /* the array/hash reference itself is the container: ${EXPR}[0] is EXPR->[0] */
 static PN p5_deref_ref(Potion *P, PN e) { return p5_unparen(P, e); }
 /* E->(ARGS) / &{E}(ARGS) for any expression E: E.p5callv((ARGS)) (lib/p5/p5table.c) */
+static int p5_arrayish(Potion *P, PN item);
+static int p5_is_listlit(Potion *P, PN item);
+/* the argument list of a code call: (x, @rest) flattened, a lone (@a) is the array itself */
+static PN p5_call_args(Potion *P, long lineno, PN line, PN l) {
+  if (!(PN_IS_PTR(l) && PN_VTYPE(l) == PN_TSOURCE && PN_PART(l) == AST_LIST && PN_IS_TUPLE(PN_S(l, 0)))) return l;
+  if (PN_TUPLE_LEN(PN_S(l, 0)) == 1 && p5_arrayish(P, PN_TUPLE_AT(PN_S(l, 0), 0)) && !p5_is_listlit(P, PN_TUPLE_AT(PN_S(l, 0), 0)))
+    return PN_TUPLE_AT(PN_S(l, 0), 0);
+  return p5_flatten_multi(P, lineno, line, l);
+}
 static PN p5_callv_node(Potion *P, long lineno, PN line, PN e, PN l) {
+  l = p5_call_args(P, lineno, line, l); /* $code->($x, @rest) */
   return potion_source(P, AST_EXPR,
            PN_PUSH(PN_TUP(e), potion_source(P, AST_MSG, PN_STR("p5callv"),
              potion_source(P, AST_LIST, PN_TUP(potion_source(P, AST_EXPR, PN_TUP(l), PN_NIL, PN_NIL, lineno, line)),
@@ -2627,7 +2637,7 @@ static PN p5_meth_step(Potion *P, PN chain, PN st) {
   snprintf(nmb, sizeof nmb, "%.*s", (int)PN_STR_LEN(PN_S(st, 0)), PN_STR_PTR(PN_S(st, 0)));
   if (!strcmp(nm, "p5callstep")) /* ->(args): the previous value is code */
     return PN_PUSH(chain, potion_source(P, AST_MSG, PN_STR("p5callv"),
-             potion_source(P, AST_LIST, PN_TUP(potion_source(P, AST_EXPR, PN_TUP(PN_S(st, 1)), PN_NIL, PN_NIL, 0, PN_NIL)), PN_NIL, PN_NIL, 0, PN_NIL),
+             potion_source(P, AST_LIST, PN_TUP(potion_source(P, AST_EXPR, PN_TUP(p5_call_args(P, 0, PN_NIL, PN_S(st, 1))), PN_NIL, PN_NIL, 0, PN_NIL)), PN_NIL, PN_NIL, 0, PN_NIL),
              PN_NIL, 0, PN_NIL));
   if (!strcmp(nm, "next::method") || !strcmp(nm, "next::can") || !strcmp(nm, "maybe::next::method") || !strncmp(nm, "NEXT::", 6)) {
     PN recv = potion_source(P, AST_EXPR, chain, PN_NIL, PN_NIL, 0, PN_NIL);
@@ -8841,7 +8851,7 @@ p5coderef = k:p5coderef0 { $$ = k }
             ( arrow? l2:list - { $$ = k = PN_TUP(p5_callv_node(P, G->lineno, P->line, PN_AST(EXPR, k), l2)); }   # $f->()(2): the arrow is optional between subscripts
             | arrow kk:elemkey { $$ = k = PN_TUP(p5_elem_chain(P, G->lineno, P->line, PN_PUSH(PN_TUP(PN_AST(EXPR, k)), kk), PN_NIL)); } )*   # sub {..}->()->[3]
 p5coderef0 = s:scalar arrow l:list -
-            { if (PN_PART(s) == AST_MSG) { PN_SRC(s)->a[1] = PN_SRC(l); PN_TOUCH(s); $$ = PN_TUP(s); }
+            { if (PN_PART(s) == AST_MSG && p5_call_args(P, G->lineno, P->line, l) == l) { PN_SRC(s)->a[1] = PN_SRC(l); PN_TOUCH(s); $$ = PN_TUP(s); }
               else $$ = PN_TUP(p5_callv_node(P, G->lineno, P->line, s, l)) }
           | s:hashel (arrow | &'(') l:list -     # $h{cb}->(..) / $h{cb}(..)
             { $$ = PN_TUP(p5_callv_node(P, G->lineno, P->line, PN_AST(EXPR, PN_TUP(s)), l)); }
