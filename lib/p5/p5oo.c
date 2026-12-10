@@ -632,6 +632,11 @@ static PN p5_meth(Potion *P, PN cl, PN self, PN name, PN args) {
   if (PN_IS_PTR(name) && PN_TYPE(name) == PN_TCLOSURE) return p5_invoke(P, name, self, args); /* $o->$coderef(args) */
   name = p5_tostr(P, name);
   cls = p5_class_of(P, self);
+  if (cls == PN_NIL && PN_IS_STR(self) && (!strncmp(PN_STR_PTR(self), "main::", 6) || !strncmp(PN_STR_PTR(self), "::", 2))) {
+    const char *w = PN_STR_PTR(self); /* "main::Alice"->new is Alice->new */
+    while (!strncmp(w, "main::", 6) || !strncmp(w, "::", 2)) w += w[0] == ':' ? 2 : 6;
+    if (*w) self = potion_str(P, w);
+  }
   if (cls == PN_NIL && PN_IS_STR(self) && potion_table_at(P, PN_NIL, p5_pkgs, self) != PN_NIL) cls = self;
   if (cls != PN_NIL) {
     char nm_buf[256];
@@ -662,7 +667,20 @@ static PN p5_meth(Potion *P, PN cl, PN self, PN name, PN args) {
     }
     if (!strcmp(nm, "isa") || !strcmp(nm, "DOES")) {
       PN want = PN_IS_TUPLE(args) ? PN_TUPLE_AT(args, 0) : args;
-      return want != PN_NIL && p5_is_isa(P, cls, p5_tostr(P, want)) ? PN_TRUE : PN_STR0;
+      if (want == PN_NIL) return PN_STR0;
+      want = p5_tostr(P, want);
+      { const char *w = PN_STR_PTR(want); /* main::Bob / ::Bob is Bob */
+        const char *w0 = w;
+        while (!strncmp(w, "main::", 6) || !strncmp(w, "::", 2)) w += w[0] == ':' ? 2 : 6;
+        if (w != w0) want = potion_str(P, w); }
+      if (p5_is_isa(P, cls, want)) return PN_TRUE;
+      if (PN_IS_PTR(self) && !PN_IS_STR(self)) { /* a blessed hash isa HASH: the type of the referent */
+        const char *w = PN_STR_PTR(want);
+        int t = PN_TYPE(self);
+        if ((t == PN_TTABLE && !strcmp(w, "HASH")) || (t == PN_TTUPLE && !strcmp(w, "ARRAY")) || (t == PN_TCLOSURE && !strcmp(w, "CODE")))
+          return PN_TRUE;
+      }
+      return PN_STR0;
     }
     if (!strcmp(nm, "VERSION")) { /* Class->VERSION: $Class::VERSION; Class->VERSION(REQ) dies when it is lower */
       char vb[256], cb[256];
