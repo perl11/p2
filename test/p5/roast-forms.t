@@ -287,3 +287,4 @@ sub srt_bs($$) { my ($x, $y) = @_; $y cmp $x }
 { my $s4 = "abcxyz"; my $s4a = substr($s4, 0, 3, ""); my $s4b = substr($s4, 1, undef, "Q"); print "$s4a|$s4b|$s4\n"; }   #=> abc||xQyz
 { our @lsa = (1, 2, 3); { local($lsa[5]) = "z"; $lsa[4] = "y"; } my $lsn = scalar(@lsa); { local(@lsa[0, 1]) = ("p", "q"); print "@lsa[0,1] "; } my ($lsx, @lsb); ($lsx, @lsb[0..1], my $lsy) = (7, 8, 9, 10); print "$lsn @lsa[0,1] $lsx @lsb $lsy\n"; }   #=> p q 5 1 2 7 8 9 10
 { my $nrh = bless {}, "NR"; my ($nra) = "$nrh" =~ /\(0x([0-9a-f]+)\)/; my $nrx = []; my $nry = []; print +(hex($nra) == $nrh ? "eq" : "ne"), " ", ($nrx == $nry ? "eq" : "ne"), " ", ($nrx + 0 == hex(("$nrx" =~ /0x([0-9a-f]+)/)[0]) ? "eq" : "ne"), "\n"; }   #=> eq ne eq
+{ my $bso = bless {}, "BsA"; my $bsr = bless \$bso, "BsF"; my $bss = bless \(my $bsx = 1), "BsC"; my ($bs1) = "$bsr" =~ /^(\w+=\w+)/; my ($bs2) = "$bss" =~ /^(\w+=\w+)/; print "$bs1 $bs2 ", ref($bsr), "\n"; }   #=> BsF=REF BsC=SCALAR BsF

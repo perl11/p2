@@ -39,14 +39,17 @@ static PN p5_assign(Potion *P, PN cl, PN self, PN v) {
   PN_TOUCH(box);
   return v;
 }
-static PN p5_sref_ref(Potion *P, PN cl, PN self) {
-  PN blessed = p5_class_of(P, self);
-  if (blessed != PN_NIL) return blessed; /* bless \$x, 'Class' */
+static PN p5_sref_kind(Potion *P, PN self) { /* SCALAR, REF or GLOB: what the reference points to */
   PN v = PN_DEREF(((struct PNObject *)self)->ivars[0]);
   PNType t = PN_IS_PTR(v) ? PN_TYPE(v) : 0;
   if (p5_is_glob(P, v)) return PN_STR("GLOB"); /* $x = *foo; ref \$x */
   return (t == PN_TTUPLE || t == PN_TTABLE || t == PN_TCLOSURE || t == potion_class_type(P, p5_sref_vt))
     ? PN_STR("REF") : PN_STR("SCALAR");
+}
+static PN p5_sref_ref(Potion *P, PN cl, PN self) {
+  PN blessed = p5_class_of(P, self);
+  if (blessed != PN_NIL) return blessed; /* bless \$x, 'Class' */
+  return p5_sref_kind(P, self);
 }
 /* \$x OP n: OP on the address */
 #define P5_SREF_OP(fn, op) static PN fn(Potion *P, PN cl, PN self, PN n) { \
@@ -55,11 +58,15 @@ P5_SREF_OP(p5_sref_add, "+")
 P5_SREF_OP(p5_sref_sub, "-")
 P5_SREF_OP(p5_sref_mul, "*")
 P5_SREF_OP(p5_sref_div, "/")
-static PN p5_sref_string(Potion *P, PN cl, PN self) { /* REF(0x..) / GLOB(0x..) like ref() */
-  PN t = p5_class_of(P, self) != PN_NIL ? PN_STR("SCALAR") : p5_sref_ref(P, cl, self);
-  char ty[16]; /* potion_str_format allocates before it renders: no pointer into a GC string */
+static PN p5_sref_string(Potion *P, PN cl, PN self) { /* REF(0x..) / GLOB(0x..) like ref(), Class=SCALAR(0x..) when blessed */
+  PN t = p5_sref_kind(P, self), cls = p5_class_of(P, self);
+  char ty[16], cb[256]; /* potion_str_format allocates before it renders: no pointer into a GC string */
   snprintf(ty, sizeof ty, "%s", PN_STR_PTR(t));
-  return potion_str_format(P, "%s(0x%lx)", ty, (unsigned long)((struct PNObject *)self)->uniq);
+  if (cls != PN_NIL) {
+    snprintf(cb, sizeof cb, "%s", PN_STR_PTR(p5_tostr(P, cls)));
+    return potion_str_format(P, "%s=%s(0x%lx)", cb, ty, (unsigned long)((struct PNObject *)potion_fwd(self))->uniq);
+  }
+  return potion_str_format(P, "%s(0x%lx)", ty, (unsigned long)((struct PNObject *)potion_fwd(self))->uniq);
 }
 /* is V a scalar reference (\$x, \"str")? */
 int p5_is_sref(Potion *P, PN v) { return PN_IS_PTR(v) && PN_TYPE(v) == potion_class_type(P, p5_sref_vt); }
