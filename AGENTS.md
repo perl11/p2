@@ -1095,8 +1095,8 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   core/compile.c; the markers only exist when the source mentions `goto`, `p5_goto_used`): a jump inside
   one proto (sub, eval block and closures are separate protos); a label the proto does not have dies
   "Can't find label NAME" (perl searches the dynamic scope outwards). No computed `goto EXPR`.
-- **`continue` blocks** (`while`/`until`: run at the loop test, so `next` runs them; `foreach`: appended to the
-  body, `next` skips them) and **bare blocks with `last`/`next`** (a one-shot `while`, `p5_bare_block`) work.
+- **`continue` blocks** (`while`/`until`/`foreach`: run at the loop test, so `next` runs them and `last` skips them;
+  foreach: `p5_for_cont`) and **bare blocks with `last`/`next`** (a one-shot `while`, `p5_bare_block`) work.
 - **`redo`** (plain and labeled) works for foreach/while/until/C-style for and labeled bare blocks
   (test/p5/redo.t): it jumps to the loop body start (`struct PNLoop.redo_at`, backpatched `rjmps`,
   same OP_JMP as last/next) — a foreach's body puts a `__redo` marker (no-op message, `p5_forlist`)

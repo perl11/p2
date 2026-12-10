@@ -308,3 +308,4 @@ sub stv_pug { my $x = state $stv_y = 42; $stv_y++; $x; }
   push @INC, $hka; my $hkok = eval { require HkMod; 1 } ? "loaded" : "failed"; my $hknf = eval { require HkNope; 1 } ? "found" : "missing"; pop @INC; unlink $hkf;
   print "$hkok ", HkMod::v(), " ", (ref($INC{"HkMod.pm"}) eq "ARRAY" ? "aref" : "no"), " $hknf\n"; }   #=> loaded 7 aref missing
 { package UvAl; sub new { bless {} } package main; my $uva = "main::UvAl"->new; print ref($uva), " ", ($uva->isa("main::UvAl") ? 1 : 0), ($uva->isa("HASH") ? 1 : 0), ($uva->isa("ARRAY") ? 1 : 0), "\n"; }   #=> UvAl 110
+{ my @fco; for my $fci (1..4) { next if $fci == 2; last if $fci == 4; push @fco, "b$fci"; } continue { push @fco, "c$fci"; } print "@fco\n"; }   #=> b1 c1 c2 b3 c3

@@ -6420,6 +6420,7 @@ static int p5_name_is_lex(PN name) {
   for (i = 0; i < p5_lex_n; i++) if (!strcmp(p5_lex_name(i), PN_STR_PTR(name))) return 1;
   return 0;
 }
+static PN p5_for_cont = PN_NIL; /* the continue block of the foreach p5_forlist makes next (set by the rule) */
 static PN p5_forlist(Potion *P, long lineno, PN line, PN loopvar, PN list_ast, PN body_block) {
   static int ctr = 0;
   int n = ctr++;
@@ -6523,12 +6524,27 @@ static PN p5_forlist(Potion *P, long lineno, PN line, PN loopvar, PN list_ast, P
   PN lencall = potion_source(P, AST_EXPR, PN_PUSH(PN_TUP(arrmsg2), lenmsg), PN_NIL, PN_NIL, lineno, line);
   PN idxmsg5 = potion_source(P, AST_MSG, idxname, PN_NIL, PN_NIL, lineno, line);
   PN cond = potion_source(P, AST_LT, idxmsg5, lencall, PN_NIL, lineno, line);
+  PN stmts = PN_TUP0(), cont = p5_for_cont, contfirst = PN_NIL;
+  p5_for_cont = PN_NIL;
+  if (cont != PN_NIL) { /* foreach .. continue { CB }: CB runs at the loop test (also after next), as in p5_cfor */
+    static int cctr = 0;
+    char nb[40];
+    int nn = snprintf(nb, sizeof nb, "$__fc_%d", cctr++);
+#define P5_V(part, a1) potion_source(P, part, a1, PN_NIL, PN_NIL, lineno, line)
+    PN first = potion_source(P, AST_MSG, PN_STRN(nb, nn), PN_NIL, PN_NIL, lineno, line);
+    PN setfirst = P5_V(AST_EXPR, PN_TUP(potion_source(P, AST_ASSIGN, first, P5_V(AST_VALUE, PN_ZERO), PN_NIL, lineno, line)));
+    PN choose = P5_V(AST_EXPR, PN_PUSH(PN_TUP(
+                  potion_source(P, AST_MSG, PN_if, first, P5_V(AST_BLOCK, PN_TUP(setfirst)), lineno, line)),
+                  potion_source(P, AST_MSG, PN_else, PN_NIL, cont, lineno, line)));
+    cond = potion_source(P, AST_AND, potion_source(P, AST_OR, choose, P5_V(AST_VALUE, PN_NUM(1)), PN_NIL, lineno, line), cond, PN_NIL, lineno, line);
+    contfirst = P5_V(AST_EXPR, PN_TUP(potion_source(P, AST_ASSIGN, first, P5_V(AST_VALUE, PN_NUM(1)), PN_NIL, lineno, line)));
+#undef P5_V
+  }
   PN condlist = potion_source(P, AST_LIST, PN_TUP(cond), PN_NIL, PN_NIL, lineno, line);
 
   /* while (cond) newbody */
   PN whilemsg = potion_source(P, AST_MSG, PN_while, condlist, newbody, lineno, line);
 
-  PN stmts = PN_TUP0();
   /* for $n (..) with a global $n (no `my`): perl saves the global and restores it when the loop ends, closures
    * read the global. Here: $__for_sv_N = $n; $n = $__for_sv_N (the cell exists before the loop, so the body only
    * assigns it); the loop; $n = $__for_sv_N. */
@@ -6552,6 +6568,13 @@ static PN p5_forlist(Potion *P, long lineno, PN line, PN loopvar, PN list_ast, P
               potion_source(P, AST_VALUE, PN_NIL, PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line));
   stmts = PN_PUSH(stmts, stmt_arr);
   stmts = PN_PUSH(stmts, stmt_idx);
+  if (contfirst != PN_NIL) {
+    stmts = PN_PUSH(stmts, contfirst);
+    if (!global_var && PN_PART(loopvar) == AST_MSG && alias_arr == PN_NIL) /* the continue block in the test reads the loop variable before the body binds it */
+      stmts = PN_PUSH(stmts, potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_ASSIGN,
+                potion_source(P, AST_MSG, PN_S(loopvar, 0), PN_NIL, PN_NIL, lineno, line),
+                potion_source(P, AST_VALUE, PN_NIL, PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line));
+  }
   stmts = PN_PUSH(stmts, potion_source(P, AST_EXPR, PN_TUP(whilemsg), PN_NIL, PN_NIL, lineno, line));
   if (alias_arr != PN_NIL && PN_PART(loopvar) == AST_MSG) stmts = PN_PUSH(stmts, p5_for_writeback(P, lineno, line, alias_arr, idxname, loopvar));
   if (global_var) {
@@ -8211,7 +8234,7 @@ stmt = dataend
         { p5_local_note(P, l); $$ = p5_fix_assign(P, G->lineno, P->line, PN_AST2(ASSIGN, l, PN_AST(VALUE, PN_NIL))) }
     | LOCAL l:listel - sep?
         { p5_local_note(P, l); $$ = p5_fix_assign(P, G->lineno, P->line, PN_AST2(ASSIGN, l, PN_AST(VALUE, PN_NIL))) }
-    # loop ... continue BLOCK: while runs the block at the loop test (next jumps there), foreach after the body
+    # loop ... continue BLOCK: the block runs at the loop test (next jumps there)
     | "while" !utfw - list-start - r:readline - list-end b:block - "continue" !utfw - cb:block sep?
         { $$ = p5_while_rl_cont(P, G->lineno, P->line, PN_AST(MSG, PN_STR("$_")), r, b, cb) }
     | "while" !utfw - list-start - MY? v:scalar - assign - r:readline - list-end b:block - "continue" !utfw - cb:block sep?
@@ -8221,9 +8244,9 @@ stmt = dataend
     | UNTIL c:list b:block - "continue" !utfw - cb:block sep?
         { $$ = p5_while_cont(P, G->lineno, P->line, c, b, cb, 1) }
     | (FOR | FOREACH) i:lexglobalf l:list b:block - "continue" !utfw - cb:block sep?
-        { p5_formy_pop(); $$ = p5_forlist(P, G->lineno, P->line, i, l, p5_block_cat(P, G->lineno, P->line, b, cb)) }
+        { p5_formy_pop(); p5_for_cont = cb; $$ = p5_forlist(P, G->lineno, P->line, i, l, b) }
     | (FOR | FOREACH) l:list b:block - "continue" !utfw - cb:block sep?
-        { $$ = p5_forlist(P, G->lineno, P->line, PN_AST(MSG, PN_STR("$_")), l, p5_block_cat(P, G->lineno, P->line, b, cb)) }
+        { p5_for_cont = cb; $$ = p5_forlist(P, G->lineno, P->line, PN_AST(MSG, PN_STR("$_")), l, b) }
     | "given" !utfw - local-mark l:list { memset(p5_lex_pend, 0, (size_t)p5_lex_n); } b:block sep?     # given (EXPR) BLOCK: a once-loop with $_ = EXPR (break/next leave it); a `my` in EXPR ends with it
       { $$ = PN_AST(BLOCK, p5_local_blockend(P, G->lineno, P->line, PN_TUP(p5_forlist(P, G->lineno, P->line, PN_AST(MSG, PN_STR("$_")), l, b)))) }
     | "when" !utfw - local-mark l:list { memset(p5_lex_pend, 0, (size_t)p5_lex_n); } b:block sep?      # when (EXPR) BLOCK: if ($_ ~~ EXPR) { BLOCK; next }; a `my` in EXPR is its own
