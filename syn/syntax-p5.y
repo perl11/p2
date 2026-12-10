@@ -1259,6 +1259,7 @@ static int p5_list_call(Potion *P, PN item, long ntargets) {
   }
   if (!potion_ast_match(P, p5_pat_lc_msg, PN_TUPLE_AT(items, 0), caps, 0) || !PN_IS_STR(caps[0])) return 0;
   if (!strcmp(PN_STR_PTR(caps[0]), "split") || !strcmp(PN_STR_PTR(caps[0]), "p5each")) return 1;
+  if (!strcmp(PN_STR_PTR(caps[0]), "p5eval") || !strcmp(PN_STR_PTR(caps[0]), "p5do")) return ntargets >= 2; /* ($a, $b) = eval { LIST } */
   return caps[1] != PN_NIL && ntargets >= 2;
 }
 /* the statement form of p5_aasign_count (its trailing element count is harmless) */
@@ -8714,6 +8715,10 @@ expr = o:fhop - "STDERR" !utfw - l:listexprs
         { $$ = p5_pack_node(P, G->lineno, P->line, s1, PN_TUP0()) }
     | "pack" !utfw - s1:eqs - comma - l:listexprs
         { $$ = p5_pack_node(P, G->lineno, P->line, s1, l) }
+    | "pack" !utfw - !list-start s1:eqs !(- comma)    # pack "N": no values
+        { $$ = p5_pack_node(P, G->lineno, P->line, s1, PN_TUP0()) }
+    | "unpack" !utfw - !list-start s1:eqs !(- comma)    # unpack "N": of $_
+        { $$ = p5_unpack_node(P, G->lineno, P->line, s1, PN_TUP(PN_AST(MSG, PN_STR("$_")))) }
     | "unpack" !utfw - list-start - s1:eqs - comma - l:listexprs - list-end -
         { $$ = p5_unpack_node(P, G->lineno, P->line, s1, l) }
     | "unpack" !utfw - s1:eqs - comma - l:listexprs

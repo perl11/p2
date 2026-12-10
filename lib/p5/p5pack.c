@@ -102,11 +102,18 @@ struct p5dir {
   int  count;   /* 0 = one (default), >0 = explicit, -1 = * (rest) */
   int  star, slash, bang;
   int  be;      /* the > modifier: big-endian (< and the native order are little-endian) */
+  char badmod;  /* the first modifier the type does not take ('!', '<' or '>'), else 0 */
 };
+/* "'!' allowed only after types .. in pack": perl checks the modifiers in their order */
+static PN p5dir_err(Potion *P, char mod, const char *op) {
+  return potion_send(potion_str_format(P, "'%c' allowed only after types %s in %s", mod, mod == '!' ? "sSiIlLxXnNvV@." : "sSiIlLqQjJfFdDpP(", op),
+                     PN_STR("die"));
+}
 static int p5dir_parse(const char *t, size_t tlen, size_t i, struct p5dir *d) {
-  d->type = t[i]; d->count = 0; d->star = 0; d->slash = 0; d->bang = 0; d->be = 0;
+  d->type = t[i]; d->count = 0; d->star = 0; d->slash = 0; d->bang = 0; d->be = 0; d->badmod = 0;
   size_t j = i + 1;
   while (j < tlen && (t[j] == '!' || t[j] == '<' || t[j] == '>')) { /* s!> / s>!: the modifiers in any order */
+    if (!d->badmod && !strchr(t[j] == '!' ? "sSiIlLxXnNvV@." : "sSiIlLqQjJfFdDpP(", d->type)) d->badmod = t[j];
     if (t[j] == '!') d->bang = 1; else d->be = t[j] == '>';
     j++;
   }
@@ -166,7 +173,8 @@ static PN p5pack(Potion *P, PN cl, PN self, PN tpl) {
 
   for (size_t i = 0; i < tlen; ) {
     char c = t[i];
-    if (c == ' ' || c == '\t') { i++; continue; } /* perl ignores whitespace in templates */
+    if (c == ' ' || c == '\t' || c == '\n' || c == '\r') { i++; continue; } /* perl ignores whitespace in templates */
+    if (c == '#') { while (i < tlen && t[i] != '\n') i++; continue; } /* and # comments to the end of the line */
     if (c == '(' || c == ')') { i++; continue; }
     if (c == '.') { o.n = 0; i++; continue; }
     if (c == 'x' || c == 'X') {
@@ -191,6 +199,7 @@ static PN p5pack(Potion *P, PN cl, PN self, PN tpl) {
     int adv = p5dir_parse(t, tlen, i, &d);
     if (adv <= 0) { i++; continue; }
     i += adv;
+    if (d.badmod) { free(o.b); free(tbuf); return p5dir_err(P, d.badmod, "pack"); }
     if ((d.type == 'U' || d.type == 'C') && !d.star && t[i - 1] == '0') continue; /* U0 / C0: a mode switch, no value */
 
     if (p5pk_onestr(d.type)) {
@@ -294,7 +303,8 @@ static PN p5unpack_parse(Potion *P, PN self, PN tpl) {
     char c = t[i];
     if (pos > blen) pos = blen; /* the numeric directives step past the end of short data */
     if (csum && PN_TUPLE_LEN(out) > csum_mark && c != ' ' && c != '\t') { out = p5unpack_csum(P, out, csum_mark, csum); csum = 0; }
-    if (c == ' ' || c == '\t') { i++; continue; } /* perl ignores whitespace in templates */
+    if (c == ' ' || c == '\t' || c == '\n' || c == '\r') { i++; continue; } /* perl ignores whitespace in templates */
+    if (c == '#') { while (i < tlen && t[i] != '\n') i++; continue; } /* and # comments to the end of the line */
     if (c == '%') { size_t j = i + 1; int n = 0;
       while (j < tlen && t[j] >= '0' && t[j] <= '9') n = n * 10 + (t[j++] - '0');
       csum = n ? n : 16; csum_mark = PN_TUPLE_LEN(out); i = j; continue; }
@@ -339,6 +349,7 @@ static PN p5unpack_parse(Potion *P, PN self, PN tpl) {
     int adv = p5dir_parse(t, tlen, i, &d);
     if (adv <= 0) { i++; continue; }
     i += adv;
+    if (d.badmod) { free(tbuf); free(bbuf); return p5dir_err(P, d.badmod, "unpack"); }
     if ((d.type == 'U' || d.type == 'C') && !d.star && t[i - 1] == '0') continue; /* U0 / C0: a mode switch (UTF-8 / bytes), no value */
 
     if (p5pk_onestr(d.type)) {

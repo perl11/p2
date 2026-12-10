@@ -696,6 +696,11 @@ static void p5_config_init(Potion *P) {
     "osname", "linux", "path_sep", ":", "archname", "x86_64-linux", "d_link", "define", "d_symlink", "define",
     "d_readlink", "define", "d_fchmod", "define", "d_fchown", "define", "i_pwd", "define",
 #endif
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+    "byteorder", "87654321",
+#else
+    "byteorder", "12345678",
+#endif
     "useperlio", "define", "intsize", "4", "longsize", "8", "ivsize", "8", "uvsize", "8", "shortsize", "2", "ptrsize", "8", "nvsize", "8",
     "cc", "cc", "ccflags", "-DPERL_DISABLE_PMC", "extensions", "Fcntl File/Glob IO ", /* the extensions p2 provides natively */
     "osvers", "", "myuname", "", "d_truncate", "define", "d_ftruncate", "define",

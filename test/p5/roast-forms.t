@@ -261,3 +261,5 @@ sub evg_f { my ($evg_a, @evg_r) = @_; $evg_a = "inner"; eval q{$evg_z = 7}; }
 { my $wcr = sub { return wantarray ? "list" : "scalar" }; my @wcl = $wcr->(); my $wcs = $wcr->(); sub wc_a { my @x = (4,5,6); return @x } sub wc_b { return (4, 5, 9) } my $wca = wc_a(); my $wcb = wc_b(); my @wcm = map { [$_, 2] } 1..3; my %wci = reverse(a => 1); my $wcref = [1..4]; print "$wcl[0] $wcs $wca $wcb ", scalar(wc_a()), " ", scalar(@wcm), " $wci{1} @{$wcref}[1..2]\n"; }   #=> list scalar 3 9 3 3 a 2 3
 { my $mra = \my @mrarr; push @$mra, 1, 2; my $mrh = \my %mrhh; $mrh->{a} = 1; print "@mrarr ", join(",", keys %mrhh), " ", 0o17, " ", oct("o17"), "\n"; }   #=> 1 2 a 15 15
 { sub ecl_s { my $c = caller; my ($p) = caller; "$c$p" } my $ecx = 'xyz'; 'cde' =~ /[^ab]*/; $ecx =~ //; my $ecs = 0; $ecs += $_ for ((10, 2..4, 1)); print ecl_s(), " $& $ecs ", join(",", unpack("C*", pack("U0a*", "ab"))), "\n"; }   #=> mainmain xyz 20 97,98
+{ my ($ela, $elb) = eval { map { $_ * 2 } 1, 2 }; my $epk = eval { pack "h<" }; my @eup = unpack("C # a comment
+  C", "AB"); print "$ela $elb ", ($@ =~ /^'<' allowed only after types/ ? "err" : "no:$@"), " @eup\n"; }   #=> 2 4 err 65 66

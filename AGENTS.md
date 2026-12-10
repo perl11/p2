@@ -630,7 +630,8 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   (bits; B MSB-first, b LSB-first; count in bits, `*` = all remaining bits = bytes×8), `w`
   (bignum BER: all bytes but the last carry the high bit), `f` 4-byte / `d` 8-byte double,
   `F` 8-byte, `U`/`U0` 1 byte (ASCII only), `x N`/`X N` (advance/backtrack, `x` pads NUL).
-  Whitespace in a template is ignored (perl does this). **`@` OFFSET is a NO-OP in perl
+  Whitespace and `#` comments in a template are ignored (perl does this); a `!`/`<`/`>` after a type that
+  does not take it dies like perl ("'<' allowed only after types .."), `U0`/`C0` take no value. **`@` OFFSET is a NO-OP in perl
   5.42.3** (verified: `pack("@100C",65)` = 1 byte, `unpack("C@0C","\x01\x02")` = (1,2)) — p2
   makes it a no-op too, do NOT pad. Cross-checked against perl on JIT/`-B`/C backend; test
   `test/p5/pack.t`. Not done: `m`/`p`/`u` (base64), `%` (checksum), `(` groups, `/` length,
