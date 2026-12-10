@@ -3055,6 +3055,9 @@ static void p5_viv_begin(Potion *P) {
 /* `%h = {}` / `@a = ()` statements for the containers first mentioned by an element assignment
  * in this parse, in front of the program */
 static int p5_parse_depth;
+static int p5_evalparse; /* the parse of an eval STRING (file name "<eval>") */
+static int p5_want_used;
+static PN p5_want_call(Potion *P, long lineno, PN line, int ctx);
 static PN p5_viv_prologue(Potion *P, PN stmts) {
   PN pre = PN_TUP0(), mv_refs = PN_TUP0();
   int mainvars = p5_eval_used && p5_mainparse && p5_mainvars_n > 0 && p5_parse_depth == 1 && !p5_repl && p5_viv_depth == 1;
@@ -3096,6 +3099,17 @@ static PN p5_viv_prologue(Potion *P, PN stmts) {
                                              ("@{[ .. ]}", s///e): its value is its first statement */
     pre = PN_PUSH(pre, potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5envinit"),
             potion_source(P, AST_LIST, PN_TUP0(), PN_NIL, PN_NIL, 1, P->line), PN_NIL, 1, P->line)), PN_NIL, PN_NIL, 1, P->line));
+  if (p5_want_used && p5_evalparse) { /* wantarray at the top of an eval string: the context of the eval */
+    PN caps[PN_AST_CAPS];
+    PN pat = potion_source(P, AST_MSG, PN_STR("$__wa"), potion_ast_wild(P, -1), PN_NIL, 0, PN_NIL);
+    if (potion_ast_find(P, pat, potion_source(P, AST_BLOCK, stmts, PN_NIL, PN_NIL, 1, P->line), caps, PN_AST_NOPROTO)) {
+      PN ws = potion_source(P, AST_ASSIGN, potion_source(P, AST_MSG, PN_STR("$__wa"), PN_NIL, PN_NIL, 1, P->line),
+                potion_source(P, AST_EXPR, PN_TUP(p5_want_call(P, 1, P->line, -1)), PN_NIL, PN_NIL, 1, P->line), PN_NIL, 1, P->line);
+      PN np = PN_TUP(ws); PN_SIZE k;
+      for (k = 0; k < PN_TUPLE_LEN(pre); k++) np = PN_PUSH(np, PN_TUPLE_AT(pre, k));
+      pre = np;
+    }
+  }
   if (PN_TUPLE_LEN(pre) == 0) return stmts;
   for (i = 0; i < n; i++) pre = PN_PUSH(pre, PN_TUPLE_AT(stmts, i));
   return pre;
@@ -3117,6 +3131,8 @@ static int p5_is_callish(PN e) {
   if (PN_STR_PTR(PN_S(e, 0))[0] == '$') /* $code->(..): the variable called */
     return PN_IS_PTR(PN_S(e, 1)) && PN_VTYPE(PN_S(e, 1)) == PN_TSOURCE && PN_PART(PN_S(e, 1)) == AST_LIST;
   return !strcmp(PN_STR_PTR(PN_S(e, 0)), "p5meth") || !strcmp(PN_STR_PTR(PN_S(e, 0)), "p5callv") ||
+         !strcmp(PN_STR_PTR(PN_S(e, 0)), "p5evalstr") || !strcmp(PN_STR_PTR(PN_S(e, 0)), "p5evalstrh") ||   /* eval STRING, do FILE: their wantarray */
+         (!strcmp(PN_STR_PTR(PN_S(e, 0)), "do") && PN_S(e, 1) != PN_NIL) ||
          p5_is_subname(PN_STR_PTR(PN_S(e, 0)), PN_STR_LEN(PN_S(e, 0))) || p5_is_presub(PN_STR_PTR(PN_S(e, 0)), PN_STR_LEN(PN_S(e, 0)));
 }
 /* \EXPR of a value that is no variable: a string/number constant, a sub call, do { } or a string builtin.
@@ -10713,6 +10729,8 @@ PN p2_parse(Potion *P, PN code, char *filename) {
   if (!(filename && filename[0] == '<' && strcmp(filename, "<eval>") && p5_parse_depth > 0))
     p5_lex_n = 0; /* an eval string or a required file sees no lexicals of the parse that runs it: an eval string gets the
                      variables of its site at run time (p5_evlex) */
+  int old_evalparse = p5_evalparse;
+  p5_evalparse = filename && !strcmp(filename, "<eval>");
   if (filename && !strcmp(filename, "<eval>")) { /* the loop of p2 -d sets $P2::repl: see p5_vn */
     PN fk = potion_str(P, "$P2::repl"), rv = potion_bind(P, P->lobby, fk) == PN_NIL ? PN_NIL : potion_send(P->lobby, fk);
     p5_repl = PN_IS_INT(rv) && PN_INT(rv) != 0;
@@ -10766,7 +10784,7 @@ PN p2_parse(Potion *P, PN code, char *filename) {
   YY_NAME(parse_free)(G);
   p5_ofs_used = old_ofs; p5_want_used = old_want; p5_caller_used = old_caller; p5_isa_dyn = old_isadyn; p5_pos_used = old_pos; p5_lsep_used = old_lsep; p5_cursub_line = old_cursub_line; p5_goto_used = old_goto;
   p5_repl = old_repl; p5_in_my = old_in_my; p5_rdecl_n = old_rdecl_n; p5_mainparse = old_mainparse;
-  p5_evlex = old_evlex; free(own_evlex); p5_lex_n = old_lex_n;
+  p5_evlex = old_evlex; free(own_evlex); p5_lex_n = old_lex_n; p5_evalparse = old_evalparse;
 
   code = P->source;
   P->source = oldsource;
