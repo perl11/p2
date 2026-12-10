@@ -247,3 +247,5 @@ sub clr_g { my @c = caller(1); @c[0, 3] }
 { @LIa::ISA = "LIb"; @LIb::ISA = "LIc"; sub LIc::d {"c"} sub LIb::d {"b"} my $r = LIa->d; { local @LIa::ISA = qw(LIc); $r .= LIa->d; $#LIa::ISA = -1; $r .= eval { LIa->d } || "-"; } print $r, LIa->d, "\n"; }   #=> bc-b
 { my $rcx = 0; "cabd" =~ /a(?{ $rcx = 5 })b/; my $rcc = join "", map { "a" =~ /^(?(?{$_})a|b)$/ ? "y" : "n" } 0, 1; "AB" =~ /^(A)(?{"xyz"})B$/; print "$rcx $rcc $^R\n"; }   #=> 5 yy xyz
 { my $sgt = "aXbY"; $sgt =~ s/([XY])//g; my $m1 = "$& $1"; "abcd" =~ /(b)(?{ $m1 .= " [$1]" })c/; print "$m1\n"; }   #=> Y Y [b]
+use feature "switch";
+{ no warnings; my $gvx = "foo"; my $gok = ""; given (my $gvx = "c") { when ("c") { $gok = "C$gvx"; continue } when ("c") { $gok .= "2" } } print "$gok $gvx\n"; }   #=> Cc2 foo

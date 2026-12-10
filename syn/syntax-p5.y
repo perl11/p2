@@ -6083,8 +6083,16 @@ static PN p5_when(Potion *P, long lineno, PN line, PN cond_list, PN block) {
   PN stmts = PN_IS_PTR(block) && PN_VTYPE(block) == PN_TSOURCE && PN_IS_TUPLE(PN_S(block, 0)) ? PN_S(block, 0) : PN_TUP0(), ns = PN_TUP0();
   PN body, cond;
   PN_SIZE i;
-  for (i = 0; i < PN_TUPLE_LEN(stmts); i++) ns = PN_PUSH(ns, PN_TUPLE_AT(stmts, i));
-  ns = PN_PUSH(ns, potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_continue, PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line));
+  int fall = 0;
+  if (PN_TUPLE_LEN(stmts) > 0) { /* when (..) { ..; continue }: falls through to the next statement of the given block */
+    PN last = PN_TUPLE_AT(stmts, PN_TUPLE_LEN(stmts) - 1);
+    while (PN_IS_PTR(last) && PN_VTYPE(last) == PN_TSOURCE && PN_PART(last) == AST_EXPR && PN_IS_TUPLE(PN_S(last, 0)) && PN_TUPLE_LEN(PN_S(last, 0)) == 1)
+      last = PN_TUPLE_AT(PN_S(last, 0), 0);
+    fall = PN_IS_PTR(last) && PN_VTYPE(last) == PN_TSOURCE && PN_PART(last) == AST_MSG && PN_S(last, 0) == PN_continue && PN_S(last, 1) == PN_NIL;
+  }
+  for (i = 0; i + (fall ? 1 : 0) < PN_TUPLE_LEN(stmts); i++) ns = PN_PUSH(ns, PN_TUPLE_AT(stmts, i));
+  if (!fall) ns = PN_PUSH(ns, potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_continue, PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line));
+  else if (PN_TUPLE_LEN(ns) == 0) ns = PN_PUSH(ns, potion_source(P, AST_VALUE, PN_NIL, PN_NIL, PN_NIL, lineno, line));
   body = potion_source(P, AST_BLOCK, ns, PN_NIL, PN_NIL, lineno, line);
   if (cond_list == PN_NIL) cond = potion_source(P, AST_VALUE, PN_TRUE, PN_NIL, PN_NIL, lineno, line);
   else {
@@ -7626,8 +7634,8 @@ stmt = dataend
         { p5_formy_pop(); $$ = p5_forlist(P, G->lineno, P->line, i, l, p5_block_cat(P, G->lineno, P->line, b, cb)) }
     | (FOR | FOREACH) l:list b:block - "continue" !utfw - cb:block sep?
         { $$ = p5_forlist(P, G->lineno, P->line, PN_AST(MSG, PN_STR("$_")), l, p5_block_cat(P, G->lineno, P->line, b, cb)) }
-    | "given" !utfw - l:list b:block sep?     # given (EXPR) BLOCK: a once-loop with $_ = EXPR (break/next leave it)
-      { $$ = p5_forlist(P, G->lineno, P->line, PN_AST(MSG, PN_STR("$_")), l, b) }
+    | "given" !utfw - local-mark l:list { memset(p5_lex_pend, 0, (size_t)p5_lex_n); } b:block sep?     # given (EXPR) BLOCK: a once-loop with $_ = EXPR (break/next leave it); a `my` in EXPR ends with it
+      { $$ = PN_AST(BLOCK, p5_local_blockend(P, G->lineno, P->line, PN_TUP(p5_forlist(P, G->lineno, P->line, PN_AST(MSG, PN_STR("$_")), l, b)))) }
     | "when" !utfw - l:list b:block sep?      # when (EXPR) BLOCK: if ($_ ~~ EXPR) { BLOCK; next }
       { $$ = p5_when(P, G->lineno, P->line, l, b) }
     | "default" !utfw - b:block sep?
