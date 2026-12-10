@@ -833,6 +833,14 @@ static int p5_sm_numish(PN v) {
  * element by element), a hash tests the key, a number compares numerically, anything else as strings.
  * qr// values are strings in p2: a B of the form (?^flags:..) is matched as a regex (a literal /re/ was a match already). */
 static int p5_sm_depth;
+/* a qr// value: a string (?^flags:..) */
+static int p5_sm_isqr(PN b) { return PN_IS_STR(b) && PN_STR_LEN(b) >= 5 && !strncmp(PN_STR_PTR(b), "(?^", 3) && PN_STR_PTR(b)[PN_STR_LEN(b) - 1] == ')'; }
+/* perl's truth: undef, 0, "" and "0" are false */
+static int p5_true(Potion *P, PN r) {
+  r = p5_listret_scalar(r); /* a sub's list result: its scalar value (an empty list is undef) */
+  if (PN_IS_TUPLE(r) && PN_TUPLE_LEN(r) == 0 && p5_class_of(P, r) == PN_NIL) return 0;
+  return PN_TEST(r) && r != PN_ZERO && !(PN_IS_STR(r) && (PN_STR_LEN(r) == 0 || (PN_STR_LEN(r) == 1 && PN_STR_PTR(r)[0] == '0')));
+}
 static PN p5_smartmatch1(Potion *P, PN cl, PN self, PN a, PN b);
 static PN p5_smartmatch(Potion *P, PN cl, PN self, PN a, PN b) {
   PN r;
@@ -847,8 +855,41 @@ static PN p5_smartmatch(Potion *P, PN cl, PN self, PN a, PN b) {
 static PN p5_smartmatch1(Potion *P, PN cl, PN self, PN a, PN b) {
   PN_SIZE i;
   if (b == PN_TRUE || b == PN_FALSE) return b; /* (PN_IS_BOOL is true for tagged integers too) */
-  if (b == PN_NIL) return PN_BOOL(a == PN_NIL);
-  if (PN_IS_PTR(b) && PN_TYPE(b) == PN_TCLOSURE) return PN_BOOL(PN_TEST(potion_send(b, PN_STR("p5callv"), PN_TUP(a))));
+  if (b == PN_NIL) { /* @a ~~ undef: an undef element */
+    if (PN_IS_TUPLE(a) && p5_class_of(P, a) == PN_NIL) { for (i = 0; i < PN_TUPLE_LEN(a); i++) if (PN_TUPLE_AT(a, i) == PN_NIL) return PN_TRUE; return PN_FALSE; }
+    return PN_BOOL(a == PN_NIL);
+  }
+  if (p5_class_of(P, b) != PN_NIL || (p5_class_of(P, a) != PN_NIL && PN_IS_PTR(b) && PN_TYPE(b) != PN_TSTRING)) { /* an object: its overloaded ~~, else an error */
+    PN obj = p5_class_of(P, b) != PN_NIL ? b : a, code = p5_overload_find(P, obj, "~~");
+    if (code == PN_NIL) return potion_send(PN_STR("Smart matching a non-overloaded object breaks encapsulation"), PN_STR("die"));
+    return PN_BOOL(p5_true(P, potion_send(code, PN_STR("p5callv"), obj == b ? PN_PUSH(PN_PUSH(PN_TUP(b), a), PN_TRUE) : PN_PUSH(PN_PUSH(PN_TUP(a), b), PN_FALSE))));
+  }
+  if (PN_IS_PTR(b) && PN_TYPE(b) == PN_TCLOSURE) {
+    if (PN_IS_TUPLE(a) && p5_class_of(P, a) == PN_NIL) { /* @a ~~ \&c: c is true for every element */
+      for (i = 0; i < PN_TUPLE_LEN(a); i++) if (!p5_true(P, potion_send(b, PN_STR("p5callv"), PN_TUP(PN_TUPLE_AT(a, i))))) return PN_FALSE;
+      return PN_TRUE;
+    }
+    if (PN_IS_TABLE(a)) { /* %h ~~ \&c: for every key */
+      PN ks = potion_send(a, PN_STR("keys"));
+      for (i = 0; i < PN_TUPLE_LEN(ks); i++) if (!p5_true(P, potion_send(b, PN_STR("p5callv"), PN_TUP(PN_TUPLE_AT(ks, i))))) return PN_FALSE;
+      return PN_TRUE;
+    }
+    return PN_BOOL(p5_true(P, potion_send(b, PN_STR("p5callv"), PN_TUP(a))));
+  }
+  if (PN_IS_TUPLE(b) && PN_IS_TABLE(a)) { /* %h ~~ @a: an element is a key */
+    for (i = 0; i < PN_TUPLE_LEN(b); i++) if (PN_TEST(potion_send(a, PN_STR("p5exists"), p5_tostr(P, PN_TUPLE_AT(b, i))))) return PN_TRUE;
+    return PN_FALSE;
+  }
+  if (p5_sm_isqr(b) && (PN_IS_TABLE(a) || PN_IS_TUPLE(a))) { /* %h ~~ qr//: a key matches, @a ~~ qr//: an element */
+    PN l = PN_IS_TABLE(a) ? potion_send(a, PN_STR("keys")) : a;
+    for (i = 0; i < PN_TUPLE_LEN(l); i++) if (PN_TEST(potion_send(p5_tostr(P, PN_TUPLE_AT(l, i)), PN_STR("p5match"), b))) return PN_TRUE;
+    return PN_FALSE;
+  }
+  if (PN_IS_TABLE(b) && p5_sm_isqr(a)) { /* qr// ~~ %h */
+    PN l = potion_send(b, PN_STR("keys"));
+    for (i = 0; i < PN_TUPLE_LEN(l); i++) if (PN_TEST(potion_send(p5_tostr(P, PN_TUPLE_AT(l, i)), PN_STR("p5match"), a))) return PN_TRUE;
+    return PN_FALSE;
+  }
   if (PN_IS_TUPLE(b)) {
     if (PN_IS_TUPLE(a)) {
       if (PN_TUPLE_LEN(a) != PN_TUPLE_LEN(b)) return PN_FALSE;
@@ -861,6 +902,12 @@ static PN p5_smartmatch1(Potion *P, PN cl, PN self, PN a, PN b) {
     return PN_FALSE;
   }
   if (PN_IS_TABLE(b)) {
+    if (PN_IS_TABLE(a)) { /* %a ~~ %b: the same keys */
+      PN ka = potion_send(a, PN_STR("keys"));
+      if (potion_send(b, PN_STR("length")) != PN_NUM(PN_TUPLE_LEN(ka))) return PN_FALSE;
+      for (i = 0; i < PN_TUPLE_LEN(ka); i++) if (!PN_TEST(potion_send(b, PN_STR("p5exists"), PN_TUPLE_AT(ka, i)))) return PN_FALSE;
+      return PN_TRUE;
+    }
     if (PN_IS_TUPLE(a)) {
       for (i = 0; i < PN_TUPLE_LEN(a); i++)
         if (PN_TEST(potion_send(b, PN_STR("p5exists"), p5_tostr(P, PN_TUPLE_AT(a, i))))) return PN_TRUE;

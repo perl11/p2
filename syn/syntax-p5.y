@@ -7623,7 +7623,7 @@ static int p5_synfail(Potion *P, int line, const char *msg, const char *file, in
 perl5 = vivstart -- repl-mark s:statements end-of-file
    { if (p5_repl) s = p5_local_blockend(P, G->lineno, P->line, s); s = p5_data_stmts(P, s); p5_top_args(P, s); $$ = P->source = PN_AST(CODE, p5_viv_prologue(P, p5_end_append(P, p5_predeclare(P, s))));
      s = (PN)(G->buf+G->pos);
-     if (yyleng) YY_ERROR("** Syntax error");
+     if (yyleng && G->pos < G->limit) YY_ERROR("** Syntax error"); /* (yyleng is the last capture: `[]` alone left one) */
      else if (G->pos < G->limit && *(char*)s) YY_ERROR("** Internal parser error: Couldn't parse all statements") /* an empty input (s/x//e) never fills buf */ }
 
 # AST BLOCK captures lexicals
