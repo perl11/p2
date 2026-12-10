@@ -910,7 +910,7 @@ static PN p5_matchall(Potion *P, PN cl, PN self, PN pattern, PN key) {
 static PN p5_subst_m(Potion *P, PN cl, PN self, PN pattern, PN repl, PN global) {
   PN str = p5_tostr(P, self);
   PN r = potion_send(str, potion_str(P, "subst"), p5_rx_empty(pattern), repl, global);
-  return r;
+  return self == PN_NIL && potion_regex_nsubst == 0 ? PN_NIL : r; /* undef stays undef when nothing matched */
 }
 /* STR.p5substf(PATTERN, CLOSURE, GLOBAL): s/// whose replacement is computed for every match by
  * CLOSURE (it sees $1, $& of that match); p5subcount is the number of substitutions */

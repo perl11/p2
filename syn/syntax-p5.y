@@ -3407,6 +3407,15 @@ static PN p5_fix_assign(Potion *P, long lineno, PN line, PN n) {
       PN lm = PN_TUPLE_AT(PN_S(r, 0), PN_TUPLE_LEN(PN_S(r, 0)) - 1); /* @a = $r->{k} / (LIST)[0]->{k}: an element is one value */
       if (PN_IS_PTR(lm) && PN_VTYPE(lm) == PN_TSOURCE && PN_PART(lm) == AST_MSG && PN_IS_STR(PN_S(lm, 0)) && !strcmp(PN_STR_PTR(PN_S(lm, 0)), "at")) konst = 1;
     }
+    { /* @a = s///r / uc($x) / join(..): a string function's value is one element */
+      static const char *const sfns[] = { "p5subst", "p5substf", "uc", "lc", "ucfirst", "lcfirst", "join", "p5join", "sprintf", "p5sprintf", "substr", "p5substr", 0 };
+      PN lm = r;
+      int k;
+      if (PN_IS_PTR(r) && PN_VTYPE(r) == PN_TSOURCE && PN_PART(r) == AST_EXPR && PN_IS_TUPLE(PN_S(r, 0)) && PN_TUPLE_LEN(PN_S(r, 0)) >= 1)
+        lm = PN_TUPLE_AT(PN_S(r, 0), PN_TUPLE_LEN(PN_S(r, 0)) - 1);
+      if (PN_IS_PTR(lm) && PN_VTYPE(lm) == PN_TSOURCE && PN_PART(lm) == AST_MSG && PN_IS_STR(PN_S(lm, 0)))
+        for (k = 0; sfns[k]; k++) if (!strcmp(PN_STR_PTR(PN_S(lm, 0)), sfns[k])) { konst = 1; break; }
+    }
     if (PN_IS_PTR(r) && PN_VTYPE(r) == PN_TSOURCE && PN_PART(r) == AST_EXPR && PN_IS_TUPLE(PN_S(r, 0)) && PN_TUPLE_LEN(PN_S(r, 0)) == 2) {
       PN i0 = PN_TUPLE_AT(PN_S(r, 0), 0), i1 = PN_TUPLE_AT(PN_S(r, 0), 1);   /* @a = COND ? X : $s: a scalar branch is one element */
       if (PN_IS_PTR(i0) && PN_VTYPE(i0) == PN_TSOURCE && PN_PART(i0) == AST_MSG && PN_S(i0, 0) == PN_if &&
