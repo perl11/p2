@@ -7756,6 +7756,10 @@ stmt = dataend
           PN gv = PN_AST(MSG, p5_vn(P, "$", n));
           PN incr = PN_OP(AST_INC, gv, PN_NUM(1));
           $$ = PN_AST(EXPR, PN_TUP(PN_AST(BLOCK, PN_PUSH(PN_TUP(decl), incr)))) }
+    | STATE '(' - '$' n:gid - ')' - "//=" - e:eqs - sep?   # state ($t) //= 3: undef until the first run sets it
+        { PN decl = p5_state_decl(P, G->lineno, P->line, "$", n, PN_NIL);
+          PN gv = PN_AST(MSG, p5_vn(P, "$", n));
+          $$ = PN_AST(EXPR, PN_TUP(PN_AST(BLOCK, PN_PUSH(PN_TUP(decl), PN_AST2(ASSIGN, gv, p5_defor(P, G->lineno, P->line, PN_AST(MSG, p5_vn(P, "$", n)), e)))))) }
     | STATE '$' n:gid - sep?
         { $$ = p5_state_decl(P, G->lineno, P->line, "$", n, PN_NIL) }
     | STATE '@' n:gid - sep?

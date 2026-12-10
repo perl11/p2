@@ -275,3 +275,4 @@ sub evg_f { my ($evg_a, @evg_r) = @_; $evg_a = "inner"; eval q{$evg_z = 7}; }
 { my @gmr = (map({a => $_}, ("chobb")))[0]->{a}; my @gm2 = map({a => $_}, 1, 2); print scalar(@gmr), " $gmr[0] ", scalar(@gm2), " ", ref($gm2[0]), "\n"; }   #=> 1 chobb 2 HASH
 { printf("%e %s %s\n", .1234567E-101, .5_5, .25e1); }   #=> 1.234567e-102 0.55 2.5
 { my @sw = (1, 2, 3); my @sv = (5, 6); @sw[1, 2] = @sw[2, 1]; my %sh; @sh{qw(a b)} = @sv; my $scnt = (($sa, $sb) = ("x" =~ /(y)(z)/)); my $sc2 = (($sa, $sb) = (7, 8, 9)); print "@sw $sh{a}$sh{b} $scnt $sc2\n"; }   #=> 1 3 2 56 0 3
+{ use feature 'state'; sub stl_f { state ($stt) //= 3; return $stt++ } my @stl = (stl_f(), stl_f(), stl_f()); print "@stl\n"; }   #=> 3 4 5
