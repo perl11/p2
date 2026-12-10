@@ -9843,6 +9843,9 @@ vstring = < ( 'v' [0-9]+ ('.' [0-9_]+)+ | [0-9]+ '.' [0-9]+ ('.' [0-9]+)+ ) > !u
           { $$ = PN_AST(VALUE, p5_vstring(P, yytext, yyleng)) }
 value = e:vstring - { $$ = e }
       | RETURN &(semi | '}' | ')' | !.) { $$ = PN_AST(EXPR, PN_TUP(PN_AST(MSG, PN_return))) }   # f(1), return;: a bare return as the last list item
+      | STATE '$' n:gid - assign ![=~>] - e:eqs   # my $x = state $y = 42: the state variable is the value
+        { PN decl = p5_state_decl(P, G->lineno, P->line, "$", n, p5_unparen(P, e));
+          $$ = PN_AST(EXPR, PN_TUP(PN_AST(BLOCK, PN_PUSH(PN_TUP(decl), PN_AST(MSG, p5_vn(P, "$", n)))))) }
       | MY &'$' s:scalar !(- '=' ![=~>])   # (my $k, my $p) = LIST, f(my $x): the declared variable as a list item
           { p5_in_my = 0; $$ = p5_my_term(P, s) }
       | MY &'$' s:scalar - '=' ![=~>] - e:eqs   # my $x = my $y = 3, f(my $x = 2): the assignment as a term
@@ -10122,6 +10125,7 @@ wordor = "or" !utfw &{ p5_nw_word_ok(G) } --
 not = ("!" | "not" !utfw) --
 # only compiler specific keywords
 keyword = (("and" | "or" | "not" | "sub" | "return" | "quasi") !utfw)
+        | "state" !utfw &(- '$' IDFIRST utfw* - '=' ![=~>])   # my $x = state $y = 42: a declaration (value), no call of a sub "state"
         | "my" !utfw &(- [$@%] [A-Za-z_] [A-Za-z_0-9]* - [,)])   # (my $k, my $p) = .., my @raw, @up;: the declared variable is a list item (value)
         | "my" !utfw &(- '$' [A-Za-z_] [A-Za-z_0-9]* - '=' ![=~>])   # $x = my $y = 3: an assignment term
 
