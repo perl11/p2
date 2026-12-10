@@ -256,3 +256,4 @@ sub evg_f { my ($evg_a, @evg_r) = @_; $evg_a = "inner"; eval q{$evg_z = 7}; }
 { eval "\$evg_q\n = q{ok};"; $evg_a = "outer"; evg_f(1, 2); my ($ch1, $ch2) = ("ab", "cd"); chop($ch1, $ch2); print "$evg_q $evg_a $evg_z $ch1$ch2\n"; }   #=> ok outer 7 ac
 { my ($spp, $spl) = split(" ", "1 2"); my @spx = (0..5); my @spg = splice(@spx, $spp, $spl, "a"); print "@spg | @spx\n"; }   #=> 1 2 | 0 a 3 4 5
 { my @nsa = (1..5); print substr("abcdef", "2", "3"), " ", index("abcabc", "c", "3"), " ", rindex("abcabc", "a", "2"), " ", join(",", @nsa[1, "2"]), " ", "x" x "3", " ", join(",", (1, 2) x "2"), "\n"; }   #=> cde 5 0 2,3 xxx 1,2,1,2
+{ my %hnk = (1 => "a"); $hnk{2} = "b"; my $hnr = {3 => "c"}; my $hnd = delete $hnk{"2"}; print "$hnk{'1'} $hnk{1.0} $hnr->{'3'} $hnd ", (exists $hnk{"1"} ? 1 : 0), " ", scalar(gmtime("0")), "\n"; }   #=> a a c b 1 Thu Jan  1 00:00:00 1970

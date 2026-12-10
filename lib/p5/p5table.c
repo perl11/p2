@@ -300,9 +300,28 @@ static PN p5aput(Potion *P, PN cl, PN self, PN key, PN value) {
   potion_tuple_put(P, cl, self, key, value);
   return value;
 }
+PN potion_table_exists(Potion *, PN, PN, PN);
+PN potion_table_delete(Potion *, PN, PN, PN);
+/* a hash key is a string: $h{1}, $h{1.0} and $h{"1"} are one element */
+static PN p5_hk(Potion *P, PN k) { return PN_IS_NUM(k) ? p5_tostr(P, k) : k; }
 static PN p5tput(Potion *P, PN cl, PN self, PN key, PN value) {
-  potion_table_put(P, cl, self, key, value);
+  potion_table_put(P, cl, self, p5_hk(P, key), value);
   return value;
+}
+static PN p5_tput_t(Potion *P, PN cl, PN self, PN key, PN value) { return potion_table_put(P, cl, self, p5_hk(P, key), value); }
+/* a table made in C may have number keys (p6 match objects): those are found too */
+static PN p5_tat(Potion *P, PN cl, PN self, PN key) {
+  PN k = p5_hk(P, key), v = potion_table_at(P, cl, self, k);
+  return v == PN_NIL && k != key ? potion_table_at(P, cl, self, key) : v;
+}
+static PN p5_texists(Potion *P, PN cl, PN self, PN key) {
+  PN k = p5_hk(P, key), e = potion_table_exists(P, cl, self, k);
+  return e != PN_TRUE && k != key ? potion_table_exists(P, cl, self, key) : e;
+}
+static PN p5_tdelete(Potion *P, PN cl, PN self, PN key) {
+  PN k = p5_hk(P, key);
+  if (k != key && potion_table_exists(P, cl, self, k) != PN_TRUE) k = key; /* a number key of a table made in C */
+  return potion_table_delete(P, cl, self, k);
 }
 
 /* keys %h / values %h: like the core table methods, but (perl semantics) they also
@@ -495,7 +514,7 @@ static PN p5_tuple_table(Potion *P, PN cl, PN self) {
     } else flat = PN_PUSH(flat, e);
   }
   for (i = 0, len = PN_TUPLE_LEN(flat); i < len; i += 2)
-    t = potion_table_put(P, 0, t, PN_TUPLE_AT(flat, i), i + 1 < len ? PN_TUPLE_AT(flat, i + 1) : PN_NIL);
+    t = potion_table_put(P, 0, t, p5_hk(P, PN_TUPLE_AT(flat, i)), i + 1 < len ? PN_TUPLE_AT(flat, i + 1) : PN_NIL);
   return t;
 }
 static PN p5_table_table(Potion *P, PN cl, PN self) { /* my %g = %h: a copy */
@@ -808,8 +827,8 @@ void p5_table_init(Potion *P) {
   potion_method(PN_VTABLE(PN_TTUPLE), "p5exists", p5_aexists, "key=o");
   potion_method(PN_VTABLE(PN_TTUPLE), "p5delete", p5_adelete, "key=o");
   potion_method(P->lobby, "p5smartmatch", p5_smartmatch, "a=o,b=o");
-  potion_method(PN_VTABLE(PN_TTABLE), "p5exists", potion_table_exists, "key=o");
-  potion_method(PN_VTABLE(PN_TTABLE), "p5delete", potion_table_delete, "key=o");
+  potion_method(PN_VTABLE(PN_TTABLE), "p5exists", p5_texists, "key=o");
+  potion_method(PN_VTABLE(PN_TTABLE), "p5delete", p5_tdelete, "key=o");
   potion_method(PN_VTABLE(PN_TOBJECT), "p5rest", p5_rest, "from=o");
   potion_method(PN_VTABLE(PN_TCLOSURE), "p5callv", p5_callv, "args=o");
   PN tpl_vt = PN_VTABLE(PN_TTUPLE);
@@ -869,6 +888,11 @@ void p5_table_init(Potion *P) {
    * p2/p6/potion element forms send "put" as a message, not through the callset.) */
   potion_type_callset_is(P, tpl_vt, PN_FUNC(p5aput, "key=o,value=o"));
   potion_type_callset_is(P, PN_VTABLE(PN_TTABLE), PN_FUNC(p5tput, "key=o,value=o"));
+  potion_type_call_is(P, PN_VTABLE(PN_TTABLE), PN_FUNC(p5_tat, "key=o")); /* $h{1}: the key "1" */
+  potion_method(PN_VTABLE(PN_TTABLE), "at", p5_tat, "key=o"); /* $r->{1} */
+  potion_method(PN_VTABLE(PN_TTABLE), "delete", p5_tdelete, "key=o");
+  potion_method(PN_VTABLE(PN_TTABLE), "exists", p5_texists, "key=o");
+  potion_method(PN_VTABLE(PN_TTABLE), "put", p5_tput_t, "key=o,value=o"); /* the core put: the table is the value */
   potion_method(PN_VTABLE(PN_TTABLE), "keys", p5_keys, 0);   /* also resets the each iterator */
   potion_method(PN_VTABLE(PN_TTABLE), "values", p5_values, 0);
   potion_method(tpl_vt, "p5map", p5_map, "block=&");

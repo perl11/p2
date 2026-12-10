@@ -9766,31 +9766,26 @@ dqkey = '[' i:eqs ']' { $$ = i }
       | '{' k:id '}' { $$ = PN_AST(VALUE, k) }
       | '{' k:eqs '}' { $$ = k }
 # "$$d{list}[0]" / "${$d}{k}": elements of the container the reference $d points to ($d->{list}[0])
-dqrefchain = ( '$$' n:dqid | '${$' n:dqid '}' ) k:dqkey { $$ = k = PN_PUSH(PN_TUP(PN_AST(MSG, p5_vn(P, "$", n))), k) }
+dqrefchain = ( '$$' n:dqid | '${$' n:dqid '}' ) { p5_dq_flush(P); } k:dqkey { $$ = k = PN_PUSH(PN_TUP(PN_AST(MSG, p5_vn(P, "$", n))), k) }
           ( '->'? k2:dqkey { $$ = k = PN_PUSH(k, k2) } )*
-          { P->dqpieces = PN_PUSH(P->dqpieces, PN_AST(VALUE, potion_bytes_string(P, PN_NIL, (PN)P->pbuf)));
-            P->dqpieces = PN_PUSH(P->dqpieces, p5_elem_chain(P, G->lineno, P->line, k, PN_NIL));
+          { P->dqpieces = PN_PUSH(P->dqpieces, p5_elem_chain(P, G->lineno, P->line, k, PN_NIL));
             P->pbuf = potion_asm_clear(P, P->pbuf); }
 # "$@->{code}" / "$@->[0]": an element of the exception reference
-dqerr = '$@' '->' k:dqkey { $$ = k = PN_PUSH(PN_TUP(PN_AST(MSG, p5_vn(P, "$", PN_STR("@")))), k) }
+dqerr = '$@' '->' { p5_dq_flush(P); } k:dqkey { $$ = k = PN_PUSH(PN_TUP(PN_AST(MSG, p5_vn(P, "$", PN_STR("@")))), k) }
           ( '->'? k2:dqkey { $$ = k = PN_PUSH(k, k2) } )*
-          { P->dqpieces = PN_PUSH(P->dqpieces, PN_AST(VALUE, potion_bytes_string(P, PN_NIL, (PN)P->pbuf)));
-            P->dqpieces = PN_PUSH(P->dqpieces, p5_elem_chain(P, G->lineno, P->line, k, PN_NIL));
+          { P->dqpieces = PN_PUSH(P->dqpieces, p5_elem_chain(P, G->lineno, P->line, k, PN_NIL));
             P->pbuf = potion_asm_clear(P, P->pbuf); }
-dqchain = '$' n:dqid '->' k:dqkey { $$ = k = PN_PUSH(PN_TUP(PN_AST(MSG, p5_vn(P, "$", n))), k) }
+dqchain = '$' n:dqid '->' { p5_dq_flush(P); } k:dqkey { $$ = k = PN_PUSH(PN_TUP(PN_AST(MSG, p5_vn(P, "$", n))), k) }
           ( '->'? k2:dqkey { $$ = k = PN_PUSH(k, k2) } )*
-          { P->dqpieces = PN_PUSH(P->dqpieces, PN_AST(VALUE, potion_bytes_string(P, PN_NIL, (PN)P->pbuf)));
-            P->dqpieces = PN_PUSH(P->dqpieces, p5_elem_chain(P, G->lineno, P->line, k, PN_NIL));
+          { P->dqpieces = PN_PUSH(P->dqpieces, p5_elem_chain(P, G->lineno, P->line, k, PN_NIL));
             P->pbuf = potion_asm_clear(P, P->pbuf); }
-        | '$' n:dqid '{' k0:dqkeyin '}' k:dqkey2 { $$ = k = PN_PUSH(PN_TUP(PN_AST2(MSG, p5_vn(P, "%", n), PN_AST(LIST, PN_TUP(k0)))), k) }
+        | '$' n:dqid '{' { p5_dq_flush(P); } k0:dqkeyin '}' k:dqkey2 { $$ = k = PN_PUSH(PN_TUP(PN_AST2(MSG, p5_vn(P, "%", n), PN_AST(LIST, PN_TUP(k0)))), k) }
           ( '->'? k2:dqkey { $$ = k = PN_PUSH(k, k2) } )*
-          { P->dqpieces = PN_PUSH(P->dqpieces, PN_AST(VALUE, potion_bytes_string(P, PN_NIL, (PN)P->pbuf)));
-            P->dqpieces = PN_PUSH(P->dqpieces, p5_elem_chain(P, G->lineno, P->line, k, PN_NIL));
+          { P->dqpieces = PN_PUSH(P->dqpieces, p5_elem_chain(P, G->lineno, P->line, k, PN_NIL));
             P->pbuf = potion_asm_clear(P, P->pbuf); }
-        | '$' n:dqid '[' k0:dqidx ']' k:dqkey2 { $$ = k = PN_PUSH(PN_TUP(PN_AST2(MSG, p5_vn(P, "@", n), PN_AST(LIST, PN_TUP(k0)))), k) }
+        | '$' n:dqid '[' { p5_dq_flush(P); } k0:dqidx ']' k:dqkey2 { $$ = k = PN_PUSH(PN_TUP(PN_AST2(MSG, p5_vn(P, "@", n), PN_AST(LIST, PN_TUP(k0)))), k) }
           ( '->'? k2:dqkey { $$ = k = PN_PUSH(k, k2) } )*
-          { P->dqpieces = PN_PUSH(P->dqpieces, PN_AST(VALUE, potion_bytes_string(P, PN_NIL, (PN)P->pbuf)));
-            P->dqpieces = PN_PUSH(P->dqpieces, p5_elem_chain(P, G->lineno, P->line, k, PN_NIL));
+          { P->dqpieces = PN_PUSH(P->dqpieces, p5_elem_chain(P, G->lineno, P->line, k, PN_NIL));
             P->pbuf = potion_asm_clear(P, P->pbuf); }
 dqkeyin = k:id { $$ = PN_AST(VALUE, k) } | k:eqs { $$ = k }
 dqidx = i:eqs { $$ = i }

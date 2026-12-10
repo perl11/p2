@@ -616,10 +616,11 @@ static PN p5_tmlist(Potion *P, PN t, int local) {
   out = PN_PUSH(out, PN_NUM(tm.tm_wday)); out = PN_PUSH(out, PN_NUM(tm.tm_yday)); out = PN_PUSH(out, PN_NUM(tm.tm_isdst > 0 ? 1 : 0));
   return out;
 }
-static PN p5_localtime(Potion *P, PN cl, PN self, PN t) { return p5_tmstr(P, t, 1); }
-static PN p5_gmtime(Potion *P, PN cl, PN self, PN t) { return p5_tmstr(P, t, 0); }
-static PN p5_localtimel(Potion *P, PN cl, PN self, PN t) { return p5_tmlist(P, t, 1); }
-static PN p5_gmtimel(Potion *P, PN cl, PN self, PN t) { return p5_tmlist(P, t, 0); }
+#define P5_TNUM(t) (PN_IS_STR(t) ? p5_numify(P, t) : (t)) /* gmtime("-1"): a hash key */
+static PN p5_localtime(Potion *P, PN cl, PN self, PN t) { return p5_tmstr(P, P5_TNUM(t), 1); }
+static PN p5_gmtime(Potion *P, PN cl, PN self, PN t) { return p5_tmstr(P, P5_TNUM(t), 0); }
+static PN p5_localtimel(Potion *P, PN cl, PN self, PN t) { return p5_tmlist(P, P5_TNUM(t), 1); }
+static PN p5_gmtimel(Potion *P, PN cl, PN self, PN t) { return p5_tmlist(P, P5_TNUM(t), 0); }
 static PN p5_sleep(Potion *P, PN cl, PN self) {
   intptr_t n = p5_iv(self);
   if (n > 0) sleep((unsigned)n);
