@@ -1135,6 +1135,30 @@ static PN p5_qrwrap(Potion *P, PN cl, PN self, PN flags, PN pat) {
     return r;
   }
 }
+/* (?{ CODE }) blocks (syn/syntax-p5.y p5_regexp_code): PATTERN.p5rxreg((K, closure, ..)) registers the closures of
+ * the callouts (?C"p5:K") / (?C"p5c:K") and returns the pattern; the callout runs the closure, $^R is its value,
+ * a condition (p5c) is true when it is */
+static PN p5_rx_codes;
+static int p5_rx_callout(Potion *P, void *data, const char *tag, long start, long cur, const size_t *ov, int top) {
+  int cond = !strncmp(tag, "p5c:", 4);
+  long k;
+  PN c, r;
+  if (!cond && strncmp(tag, "p5:", 3)) return 0;
+  k = atol(tag + (cond ? 4 : 3));
+  c = p5_rx_codes ? potion_table_at(P, PN_NIL, p5_rx_codes, PN_NUM(k)) : PN_NIL;
+  if (!PN_IS_PTR(c) || PN_TYPE(c) != PN_TCLOSURE) return 0;
+  r = potion_send(c, PN_STR("p5callv"), PN_TUP0());
+  if (cond) return PN_TEST(r) && r != PN_ZERO && !(PN_IS_STR(r) && (PN_STR_LEN(r) == 0 || (PN_STR_LEN(r) == 1 && PN_STR_PTR(r)[0] == '0'))) ? 0 : 1;
+  potion_define_global(P, PN_STR("$^R"), r);
+  return 0;
+}
+static PN p5_rxreg(Potion *P, PN cl, PN self, PN pat, PN regs) {
+  PN_SIZE i;
+  if (!p5_rx_codes) { p5_rx_codes = potion_table_empty(P); potion_gc_root(P, &p5_rx_codes); potion_regex_set_callout(P, p5_rx_callout); }
+  for (i = 0; PN_IS_TUPLE(regs) && i + 1 < PN_TUPLE_LEN(regs); i += 2)
+    potion_table_set(P, p5_rx_codes, PN_TUPLE_AT(regs, i), PN_TUPLE_AT(regs, i + 1));
+  return pat;
+}
 void p5_string_init(Potion *P) {
   potion_regex_error_hook = p5_rx_error;
   { int vi; PN nv[4] = { PN_VTABLE(PN_TNUMBER), PN_VTABLE(PN_TINTEGER), PN_VTABLE(PN_TDOUBLE), PN_VTABLE(PN_TBIGINT) };
@@ -1170,6 +1194,7 @@ void p5_string_init(Potion *P) {
   }
   potion_method(P->lobby, "split", p5_split, "pat=o,str=o,limit=o");
   potion_method(P->lobby, "p5qrwrap", p5_qrwrap, "flags=o,pat=o");
+  potion_method(P->lobby, "p5rxreg", p5_rxreg, "pat=o,regs=o");
   potion_method(P->lobby, "p5lprint", p5_lprint, 0);
   potion_method(P->lobby, "p5lsay", p5_lsay, 0);
   potion_method(P->lobby, "p5oprint", p5_oprint, 0); /* print STDOUT: not to the select()ed handle */

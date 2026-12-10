@@ -28,9 +28,38 @@ static PN rx_valid_subj; /* the last subject that passed PCRE2's UTF-8 check (po
    as "no match" (the answer perl finds) after about a tenth of a second instead of a second */
 #define RX_MATCH_LIMIT 1000000
 static pcre2_match_context *rx_limit_ctx;
+/* the callout of the p5 matches ((?{ code }) blocks): a pattern with callouts is matched with it, on a copy of the
+   subject (the code allocates, the collector moves strings) */
+static potion_regex_callout_fn rx_p5_callout;
+static Potion *rx_p5_P;
+static pcre2_match_context *rx_p5_ctx;
+static int rx_p5_tramp(pcre2_callout_block *b, void *d) {
+  return rx_p5_callout(rx_p5_P, NULL, b->callout_string ? (const char *)b->callout_string : "", (long)b->start_match,
+                       (long)b->current_position, (const size_t *)b->offset_vector, (int)b->capture_top);
+}
+static int rx_count_callout(pcre2_callout_enumerate_block *b, void *d) { (*(int *)d)++; return 0; }
+void potion_regex_set_callout(Potion *P, potion_regex_callout_fn fn) { rx_p5_P = P; rx_p5_callout = fn; } /* set when a program has code blocks: no callout counting for the others */
 static int rx_match(const pcre2_code *re, PCRE2_SPTR subj, PCRE2_SIZE len, PCRE2_SIZE off, uint32_t opts,
                     pcre2_match_data *data, pcre2_match_context *mctx) {
   int rc;
+  if (!mctx && rx_p5_callout) {
+    int n = 0;
+    pcre2_callout_enumerate(re, rx_count_callout, &n);
+    if (n > 0) {
+      char *copy = malloc(len + 1);
+      if (!copy) potion_allocation_error();
+      memcpy(copy, subj, len);
+      copy[len] = 0;
+      if (!rx_p5_ctx) {
+        rx_p5_ctx = pcre2_match_context_create(NULL);
+        pcre2_set_callout(rx_p5_ctx, rx_p5_tramp, NULL);
+        pcre2_set_match_limit(rx_p5_ctx, RX_MATCH_LIMIT);
+      }
+      rc = pcre2_match(re, (PCRE2_SPTR)copy, len, off, opts, data, rx_p5_ctx);
+      free(copy);
+      return rc == PCRE2_ERROR_MATCHLIMIT ? PCRE2_ERROR_NOMATCH : rc;
+    }
+  }
   if (!mctx) {
     if (!rx_limit_ctx) {
       rx_limit_ctx = pcre2_match_context_create(NULL);
