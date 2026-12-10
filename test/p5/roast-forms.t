@@ -249,3 +249,6 @@ sub clr_g { my @c = caller(1); @c[0, 3] }
 { my $sgt = "aXbY"; $sgt =~ s/([XY])//g; my $m1 = "$& $1"; "abcd" =~ /(b)(?{ $m1 .= " [$1]" })c/; print "$m1\n"; }   #=> Y Y [b]
 use feature "switch";
 { no warnings; my $gvx = "foo"; my $gok = ""; given (my $gvx = "c") { when ("c") { $gok = "C$gvx"; continue } when ("c") { $gok .= "2" } } print "$gok $gvx\n"; }   #=> Cc2 foo
+use feature "switch";
+sub wbt_f {"bar"}
+{ no warnings; my $wok = ""; given (25) { when ($_ < 10) { $wok = "ten" } when ($_ < 30) { $wok = "thirty" } } given ("foo") { when (wbt_f()) { $wok .= "+sub" } } print "$wok\n"; }   #=> thirty+sub

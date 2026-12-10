@@ -6053,11 +6053,11 @@ static PN p5_forlist(Potion *P, long lineno, PN line, PN loopvar, PN list_ast, P
 /* when (EXPR): an expression that already is a truth value (a comparison, a match, defined, !, &&, ||) is the
  * condition itself, anything else is smartmatched against $_ (p5smartmatch, lib/p5/p5table.c) */
 static int p5_when_bool(PN e) {
-  static const char *bools[] = { "p5match", "p5matchg", "p5numeq", "p5numne", "defined", "exists", "p5exists", "eof", 0 };
+  static const char *bools[] = { "p5match", "p5matchg", "p5numeq", "p5numne", "defined", "exists", "p5exists", "eof", "p5ftest", "p5meth", 0 };
   PN_SIZE i;
   int k;
-  while (PN_IS_PTR(e) && PN_VTYPE(e) == PN_TSOURCE && PN_PART(e) == AST_EXPR && PN_IS_TUPLE(PN_S(e, 0)) && PN_TUPLE_LEN(PN_S(e, 0)) == 1)
-    e = PN_TUPLE_AT(PN_S(e, 0), 0);
+  while (PN_IS_PTR(e) && PN_VTYPE(e) == PN_TSOURCE && (PN_PART(e) == AST_EXPR || PN_PART(e) == AST_LIST) && PN_IS_TUPLE(PN_S(e, 0)) && PN_TUPLE_LEN(PN_S(e, 0)) == 1)
+    e = PN_TUPLE_AT(PN_S(e, 0), 0); /* (f()) */
   if (!(PN_IS_PTR(e) && PN_VTYPE(e) == PN_TSOURCE)) return 0;
   switch (PN_PART(e)) {
     case AST_EQ: case AST_NEQ: case AST_LT: case AST_LTE: case AST_GT: case AST_GTE: case AST_NOT: case AST_AND: case AST_OR:
@@ -6071,8 +6071,10 @@ static int p5_when_bool(PN e) {
       }
       return 0;
     case AST_MSG:
-      if (PN_IS_STR(PN_S(e, 0)))
+      if (PN_IS_STR(PN_S(e, 0))) {
         for (k = 0; bools[k]; k++) if (!strcmp(PN_STR_PTR(PN_S(e, 0)), bools[k])) return 1;
+        if (PN_S(e, 1) != PN_NIL && p5_is_subname(PN_STR_PTR(PN_S(e, 0)), PN_STR_LEN(PN_S(e, 0)))) return 1; /* when (f()): a sub call is a boolean */
+      }
       return 0;
     default: return 0;
   }
@@ -6097,6 +6099,8 @@ static PN p5_when(Potion *P, long lineno, PN line, PN cond_list, PN block) {
   if (cond_list == PN_NIL) cond = potion_source(P, AST_VALUE, PN_TRUE, PN_NIL, PN_NIL, lineno, line);
   else {
     PN e = p5_unparen(P, cond_list);
+    while (PN_IS_PTR(e) && PN_VTYPE(e) == PN_TSOURCE && PN_PART(e) == AST_LIST && PN_IS_TUPLE(PN_S(e, 0)) && PN_TUPLE_LEN(PN_S(e, 0)) == 1)
+      e = PN_TUPLE_AT(PN_S(e, 0), 0); /* when (($x)): the item, not a one element list (a list is true) */
     cond = p5_when_bool(e) ? e
       : potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5smartmatch"),
           potion_source(P, AST_LIST, PN_PUSH(PN_TUP(potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("$_"), PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line)), e),
@@ -7636,8 +7640,8 @@ stmt = dataend
         { $$ = p5_forlist(P, G->lineno, P->line, PN_AST(MSG, PN_STR("$_")), l, p5_block_cat(P, G->lineno, P->line, b, cb)) }
     | "given" !utfw - local-mark l:list { memset(p5_lex_pend, 0, (size_t)p5_lex_n); } b:block sep?     # given (EXPR) BLOCK: a once-loop with $_ = EXPR (break/next leave it); a `my` in EXPR ends with it
       { $$ = PN_AST(BLOCK, p5_local_blockend(P, G->lineno, P->line, PN_TUP(p5_forlist(P, G->lineno, P->line, PN_AST(MSG, PN_STR("$_")), l, b)))) }
-    | "when" !utfw - l:list b:block sep?      # when (EXPR) BLOCK: if ($_ ~~ EXPR) { BLOCK; next }
-      { $$ = p5_when(P, G->lineno, P->line, l, b) }
+    | "when" !utfw - local-mark l:list { memset(p5_lex_pend, 0, (size_t)p5_lex_n); } b:block sep?      # when (EXPR) BLOCK: if ($_ ~~ EXPR) { BLOCK; next }; a `my` in EXPR is its own
+      { $$ = PN_AST(BLOCK, p5_local_blockend(P, G->lineno, P->line, p5_when(P, G->lineno, P->line, l, b))) }
     | "default" !utfw - b:block sep?
       { $$ = p5_when(P, G->lineno, P->line, PN_NIL, b) }
     | cforstmt
