@@ -291,6 +291,34 @@ static PN p5_numify(Potion *P, PN n) {
     return PN_NUM((long)PN_UNIQ(n)); /* [] + 0, {} == $h, \&f: the address of ARRAY(0x..), HASH(0x..), CODE(0x..) */
   return PN_NUM(n == PN_TRUE ? 1 : 0);
 }
+/* -X (perl's pp_negate): a number negated; a string that starts like an identifier gets a "-" in front, a
+   leading "+" or (if it is no number) "-" is swapped; any other string is negated as a number */
+static int p5_looks_num(const char *s) { /* perl's looks_like_number, roughly */
+  char *e;
+  strtod(s, &e);
+  if (e == s) return 0;
+  while (*e == ' ' || *e == '\t' || *e == '\n' || *e == '\r') e++;
+  return *e == 0;
+}
+static PN p5_neg(Potion *P, PN cl, PN self, PN v) {
+  if (PN_IS_STR(v) && PN_STR_LEN(v) > 0) {
+    const char *s = PN_STR_PTR(v);
+    long n = PN_STR_LEN(v);
+    if (isalpha((unsigned char)s[0]) || s[0] == '_' || (unsigned char)s[0] >= 0x80) {
+      char *b = malloc(n + 2); PN r;
+      if (!b) potion_allocation_error();
+      b[0] = '-'; memcpy(b + 1, s, n);
+      r = potion_str2(P, b, n + 1); free(b); return r;
+    }
+    if (s[0] == '+' || (s[0] == '-' && !p5_looks_num(s))) {
+      char *b = malloc(n + 1); PN r;
+      if (!b) potion_allocation_error();
+      memcpy(b, s, n); b[0] = s[0] == '+' ? '-' : '+';
+      r = potion_str2(P, b, n); free(b); return r;
+    }
+  }
+  return p5_sub(P, cl, PN_ZERO, v);
+}
 /* rand([MAX]): a double in [0, MAX), MAX 1 when it is missing or 0 (perl) */
 static PN p5_rand(Potion *P, PN cl, PN self, PN max) {
   double m = 1.0;
@@ -754,6 +782,7 @@ void p5_number_init(Potion *P) {
     }
   }
   potion_srand(P, PN_NIL, P->lobby, PN_NUM((long)(((unsigned long)time(NULL) ^ ((unsigned long)getpid() << 8)) & 0x7fffffff))); /* perl seeds rand at startup */
+  potion_method(P->lobby, "p5neg", p5_neg, "v=o");
   potion_method(P->lobby, "rand", p5_rand, "|max=o");
   potion_method(P->lobby, "srand", p5_srand, "|seed=o");
   { /* \&f + 0: a code reference is its address (p5_numify) */

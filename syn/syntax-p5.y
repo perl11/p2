@@ -2090,6 +2090,24 @@ static PN p5_state_decl(Potion *P, long lineno, PN line, const char *sigil, PN n
            potion_source(P, AST_LIST, PN_TUP(potion_source(P, AST_NOT, fv, PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line), body, lineno, line)),
          PN_NIL, PN_NIL, lineno, line);
 }
+/* -E: p5neg(E) (perl's string negation: -"foo" is "-foo"); a number literal is 0 - E */
+static PN p5_unparen(Potion *P, PN e);
+static int p5_is_subname(const char *name, long len);
+static int p5_is_presub(const char *name, long len);
+static PN p5_neg_ast(Potion *P, long lineno, PN line, PN e) {
+  PN u;
+  e = p5_unparen(P, e);
+  u = e;
+  while (PN_IS_PTR(u) && PN_VTYPE(u) == PN_TSOURCE && PN_PART(u) == AST_EXPR && PN_IS_TUPLE(PN_S(u, 0)) && PN_TUPLE_LEN(PN_S(u, 0)) == 1) u = PN_TUPLE_AT(PN_S(u, 0), 0);
+  if (PN_IS_PTR(u) && PN_VTYPE(u) == PN_TSOURCE && PN_PART(u) == AST_VALUE && (PN_IS_INT(PN_S(u, 0)) || PN_IS_DBL(PN_S(u, 0))))
+    return potion_source(P, AST_MINUS, potion_source(P, AST_VALUE, PN_ZERO, PN_NIL, PN_NIL, lineno, line), e, PN_NIL, lineno, line);
+  if (PN_IS_PTR(u) && PN_VTYPE(u) == PN_TSOURCE && PN_PART(u) == AST_MSG && PN_S(u, 1) == PN_NIL && PN_IS_STR(PN_S(u, 0)) &&
+      (isalpha((unsigned char)PN_STR_PTR(PN_S(u, 0))[0]) || PN_STR_PTR(PN_S(u, 0))[0] == '_') &&
+      !p5_is_subname(PN_STR_PTR(PN_S(u, 0)), PN_STR_LEN(PN_S(u, 0))) && !p5_is_presub(PN_STR_PTR(PN_S(u, 0)), PN_STR_LEN(PN_S(u, 0))))
+    e = potion_source(P, AST_VALUE, PN_S(u, 0), PN_NIL, PN_NIL, lineno, line); /* -bareword is the string "-bareword" */
+  return potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5neg"),
+           potion_source(P, AST_LIST, PN_TUP(e), PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
+}
 /* do BLOCK: a closure run by p5do; a block with a return (of the enclosing sub) is inline, if (1) BLOCK */
 static int p5_subnest;
 static PN p5_do_block(Potion *P, long lineno, PN line, PN b) {
@@ -5729,7 +5747,7 @@ static PN p5_sort_by(Potion *P, long lineno, PN line, PN n) {
 /* splice(@a, OFF, LEN, LIST): T is (LEN, LIST-or-nil, nil) */
 static PN p5_splice_ast(Potion *P, long lineno, PN line, PN arr, PN off, PN t) {
   PN items = PN_TUPLE_LEN(t) > 1 ? PN_TUPLE_AT(t, 1) : potion_source(P, AST_VALUE, PN_NIL, PN_NIL, PN_NIL, lineno, line);
-  PN args = PN_PUSH(PN_PUSH(PN_TUP(p5_unparen(P, off)), PN_TUPLE_AT(t, 0)), items);
+  PN args = PN_PUSH(PN_PUSH(PN_TUP(p5_cond(P, lineno, line, off)), p5_cond(P, lineno, line, PN_TUPLE_AT(t, 0))), items); /* splice(@a, @a, 0, ..): OFFSET and LENGTH are scalars */
   return potion_source(P, AST_EXPR, PN_PUSH(PN_TUP(arr), potion_source(P, AST_MSG, PN_STR("p5splice"),
            potion_source(P, AST_LIST, args, PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
 }
@@ -9339,7 +9357,7 @@ opexpr = c:countasg { $$ = c }   # COND ? () = EXPR : 0
     | not e:expr		{ $$ = PN_AST(NOT, p5_cond(P, G->lineno, P->line, e)) }
     | bitnot e:expr		{ $$ = PN_AST(WAVY, e) }
     | '+' !'+' - e:expr		{ $$ = e }  # unary plus
-    | !"--" !('-' ([1-9.] | '0' ![0-9xXbB_])) minus e:expr		{ $$ = PN_OP(AST_MINUS, PN_AST(VALUE, PN_ZERO), e) }  # -7 is one literal token
+    | !"--" !('-' ([1-9.] | '0' ![0-9xXbB_])) minus e:expr		{ $$ = p5_neg_ast(P, G->lineno, P->line, e) }  # -7 is one literal token
     | k:incop e:elemlike     { $$ = p5_elem_incdec(P, G->lineno, P->line, e, (int)PN_INT(k), 1) }
     | k:incop MY &('$' gid - "->") e:elemlike   # ++my $x->{foo}: a fresh $x, vivified by the store
         { $$ = p5_my_incdec(P, G->lineno, P->line, e, (int)PN_INT(k)) }
