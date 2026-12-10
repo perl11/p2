@@ -4388,12 +4388,43 @@ static PN p5_cf_proto(Potion *P, long lineno, PN line, PN proto) {
   for (i = 0; i < PN_TUPLE_LEN(old0); i++) nb = PN_PUSH(nb, PN_TUPLE_AT(old0, i));
   return potion_source(P, AST_PROTO, PN_S(proto, 0), potion_source(P, AST_BLOCK, nb, PN_NIL, PN_NIL, lineno, line), PN_S(proto, 2), lineno, line);
 }
+static PN p5_listret_wrap(Potion *P, long lineno, PN line, PN e) {
+  return potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5listret"),
+           potion_source(P, AST_LIST, PN_TUP(e), PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
+}
+/* return ITEMS: a list (several items, @a, map ..) is returned as a list result (p5listret, lib/p5/p5table.c),
+   which list contexts around the call flatten; a single scalar or [..] stays itself */
+static PN p5_return_items(Potion *P, long lineno, PN line, PN items) {
+  PN lst;
+  if (!PN_IS_TUPLE(items) || PN_TUPLE_LEN(items) == 0) return items;
+  if (PN_TUPLE_LEN(items) == 1) {
+    PN arg = p5_unparen(P, PN_TUPLE_AT(items, 0));
+    return PN_TUP(p5_arrayish(P, arg) ? p5_listret_wrap(P, lineno, line, arg) : arg);
+  }
+  lst = p5_flatten_multi(P, lineno, line, potion_source(P, AST_LIST, items, PN_NIL, PN_NIL, lineno, line));
+  if (PN_PART(lst) == AST_LIST) lst = potion_source(P, AST_EXPR, PN_TUP(lst), PN_NIL, PN_NIL, lineno, line);
+  return PN_TUP(p5_listret_wrap(P, lineno, line, lst));
+}
+/* the last statement of a sub body is its value: a list valued one is a list result */
+static PN p5_listret_last(Potion *P, long lineno, PN line, PN body) {
+  PN st = PN_S(body, 0), last;
+  if (!PN_IS_TUPLE(st) || PN_TUPLE_LEN(st) == 0) return body;
+  last = PN_TUPLE_AT(st, PN_TUPLE_LEN(st) - 1);
+  if (PN_IS_PTR(last) && PN_VTYPE(last) == PN_TSOURCE && PN_PART(last) == AST_EXPR && p5_arrayish(P, last)) {
+    PN nb = PN_TUP0(); PN_SIZE i;
+    for (i = 0; i + 1 < PN_TUPLE_LEN(st); i++) nb = PN_PUSH(nb, PN_TUPLE_AT(st, i));
+    nb = PN_PUSH(nb, p5_listret_wrap(P, lineno, line, last));
+    return potion_source(P, AST_BLOCK, nb, PN_NIL, PN_NIL, lineno, line);
+  }
+  return body;
+}
 static PN p5_sub_proto(Potion *P, long lineno, PN line, PN body) {
   PN sig = PN_TUP0(), args = PN_TUP0(), stmts, call, assign;
   int i;
   char nm[16];
   if (PN_S(body, 0) == PN_NIL || (PN_IS_TUPLE(PN_S(body, 0)) && PN_TUPLE_LEN(PN_S(body, 0)) == 0)) /* sub f {}: returns undef */
     body = potion_source(P, AST_BLOCK, PN_TUP(potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_VALUE, PN_NIL, PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
+  else body = p5_listret_last(P, lineno, line, body);
   if (p5_want_used && PN_S(body, 0) != PN_NIL && PN_IS_TUPLE(PN_S(body, 0))) { /* my $__wa = the caller's context */
     PN caps[PN_AST_CAPS];
     PN pat = potion_source(P, AST_MSG, PN_STR("$__wa"), potion_ast_wild(P, -1), PN_NIL, 0, PN_NIL);
@@ -5458,9 +5489,18 @@ static PN p5_unwrap_list1(Potion *P, PN it) {
 static PN p5_flatten_multi(Potion *P, long lineno, PN line, PN list_ast) {
   PN items = PN_S(list_ast, 0), acc = PN_NIL, run = PN_TUP0();
   PN_SIZE i;
-  int any = 0;
+  int any = 0, calls = 0;
   if (!PN_IS_TUPLE(items) || PN_TUPLE_LEN(items) < 2) return list_ast;
-  for (i = 0; i < PN_TUPLE_LEN(items); i++) { p5_listctx(P, PN_TUPLE_AT(items, i)); if (p5_arrayish(P, PN_TUPLE_AT(items, i))) any = 1; }
+  for (i = 0; i < PN_TUPLE_LEN(items); i++) {
+    p5_listctx(P, PN_TUPLE_AT(items, i));
+    if (p5_arrayish(P, PN_TUPLE_AT(items, i))) any = 1;
+    else if (p5_is_callish(PN_TUPLE_AT(items, i))) calls = 1; /* a sub call: maybe a list result */
+  }
+  if (!any && calls) /* (f(), 9): the list of the items with f's list result spliced in (p5ext) */
+    return potion_source(P, AST_EXPR, PN_PUSH(PN_TUP(potion_source(P, AST_LIST, PN_TUP0(), PN_NIL, PN_NIL, lineno, line)),
+             potion_source(P, AST_MSG, PN_STR("p5ext"), potion_source(P, AST_LIST,
+               PN_TUP(potion_source(P, AST_EXPR, PN_TUP(list_ast), PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line)),
+             PN_NIL, PN_NIL, lineno, line);
   if (!any) return list_ast;
 #define P5_EXT(a, other) \
   potion_source(P, AST_EXPR, PN_PUSH(PN_TUP(a), potion_source(P, AST_MSG, PN_STR("p5ext"), \
@@ -5985,7 +6025,7 @@ static PN p5_forlist(Potion *P, long lineno, PN line, PN loopvar, PN list_ast, P
 
   if (for_rhs == list_ast && PN_IS_TUPLE(items0) && PN_TUPLE_LEN(items0) > 1) { /* for ("a", qw(b c)): the array like items are spread */
     PN_SIZE fi; int any = 0;
-    for (fi = 0; fi < PN_TUPLE_LEN(items0); fi++) if (p5_arrayish(P, PN_TUPLE_AT(items0, fi))) any = 1;
+    for (fi = 0; fi < PN_TUPLE_LEN(items0); fi++) if (p5_arrayish(P, PN_TUPLE_AT(items0, fi)) || p5_is_callish(PN_TUPLE_AT(items0, fi))) any = 1;
     if (any) for_rhs = p5_flatten_multi(P, lineno, line, list_ast);
   }
   /* the loop variable aliases the elements of a plain array: it is written back (p5_for_writeback) */
@@ -8032,7 +8072,7 @@ forlist = (FOR | FOREACH) i:lexglobalf l:list b:block
 
 returnstmt = RETURN !(("if" | "unless" | "for" | "foreach" | "while" | "until") !utfw) e:listexprs -
                { PN m = PN_AST(MSG, PN_return);
-                 PN arg = e;
+                 PN arg = p5_return_items(P, G->lineno, P->line, e);
                  if (PN_IS_TUPLE(arg) && PN_TUPLE_LEN(arg) == 1) {
                    arg = p5_unparen(P, PN_TUPLE_AT(arg, 0));
                    PN_SRC(m)->a[1] = PN_SRC(PN_AST(LIST, PN_TUP(arg)));
@@ -8446,7 +8486,7 @@ expr = o:fhop - "STDERR" !utfw - l:listexprs
     | o:fhop !'(' - l:listexprs &(- (semi | '}' | ')' | !. | IF | UNLESS | FOR | FOREACH | WHILE | UNTIL))
         { $$ = PN_AST(EXPR, PN_PUSH(PN_TUPIF(p5_cat(P, G->lineno, P->line, l)),
                                     PN_AST(MSG, PN_STR(PN_STR_LEN(o) == 8 ? "p5lsay" : "p5lprint")))) }
-    | "wantarray" !utfw - ( '(' - ')' )?
+    | "wantarray" !utfw - ( '(' - ')' - )?
         { $$ = PN_AST(EXPR, PN_TUP(PN_AST(MSG, PN_STR("$__wa")))) }
     | "times" !utfw - ( '(' - ')' - )?   # (user, system, child user, child system) CPU seconds
         { $$ = PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5times"), PN_AST(LIST, PN_TUP0())))) }

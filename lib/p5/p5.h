@@ -41,6 +41,8 @@ int p5_is_glob(Potion *P, PN v); /* a glob object *name (lib/p5/p5glob.c) */
 PN p5_overload_find(Potion *P, PN obj, const char *key); /* the code of use overload, or nil */
 PN p5_overload_str(Potion *P, PN obj); /* "$obj" through an overloaded "", or nil */ /* the package a reference is blessed into, or nil */
 PN p5_table_pairs(Potion *P, PN tbl); /* %h in list context: key, value, ... */
+int p5_is_listret(PN v); /* a sub's list result (lib/p5/p5table.c) */
+PN p5_flatlist(Potion *P, PN t); /* T with the list results among its elements spliced in */
 PN p5_ovl_numeq(Potion *P, PN a, PN b, int *handled); /* == through an overloaded == or <=> */
 int p5_sel_out(Potion *P, const char *s, long len); /* write to the select()ed handle: 1 if there is one */
 PN p5_tostr(Potion *P, PN v); /* string value of v: a code reference is CODE(0x...) */

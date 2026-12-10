@@ -13,6 +13,49 @@
 /// p5 @_ builder: the leading arguments up to the first PN_P5NOARG sentinel
 /// (see p5_sub_proto in syn/syntax-p5.y); the 12 hidden parameters of a sub
 /// which reads @_ are passed as separate arguments.
+/* A sub's list result (return @a, return (1, 2), a last statement @{$r}) is a fresh tuple whose uniq is
+ * P5_LISTUNIQ: a list context around the call (join, print, @_, @a = (f(), 1), a hash) splices its
+ * elements, while an array reference ([1, 2], \@a) stays one value. Assigning it to an array unmarks it. */
+#define P5_LISTUNIQ 0xFFFFFFFEu
+int p5_is_listret(PN v) {
+  if (!PN_IS_PTR(v)) return 0;
+  v = potion_fwd(v);
+  return PN_TYPE(v) == PN_TTUPLE && ((struct PNObject *)v)->uniq == P5_LISTUNIQ;
+}
+/* T with its list result elements spliced in (T itself when there are none) */
+PN p5_flatlist(Potion *P, PN t) {
+  PN_SIZE i, n;
+  PN out;
+  if (!PN_IS_TUPLE(t)) return t;
+  n = PN_TUPLE_LEN(t);
+  for (i = 0; i < n; i++) if (p5_is_listret(PN_TUPLE_AT(t, i))) break;
+  if (i == n) return t;
+  out = PN_TUP0();
+  for (i = 0; i < PN_TUPLE_LEN(t); i++) {
+    PN x = PN_TUPLE_AT(t, i);
+    if (p5_is_listret(x)) {
+      PN_SIZE j;
+      for (j = 0; j < PN_TUPLE_LEN(x); j++) out = PN_PUSH(out, PN_TUPLE_AT(x, j));
+    } else out = PN_PUSH(out, x);
+  }
+  return out;
+}
+/* return LIST: a marked copy of the list (an array variable must not be marked itself) */
+static PN p5_listret(Potion *P, PN cl, PN self, PN v) {
+  PN c;
+  PN_SIZE i, n;
+  if (!PN_IS_PTR(v) || PN_TYPE(potion_fwd(v)) != PN_TTUPLE || p5_is_listret(v)) return v;
+  v = p5_flatlist(P, v);
+  n = PN_TUPLE_LEN(v);
+  c = potion_tuple_with_size(P, n);
+  for (i = 0; i < n; i++) PN_TUPLE_AT(c, i) = PN_TUPLE_AT(v, i);
+  PN_TOUCH(c);
+  ((struct PNObject *)potion_fwd(c))->uniq = P5_LISTUNIQ;
+  return c;
+}
+static void p5_unmark(PN v) {
+  if (p5_is_listret(v)) ((struct PNObject *)potion_fwd(v))->uniq = (PNUniq)potion_rand_int();
+}
 static PN p5_args(Potion *P, PN cl, PN self, PN a0, PN a1, PN a2, PN a3, PN a4,
                   PN a5, PN a6, PN a7, PN a8, PN a9, PN a10, PN a11) {
   PN a[12] = { a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11 };
@@ -29,7 +72,7 @@ static PN p5_args(Potion *P, PN cl, PN self, PN a0, PN a1, PN a2, PN a3, PN a4,
     for (i = 0; i < extra; i++) d->set[n + i] = PN_TUPLE_AT(rest, i + 1);
   }
   PN_TOUCH(t);
-  return t;
+  return p5_flatlist(P, t); /* f(g()): g's list is spread over @_ */
 }
 
 /* ---- p5 map / grep / sort: the block reads $_ (map, grep) or $a and $b (sort),
@@ -485,6 +528,7 @@ static PN p5_ext(Potion *P, PN cl, PN self, PN other) {
   PN out = PN_TUP0();
   for (i = 0; i < n; i++) out = PN_PUSH(out, PN_TUPLE_AT(self, i));
   if (PN_IS_TUPLE(other)) {
+    other = p5_flatlist(P, other); /* (@a, f(), 1): the run of scalar items may hold a list result */
     for (i = 0; i < PN_TUPLE_LEN(other); i++) out = PN_PUSH(out, PN_TUPLE_AT(other, i));
   } else if (PN_IS_PTR(other) && PN_TYPE(other) == PN_TTABLE) { /* %h in list context */
     other = p5_table_pairs(P, other);
@@ -504,7 +548,9 @@ PN potion_tuple_unshift(Potion *, PN, PN, PN);
 /* %h = LIST: a table item of the list (%$r, %other) contributes its pairs */
 static PN p5_tuple_table(Potion *P, PN cl, PN self) {
   PN t = potion_table_empty(P), flat = PN_TUP0();
-  PN_SIZE i, len = PN_TUPLE_LEN(self);
+  PN_SIZE i, len;
+  self = p5_flatlist(P, self); /* (f(), k => v) */
+  len = PN_TUPLE_LEN(self);
   for (i = 0; i < len; i++) {
     PN e = PN_TUPLE_AT(self, i);
     if (PN_TUPLE_LEN(flat) % 2 == 0 && PN_IS_PTR(e) && PN_TYPE(e) == PN_TTABLE) { /* a table where a key is expected */
@@ -586,7 +632,11 @@ static PN p5_lastel(Potion *P, PN cl, PN self) { return PN_IS_TUPLE(self) && PN_
  * a lobby function, not a tuple method: the value may be any type */
 static PN p5_firstel(Potion *P, PN cl, PN self, PN v) { return PN_IS_TUPLE(v) && PN_TUPLE_LEN(v) ? PN_TUPLE_AT(v, 0) : v; }
 /* @a = f(): the value of a sub call as a list (a scalar result is a one element list) */
-static PN p5_aslist(Potion *P, PN cl, PN self, PN v) { return PN_IS_TUPLE(v) ? v : PN_TUP(v); }
+static PN p5_aslist(Potion *P, PN cl, PN self, PN v) {
+  if (!PN_IS_TUPLE(v)) return PN_TUP(v);
+  if (p5_is_listret(v)) { p5_unmark(v); return v; } /* @a = f(): the list is @a's now */
+  return p5_flatlist(P, v);
+}
 /* (() = LIST): the number of elements in the list (perl idiom for counting) */
 static PN p5listlen(Potion *P, PN cl, PN self, PN v) { return PN_IS_TUPLE(v) ? PN_INT(PN_TUPLE_LEN(v)) : (v == PN_NIL ? PN_INT(0) : PN_INT(1)); }
 
@@ -850,6 +900,7 @@ void p5_table_init(Potion *P) {
   potion_method(tpl_vt, "p5splice", p5_splice, "off=o,len=o,items=o");
   potion_method(tpl_vt, "p5lrepeat", potion_tuple_repeat, "count=o");
   potion_method(P->lobby, "p5aslist", p5_aslist, "v=o");
+  potion_method(P->lobby, "p5listret", p5_listret, "v=o");
   potion_method(P->lobby, "p5listlen", p5listlen, "v=o");
   potion_method(tpl_vt, "p5aref", p5_aref, 0);
   potion_method(tpl_vt, "p5refid", p5_aref, 0); /* \\@a: the array itself, but not spread as a call argument */

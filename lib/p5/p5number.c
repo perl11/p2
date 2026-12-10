@@ -226,6 +226,7 @@ static PN p5_join_items(Potion *P, PN cl, PN self) {
   PN r;
   if (PN_IS_PTR(self) && PN_TYPE(self) == PN_TTABLE) self = p5_table_pairs(P, self);
   if (!PN_IS_TUPLE(self)) self = PN_TUP(self);
+  self = p5_flatlist(P, self); /* print f(), "\n" */
   n = PN_TUPLE_LEN(self);
   /* stringify first into a GC tuple (the sends may allocate and move strings) */
   {

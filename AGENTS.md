@@ -925,8 +925,8 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   `my $__wa = p5wantget()` (`p5_sub_proto`); the context comes from a global that the call site sets: `$x = f()` (scalar) and a
   bare statement `f();` (void) are wrapped in `p5wantend(p5want(CTX), CALL)` (`p5_want_wrap`, `p5_want_void`) — the scalar
   assignment wrap is unconditional (not gated on `p5_want_used`), so a sub that reads wantarray sees scalar there in every
-  program; a tuple result of such a call is NOT counted (it stays a tuple = an array reference: p2 cannot tell a list result
-  from an arrayref, so `my $n = f()` for `sub f { return (1,2,3) }` gives the arrayref, perl gives 3). Every other
+  program; a list result of such a call is NOT counted (it stays the tuple, so `my $n = f()` for `sub f { return (1,2,3) }`
+  gives the list, perl gives 3). Every other
   call is a list call, also in places where perl has scalar context (`f() . "x"`, `if (f())`, `scalar(f())`, ternary conditions,
   args of a scalar call). A sub that does not use wantarray leaves the context set while it runs, so `return g()` inherits it
   (as perl does); an unrelated nested call in the arguments (`$x = f(g())`) sees it too. `@a = f()` wraps a scalar result as a list
@@ -1122,8 +1122,13 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   on the same lines, so the value is computed once in source order and line numbers are kept. `p5_noargsub` (names from the rewrite
   and from `sub NAME()` lines of the pre-scan) makes the parser give such a name no arguments (`A + B` is a sum, `CONST->[1]` a chain);
   `p5_listconsts` makes `(LISTCONST)` flatten. Limits: a `use constant` inside a string or a heredoc line is rewritten too,
-  `+NAME => v` quotes nothing here (perl keeps the bareword), list returning subs in `( )` that are not list constants still
-  nest (`my @d = (f())` is a one element list: tuple results cannot be told from array refs).
+  `+NAME => v` quotes nothing here (perl keeps the bareword).
+- **List results of subs** (`p5listret`, `p5_is_listret`/`p5_flatlist` in `lib/p5/p5table.c`; `p5_return_items`,
+  `p5_listret_last` in `syn/syntax-p5.y`): `return LIST` / `return @a` / a list valued last statement returns a copy of
+  the list whose uniq is `P5_LISTUNIQ`, so it is told apart from an array reference (`[..]`, `\@a`, `return $r`).
+  join, print, `@_` (`p5args`), `p5ext` (list literals with a sub call item: `p5_flatten_multi`), hashes from lists and
+  foreach splice it; `@a = f()` (`p5aslist`) takes it over and unmarks it. Open: the argument lists of subs without
+  `@_` (shift params) and of natives, `[f(), 1]`, scalar context (`my $n = f()` is the list), `return %h`.
 - **p5 builtins** `lc uc reverse substr index rindex join sprintf` exist
   (`core/string.c`, byte oriented; `sprintf` is `p5_sprintf` in `lib/p5/p5string.c`: `%c %s %d %i %u %o %x %X %b %B %e %f %g`,
   flags, `*` width/precision, `%N$`, `%vd`, any number of arguments (the parser packs more than six into one tuple), no
