@@ -242,3 +242,4 @@ sub clr_g { my @c = caller(1); @c[0, 3] }
 { my $qre = qr/ab/i; my $qrx = qr/a#b/x; print qr/x/, " ", qr/x/xism, " ", qr/$qre/, " ", ("AB" =~ /^$qre$/ ? 1 : 0), " ", length($qrx), "\n"; }   #=> (?^:x) (?^msix:x) (?^i:ab) 1 10
 { print ref(qr/x/), "|", ref("x"), "\n"; }   #=> Regexp|
 { my @cfa = (1, 2); my @cfb = ("x", "y"); my $cfd = sub { my $p = shift; scalar(@_) . "/" . scalar(@$p) }; print $cfd->(\@cfa, @cfb), " ", $cfd->([], @cfb, "z"), "\n"; }   #=> 2/2 3/0
+{ local $/ = "x"; local $, = "-"; print qq{[$/]}, qq([$/ $,]), "\n"; }   #=> [x]-[x -]-

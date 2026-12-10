@@ -449,7 +449,7 @@ done:
   return rc;
 }
 
-struct p2sw { int chomp, autosplit, xskip, loop; char *fsplit; };
+struct p2sw { int chomp, autosplit, xskip, loop, sargs; char *fsplit; };
 /* perl style switch bundle (the text after the '-'): -n -p -a -F -l -0 -x -i -w. Stops at -e/-E and returns
  * its position for the caller (the code argument), NULL at the end; *bad is set for an unknown switch */
 static char *p2_switches(Potion *P, char *a, struct p2sw *sw, int *bad) {
@@ -486,6 +486,7 @@ static char *p2_switches(Potion *P, char *a, struct p2sw *sw, int *bad) {
       break;
     }
     case 'x': sw->xskip = 1; a += strlen(a); break; /* -x[dir]: the script starts at the first #!..perl line */
+    case 's': sw->sargs = 1; a++; break; /* -s: -name / -name=value script arguments set $name */
     case 'i':
       potion_define_global(P, potion_str(P, "$^I"), potion_str(P, a + 1)); /* the rest is the backup extension */
       a += strlen(a);
@@ -558,8 +559,10 @@ int main(int argc, char *argv[]) {
   char *fn = NULL;
   int rc = 0;
   char *srcname = NULL;
-  struct p2sw sw = { 0, 0, 0, 0, NULL }; /* -l -a -x -n/-p (while (<>) { CODE }, -p with a continue { print }) -F */
+  struct p2sw sw = { 0, 0, 0, 0, 0, NULL }; /* -l -a -x -n/-p (while (<>) { CODE }, -p with a continue { print }) -F */
   char *fcopy = NULL; /* the shebang line's copy that -F's pattern points into */
+  char *prelude = NULL; /* -M/-m: the use statements in front of the -e code */
+  size_t prelude_len = 0;
 
 #if defined(STATIC) || defined(SANDBOX)
   Potion_Init_readline(P);
@@ -592,6 +595,24 @@ int main(int argc, char *argv[]) {
       }
       continue;
 #endif
+    }
+    if ((argv[i][1] == 'M' || argv[i][1] == 'm') && argv[i][0] == '-') { /* -MFoo / -MFoo=a,b / -M-Foo / -mFoo: use Foo .. before the code */
+      const char *m = argv[i][2] ? argv[i] + 2 : (i + 1 < argc ? argv[++i] : "");
+      int no = *m == '-', imp = argv[i - (argv[i][2] ? 0 : 1)][1] == 'M';
+      const char *eq;
+      size_t need, ml;
+      if (no) m++;
+      eq = strchr(m, '=');
+      ml = eq ? (size_t)(eq - m) : strlen(m);
+      need = (prelude ? strlen(prelude) : 0) + 2 * strlen(m) + 32;
+      prelude = realloc(prelude, need);
+      if (!prelude) potion_allocation_error();
+      if (prelude_len == 0) prelude[0] = 0;
+      if (eq) { /* -MFoo=a,b: use Foo split(/,/, q{a,b}) */
+        prelude_len += sprintf(prelude + prelude_len, "%s %.*s split(/,/, q{%s}); ", no ? "no" : "use", (int)ml, m, eq + 1);
+      } else
+        prelude_len += sprintf(prelude + prelude_len, "%s %.*s%s; ", no ? "no" : "use", (int)ml, m, imp ? "" : " ()");
+      continue;
     }
     if (!strcmp(argv[i], "--inspect")) {
       P->flags |= DEBUG_INSPECT; continue; }
@@ -709,6 +730,11 @@ int main(int argc, char *argv[]) {
     potion_define_global(P, PN_STR("$0"), PN_STR("-"));
   }
 
+  if (prelude && buf != PN_NIL) { /* -M/-m before -e code */
+    PN pre = potion_str(P, prelude);
+    buf = potion_strcat(P, PN_STR_PTR(pre), PN_STR_PTR(buf));
+  }
+  free(prelude);
   if (buf || i < argc) {
     potion_define_global(P, potion_str(P, "$P2::interactive"), PN_NIL);
     PN args = PN_TUP0();
@@ -742,6 +768,22 @@ int main(int argc, char *argv[]) {
         }
         fclose(fp);
       }
+    }
+    if (sw.sargs) { /* -s: the leading -name[=value] arguments up to -- or a non-switch are $name = value (or 1) */
+      PN rest = PN_TUP0();
+      PN_SIZE k = 0, n = PN_TUPLE_LEN(args);
+      for (; k < n; k++) {
+        const char *a = PN_STR_PTR(PN_TUPLE_AT(args, k)), *eq;
+        char nm[256];
+        if (a[0] != '-' || !a[1]) break;
+        if (!strcmp(a, "--")) { k++; break; }
+        eq = strchr(a, '=');
+        snprintf(nm, sizeof nm, "$%.*s", (int)(eq ? eq - a - 1 : (long)strlen(a + 1)), a + 1);
+        potion_define_global(P, potion_str(P, nm), eq ? potion_str(P, eq + 1) : PN_NUM(1));
+      }
+      for (; k < n; k++) rest = PN_PUSH(rest, PN_TUPLE_AT(args, k));
+      args = rest;
+      potion_define_global(P, PN_STR("@ARGV"), args);
     }
     if ((sw.loop || sw.xskip) && buf == PN_NIL && fn) { /* -n/-p/-x with a script file: read its text */
       FILE *fp = fopen(fn, "rb");

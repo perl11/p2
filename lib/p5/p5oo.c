@@ -241,6 +241,7 @@ static PN p5_symglobal(Potion *P, PN name, const char *sigil, int container) {
 }
 static PN p5_str_aref(Potion *P, PN cl, PN self) { return p5_symglobal(P, self, "@", 1); }
 static PN p5_str_href(Potion *P, PN cl, PN self) { return p5_symglobal(P, self, "%", 2); }
+static PN p5_str_sref(Potion *P, PN cl, PN self) { return p5_symglobal(P, self, "$", 0); } /* ${"name"}: the global $name */
 /* the global NAME ("@aa", "%Pkg::h"; "main::" dropped) */
 static PN p5_symname(Potion *P, const char *sg, PN v) {
   char buf[256];
@@ -1007,6 +1008,7 @@ void p5_oo_init(Potion *P) {
   potion_method(P->lobby, "p5setisa", p5_setisa, "pkg=o,list=o");
   potion_method(P->lobby, "p5isapush", p5_isapush, "pkg=o,item=o");
   potion_method(PN_VTABLE(PN_TSTRING), "p5aref", p5_str_aref, 0);
+  potion_method(PN_VTABLE(PN_TSTRING), "p5deref", p5_str_sref, 0);
   potion_method(PN_VTABLE(PN_TSTRING), "p5href", p5_str_href, 0);
   potion_method(PN_VTABLE(PN_TSTRING), "p5callv", p5_str_callv, "args=o");
   potion_method(P->lobby, "p5subref", p5_sub_ref, "pkg=o,name=o");

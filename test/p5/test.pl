@@ -246,7 +246,12 @@ sub runperl {
     } elsif (defined $a{progfile}) {
         $cmd .= " \"" . $a{progfile} . "\"";
     }
-    if (defined $a{stdin}) { $cmd = "printf '%s' '" . $a{stdin} . "' | " . $cmd; }
+    if (defined $a{stdin}) { # perl's test.pl prints it with qq(): \n \0 \t are escapes; printf's format has the same ones
+        my $in = $a{stdin};
+        $in =~ s/%/%%/g;
+        $in =~ s/'/'\\''/g;
+        $cmd = "printf '" . $in . "' | " . $cmd;
+    }
     if (defined $a{args}) {
         foreach my $arg (@{$a{args}}) { $cmd = $cmd . " " . $arg; }
     }
