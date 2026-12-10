@@ -629,13 +629,13 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   the docs say H is uppercase but 5.42.3 emits lowercase for both; p2 matches perl), `B b`
   (bits; B MSB-first, b LSB-first; count in bits, `*` = all remaining bits = bytes×8), `w`
   (bignum BER: all bytes but the last carry the high bit), `f` 4-byte / `d` 8-byte double,
-  `F` 8-byte, `U`/`U0` 1 byte (ASCII only), `x N`/`X N` (advance/backtrack, `x` pads NUL).
+  `F` 8-byte, `U` a UTF-8 encoded character (a template starting with `U` gives a character string), `x N`/`X N` (advance/backtrack, `x` pads NUL).
   Whitespace and `#` comments in a template are ignored (perl does this); a `!`/`<`/`>` after a type that
   does not take it dies like perl ("'<' allowed only after types .."), `U0`/`C0` take no value. **`@` OFFSET is a NO-OP in perl
   5.42.3** (verified: `pack("@100C",65)` = 1 byte, `unpack("C@0C","\x01\x02")` = (1,2)) — p2
   makes it a no-op too, do NOT pad. Cross-checked against perl on JIT/`-B`/C backend; test
   `test/p5/pack.t`. Not done: `m`/`p`/`u` (base64), `%` (checksum), `(` groups, `/` length,
-  `!` edge, `U` non-ASCII, high-byte inputs (p2 stores `\x80` UTF-8, a byte/char limit, not a
+  `!` edge, high-byte inputs (p2 stores `\x80` UTF-8, a byte/char limit, not a
   pack bug).
 
 - **GC hazard: a narrow C local (u8, char, bool, a byte-spilled int) live across an allocation.**

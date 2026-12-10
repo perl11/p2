@@ -156,7 +156,12 @@ static void p5pk_packnum(struct p5pk *o, char c, int bang, int be, PN v) {
                for (int b = 1; b < nt; b++) tmp[b] |= 0x80; /* all but the last (LSB) byte carry the continue bit */
                for (int b = nt - 1; b >= 0; b--) p5pk_byte(o, tmp[b]);
                break; }
-    case 'U': p5pk_byte(o, (int)(x & 0xFF)); break;
+    case 'U': { unsigned long u = (unsigned long)x; /* the character U+x, UTF-8 encoded (strings are UTF-8) */
+               if (u < 0x80) p5pk_byte(o, (int)u);
+               else if (u < 0x800) { p5pk_byte(o, 0xC0 | (int)(u >> 6)); p5pk_byte(o, 0x80 | (int)(u & 0x3F)); }
+               else if (u < 0x10000) { p5pk_byte(o, 0xE0 | (int)(u >> 12)); p5pk_byte(o, 0x80 | (int)((u >> 6) & 0x3F)); p5pk_byte(o, 0x80 | (int)(u & 0x3F)); }
+               else { p5pk_byte(o, 0xF0 | (int)((u >> 18) & 0x07)); p5pk_byte(o, 0x80 | (int)((u >> 12) & 0x3F)); p5pk_byte(o, 0x80 | (int)((u >> 6) & 0x3F)); p5pk_byte(o, 0x80 | (int)(u & 0x3F)); }
+               break; }
     default: break;
   }
 }
@@ -256,7 +261,11 @@ static PN p5pack(Potion *P, PN cl, PN self, PN tpl) {
       }
     }
   }
-  PN r = o.n ? potion_byte_str2(P, o.b, o.n) : potion_byte_str2(P, "", 0);
+  size_t ti = 0;
+  while (ti < tlen && (t[ti] == ' ' || t[ti] == '\t' || t[ti] == '\n')) ti++;
+  /* a template starting with U packs characters (perl's UTF-8 mode): a string, whose length counts them */
+  PN r = ti < tlen && t[ti] == 'U' ? potion_str2(P, o.n ? o.b : "", o.n)
+       : o.n ? potion_byte_str2(P, o.b, o.n) : potion_byte_str2(P, "", 0);
   free(o.b);
   free(tbuf);
   return r;
@@ -404,7 +413,11 @@ static PN p5unpack_parse(Potion *P, PN self, PN tpl) {
           if (pos + w > blen) break;
         }
         switch (d.type) {
-          case 'C': case 'W': case 'o': case 'U': PUSHVAL(pos < blen ? PN_NUM((int)b[pos]) : PN_NUM(0)); pos++; break;
+          case 'U': { /* one UTF-8 encoded character: its code point (a lone high byte is itself) */
+            unsigned long u = pos < blen ? b[pos] : 0; int more = u >= 0xF0 ? 3 : u >= 0xE0 ? 2 : u >= 0xC0 ? 1 : 0;
+            if (more && pos + more < blen) { u &= 0x3F >> more; while (more--) u = (u << 6) | (b[++pos] & 0x3F); }
+            PUSHVAL(PN_NUM((long)u)); pos++; break; }
+          case 'C': case 'W': case 'o': PUSHVAL(pos < blen ? PN_NUM((int)b[pos]) : PN_NUM(0)); pos++; break;
           case 'c': PUSHVAL(pos < blen ? PN_NUM((int)(signed char)b[pos]) : PN_NUM(0)); pos++; break;
           case 's': PUSHVAL(pos+2<=blen ? PN_NUM((int)p5pk_get_s(b+pos,2,d.be)) : PN_NUM(0)); pos += 2; break;
           case 'S': PUSHVAL(pos+2<=blen ? PN_NUM((long)p5pk_get(b+pos,2,d.be)) : PN_NUM(0)); pos += 2; break;
