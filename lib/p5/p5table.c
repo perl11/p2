@@ -628,6 +628,7 @@ static PN p5_creverse(Potion *P, PN cl, PN self) {
   return PN_IS_TUPLE(self) ? potion_send(self, PN_STR("reverse")) : PN_IS_PTR(self) && PN_TYPE(self) == PN_TTABLE ? p5_table_reverse(P, cl, self)
        : self == PN_NIL ? self : PN_TUP(self);
 }
+static PN p5_first2(Potion *P, PN cl, PN self, PN a, PN b) { return a; } /* both evaluated in order, the first is the value */
 static PN p5_pushall(Potion *P, PN cl, PN self, PN l) {
   PN_SIZE i, n;
   if (!PN_IS_TUPLE(l)) return potion_tuple_push(P, self, l), self;
@@ -1013,6 +1014,7 @@ void p5_table_init(Potion *P) {
   potion_method(P->lobby, "p5listret", p5_listret, "v=o,comma=o");
   potion_method(P->lobby, "p5listlen", p5listlen, "v=o");
   potion_method(P->lobby, "p5listof", p5_listof, "v=o");
+  potion_method(P->lobby, "p5first2", p5_first2, "a=o,b=o");
   potion_method(tpl_vt, "p5aref", p5_aref, 0);
   potion_method(tpl_vt, "p5refid", p5_aref, 0); /* \\@a: the array itself, but not spread as a call argument */
   potion_method(tpl_vt, "p5lastel", p5_lastel, 0);

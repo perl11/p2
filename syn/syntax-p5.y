@@ -5628,6 +5628,16 @@ static PN p5_substr_set(Potion *P, long lineno, PN line, PN var, PN off, PN len,
               PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
   return potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_ASSIGN, var, call, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
 }
+/* substr($s, OFF, LEN, R): the replaced part is the value, p5first2(substr($s, OFF, LEN), $s = ..); an undef LEN is 0 */
+static PN p5_substr4(Potion *P, long lineno, PN line, PN var, PN off, PN len, PN repl) {
+  PN l0 = potion_source(P, AST_PLUS, len, potion_source(P, AST_VALUE, PN_NUM(0), PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line);
+  PN old = potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("substr"),
+             potion_source(P, AST_LIST, PN_PUSH(PN_PUSH(PN_TUP(var), p5_unparen(P, off)), l0), PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line)),
+             PN_NIL, PN_NIL, lineno, line);
+  PN set = p5_substr_set(P, lineno, line, var, off, l0, repl);
+  return potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5first2"),
+           potion_source(P, AST_LIST, PN_PUSH(PN_TUP(old), set), PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
+}
 /* {k => v, ...} anonymous hash: LIST -> table */
 static PN p5_flatten_multi(Potion *P, long lineno, PN line, PN list_ast);
 static PN p5_anonhash(Potion *P, long lineno, PN line, PN items) {
@@ -9000,7 +9010,7 @@ expr = o:fhop - "STDERR" !utfw - l:listexprs
     | d:p5delslice     { $$ = PN_AST(EXPR, d) }
     | c:p5splice       { $$ = c }
     | "substr" !utfw - list-start - sv:plainscalar - comma - so:eqs - comma - sl:eqs - comma - sr:eqs - list-end -
-        { $$ = p5_substr_set(P, G->lineno, P->line, sv, so, p5_unparen(P, sl), sr) }
+        { $$ = p5_substr4(P, G->lineno, P->line, sv, so, p5_unparen(P, sl), sr) }
     | c:p5delete       { $$ = PN_AST(EXPR, c) }
     | c:p5tie !(- "->") { $$ = c }   # tied(@a)->m(..) is a method call (methlhs)
     | c:p5coderef       { $$ = PN_AST(EXPR, c) }
