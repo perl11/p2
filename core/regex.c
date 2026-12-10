@@ -194,6 +194,55 @@ static char *rx_fix_flags(const char *p, size_t n, size_t *outn) {
   return o;
 }
 
+/* perl's references to groups the pattern does not have: (?(N)..) is a false condition, \NN beyond the number of
+ * groups is an octal escape (\101). The copy, NULL if none */
+static char *rx_fix_backrefs(const char *p, size_t n, size_t *outn) {
+  char *o = malloc(n * 4 + 8);
+  size_t i = 0, k = 0;
+  long groups = 0;
+  int cls = 0, changed = 0;
+  if (!o) return NULL;
+  for (i = 0; i < n; i++) { /* the capture groups */
+    if (p[i] == '\\' && i + 1 < n) { i++; continue; }
+    if (cls) { if (p[i] == ']') cls = 0; continue; }
+    if (p[i] == '[') { cls = 1; if (i + 1 < n && p[i + 1] == '^') i++; if (i + 1 < n && p[i + 1] == ']') i++; continue; }
+    if (p[i] == '(' && i + 2 < n && p[i + 1] == '?' && p[i + 2] == '(') { i += 2; continue; } /* (?(1).. : the condition is no group */
+    if (p[i] == '(' && (i + 1 >= n || p[i + 1] != '?' || (i + 2 < n && (p[i + 2] == '<' || p[i + 2] == '\'' || p[i + 2] == 'P') &&
+                         !(p[i + 2] == '<' && i + 3 < n && (p[i + 3] == '=' || p[i + 3] == '!')))))
+      groups++;
+  }
+  cls = 0; i = 0;
+  while (i < n) {
+    if (cls) { if (p[i] == '\\' && i + 1 < n) o[k++] = p[i++]; else if (p[i] == ']') cls = 0; o[k++] = p[i++]; continue; }
+    if (p[i] == '[') { cls = 1; o[k++] = p[i++]; if (i < n && p[i] == '^') o[k++] = p[i++]; if (i < n && p[i] == ']') o[k++] = p[i++]; continue; }
+    if (p[i] == '\\' && i + 1 < n && p[i + 1] >= '1' && p[i + 1] <= '9') {
+      size_t j = i + 1;
+      long v = 0;
+      while (j < n && isdigit((unsigned char)p[j])) v = v * 10 + (p[j++] - '0');
+      if (v > groups && j - i > 2) { /* \10 and up; \1..\9 stay references (perl: "Reference to nonexistent group") */
+        size_t m;
+        int oct = 1;
+        for (m = i + 1; m < j; m++) if (p[m] > '7') oct = 0;
+        if (oct) { o[k++] = '\\'; o[k++] = 'o'; o[k++] = '{'; for (m = i + 1; m < j; m++) o[k++] = p[m]; o[k++] = '}'; i = j; changed = 1; continue; }
+      }
+      while (i < j) o[k++] = p[i++];
+      continue;
+    }
+    if (p[i] == '\\' && i + 1 < n) { o[k++] = p[i++]; o[k++] = p[i++]; continue; }
+    if (p[i] == '(' && i + 3 < n && p[i + 1] == '?' && p[i + 2] == '(' && isdigit((unsigned char)p[i + 3])) {
+      size_t j = i + 3;
+      long v = 0;
+      while (j < n && isdigit((unsigned char)p[j])) v = v * 10 + (p[j++] - '0');
+      if (j < n && p[j] == ')' && v > groups) { memcpy(o + k, "(?(?!)", 6); k += 6; i = j + 1; changed = 1; continue; }
+    }
+    o[k++] = p[i++];
+  }
+  if (!changed) { free(o); return NULL; }
+  o[k] = 0;
+  *outn = k;
+  return o;
+}
+
 /* the pattern being compiled, and the last one that matched: perl's empty pattern // is the last
    successful pattern (potion_regex_last, the p5 match natives) */
 static PN rx_cur_pat, rx_last_ok;
@@ -213,7 +262,8 @@ static pcre2_code *potion_regex_compile_code(Potion *P, PN pattern,
   regex = pcre2_compile((PCRE2_SPTR)PN_STR_PTR(pattern), PN_STR_LEN(pattern),
                         options | PCRE2_UTF | PCRE2_UCP | PCRE2_DUPNAMES, /* perl allows (?<A>..)..(?<A>..) */
                         &code, &offset, NULL);
-  if (regex == NULL && (code == PCRE2_ERROR_CLASS_INVALID_RANGE || code == PCRE2_ERROR_INVALID_AFTER_PARENS_QUERY)) {
+  if (regex == NULL && (code == PCRE2_ERROR_CLASS_INVALID_RANGE || code == PCRE2_ERROR_INVALID_AFTER_PARENS_QUERY ||
+                        code == PCRE2_ERROR_BAD_SUBPATTERN_REFERENCE)) {
     /* perl syntax PCRE2 rejects: a fixed copy, maybe twice (both kinds) */
     char *cur = NULL;
     size_t cn = PN_STR_LEN(pattern);
@@ -223,7 +273,8 @@ static pcre2_code *potion_regex_compile_code(Potion *P, PN pattern,
       size_t fn;
       const char *src = cur ? cur : PN_STR_PTR(pattern);
       char *fixed = code2 == PCRE2_ERROR_CLASS_INVALID_RANGE ? rx_fix_ranges(src, cn, &fn)
-                  : code2 == PCRE2_ERROR_INVALID_AFTER_PARENS_QUERY ? rx_fix_flags(src, cn, &fn) : NULL;
+                  : code2 == PCRE2_ERROR_INVALID_AFTER_PARENS_QUERY ? rx_fix_flags(src, cn, &fn)
+                  : code2 == PCRE2_ERROR_BAD_SUBPATTERN_REFERENCE ? rx_fix_backrefs(src, cn, &fn) : NULL;
       if (!fixed) break;
       free(cur);
       cur = fixed; cn = fn;
