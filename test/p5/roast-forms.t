@@ -303,3 +303,7 @@ sub dor_v { my $v = do { return 9 if $_[0]; 4 }; $v + 1 }
 use feature "state";
 sub stv_pug { my $x = state $stv_y = 42; $stv_y++; $x; }
 { my @stv = (stv_pug(), stv_pug()); my %stvh = (state => 1); print "@stv ", join(",", keys %stvh), "\n"; }   #=> 42 43 state
+{ my $hkf = "/tmp/p2hook_test_$$.pl"; open(my $hkw, ">", $hkf) or die; print $hkw "package HkMod; sub v { 7 } 1;\n"; close $hkw;
+  my $hka = [ sub { my ($self, $f) = @_; return undef unless $f eq "HkMod.pm"; open(my $fh, "<", $hkf) or return; return $fh }, 1 ];
+  push @INC, $hka; my $hkok = eval { require HkMod; 1 } ? "loaded" : "failed"; my $hknf = eval { require HkNope; 1 } ? "found" : "missing"; pop @INC; unlink $hkf;
+  print "$hkok ", HkMod::v(), " ", (ref($INC{"HkMod.pm"}) eq "ARRAY" ? "aref" : "no"), " $hknf\n"; }   #=> loaded 7 aref missing

@@ -3769,6 +3769,8 @@ static PN p5_predeclare(Potion *P, PN stmts) {
             (nl == 3 && nm[0] == '$' && nm[1] == '^' && nm[2] != 'H') ||
             (nl > 10 && nm[0] == '$' && !strcmp(nm + nl - 9, "::VERSION")) || (nl > 1 && nm[0] == '*'))
           continue;
+        if (!strcmp(nm, "@INC") || !strcmp(nm, "%INC") || !strcmp(nm, "%ENV") || !strcmp(nm, "%SIG") || !strcmp(nm, "@ARGV"))
+          continue; /* `{ local @INC = .. }`: a lobby global, no local of the main program */
       }
       pre = PN_PUSH(pre, potion_source(P, AST_ASSIGN,
               potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, names[k], PN_NIL, PN_NIL, 1, P->line)), PN_NIL, PN_NIL, 1, P->line),

@@ -285,6 +285,7 @@ static PN p5_hook_source(Potion *P, PN r) {
  * goes to the code hooks of @INC (`do $fh`) */
 static int p5_dofile_missing; /* the last do FILE found no file */
 static char p5_dofile_path[4096]; /* the path the last do FILE read */
+static PN p5_dofile_hook = PN_NIL; /* the @INC hook that gave the source of the last do FILE, else nil: its %INC value */
 static PN p5_dofile(Potion *P, PN cl, PN self, PN file) {
   char path[4096], *src;
   FILE *fp = NULL;
@@ -301,11 +302,26 @@ static PN p5_dofile(Potion *P, PN cl, PN self, PN file) {
     char rel[4096];
     snprintf(rel, sizeof rel, "%s", path);
     for (i = 0; PN_IS_TUPLE(inc) && i < PN_TUPLE_LEN(inc) && !fp; i++) {
-      PN d = PN_TUPLE_AT(inc, i);
-      if (PN_TYPE(d) == PN_TCLOSURE) { /* an @INC hook: $hook->($hook, $file) may return a handle to read the code from */
-        PN r = p5_call_method(P, d, d, PN_PUSH(PN_TUP(d), PN_IS_STR(orig) ? potion_str(P, rel) : orig));
+      PN d = PN_TUPLE_AT(inc, i), fa = PN_IS_STR(orig) ? potion_str(P, rel) : orig, r = PN_NIL;
+      int hook = 0;
+      if (PN_IS_PTR(d) && p5_class_of(P, d) != PN_NIL && PN_TYPE(d) != PN_TCLOSURE) { /* an object: $obj->INC($file) */
+        r = potion_send(d, PN_STR("p5meth"), PN_STR("INC"), PN_TUP(fa)); hook = 1;
+      } else if (PN_IS_TUPLE(d) && PN_TUPLE_LEN(d) > 0 && PN_IS_PTR(PN_TUPLE_AT(d, 0)) && PN_TYPE(PN_TUPLE_AT(d, 0)) == PN_TCLOSURE) {
+        PN c = PN_TUPLE_AT(d, 0); /* [\&hook, args..]: $hook->($aref, $file) */
+        r = p5_call_method(P, c, c, PN_PUSH(PN_TUP(d), fa)); hook = 1;
+      } else if (PN_IS_PTR(d) && PN_TYPE(d) == PN_TCLOSURE) { r = p5_call_method(P, d, d, PN_PUSH(PN_TUP(d), fa)); hook = 1; }
+      if (hook) { /* an @INC hook may return a handle to read the code from */
         PN src2 = p5_hook_source(P, r);
-        if (src2 != PN_NIL) return p5_evalstr(P, cl, src2, PN_NIL, PN_NIL);
+        if (src2 != PN_NIL) {
+          static int rooted;
+          if (!rooted) { potion_gc_root(P, &p5_dofile_hook); rooted = 1; }
+          p5_dofile_hook = d; p5_dofile_missing = 0;
+          if (!explicit) { /* do 'Foo2.pl' records the hook in %INC too */
+            PN incs = potion_send(P->lobby, PN_STR("%INC"));
+            if (PN_IS_TABLE(incs)) potion_table_put(P, PN_NIL, incs, potion_str(P, rel), d);
+          }
+          return p5_evalstr(P, cl, src2, PN_NIL, PN_NIL);
+        }
         continue;
       }
       if (!PN_IS_STR(d) || explicit) continue;
@@ -346,7 +362,7 @@ static PN p5_requirefile(Potion *P, PN cl, PN self, PN file) {
     return p5_die(P, cl, P->lobby, potion_str_format(P, "Attempt to reload %s aborted.\nCompilation failed in require", name));
   }
   potion_define_global(P, PN_STR("$@"), PN_STR(""));
-  p5_dofile_missing = 0;
+  p5_dofile_missing = 0; p5_dofile_hook = PN_NIL;
   r = p5_dofile(P, cl, self, file);
   if (p5_dofile_missing) {
     PN incs = potion_send(P->lobby, PN_STR("@INC"));
@@ -370,7 +386,7 @@ static PN p5_requirefile(Potion *P, PN cl, PN self, PN file) {
     if (PN_IS_TABLE(inc)) potion_send(inc, PN_STR("p5delete"), key);
     return p5_die(P, cl, P->lobby, potion_str_format(P, "%s did not return a true value", name));
   }
-  if (PN_IS_TABLE(inc)) potion_table_put(P, PN_NIL, inc, key, potion_str(P, p5_dofile_path));
+  if (PN_IS_TABLE(inc)) potion_table_put(P, PN_NIL, inc, key, p5_dofile_hook != PN_NIL ? p5_dofile_hook : potion_str(P, p5_dofile_path));
   return r;
 }
 /* require VERSION: TEXT is a decimal version (5.005_63: 5.5.630) or, with VSTR, a v-string (v5.10.1 / 5.10.1);
@@ -425,7 +441,7 @@ static PN p5_requiresoft(Potion *P, PN cl, PN self, PN file) {
   char path[4096];
   for (i = 0; PN_IS_TUPLE(inc) && i < PN_TUPLE_LEN(inc); i++) {
     PN d = PN_TUPLE_AT(inc, i);
-    if (!PN_IS_STR(d)) continue;
+    if (!PN_IS_STR(d)) return p5_requirefile(P, cl, self, key); /* an @INC hook: it may have the file (else the require dies) */
     snprintf(path, sizeof path, "%s/%s", PN_STR_PTR(d), PN_STR_PTR(key));
     if (access(path, R_OK) == 0) return p5_requirefile(P, cl, self, key);
   }
