@@ -5754,14 +5754,51 @@ static long p5_rxcode_seq;
 static PN p5_regexp_code(Potion *P, long lineno, char *literal, long len) {
   char *out;
   long i, o = 0;
-  PN regs = PN_TUP0(), pat;
-  for (i = 0; i + 2 < len && !(literal[i] == '(' && literal[i + 1] == '?' && literal[i + 2] == '{'); i++) ;
+  PN regs = PN_TUP0(), dyns = PN_TUP0(), pat;
+  for (i = 0; i + 2 < len && !(literal[i] == '(' && literal[i + 1] == '?' && (literal[i + 2] == '{' || (literal[i + 2] == '?' && i + 3 < len && literal[i + 3] == '{'))); i++) ;
   if (i + 2 >= len) return p5_regexp1(P, lineno, literal, len);
   out = malloc(len + 64 * 16 + 1);
   if (!out) potion_allocation_error();
   for (i = 0; i < len; i++) {
     int cond = i + 5 < len && !memcmp(literal + i, "(?(?{", 5);
     if (literal[i] == '\\' && i + 1 < len) { out[o++] = literal[i++]; out[o++] = literal[i]; continue; }
+    if (i + 4 < len && !memcmp(literal + i, "(??{", 4) && PN_TUPLE_LEN(dyns) < 16) {
+      /* (??{ CODE }): the pattern CODE returns, computed when the match op runs (before the match: no $1 of
+         this match), a marker (?#p5d:N) that p5rxdyn replaces */
+      long b = i + 4, e = b, depth = 1;
+      while (e < len && depth > 0) {
+        if (literal[e] == '\\' && e + 1 < len) { e += 2; continue; }
+        if (literal[e] == '{') depth++;
+        else if (literal[e] == '}' && --depth == 0) break;
+        e++;
+      }
+      int matchvars = 0;
+      { long m; /* code that reads the state of this match ($^N, $1, $+, $&, $^R, pos) cannot run before it */
+        for (m = b; m + 1 < e && !matchvars; m++)
+          if (literal[m] == '$' && (isdigit((unsigned char)literal[m + 1]) || literal[m + 1] == '+' || literal[m + 1] == '&' ||
+                                     (literal[m + 1] == '^' && m + 2 < e && (literal[m + 2] == 'N' || literal[m + 2] == 'R'))))
+            matchvars = 1;
+          else if (!strncmp(literal + m, "pos", 3)) matchvars = 1; }
+      if (!matchvars && e + 1 < len && literal[e] == '}' && literal[e + 1] == ')') {
+        PN code, stmts = PN_NIL;
+        { int outer = p5_soft_parse;
+          p5_soft_parse = p5_parse_depth + 1;
+          p5_soft_failed = 0;
+          code = p2_parse(P, PN_STRCAT(PN_STR_PTR(PN_STRN(literal + b, e - b)), ";"), "<(??{})>");
+          p5_soft_parse = outer; }
+        if (!p5_soft_failed) {
+          if (PN_IS_PTR(code) && potion_ptr_type(code) == PN_TSOURCE) stmts = PN_S(code, 0);
+          if (stmts == PN_NIL || !PN_IS_TUPLE(stmts) || PN_TUPLE_LEN(stmts) == 0)
+            stmts = PN_TUP(potion_source(P, AST_VALUE, PN_STR(""), PN_NIL, PN_NIL, lineno, P->line));
+          dyns = PN_PUSH(dyns, potion_source(P, AST_EXPR, PN_TUP(p5_sub_proto(P, lineno, P->line, potion_source(P, AST_BLOCK, stmts, PN_NIL, PN_NIL, lineno, P->line))),
+                   PN_NIL, PN_NIL, lineno, P->line));
+          o += sprintf(out + o, "(?#p5d:%ld)", (long)PN_TUPLE_LEN(dyns));
+          i = e + 1;
+          continue;
+        }
+        p5_soft_failed = 0;
+      }
+    }
     if ((cond || (i + 3 < len && !memcmp(literal + i, "(?{", 3))) && PN_TUPLE_LEN(regs) < 32) {
       long b = i + (cond ? 5 : 3), e = b, depth = 1;
       while (e < len && depth > 0) { /* the code up to its matching } */
@@ -5796,6 +5833,10 @@ static PN p5_regexp_code(Potion *P, long lineno, char *literal, long len) {
   }
   pat = p5_regexp1(P, lineno, out, o);
   free(out);
+  if (PN_TUPLE_LEN(dyns))
+    pat = potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5rxdyn"),
+            potion_source(P, AST_LIST, PN_PUSH(PN_TUP(pat), potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_LIST, dyns, PN_NIL, PN_NIL, lineno, P->line)), PN_NIL, PN_NIL, lineno, P->line)), PN_NIL, PN_NIL, lineno, P->line),
+            PN_NIL, lineno, P->line)), PN_NIL, PN_NIL, lineno, P->line);
   if (PN_TUPLE_LEN(regs) == 0) return pat;
   return potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5rxreg"),
            potion_source(P, AST_LIST, PN_PUSH(PN_TUP(pat), potion_source(P, AST_LIST, regs, PN_NIL, PN_NIL, lineno, P->line)), PN_NIL, PN_NIL, lineno, P->line),

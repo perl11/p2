@@ -1198,6 +1198,44 @@ static PN p5_rxreg(Potion *P, PN cl, PN self, PN pat, PN regs) {
     potion_table_set(P, p5_rx_codes, PN_TUPLE_AT(regs, i), PN_TUPLE_AT(regs, i + 1));
   return pat;
 }
+/* PATTERN.p5rxdyn((code, ..)): (??{ CODE }) in PATTERN (the marker (?#p5d:N), syn/syntax-p5.y p5_regexp_code) is
+   the pattern the Nth code returns, as a group; the code runs when the match op does, before the match */
+static PN p5_rxdyn(Potion *P, PN cl, PN self, PN pat, PN codes) {
+  PN_SIZE k;
+  pat = p5_tostr(P, pat);
+  for (k = 0; PN_IS_TUPLE(codes) && k < PN_TUPLE_LEN(codes); k++) {
+    char mark[32];
+    int ml = snprintf(mark, sizeof mark, "(?#p5d:%ld)", (long)k + 1);
+    PN r = potion_send(PN_TUPLE_AT(codes, k), PN_STR("p5callv"), PN_TUP0()), sub;
+    const char *at;
+    r = p5_tostr(P, p5_listret_scalar(r));
+    { /* its groups are its own (perl): (x) becomes (?:x), outside of [..] */
+      const char *q = PN_STR_PTR(r);
+      size_t qn = PN_STR_LEN(r), qi, bn = 0;
+      char *buf = malloc(qn * 3 + 8);
+      int cls = 0;
+      if (!buf) potion_allocation_error();
+      buf[bn++] = '('; buf[bn++] = '?'; buf[bn++] = ':';
+      for (qi = 0; qi < qn; qi++) {
+        char c = q[qi];
+        if (c == '\\' && qi + 1 < qn) { buf[bn++] = c; buf[bn++] = q[++qi]; continue; }
+        if (cls) { if (c == ']') cls = 0; buf[bn++] = c; continue; }
+        if (c == '[') { cls = 1; buf[bn++] = c; if (qi + 1 < qn && q[qi + 1] == ']') buf[bn++] = q[++qi]; continue; }
+        buf[bn++] = c;
+        if (c == '(' && (qi + 1 >= qn || q[qi + 1] != '?')) { buf[bn++] = '?'; buf[bn++] = ':'; }
+      }
+      buf[bn++] = ')';
+      sub = potion_str2(P, buf, bn);
+      free(buf);
+    }
+    if (!PN_IS_STR(pat) || !(at = strstr(PN_STR_PTR(pat), mark))) continue;
+    { long pre = at - PN_STR_PTR(pat);
+      PN head = potion_str2(P, PN_STR_PTR(pat), pre);
+      PN tail = potion_str(P, PN_STR_PTR(pat) + pre + ml);
+      pat = potion_strcat(P, PN_STR_PTR(potion_strcat(P, PN_STR_PTR(head), PN_STR_PTR(sub))), PN_STR_PTR(tail)); }
+  }
+  return pat;
+}
 void p5_string_init(Potion *P) {
   potion_regex_error_hook = p5_rx_error;
   { int vi; PN nv[4] = { PN_VTABLE(PN_TNUMBER), PN_VTABLE(PN_TINTEGER), PN_VTABLE(PN_TDOUBLE), PN_VTABLE(PN_TBIGINT) };
@@ -1234,6 +1272,7 @@ void p5_string_init(Potion *P) {
   potion_method(P->lobby, "split", p5_split, "pat=o,str=o,limit=o");
   potion_method(P->lobby, "p5qrwrap", p5_qrwrap, "flags=o,pat=o");
   potion_method(P->lobby, "p5rxreg", p5_rxreg, "pat=o,regs=o");
+  potion_method(P->lobby, "p5rxdyn", p5_rxdyn, "pat=o,codes=o");
   potion_method(P->lobby, "p5lprint", p5_lprint, 0);
   potion_method(P->lobby, "p5lsay", p5_lsay, 0);
   potion_method(P->lobby, "p5oprint", p5_oprint, 0); /* print STDOUT: not to the select()ed handle */
