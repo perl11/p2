@@ -273,3 +273,4 @@ sub evg_f { my ($evg_a, @evg_r) = @_; $evg_a = "inner"; eval q{$evg_z = 7}; }
 { sub sh_s { wantarray ? 1 : 2 } sub sh_i { my $a = wantarray ? sh_s() : sh_s(); $a } sub sh_f { my $x = shift(); my $y = pop(); "$x$y" } my @shb = sh_i(); print sh_f(1, 2, 3), " @shb\n"; }   #=> 13 2
 { sub el_g { return () } sub el_h { return } sub el_e {} my @elx = el_h(); my @ely = el_e(); print join(",", (el_g() ? "t" : "f"), scalar(@elx), scalar(@ely), (defined(el_h()) ? "d" : "u"), (el_h() // "dor"), "x" . el_h()), "\n"; }   #=> f,0,0,u,dor,x
 { my @gmr = (map({a => $_}, ("chobb")))[0]->{a}; my @gm2 = map({a => $_}, 1, 2); print scalar(@gmr), " $gmr[0] ", scalar(@gm2), " ", ref($gm2[0]), "\n"; }   #=> 1 chobb 2 HASH
+{ printf("%e %s %s\n", .1234567E-101, .5_5, .25e1); }   #=> 1.234567e-102 0.55 2.5

@@ -9522,7 +9522,7 @@ immed = undef { $$ = PN_NIL }
       | hex   { long cn; const char *c = p5_num_clean(yytext, yyleng, &cn); $$ = p5_int_lit(P, c, cn, 16) }
       | dec   { long cn; const char *c = p5_num_clean(yytext, yyleng, &cn);
                 $$ = ($$ == YY_TDEC) ? potion_strtod(P, (char *)c, cn) : p5_int_lit(P, c, cn, 10) }
-      | dec_wo_zero { $$ = potion_strtod(P, yytext, yyleng) }
+      | dec_wo_zero { long cn; const char *c = p5_num_clean(yytext, yyleng, &cn); $$ = potion_strtod(P, (char *)c, cn) }
       | str1
 
 lexglobal = MY t:name i:global { PN_SRC(i)->a[2] = PN_SRC(t); PN_TOUCH(i); p5_lex_my = 1; $$ = i }
@@ -9791,7 +9791,7 @@ oct = '0' [oO] < ('_')* [0-7] [0-7_]* >   # 0o17 (perl 5.34)
 dec = < !('-' '0' [0-9xXbB_]) '-'? ('0' | [1-9][0-9_]* )
         ('.' [0-9] [0-9_]* { $$ = YY_TDEC } | '.' ![.0-9A-Za-z_=] { $$ = YY_TDEC })?
         ([eE] [-+]? [0-9]+ { $$ = YY_TDEC })? >
-dec_wo_zero = < '-'? '.' [0-9]+ >
+dec_wo_zero = < '-'? '.' [0-9] [0-9_]* ([eE] [-+]? [0-9]+)? >   # .5, .1234567E-101
 version = 'v'? < ('0' | [1-9][0-9]*) ('.' [0-9]+ { $$ = YY_TDEC })? >
           { $$ = ($$ == YY_TDEC) ? PN_STRN(yytext, yyleng)
                                  : PN_NUM(PN_ATOI(yytext, yyleng, 10)) }
