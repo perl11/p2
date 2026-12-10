@@ -7,7 +7,7 @@ the "p5/roast5" section below it). TODO items only — for what's already
 been fixed, read `git log`, not this file.
 
 `python3 test/sweep5.py` runs every roast5 file and buckets the failures (pass count, top messages).
-Current state (2026-12-10): 447 of 482 roast5 files exit 0 (2026-12-06: 688 of 1463 roast6 files); about 750 roast6 files stop on a p6 parse error, a long tail of constructs (a full roast5 sweep takes ~45s since the
+Current state (2026-12-12): 447 of 482 roast5 files exit 0 (2026-12-06: 688 of 1463 roast6 files); about 750 roast6 files stop on a p6 parse error, a long tail of constructs (a full roast5 sweep takes ~45s since the
 parser memo below). `sub { $a, $b }` comma-body fix was reverted — it broke `eval "{ 'a', 1 }"` (hash ref with comma parsed as block stmt).
 The p5 grammar memoizes the `block` and `eqs` rules (packrat, `p5_bm_*` in `syn/syntax-p5.y`): without it nested blocks and
 brackets were exponential (op/do.t took 18s to parse). GOTCHA: a new parse-time state read by a predicate (`&{ }`) inside
@@ -682,7 +682,8 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   with `$`, `@`, `\\` or `/e` is a closure run per match (`p5substf`, the text is parsed with
   `p2_parse`); `(my $t = $s) =~ s///` works. Still missing: `\U \L \u \l \Q \E` in strings and
   replacements, `/ee`, `/r` on `s///`, `\G`, `split` with captures, `$/`, `${^OPEN}`,
-  `@{^CAPTURE}`, `(?{ })`; `s///` on `foreach` aliased elements (`s/x/y/ for @a` does not write back).
+  `@{^CAPTURE}`, `(??{ })` (`(?{ })` is a PCRE2 callout running a closure, `p5_regexp_code`), `$1` inside a code
+  block; `s///` on `foreach` aliased elements (`s/x/y/ for @a` does not write back).
   Gotcha: growing the set of pre-created lobby globals (e.g. `$1`..`$32`) made `$2`, `$7`.. read
   undef in BOTH JIT and `-B`: pre-create the few match globals in `potion_regex_init`.
 

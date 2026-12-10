@@ -34,7 +34,7 @@ static potion_regex_callout_fn rx_p5_callout;
 static Potion *rx_p5_P;
 static pcre2_match_context *rx_p5_ctx;
 static int rx_p5_tramp(pcre2_callout_block *b, void *d) {
-  return rx_p5_callout(rx_p5_P, NULL, b->callout_string ? (const char *)b->callout_string : "", (long)b->start_match,
+  return rx_p5_callout(rx_p5_P, (void *)b->subject, b->callout_string ? (const char *)b->callout_string : "", (long)b->start_match,
                        (long)b->current_position, (const size_t *)b->offset_vector, (int)b->capture_top);
 }
 static int rx_count_callout(pcre2_callout_enumerate_block *b, void *d) { (*(int *)d)++; return 0; }
@@ -405,6 +405,9 @@ static PN potion_compiled_regex_match(Potion *P, PN cl, PN self, PN subject) {
 /* Replace the first (or with PCRE2_SUBSTITUTE_GLOBAL every) match. Returns
  * subject itself when nothing matched. Replacement syntax is PCRE2's: $1,
  * ${1}, $0 for the whole match. */
+static pcre2_match_context *rx_sub_ctx;
+static PCRE2_SIZE rx_sub_start;
+static int rx_sub_last(pcre2_substitute_callout_block *b, void *d) { *(PCRE2_SIZE *)d = b->ovector[0]; return 0; }
 static PN potion_regex_substitute(Potion *P, pcre2_code *code, PN subject,
                                   PN replacement, uint32_t flags) {
   pcre2_match_data *data;
@@ -430,11 +433,16 @@ static PN potion_regex_substitute(Potion *P, pcre2_code *code, PN subject,
                         0, 0, PN_NIL);
   }
 
+  if (!rx_sub_ctx) { /* the start of the last substituted match: s///g publishes that match */
+    rx_sub_ctx = pcre2_match_context_create(NULL);
+    if (rx_sub_ctx) pcre2_set_substitute_callout(rx_sub_ctx, rx_sub_last, &rx_sub_start);
+  }
+  rx_sub_start = PCRE2_UNSET;
   for (;;) {
     length = capacity;
     rc = pcre2_substitute(code,
         (PCRE2_SPTR)PN_STR_PTR(subject), PN_STR_LEN(subject), 0,
-        flags | PCRE2_SUBSTITUTE_OVERFLOW_LENGTH, data, NULL,
+        flags | PCRE2_SUBSTITUTE_OVERFLOW_LENGTH, data, rx_sub_ctx,
         (PCRE2_SPTR)PN_STR_PTR(replacement), PN_STR_LEN(replacement),
         output, &length);
     if (rc != PCRE2_ERROR_NOMEMORY)
@@ -453,8 +461,12 @@ static PN potion_regex_substitute(Potion *P, pcre2_code *code, PN subject,
   }
 
   potion_regex_nsubst = rc > 0 ? rc : 0;
-  if (rc > 0 && !(flags & PCRE2_SUBSTITUTE_GLOBAL)) /* s/// sets $& $1 .. like a match (a /g one keeps the last match's data only when it failed) */
+  if (rc > 0 && !(flags & PCRE2_SUBSTITUTE_GLOBAL)) /* s/// sets $& $1 .. like a match */
     potion_regex_publish(P, subject, code, data, (int)pcre2_get_ovector_count(data));
+  else if (rc > 0 && rx_sub_start != PCRE2_UNSET) { /* s///g: the last match (matched again from its start) */
+    int rc2 = rx_match(code, (PCRE2_SPTR)PN_STR_PTR(subject), PN_STR_LEN(subject), rx_sub_start, 0, data, NULL);
+    if (rc2 > 0) potion_regex_publish(P, subject, code, data, rc2);
+  }
   pcre2_match_data_free(data);
   if (rc == PCRE2_ERROR_NOMATCH) {
     free(output);

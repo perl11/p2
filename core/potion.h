@@ -1155,7 +1155,8 @@ PN potion_regex_exec(Potion *, PN, PN, long, potion_regex_callout_fn, void *);
 extern long potion_regex_nsubst; ///< substitutions made by the last subst
 extern int potion_regex_prepost; ///< publish $` and $' after a match (p5 clears it when no source mentions them)
 extern void (*potion_regex_error_hook)(Potion *, const char *, PN, size_t); ///< a pattern that does not compile: (message, pattern, offset); p5 dies
-/// p5 (?{ code }) blocks: the callout of every match whose pattern has callouts (set by libp5, with its interpreter)
+/// p5 (?{ code }) blocks: the callout of every match whose pattern has callouts (set by libp5, with its interpreter);
+/// its data argument is the subject being matched (a copy, NUL terminated)
 void potion_regex_set_callout(Potion *, potion_regex_callout_fn);
 PN potion_regex_captures(Potion *, PN, PN, PN);
 PN potion_regex_all(Potion *, PN, PN, PN, PN);

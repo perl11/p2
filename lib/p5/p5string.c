@@ -1147,7 +1147,21 @@ static int p5_rx_callout(Potion *P, void *data, const char *tag, long start, lon
   k = atol(tag + (cond ? 4 : 3));
   c = p5_rx_codes ? potion_table_at(P, PN_NIL, p5_rx_codes, PN_NUM(k)) : PN_NIL;
   if (!PN_IS_PTR(c) || PN_TYPE(c) != PN_TCLOSURE) return 0;
-  r = potion_send(c, PN_STR("p5callv"), PN_TUP0());
+  { /* the code sees $& $1 .. of the match so far and $_ = the subject (restored after) */
+    const char *subj = (const char *)data;
+    PN groups = PN_TUP0(), topic, save;
+    int g;
+    groups = PN_PUSH(groups, potion_str2(P, subj + start, cur - start));
+    for (g = 1; g < top; g++)
+      groups = PN_PUSH(groups, ov[2 * g] == (size_t)-1 ? PN_NIL : potion_str2(P, subj + ov[2 * g], ov[2 * g + 1] - ov[2 * g]));
+    potion_define_global(P, PN_STR("@^M"), groups);
+    potion_define_global(P, PN_STR("$&"), PN_TUPLE_AT(groups, 0));
+    topic = potion_str(P, subj);
+    save = potion_send(P->lobby, PN_STR("$_"));
+    potion_define_global(P, PN_STR("$_"), topic);
+    r = potion_send(c, PN_STR("p5callv"), PN_TUP0());
+    potion_define_global(P, PN_STR("$_"), save);
+  }
   if (cond) return PN_TEST(r) && r != PN_ZERO && !(PN_IS_STR(r) && (PN_STR_LEN(r) == 0 || (PN_STR_LEN(r) == 1 && PN_STR_PTR(r)[0] == '0'))) ? 0 : 1;
   potion_define_global(P, PN_STR("$^R"), r);
   return 0;

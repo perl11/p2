@@ -246,3 +246,4 @@ sub clr_g { my @c = caller(1); @c[0, 3] }
 { my @aac = ("c1", "c2"); my ($aax, $aay, $aaz) = ("A", @aac); my %aad = ("" => 4, a => 5); print "$aax $aay $aaz [$aad{'a'}] [$aad{''}]\n"; }   #=> A c1 c2 [5] [4]
 { @LIa::ISA = "LIb"; @LIb::ISA = "LIc"; sub LIc::d {"c"} sub LIb::d {"b"} my $r = LIa->d; { local @LIa::ISA = qw(LIc); $r .= LIa->d; $#LIa::ISA = -1; $r .= eval { LIa->d } || "-"; } print $r, LIa->d, "\n"; }   #=> bc-b
 { my $rcx = 0; "cabd" =~ /a(?{ $rcx = 5 })b/; my $rcc = join "", map { "a" =~ /^(?(?{$_})a|b)$/ ? "y" : "n" } 0, 1; "AB" =~ /^(A)(?{"xyz"})B$/; print "$rcx $rcc $^R\n"; }   #=> 5 yy xyz
+{ my $sgt = "aXbY"; $sgt =~ s/([XY])//g; my $m1 = "$& $1"; "abcd" =~ /(b)(?{ $m1 .= " [$1]" })c/; print "$m1\n"; }   #=> Y Y [b]
