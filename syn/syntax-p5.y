@@ -1275,6 +1275,8 @@ static PN p5_aasign_count(Potion *P, long lineno, PN line, PN lhs, PN r) {
 #define P5_TMPMSG() potion_source(P, AST_MSG, PN_STRN(nb, nn), PN_NIL, PN_NIL, lineno, line)
   tmp = P5_TMPMSG();
   rhs = (PN_IS_TUPLE(items) && PN_TUPLE_LEN(items) == 1) ? p5_listctx(P, PN_TUPLE_AT(items, 0)) : r;
+  rhs = potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5listof"),   /* a scalar is one element, undef (a failed eval) none */
+          potion_source(P, AST_LIST, PN_TUP(rhs), PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
   s1 = PN_PUSH(s1, potion_source(P, AST_ASSIGN, tmp, rhs, PN_NIL, lineno, line));
   PN_TUPLE_EACH(PN_S(lhs, 0), i, v, {
     if (p5_undef_target(P, v)) continue;

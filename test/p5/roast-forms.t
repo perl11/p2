@@ -277,3 +277,4 @@ sub evg_f { my ($evg_a, @evg_r) = @_; $evg_a = "inner"; eval q{$evg_z = 7}; }
 { my @sw = (1, 2, 3); my @sv = (5, 6); @sw[1, 2] = @sw[2, 1]; my %sh; @sh{qw(a b)} = @sv; my $scnt = (($sa, $sb) = ("x" =~ /(y)(z)/)); my $sc2 = (($sa, $sb) = (7, 8, 9)); print "@sw $sh{a}$sh{b} $scnt $sc2\n"; }   #=> 1 3 2 56 0 3
 { use feature 'state'; sub stl_f { state ($stt) //= 3; return $stt++ } my @stl = (stl_f(), stl_f(), stl_f()); print "@stl\n"; }   #=> 3 4 5
 { my $rfu = \undef; my $rfz = \$0; my @rfa = (1); my $rfs = \scalar @rfa; my $rfr = \\1; print join(",", ref($rfu), ref($rfz), ref($rfs), ref($rfr), ("$rfr" =~ /^REF\(0x[0-9a-f]+\)$/ ? "s" : "n"), ($rfr + 0 > 0 ? "a" : "z"), ($rfr == $rfr ? "e" : "d")), "\n"; }   #=> SCALAR,SCALAR,SCALAR,REF,s,a,e
+{ my $ecn = () = eval "1"; my $ecz = () = eval "die"; my %ech = (a => 1, b => 2); my $ecp = () = %ech; print "$ecn $ecz $ecp\n"; }   #=> 1 0 4

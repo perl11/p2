@@ -650,7 +650,18 @@ static PN p5_aslist(Potion *P, PN cl, PN self, PN v) {
   return p5_flatlist(P, v);
 }
 /* (() = LIST): the number of elements in the list (perl idiom for counting) */
-static PN p5listlen(Potion *P, PN cl, PN self, PN v) { return PN_IS_TUPLE(v) ? PN_INT(PN_TUPLE_LEN(v)) : (v == PN_NIL ? PN_INT(0) : PN_INT(1)); }
+/* p5listof(V): V as a list for a list assignment that is counted: a list itself, a hash its pairs, undef the
+   empty list, another value one element */
+static PN p5_listof(Potion *P, PN cl, PN self, PN v) {
+  if (v == PN_NIL) return PN_TUP0();
+  if (PN_IS_TUPLE(v)) return p5_flatlist(P, v);
+  if (PN_IS_TABLE(v)) return p5_table_pairs(P, v);
+  return PN_TUP(v);
+}
+static PN p5listlen(Potion *P, PN cl, PN self, PN v) {
+  if (PN_IS_TABLE(v)) return PN_NUM(2 * PN_INT(potion_send(v, PN_STR("length")))); /* () = %h: the keys and values */
+  return PN_IS_TUPLE(v) ? PN_NUM(PN_TUPLE_LEN(v)) : (v == PN_NIL ? PN_NUM(0) : PN_NUM(1));
+}
 
 PN potion_tuple_pop(Potion *, PN, PN);
 /* $#a = N: resize the list to LEN elements, padding with undef */
@@ -961,6 +972,7 @@ void p5_table_init(Potion *P) {
   potion_method(P->lobby, "p5aslist", p5_aslist, "v=o");
   potion_method(P->lobby, "p5listret", p5_listret, "v=o,comma=o");
   potion_method(P->lobby, "p5listlen", p5listlen, "v=o");
+  potion_method(P->lobby, "p5listof", p5_listof, "v=o");
   potion_method(tpl_vt, "p5aref", p5_aref, 0);
   potion_method(tpl_vt, "p5refid", p5_aref, 0); /* \\@a: the array itself, but not spread as a call argument */
   potion_method(tpl_vt, "p5lastel", p5_lastel, 0);
