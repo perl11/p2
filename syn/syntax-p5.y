@@ -2090,6 +2090,18 @@ static PN p5_state_decl(Potion *P, long lineno, PN line, const char *sigil, PN n
            potion_source(P, AST_LIST, PN_TUP(potion_source(P, AST_NOT, fv, PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line), body, lineno, line)),
          PN_NIL, PN_NIL, lineno, line);
 }
+/* do BLOCK: a closure run by p5do; a block with a return (of the enclosing sub) is inline, if (1) BLOCK */
+static int p5_subnest;
+static PN p5_do_block(Potion *P, long lineno, PN line, PN b) {
+  static PN pat;
+  PN caps[PN_AST_CAPS];
+  if (!pat) { pat = potion_source(P, AST_MSG, PN_return, potion_ast_wild(P, -1), potion_ast_wild(P, -1), 0, PN_NIL); potion_gc_root(P, &pat); }
+  if (p5_subnest > 0 && potion_ast_find(P, pat, b, caps, PN_AST_NOPROTO))
+    return potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_if,
+             potion_source(P, AST_LIST, PN_TUP(potion_source(P, AST_VALUE, PN_TRUE, PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line), b, lineno, line)),
+             PN_NIL, PN_NIL, lineno, line);
+  return potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5do"), PN_NIL, b, lineno, line)), PN_NIL, PN_NIL, lineno, line);
+}
 /* `for my $a (..)` / `for my $b`: the loop variable is renamed for the loop (p5_vn maps the name until p5_forlist
  * ends the loop, p5_for_my_end): perl's lexical ends with the loop, a later sort { $a <=> $b } reads the globals */
 static PN p5_for_my(Potion *P, PN v) {
@@ -8022,7 +8034,8 @@ stmt = dataend
     | LOCAL stn:stashname stk:stashkey assign e:eqs - sep?
         { $$ = p5_stash_set(P, G->lineno, P->line, stn, stk, e, 1, 0) }
       | LOCAL '(' - '*' n:qid - ')' - assign e:eqs - sep?          # local(*F) = @_;
-        { $$ = PN_AST(EXPR, PN_TUP(p5_globset_ast(P, G->lineno, P->line, p5_str_value(P, p5_qname(P, n)), PN_STR(""), p5_unparen(P, e)))) }
+        { $$ = PN_AST(EXPR, PN_TUP(p5_globset_ast(P, G->lineno, P->line, p5_str_value(P, p5_qname(P, n)), PN_STR(""),
+                 PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5firstel"), PN_AST(LIST, PN_TUP(p5_unparen(P, e))))))))) }   # the list's first element
     | LOCAL !('(' - '*') l:list - &(semi | '}' | !.) sep?   # local($a, @b); the variables are saved and undef (local(*F) is a glob)
         { p5_local_note_list(P, l); $$ = p5_aasign(P, G->lineno, P->line, l, PN_AST(LIST, PN_TUP0())) }
     | LOCAL l:list assign r:listrhs - sep?
@@ -9047,7 +9060,7 @@ expr = o:fhop - "STDERR" !utfw - l:listexprs
         { $$ = p5_listop(P, G->lineno, P->line, "p5sort", PN_NIL, l) }
     | "sort" !utfw - l:listexprs
         { $$ = p5_listop(P, G->lineno, P->line, "p5sort", PN_NIL, l) }
-    | "do" !utfw - b:lbblock   { $$ = PN_AST(EXPR, PN_TUP(PN_AST3(MSG, PN_STR("p5do"), PN_NIL, b))) }
+    | "do" !utfw - b:lbblock   { $$ = p5_do_block(P, G->lineno, P->line, b) }
     | "pos" !utfw - list-start - s:plainscalar - list-end -   { $$ = p5_pos(P, G->lineno, P->line, s) }
     | "pos" !utfw - s:plainscalar                            { $$ = p5_pos(P, G->lineno, P->line, s) }
     | "pos" !utfw - list-start - list-end -                  { $$ = p5_pos(P, G->lineno, P->line, PN_AST(MSG, PN_STR("$_"))) }
@@ -9316,6 +9329,8 @@ calllist = &(("shift" | "pop") !utfw) u:p5unary - list-start - list-end -   # sh
            { $$ = PN_PUSH(PN_TUP(PN_AST(MSG, PN_STR("$_"))), u) }
          | u:p5unary - list-start e:callitem - list-end -
            { $$ = PN_PUSH(PN_TUPIF(e), u) }
+         | &'&' m:name - &ampbinop   # &name eq 3: a call without arguments, the operator is not one
+           { p5_qualify_call(P, m); PN_SRC(m)->a[1] = PN_SRC(PN_AST(LIST, PN_NIL)); PN_TOUCH(m); $$ = PN_TUP(m) }
          | m:name - list-start - list-end
            { p5_qualify_call(P, m);
              if (!p5_macro_call(P, G->lineno, P->line, m, PN_NIL)) { PN_SRC(m)->a[1] = PN_SRC(PN_AST(LIST, PN_NIL)); PN_TOUCH(m); }
@@ -9427,6 +9442,7 @@ p5coderef0 = s:scalar arrow l:list -
                        PN_AST(LIST, PN_TUP(PN_AST(EXPR, PN_TUP(PN_AST(MSG, PN_STR("@_")))))))) }
           | '&' s:plainscalar - &(semi | '}' | !. | ')' | ',')
             { PN_SRC(s)->a[1] = PN_SRC(PN_AST(LIST, PN_NIL)); PN_TOUCH(s); $$ = PN_TUP(s) }
+ampbinop = ("eq" | "ne" | "lt" | "gt" | "le" | "ge" | "cmp" | "x") !utfw | [.=!<>+*/?|^~] | '-' ![a-zA-Z]   # an operator after &name: no argument list
 # exists $h{k} / exists $h->{k}: table "exists" method
 p5exists = "exists" !utfw - '&' sn:qid -
            { $$ = PN_TUP(p5_sub_exists(P, G->lineno, P->line, p5_qname(P, sn))) }
