@@ -101,9 +101,12 @@ static double p5_nv(PN n) {
 static int p5_numlike(PN n) {
   return !PN_IS_PTR(n) || PN_IS_STR(n) || PN_IS_NUM(n);
 }
+static PN p5_objnum(Potion *P, PN v);
 static PN p5_numeq(Potion *P, PN cl, PN self, PN a, PN b) {
   if (a == b) return PN_BOOL(!((PN_IS_PTR(a) && PN_IS_NUM(a) && !PN_IS_INT(a) && isnan(PN_DBL(a))) || (PN_IS_STR(a) && isnan(p5_nv(a))))); /* NaN != NaN, also the string "NaN" */
   if (PN_IS_PTR(a) && !p5_numlike(a)) { int h; PN r = p5_ovl_numeq(P, a, b, &h); if (h) return r; }
+  if (!p5_numlike(a)) a = p5_objnum(P, a); /* $obj == hex($addr): a reference is its address */
+  if (!p5_numlike(b)) b = p5_objnum(P, b);
   if (!p5_numlike(a) || !p5_numlike(b)) return PN_FALSE;
   if ((PN_IS_BIG(a) || PN_IS_BIG(b)) && (PN_IS_INT(a) || PN_IS_BIG(a)) && (PN_IS_INT(b) || PN_IS_BIG(b)))
     return PN_BOOL(potion_big_cmp(a, b) == 0); /* integers beyond the tagged range: exact */
@@ -199,7 +202,7 @@ static PN p5_objnum(Potion *P, PN v) {
     return r == v ? PN_ZERO : p5_objnum(P, r);
   }
   r = p5_overload_str(P, v);
-  if (r == PN_NIL) return p5_is_sref(P, v) ? p5_numify(P, v) : v; /* \$x + 0: the address */
+  if (r == PN_NIL) return p5_numify(P, v); /* \$x + 0, [] + 0: the address */
   return p5_numify(P, r);
 }
 #define P5_ARITH(name, op, builtin, bigfn) \
@@ -284,6 +287,8 @@ static PN p5_numify(Potion *P, PN n) {
   }
   if (PN_IS_PTR(n) && PN_IS_NUM(n)) return n;
   if (p5_is_sref(P, n)) return PN_NUM((long)((struct PNObject *)potion_fwd(n))->uniq); /* \$x + 0: its address, as in SCALAR(0x..) */
+  if (PN_IS_PTR(n) && (PN_TYPE(n) == PN_TTUPLE || PN_TYPE(n) == PN_TTABLE || PN_TYPE(n) == PN_TCLOSURE))
+    return PN_NUM((long)PN_UNIQ(n)); /* [] + 0, {} == $h, \&f: the address of ARRAY(0x..), HASH(0x..), CODE(0x..) */
   return PN_NUM(n == PN_TRUE ? 1 : 0);
 }
 /* chr of a string, undef or boolean: chr of its number */
@@ -728,6 +733,15 @@ void p5_number_init(Potion *P) {
       potion_method(rv[i], "/", p5_str_div, "value=o");
       potion_method(rv[i], "%", p5_str_rem, "value=o");
       potion_method(rv[i], "**", p5_str_pow, "value=o");
+    }
+  }
+  { /* \&f + 0: a code reference is its address (p5_numify) */
+    PN rv[1] = { PN_VTABLE(PN_TCLOSURE) }; /* tuples and tables: p5_ovl_binop */
+    for (i = 0; i < 1; i++) {
+      potion_method(rv[i], "+", p5_str_add, "value=o");
+      potion_method(rv[i], "-", p5_str_sub, "value=o");
+      potion_method(rv[i], "*", p5_str_mult, "value=o");
+      potion_method(rv[i], "/", p5_str_div, "value=o");
     }
   }
 }

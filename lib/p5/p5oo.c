@@ -871,7 +871,8 @@ static PN p5_ovl_binop(Potion *P, PN self, PN other, const char *op) {
     PN n;
     m = p5_overload_find(P, self, "0+");
     if (m != PN_NIL) n = p5_invoke(P, m, self, PN_PUSH(PN_PUSH(PN_TUP0(), PN_NIL), PN_STR0));
-    else if ((n = p5_overload_str(P, self)) == PN_NIL) return PN_NIL;
+    else if ((n = p5_overload_str(P, self)) == PN_NIL) /* a plain reference: its address, a sub's list result its scalar */
+      n = p5_is_listret(self) ? p5_listret_scalar(self) : PN_NUM((long)PN_UNIQ(self));
     if (n == self || (PN_IS_PTR(n) && !PN_IS_STR(n) && !PN_IS_NUM(n))) return PN_NIL;
     if (PN_IS_STR(n)) n = potion_send(n, PN_STR("+"), PN_ZERO); /* the string's number */
     return potion_send(n, PN_STR(op), other);
