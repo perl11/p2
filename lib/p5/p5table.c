@@ -16,11 +16,19 @@
 /* A sub's list result (return @a, return (1, 2), a last statement @{$r}) is a fresh tuple whose uniq is
  * P5_LISTUNIQ: a list context around the call (join, print, @_, @a = (f(), 1), a hash) splices its
  * elements, while an array reference ([1, 2], \@a) stays one value. Assigning it to an array unmarks it. */
-#define P5_LISTUNIQ 0xFFFFFFFEu
+#define P5_LISTUNIQ 0xFFFFFFFEu   /* @a, map ..: in scalar context the count */
+#define P5_LISTUNIQ_C 0xFFFFFFFFu /* (a, b): in scalar context the last element (the comma operator) */
 int p5_is_listret(PN v) {
   if (!PN_IS_PTR(v)) return 0;
   v = potion_fwd(v);
-  return PN_TYPE(v) == PN_TTUPLE && ((struct PNObject *)v)->uniq == P5_LISTUNIQ;
+  return PN_TYPE(v) == PN_TTUPLE && (((struct PNObject *)v)->uniq | 1) == P5_LISTUNIQ_C;
+}
+/* a list result in scalar context ($n = f(), scalar(f())) */
+PN p5_listret_scalar(PN v) {
+  if (!p5_is_listret(v)) return v;
+  v = potion_fwd(v);
+  if (((struct PNObject *)v)->uniq == P5_LISTUNIQ) return PN_NUM(PN_TUPLE_LEN(v));
+  return PN_TUPLE_LEN(v) ? PN_TUPLE_AT(v, PN_TUPLE_LEN(v) - 1) : PN_NIL;
 }
 /* T with its list result elements spliced in (T itself when there are none) */
 PN p5_flatlist(Potion *P, PN t) {
@@ -41,7 +49,7 @@ PN p5_flatlist(Potion *P, PN t) {
   return out;
 }
 /* return LIST: a marked copy of the list (an array variable must not be marked itself) */
-static PN p5_listret(Potion *P, PN cl, PN self, PN v) {
+static PN p5_listret(Potion *P, PN cl, PN self, PN v, PN comma) {
   PN c;
   PN_SIZE i, n;
   if (!PN_IS_PTR(v) || PN_TYPE(potion_fwd(v)) != PN_TTUPLE || p5_is_listret(v)) return v;
@@ -50,7 +58,7 @@ static PN p5_listret(Potion *P, PN cl, PN self, PN v) {
   c = potion_tuple_with_size(P, n);
   for (i = 0; i < n; i++) PN_TUPLE_AT(c, i) = PN_TUPLE_AT(v, i);
   PN_TOUCH(c);
-  ((struct PNObject *)potion_fwd(c))->uniq = P5_LISTUNIQ;
+  ((struct PNObject *)potion_fwd(c))->uniq = comma == PN_TRUE ? P5_LISTUNIQ_C : P5_LISTUNIQ;
   return c;
 }
 static void p5_unmark(PN v) {
@@ -82,7 +90,11 @@ static void p5_set_global(Potion *P, const char *name, PN val) {
 }
 
 /* LIST.p5map(block): concatenation of the block's values, a list result is flattened */
-static PN p5_map(Potion *P, PN cl, PN self, PN block) {
+static PN p5_map0(Potion *P, PN self, PN block, int refs);
+static PN p5_map(Potion *P, PN cl, PN self, PN block) { return p5_map0(P, self, block, 0); }
+/* map { [..] } LIST: the block value is a reference, not a list to flatten */
+static PN p5_mapr(Potion *P, PN cl, PN self, PN block) { return p5_map0(P, self, block, 1); }
+static PN p5_map0(Potion *P, PN self, PN block, int refs) {
   PN out = PN_TUP0();
   PN_SIZE i;
   if (!PN_IS_TUPLE(self)) self = PN_TUP(self);
@@ -91,7 +103,7 @@ static PN p5_map(Potion *P, PN cl, PN self, PN block) {
     PN r;
     p5_set_global(P, "$_", PN_TUPLE_AT(self, i));
     r = PN_CLOSURE_CALL2(P, block, P->lobby, PN_TUPLE_AT(self, i)); /* the block's $_ parameter */
-    if (PN_IS_TUPLE(r) && p5_class_of(P, r) == PN_NIL) { /* a list; a blessed array is one object */
+    if (PN_IS_TUPLE(r) && !refs && p5_class_of(P, r) == PN_NIL) { /* a list; a blessed array is one object */
       PN_SIZE j;
       for (j = 0; j < PN_TUPLE_LEN(r); j++) out = PN_PUSH(out, PN_TUPLE_AT(r, j));
     } else {
@@ -900,7 +912,7 @@ void p5_table_init(Potion *P) {
   potion_method(tpl_vt, "p5splice", p5_splice, "off=o,len=o,items=o");
   potion_method(tpl_vt, "p5lrepeat", potion_tuple_repeat, "count=o");
   potion_method(P->lobby, "p5aslist", p5_aslist, "v=o");
-  potion_method(P->lobby, "p5listret", p5_listret, "v=o");
+  potion_method(P->lobby, "p5listret", p5_listret, "v=o,comma=o");
   potion_method(P->lobby, "p5listlen", p5listlen, "v=o");
   potion_method(tpl_vt, "p5aref", p5_aref, 0);
   potion_method(tpl_vt, "p5refid", p5_aref, 0); /* \\@a: the array itself, but not spread as a call argument */
@@ -947,6 +959,7 @@ void p5_table_init(Potion *P) {
   potion_method(PN_VTABLE(PN_TTABLE), "keys", p5_keys, 0);   /* also resets the each iterator */
   potion_method(PN_VTABLE(PN_TTABLE), "values", p5_values, 0);
   potion_method(tpl_vt, "p5map", p5_map, "block=&");
+  potion_method(tpl_vt, "p5mapr", p5_mapr, "block=&");
   potion_method(tpl_vt, "p5grep", p5_grep, "block=&");
   potion_method(tpl_vt, "p5sort", p5_sort, "block=o");
   potion_define_global(P, PN_STR("$_"), PN_NIL);

@@ -154,6 +154,7 @@ static PN tar_exists(Potion *P, PN cl, PN self, PN i) { return tie_call1(P, TIE_
 TAR_FWD1(tar_joins, "p5joins")
 TAR_FWD0(tar_join, "p5join")
 TAR_FWD1(tar_map, "p5map")
+TAR_FWD1(tar_mapr, "p5mapr")
 TAR_FWD1(tar_grep, "p5grep")
 TAR_FWD0(tar_reverse, "reverse")
 TAR_FWD1(tar_slice, "p5slice")
@@ -235,6 +236,7 @@ void p5_tie_init(Potion *P) {
   potion_method(p5_tar_vt, "p5joins", tar_joins, "sep=o");
   potion_method(p5_tar_vt, "p5join", tar_join, 0);
   potion_method(p5_tar_vt, "p5map", tar_map, "f=o");
+  potion_method(p5_tar_vt, "p5mapr", tar_mapr, "f=o");
   potion_method(p5_tar_vt, "p5grep", tar_grep, "f=o");
   potion_method(p5_tar_vt, "reverse", tar_reverse, 0);
   potion_method(p5_tar_vt, "p5lreverse", tar_reverse, 0);

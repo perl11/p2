@@ -556,11 +556,11 @@ static PN p5_warn(Potion *P, PN cl, PN self, PN msg) {
 static int p5_want = 1;
 static PN p5_want_set(Potion *P, PN cl, PN self, PN ctx) {
   p5_want = PN_IS_INT(ctx) ? (int)PN_INT(ctx) : 1;
-  return PN_NIL;
+  return ctx;
 }
 static PN p5_want_end(Potion *P, PN cl, PN self, PN a, PN b) {
   p5_want = 1;
-  return b;
+  return a == PN_NUM(0) ? p5_listret_scalar(b) : b; /* $n = f(): the count of a list result */
 }
 static PN p5_want_get(Potion *P, PN cl, PN self) {
   int w = p5_want;

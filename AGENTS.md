@@ -926,7 +926,7 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   bare statement `f();` (void) are wrapped in `p5wantend(p5want(CTX), CALL)` (`p5_want_wrap`, `p5_want_void`) — the scalar
   assignment wrap is unconditional (not gated on `p5_want_used`), so a sub that reads wantarray sees scalar there in every
   program; a list result of such a call is NOT counted (it stays the tuple, so `my $n = f()` for `sub f { return (1,2,3) }`
-  gives the list, perl gives 3). Every other
+  is 3 now: see "List results of subs"). Every other
   call is a list call, also in places where perl has scalar context (`f() . "x"`, `if (f())`, `scalar(f())`, ternary conditions,
   args of a scalar call). A sub that does not use wantarray leaves the context set while it runs, so `return g()` inherits it
   (as perl does); an unrelated nested call in the arguments (`$x = f(g())`) sees it too. `@a = f()` wraps a scalar result as a list
@@ -1127,8 +1127,10 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   `p5_listret_last` in `syn/syntax-p5.y`): `return LIST` / `return @a` / a list valued last statement returns a copy of
   the list whose uniq is `P5_LISTUNIQ`, so it is told apart from an array reference (`[..]`, `\@a`, `return $r`).
   join, print, `@_` (`p5args`), `p5ext` (list literals with a sub call item: `p5_flatten_multi`), hashes from lists and
-  foreach splice it; `@a = f()` (`p5aslist`) takes it over and unmarks it. Open: the argument lists of subs without
-  `@_` (shift params) and of natives, `[f(), 1]`, scalar context (`my $n = f()` is the list), `return %h`.
+  foreach and sub call arguments (`p5_spread_call`) splice it; `@a = f()` (`p5aslist`) takes it over and unmarks it.
+  In scalar context (`$n = f()`, `scalar(f())`: `p5wantend`) a `(a, b)` list (`P5_LISTUNIQ_C`) is its last element,
+  another list its count. `map { [..] } LIST` is `p5mapr` (the block value is no list to flatten). Open: the
+  arguments of natives, `[f(), 1]`, `return %h`, other scalar contexts (`f() + 1`, `if (f())`).
 - **p5 builtins** `lc uc reverse substr index rindex join sprintf` exist
   (`core/string.c`, byte oriented; `sprintf` is `p5_sprintf` in `lib/p5/p5string.c`: `%c %s %d %i %u %o %x %X %b %B %e %f %g`,
   flags, `*` width/precision, `%N$`, `%vd`, any number of arguments (the parser packs more than six into one tuple), no
