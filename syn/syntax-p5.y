@@ -1626,8 +1626,70 @@ static int p5_is_named_call(PN e, const char *name) {
   while (PN_IS_PTR(e) && PN_VTYPE(e) == PN_TSOURCE && PN_PART(e) == AST_EXPR && PN_IS_TUPLE(PN_S(e, 0)) && PN_TUPLE_LEN(PN_S(e, 0)) == 1) e = PN_TUPLE_AT(PN_S(e, 0), 0);
   return PN_IS_PTR(e) && PN_VTYPE(e) == PN_TSOURCE && PN_PART(e) == AST_MSG && PN_IS_STR(PN_S(e, 0)) && !strcmp(PN_STR_PTR(PN_S(e, 0)), name) && PN_S(e, 1) != PN_NIL;
 }
+/* @a[KEYS] / @h{KEYS} is EXPR[LIST(KEYS), MSG p5slice(LIST(MSG @a))]: the variable MSG (no args), the keys in *KEYS */
+static PN p5_slice_target(PN st, PN *keys) {
+  PN kl, m, a;
+  if (!PN_IS_TUPLE(st) || PN_TUPLE_LEN(st) != 2) return PN_NIL;
+  kl = PN_TUPLE_AT(st, 0); m = PN_TUPLE_AT(st, 1);
+  if (!(PN_IS_PTR(kl) && PN_VTYPE(kl) == PN_TSOURCE && PN_PART(kl) == AST_LIST && PN_IS_TUPLE(PN_S(kl, 0)))) return PN_NIL;
+  if (!(PN_IS_PTR(m) && PN_VTYPE(m) == PN_TSOURCE && PN_PART(m) == AST_MSG && PN_IS_STR(PN_S(m, 0)) && !strcmp(PN_STR_PTR(PN_S(m, 0)), "p5slice") &&
+        PN_IS_PTR(PN_S(m, 1)) && PN_VTYPE(PN_S(m, 1)) == PN_TSOURCE && PN_PART(PN_S(m, 1)) == AST_LIST && PN_IS_TUPLE(PN_S(PN_S(m, 1), 0)) &&
+        PN_TUPLE_LEN(PN_S(PN_S(m, 1), 0)) == 1)) return PN_NIL;
+  a = PN_TUPLE_AT(PN_S(PN_S(m, 1), 0), 0);
+  while (PN_IS_PTR(a) && PN_VTYPE(a) == PN_TSOURCE && PN_PART(a) == AST_EXPR && PN_IS_TUPLE(PN_S(a, 0)) && PN_TUPLE_LEN(PN_S(a, 0)) == 1)
+    a = PN_TUPLE_AT(PN_S(a, 0), 0);
+  if (!(PN_IS_PTR(a) && PN_VTYPE(a) == PN_TSOURCE && PN_PART(a) == AST_MSG && PN_S(a, 1) == PN_NIL && PN_IS_STR(PN_S(a, 0)) &&
+        (PN_STR_PTR(PN_S(a, 0))[0] == '@' || PN_STR_PTR(PN_S(a, 0))[0] == '%'))) return PN_NIL;
+  *keys = PN_S(kl, 0);
+  return a;
+}
+/* a constant key of a slice: VALUE int/string (unwrapped from EXPR) */
+static PN p5_const_key(PN k) {
+  while (PN_IS_PTR(k) && PN_VTYPE(k) == PN_TSOURCE && PN_PART(k) == AST_EXPR && PN_IS_TUPLE(PN_S(k, 0)) && PN_TUPLE_LEN(PN_S(k, 0)) == 1)
+    k = PN_TUPLE_AT(PN_S(k, 0), 0);
+  if (PN_IS_PTR(k) && PN_VTYPE(k) == PN_TSOURCE && PN_PART(k) == AST_VALUE && (PN_IS_INT(PN_S(k, 0)) || PN_IS_STR(PN_S(k, 0)))) return PN_S(k, 0);
+  return PN_P5NOARG;
+}
+/* ($a, @b[0..2], $c) = LIST: a slice target with constant keys is its elements, each one target */
+static PN p5_aasign_slices(Potion *P, long lineno, PN line, PN lhs) {
+  PN out = PN_TUP0();
+  PN_SIZE i, k;
+  int changed = 0;
+  for (i = 0; i < PN_TUPLE_LEN(PN_S(lhs, 0)); i++) {
+    PN t = PN_TUPLE_AT(PN_S(lhs, 0), i), u = t, b = PN_NIL, keys = PN_NIL, ks = PN_TUP0();
+    int ok = 0;
+    while (PN_IS_PTR(u) && PN_VTYPE(u) == PN_TSOURCE && PN_PART(u) == AST_EXPR && PN_IS_TUPLE(PN_S(u, 0)) && PN_TUPLE_LEN(PN_S(u, 0)) == 1)
+      u = PN_TUPLE_AT(PN_S(u, 0), 0);
+    if (PN_IS_PTR(u) && PN_VTYPE(u) == PN_TSOURCE && PN_PART(u) == AST_EXPR && PN_IS_TUPLE(PN_S(u, 0)) && PN_TUPLE_LEN(PN_S(u, 0)) == 2) {
+      b = p5_slice_target(PN_S(u, 0), &keys);
+      if (b != PN_NIL) {
+        ok = 1;
+        for (k = 0; ok && k < PN_TUPLE_LEN(keys); k++) {
+          PN kv = p5_const_key(PN_TUPLE_AT(keys, k)), rg = PN_TUPLE_AT(keys, k);
+          if (kv != PN_P5NOARG) { ks = PN_PUSH(ks, kv); continue; }
+          while (PN_IS_PTR(rg) && PN_VTYPE(rg) == PN_TSOURCE && PN_PART(rg) == AST_EXPR && PN_IS_TUPLE(PN_S(rg, 0)) && PN_TUPLE_LEN(PN_S(rg, 0)) == 1)
+            rg = PN_TUPLE_AT(PN_S(rg, 0), 0);
+          if (PN_IS_PTR(rg) && PN_VTYPE(rg) == PN_TSOURCE && PN_PART(rg) == AST_MSG && PN_IS_STR(PN_S(rg, 0)) && !strcmp(PN_STR_PTR(PN_S(rg, 0)), "p5range") &&
+              PN_IS_PTR(PN_S(rg, 1)) && PN_IS_TUPLE(PN_S(PN_S(rg, 1), 0)) && PN_TUPLE_LEN(PN_S(PN_S(rg, 1), 0)) == 2) {
+            PN lo = p5_const_key(PN_TUPLE_AT(PN_S(PN_S(rg, 1), 0), 0)), hi = p5_const_key(PN_TUPLE_AT(PN_S(PN_S(rg, 1), 0), 1));
+            if (PN_IS_INT(lo) && PN_IS_INT(hi) && PN_INT(hi) - PN_INT(lo) < 256) { long x; for (x = PN_INT(lo); x <= PN_INT(hi); x++) ks = PN_PUSH(ks, PN_NUM(x)); continue; }
+          }
+          ok = 0;
+        }
+      }
+    }
+    if (!ok) { out = PN_PUSH(out, t); continue; }
+    changed = 1;
+    for (k = 0; k < PN_TUPLE_LEN(ks); k++)
+      out = PN_PUSH(out, potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_S(b, 0), potion_source(P, AST_LIST,
+              PN_TUP(potion_source(P, AST_VALUE, PN_TUPLE_AT(ks, k), PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line)),
+              PN_NIL, PN_NIL, lineno, line));
+  }
+  return changed ? potion_source(P, AST_LIST, out, PN_NIL, PN_NIL, lineno, line) : lhs;
+}
 static PN p5_aasign(Potion *P, long lineno, PN line, PN lhs, PN r) {
   static int ctr = 0;
+  if (PN_IS_TUPLE(PN_S(lhs, 0)) && PN_TUPLE_LEN(PN_S(lhs, 0)) >= 1) lhs = p5_aasign_slices(P, lineno, line, lhs);
   if (PN_IS_TUPLE(PN_S(lhs, 0)) && PN_TUPLE_LEN(PN_S(lhs, 0)) == 1 && PN_IS_TUPLE(PN_S(r, 0)) && PN_TUPLE_LEN(PN_S(r, 0)) == 1) {
     PN ta = p5_ternary_assign(P, lineno, line, PN_TUPLE_AT(PN_S(lhs, 0), 0), PN_TUPLE_AT(PN_S(r, 0), 0));
     if (ta != PN_NIL) return ta;
@@ -1983,16 +2045,25 @@ static PN p5_local_note_target(Potion *P, PN s) {
   return PN_NIL;
 }
 /* Record every variable target of `local ($a, @b, %c)`. */
+static PN p5_slice_target(PN st, PN *keys);
+static void p5_local_note_item(Potion *P, PN v) {
+  while (PN_IS_PTR(v) && PN_PART(v) == AST_EXPR && PN_IS_TUPLE(PN_S(v, 0)) && PN_TUPLE_LEN(PN_S(v, 0)) == 1)
+    v = PN_TUPLE_AT(PN_S(v, 0), 0);
+  if (PN_IS_PTR(v) && PN_PART(v) == AST_MSG && PN_IS_STR(PN_S(v, 0)))
+    p5_local_note(P, PN_S(v, 1) != PN_NIL ? v : PN_S(v, 0)); /* local($a[5]): the element MSG @a(5), not the array */
+  else if (PN_IS_PTR(v) && PN_PART(v) == AST_EXPR && PN_IS_TUPLE(PN_S(v, 0)) && PN_TUPLE_LEN(PN_S(v, 0)) == 2) {
+    PN keys = PN_NIL, b = p5_slice_target(PN_S(v, 0), &keys);
+    if (b != PN_NIL) { /* local(@a[4, 6]), local(@h{qw(a b)}): every element */
+      PN_SIZE k;
+      for (k = 0; k < PN_TUPLE_LEN(keys); k++)
+        p5_local_note(P, potion_source(P, AST_MSG, PN_S(b, 0), potion_source(P, AST_LIST, PN_TUP(PN_TUPLE_AT(keys, k)), PN_NIL, PN_NIL, 0, PN_NIL), PN_NIL, 0, PN_NIL));
+    } else
+      p5_local_note(P, v); /* local ($x, $SIG{k}) = ..: a global hash element, saved like `local $SIG{k}` */
+  }
+}
 static void p5_local_note_list(Potion *P, PN list) {
   if (!PN_IS_PTR(list) || PN_PART(list) != AST_LIST || !PN_IS_TUPLE(PN_S(list, 0))) return;
-  PN_TUPLE_EACH(PN_S(list, 0), i, v, {
-    while (PN_IS_PTR(v) && PN_PART(v) == AST_EXPR && PN_IS_TUPLE(PN_S(v, 0)) && PN_TUPLE_LEN(PN_S(v, 0)) == 1)
-      v = PN_TUPLE_AT(PN_S(v, 0), 0);
-    if (PN_IS_PTR(v) && PN_PART(v) == AST_MSG && PN_IS_STR(PN_S(v, 0)))
-      p5_local_note(P, PN_S(v, 0));
-    else if (PN_IS_PTR(v) && PN_PART(v) == AST_EXPR && PN_IS_TUPLE(PN_S(v, 0)) && PN_TUPLE_LEN(PN_S(v, 0)) == 2)
-      p5_local_note(P, v); /* local ($x, $SIG{k}) = ..: a global hash element, saved like `local $SIG{k}` */
-  });
+  PN_TUPLE_EACH(PN_S(list, 0), i, v, { p5_local_note_item(P, v); });
 }
 /* state $n [= EXPR]; the first time through: the flag is set and the variable initialised */
 static PN p5_state_decl(Potion *P, long lineno, PN line, const char *sigil, PN name, PN init) {

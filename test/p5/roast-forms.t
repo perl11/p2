@@ -285,3 +285,4 @@ sub evg_f { my ($evg_a, @evg_r) = @_; $evg_a = "inner"; eval q{$evg_z = 7}; }
 sub srt_bs($$) { my ($x, $y) = @_; $y cmp $x }
 { my $srt_r = \&srt_bs; my @srt1 = sort $srt_r 1, 3, 2; my @srt2 = sort ::srt_bs 1, 3, 2; sub srt_rev { reverse sort @_; } my $srt_s = srt_rev(qw(b a c)); print "@srt1|@srt2|$srt_s\n"; }   #=> 3 2 1|3 2 1|cba
 { my $s4 = "abcxyz"; my $s4a = substr($s4, 0, 3, ""); my $s4b = substr($s4, 1, undef, "Q"); print "$s4a|$s4b|$s4\n"; }   #=> abc||xQyz
+{ our @lsa = (1, 2, 3); { local($lsa[5]) = "z"; $lsa[4] = "y"; } my $lsn = scalar(@lsa); { local(@lsa[0, 1]) = ("p", "q"); print "@lsa[0,1] "; } my ($lsx, @lsb); ($lsx, @lsb[0..1], my $lsy) = (7, 8, 9, 10); print "$lsn @lsa[0,1] $lsx @lsb $lsy\n"; }   #=> p q 5 1 2 7 8 9 10
