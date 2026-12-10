@@ -4658,6 +4658,17 @@ static PN p5_listret_wrap(Potion *P, long lineno, PN line, PN e, int comma) {
            potion_source(P, AST_LIST, PN_PUSH(PN_TUP(e), potion_source(P, AST_VALUE, comma ? PN_TRUE : PN_FALSE, PN_NIL, PN_NIL, lineno, line)),
              PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
 }
+/* do { ..; @a }: a do block whose last statement is a list (return do { @a } is a list result) */
+static int p5_do_arrayish(Potion *P, PN e) {
+  PN m = e, b;
+  while (PN_IS_PTR(m) && PN_VTYPE(m) == PN_TSOURCE && PN_PART(m) == AST_EXPR && PN_IS_TUPLE(PN_S(m, 0)) && PN_TUPLE_LEN(PN_S(m, 0)) == 1)
+    m = PN_TUPLE_AT(PN_S(m, 0), 0);
+  if (!(PN_IS_PTR(m) && PN_VTYPE(m) == PN_TSOURCE && PN_PART(m) == AST_MSG && PN_IS_STR(PN_S(m, 0)) && !strcmp(PN_STR_PTR(PN_S(m, 0)), "p5do"))) return 0;
+  b = PN_S(m, 2);
+  if (!(PN_IS_PTR(b) && PN_VTYPE(b) == PN_TSOURCE && PN_PART(b) == AST_BLOCK && PN_IS_TUPLE(PN_S(b, 0)) && PN_TUPLE_LEN(PN_S(b, 0)) > 0)) return 0;
+  b = PN_TUPLE_AT(PN_S(b, 0), PN_TUPLE_LEN(PN_S(b, 0)) - 1);
+  return p5_arrayish(P, b) || p5_do_arrayish(P, b);
+}
 /* return ITEMS: a list (several items, @a, map ..) is returned as a list result (p5listret, lib/p5/p5table.c),
    which list contexts around the call flatten; a single scalar or [..] stays itself */
 static PN p5_return_items(Potion *P, long lineno, PN line, PN items) {
@@ -4665,7 +4676,7 @@ static PN p5_return_items(Potion *P, long lineno, PN line, PN items) {
   if (!PN_IS_TUPLE(items) || PN_TUPLE_LEN(items) == 0) return items;
   if (PN_TUPLE_LEN(items) == 1) {
     PN arg = p5_unparen(P, PN_TUPLE_AT(items, 0));
-    return PN_TUP(p5_arrayish(P, arg) ? p5_listret_wrap(P, lineno, line, arg, p5_is_listlit(P, arg)) : arg);
+    return PN_TUP(p5_arrayish(P, arg) || p5_do_arrayish(P, arg) ? p5_listret_wrap(P, lineno, line, arg, p5_is_listlit(P, arg)) : arg);
   }
   lst = p5_flatten_multi(P, lineno, line, potion_source(P, AST_LIST, items, PN_NIL, PN_NIL, lineno, line));
   if (PN_PART(lst) == AST_LIST) lst = potion_source(P, AST_EXPR, PN_TUP(lst), PN_NIL, PN_NIL, lineno, line);
