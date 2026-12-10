@@ -254,3 +254,4 @@ sub wbt_f {"bar"}
 { no warnings; my $wok = ""; given (25) { when ($_ < 10) { $wok = "ten" } when ($_ < 30) { $wok = "thirty" } } given ("foo") { when (wbt_f()) { $wok .= "+sub" } } print "$wok\n"; }   #=> thirty+sub
 sub evg_f { my ($evg_a, @evg_r) = @_; $evg_a = "inner"; eval q{$evg_z = 7}; }
 { eval "\$evg_q\n = q{ok};"; $evg_a = "outer"; evg_f(1, 2); my ($ch1, $ch2) = ("ab", "cd"); chop($ch1, $ch2); print "$evg_q $evg_a $evg_z $ch1$ch2\n"; }   #=> ok outer 7 ac
+{ my ($spp, $spl) = split(" ", "1 2"); my @spx = (0..5); my @spg = splice(@spx, $spp, $spl, "a"); print "@spg | @spx\n"; }   #=> 1 2 | 0 a 3 4 5

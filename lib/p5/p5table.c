@@ -577,7 +577,10 @@ static PN p5_setlast(Potion *P, PN cl, PN self, PN len) {
 
 /* splice(@a, OFF, LEN, LIST) in place; returns the removed elements. LEN and LIST are nil when omitted */
 PN potion_tuple_repeat(Potion *, PN, PN, PN);
-static long p5_int_arg(PN v, long dflt) { return PN_IS_INT(v) ? PN_INT(v) : (PN_IS_PTR(v) && PN_IS_NUM(v)) ? (long)PN_DBL(v) : dflt; }
+static long p5_int_arg(PN v, long dflt) {
+  if (PN_IS_STR(v)) return strtol(PN_STR_PTR(v), NULL, 10); /* splice(@a, "1", "2"): the numbers of the strings */
+  return PN_IS_INT(v) ? PN_INT(v) : (PN_IS_PTR(v) && PN_IS_NUM(v)) ? (long)PN_DBL(v) : dflt;
+}
 static PN p5_splice(Potion *P, PN cl, PN self, PN off, PN len, PN items) {
   long n, o, l, i;
   PN removed = PN_TUP0(), add = PN_TUP0(), tail = PN_TUP0();

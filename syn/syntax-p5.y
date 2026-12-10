@@ -9063,6 +9063,8 @@ p5splice = "splice" !utfw - list-start - a:listvar - comma - o:eqs - t:splice-re
            { $$ = p5_splice_ast(P, G->lineno, P->line, a, o, t) }
          | "splice" !utfw - a:listvar - comma - o:eqs - t:splice-rest
            { $$ = p5_splice_ast(P, G->lineno, P->line, a, o, t) }
+         | "splice" !utfw - list-start - a:plainscalar - comma - o:eqs - t:splice-rest list-end -   # splice($aref, ..): perl 5.14-5.22 autoderef
+           { $$ = p5_splice_ast(P, G->lineno, P->line, a, o, t) }
          | "splice" !utfw - list-start - a:listvar - list-end -
            { $$ = p5_splice_ast(P, G->lineno, P->line, a, PN_AST(VALUE, PN_ZERO), PN_PUSH(PN_PUSH(PN_TUP(PN_AST(VALUE, PN_NIL)), PN_AST(VALUE, PN_NIL)), PN_AST(VALUE, PN_NIL))) }
          | "splice" !utfw - a:listvar - &(semi | '}' | !. | ')')
