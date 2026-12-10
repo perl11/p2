@@ -4487,6 +4487,44 @@ static PN p5_myargs_stmt(Potion *P, PN st) {
 }
 
 /* a sub of a program that mentions caller starts with my $__cf = p5callerenter("Pkg::name") (lib/p5/p5eval.c) */
+/* eval BLOCK in a program that uses caller: a frame "(eval)" of its own (its block is a closure: the $__cf
+   declared here is its own) */
+static void p5_eval_frame_node(Potion *P, PN node, void *ud) { /* p5setlocf(.., frame): the frame of the eval */
+  PN args;
+  if (PN_PART(node) != AST_MSG || !PN_IS_STR(PN_S(node, 0)) || strcmp(PN_STR_PTR(PN_S(node, 0)), "p5setlocf")) return;
+  args = PN_S(node, 1);
+  if (!PN_IS_PTR(args) || PN_VTYPE(args) != PN_TSOURCE || !PN_IS_TUPLE(PN_S(args, 0)) || PN_TUPLE_LEN(PN_S(args, 0)) != 4) return;
+  PN_TUPLE_AT(PN_S(args, 0), 3) = *(PN *)ud; /* made before the walk: it must not allocate */
+  PN_TOUCH(PN_S(args, 0));
+}
+static PN p5_eval_frame(Potion *P, long lineno, PN line, PN b) {
+  static int seq;
+  char nm[32];
+  PN cs, nb, var;
+  PN_SIZE i;
+  if (!p5_caller_used || !PN_IS_PTR(b) || PN_VTYPE(b) != PN_TSOURCE || PN_PART(b) != AST_BLOCK || !PN_IS_TUPLE(PN_S(b, 0))) return b;
+  snprintf(nm, sizeof nm, "$__cfe%d", ++seq); /* its own variable: the enclosing code keeps its $__cf */
+  var = potion_source(P, AST_MSG, potion_str(P, nm), PN_NIL, PN_NIL, lineno, line);
+  potion_ast_walk(P, b, PN_AST_NOPROTO, p5_eval_frame_node, (void *)&var);
+  cs = potion_source(P, AST_ASSIGN, potion_source(P, AST_MSG, potion_str(P, nm), PN_NIL, PN_NIL, lineno, line),
+         potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5callerenter"),
+           potion_source(P, AST_LIST, PN_TUP(potion_source(P, AST_VALUE, PN_STR("(eval)"), PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line),
+           PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line);
+  nb = PN_TUP(cs);
+  for (i = 0; i < PN_TUPLE_LEN(PN_S(b, 0)); i++) nb = PN_PUSH(nb, PN_TUPLE_AT(PN_S(b, 0), i));
+  return potion_source(P, AST_BLOCK, nb, PN_NIL, PN_NIL, lineno, line);
+}
+static PN p5_cf_proto(Potion *P, long lineno, PN line, PN proto);
+/* an anonymous sub's frame is main::__ANON__ (the package's), also inside a named sub */
+static PN p5_cf_proto_anon(Potion *P, long lineno, PN line, PN proto) {
+  char saved[sizeof p5_cursub];
+  PN r;
+  memcpy(saved, p5_cursub, sizeof saved);
+  p5_cursub[0] = 0;
+  r = p5_cf_proto(P, lineno, line, proto);
+  memcpy(p5_cursub, saved, sizeof saved);
+  return r;
+}
 static PN p5_cf_proto(Potion *P, long lineno, PN line, PN proto) {
   char qn[160];
   PN body, cs, nb, old0;
@@ -8144,11 +8182,11 @@ unquote = '`' s:statements '`' -
 # no optional 'l:p5-siglist?' here: when the siglist is absent greg leaves
 # the previous anonsub's stale 'l' in the slot (segfault in sig_compile).
 anonsub = SUB { p5_subnest_in(); } p5proto subattrs b:lbblock
-        { $$ = p5_subnest_out(P, G->lineno, P->line, p5_cursub_anon(P, G->lineno, P->line, p5_cf_proto(P, G->lineno, P->line, p5_sub_proto(P, G->lineno, P->line, b))), 0) }
+        { $$ = p5_subnest_out(P, G->lineno, P->line, p5_cursub_anon(P, G->lineno, P->line, p5_cf_proto_anon(P, G->lineno, P->line, p5_sub_proto(P, G->lineno, P->line, b))), 0) }
         | SUB { p5_subnest_in(); } l:p5-siglist b:lbblock
-        { $$ = p5_subnest_out(P, G->lineno, P->line, p5_cursub_anon(P, G->lineno, P->line, p5_cf_proto(P, G->lineno, P->line, PN_AST2(PROTO, l, b))), 0) }
+        { $$ = p5_subnest_out(P, G->lineno, P->line, p5_cursub_anon(P, G->lineno, P->line, p5_cf_proto_anon(P, G->lineno, P->line, PN_AST2(PROTO, l, b))), 0) }
         | SUB { p5_subnest_in(); } subattrs b:lbblock
-        { $$ = p5_subnest_out(P, G->lineno, P->line, p5_cursub_anon(P, G->lineno, P->line, p5_cf_proto(P, G->lineno, P->line, p5_sub_proto(P, G->lineno, P->line, b))), 0) }
+        { $$ = p5_subnest_out(P, G->lineno, P->line, p5_cursub_anon(P, G->lineno, P->line, p5_cf_proto_anon(P, G->lineno, P->line, p5_sub_proto(P, G->lineno, P->line, b))), 0) }
 # so far no difference in global or lex assignment
 #subrout = SUB n:id - l:p5-siglist? a:subattrlist? b:block
 #lexsubrout = MY - SUB n:subname p:proto? a:subattrlist? b:subbody
@@ -9206,7 +9244,7 @@ calllist = &(("shift" | "pop") !utfw) u:p5unary - list-start - list-end -   # sh
              else { p5_qualify_call(P, m); PN_SRC(m)->a[1] = PN_SRC(PN_AST(LIST, PN_NIL)); PN_TOUCH(m); $$ = PN_TUP(m); } }
 # perl's two evals: entertry (eval BLOCK, caught die) and entereval (eval EXPR, parsed at run time).
 # EXPR is a named unary operand: `eval "a", "b"` is (eval "a"), "b".
-blockeval  = "eval" !utfw - b:block   { $$ = PN_AST(EXPR, PN_TUP(PN_AST3(MSG, PN_STR("p5eval"), PN_NIL, b))) }
+blockeval  = "eval" !utfw - b:block   { $$ = PN_AST(EXPR, PN_TUP(PN_AST3(MSG, PN_STR("p5eval"), PN_NIL, p5_eval_frame(P, G->lineno, P->line, b)))) }
 stringeval = "eval" !utfw - '(' - e:eqs - ')' - { $$ = p5_evalstr_ast(P, G->lineno, P->line, e) }   # eval(EXPR) is a call: no operator after it is part of the argument
            | "eval" !utfw - !'{' e:bitshift { $$ = p5_evalstr_ast(P, G->lineno, P->line, p5_unparen(P, e)) }
 call = m:name - { $$ = PN_TUP(p5_qualify_call(P, m)) }
