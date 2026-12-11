@@ -774,6 +774,8 @@ static PN p5_argv_read(Potion *P, PN cl, PN self, PN argv) {
     }
     if (PN_TUPLE_LEN(argv) > 0) { file = p5_argv_next(P, cl, self, argv); continue; }
     if (file == PN_NIL) {
+      PN ext = potion_send(P->lobby, PN_STR("$^I"));
+      if (PN_IS_STR(ext)) fputs("-i used with no filenames on the command line, reading from STDIN.\n", stderr);
       file = input;
       potion_define_global(P, PN_STR("*ARGV"), file);
       continue;

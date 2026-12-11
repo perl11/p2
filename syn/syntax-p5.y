@@ -9423,6 +9423,9 @@ expr = o:fhop - "STDERR" !utfw - l:listexprs
     | "chomp" !utfw - &(semi | '}' | FOR | FOREACH | IF | UNLESS | WHILE | UNTIL | !.)
         { $$ = p5_chomp(P, G->lineno, P->line, PN_AST(MSG, PN_STR("$_"))) }
     | "chomp" !utfw - '(' - MY? s:plainscalar - assign e:eqs - ')' -   { $$ = p5_chomp_assign(P, G->lineno, P->line, s, p5_unparen(P, e), "p5chomp") }
+    | "chomp" !utfw - '(' - MY? l:listvar - assign e:eqs - ')' -   # chomp(my @l = <FH>): the list assignment, then each element
+        { $$ = PN_AST(BLOCK, PN_PUSH(PN_TUP(p5_fix_assign(P, G->lineno, P->line, PN_AST2(ASSIGN, l, p5_unparen(P, e)))),
+                 PN_AST(EXPR, PN_TUP(p5_chomp(P, G->lineno, P->line, PN_AST(MSG, PN_S(l, 0))))))) }
     | "chomp" !utfw - '(' - e:elemlike - ')' -   { $$ = p5_chomp_elem(P, G->lineno, P->line, e, 1) }
     | "chomp" !utfw - e:elemlike                 { $$ = p5_chomp_elem(P, G->lineno, P->line, e, 1) }
     | "chomp" !utfw - '(' - l:listvar - ')' -   { $$ = p5_chomp(P, G->lineno, P->line, l) }
