@@ -1129,18 +1129,39 @@ static PN p5_tr_m(Potion *P, PN cl, PN self, PN from, PN to, PN flags) {
 }
 static PN p5_trcount(Potion *P, PN cl, PN self) { return PN_NUM(p5_trcount_v); }
 
-/* quotemeta: a backslash before every byte that is no word character (high bytes >= 128 are kept,
- * a byte-oriented stand-in for perl's Unicode word-char test) */
+/* is the code point beyond ASCII quoted by quotemeta of a UTF-8 string: Pattern_Syntax, Pattern_White_Space,
+ * White_Space, Default_Ignorable_Code_Point or a control character (perlfunc quotemeta) */
+static int p5_qm_quoted(unsigned long c) {
+  static const unsigned long r[][2] = {
+    {0x80, 0xA7}, {0xA9, 0xA9}, {0xAB, 0xAE}, {0xB0, 0xB1}, {0xB6, 0xB6}, {0xBB, 0xBB}, {0xBF, 0xBF}, {0xD7, 0xD7}, {0xF7, 0xF7},
+    {0x34F, 0x34F}, {0x61C, 0x61C}, {0x115F, 0x1160}, {0x1680, 0x1680}, {0x17B4, 0x17B5}, {0x180B, 0x180F},
+    {0x2000, 0x203E}, {0x2041, 0x2053}, {0x2055, 0x206F}, {0x2190, 0x245F}, {0x2500, 0x2775}, {0x2794, 0x2BFF},
+    {0x2E00, 0x2E7F}, {0x3000, 0x3003}, {0x3008, 0x3020}, {0x3030, 0x3030}, {0x3164, 0x3164}, {0xFD3E, 0xFD3F},
+    {0xFE00, 0xFE0F}, {0xFE45, 0xFE46}, {0xFEFF, 0xFEFF}, {0xFFA0, 0xFFA0}, {0xFFF0, 0xFFF8}, {0x1BCA0, 0x1BCA3},
+    {0x1D173, 0x1D17A}, {0xE0000, 0xE0FFF} };
+  size_t k;
+  for (k = 0; k < sizeof r / sizeof r[0]; k++) if (c >= r[k][0] && c <= r[k][1]) return 1;
+  return 0;
+}
+/* quotemeta: a backslash before every ASCII non-word character and before the quoted characters beyond ASCII
+   (p5_qm_quoted; p2 strings are UTF-8, perl's rule for its UTF-8 strings) */
 static PN p5_quotemeta_str(Potion *P, PN str) {
   str = p5_tostr(P, str);
   PN_SIZE n = PN_STR_LEN(str), i, o = 0;
   char *buf = (char *)malloc(n * 2 + 1);
   PN r;
   if (!buf) potion_allocation_error();
-  for (i = 0; i < n; i++) {
+  for (i = 0; i < n; ) {
     unsigned char c = (unsigned char)PN_STR_PTR(str)[i];
-    if (!(isalnum(c) || c == '_' || c >= 128)) buf[o++] = '\\';
-    buf[o++] = (char)c;
+    if (c >= 128) {
+      size_t j = i;
+      unsigned long cp = p5_utf8_next(PN_STR_PTR(str), n, &j);
+      if (p5_qm_quoted(cp)) buf[o++] = '\\';
+      memcpy(buf + o, PN_STR_PTR(str) + i, j - i); o += j - i; i = j;
+      continue;
+    }
+    if (!(isalnum(c) || c == '_')) buf[o++] = '\\';
+    buf[o++] = (char)c; i++;
   }
   r = PN_STRN(buf, o);
   free(buf);
