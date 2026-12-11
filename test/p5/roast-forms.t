@@ -352,3 +352,4 @@ sub ptra () { 1 } sub ptrb ($$) { 1 } sub ptrc { 1 }
 print "[", prototype(\&ptra), "] ", prototype(\&ptrb), " ", (prototype(\&ptrc) // "u"), " ", prototype("ptrb"), "\n";   #=> [] $$ u $$
 @lcb = qw(a b); { local @lcb = local(@lcb) = qw(foo bar baz); my $lc1 = "@lcb"; { local (@lcm) = local(@lcb) = qw(x y); $lc1 .= "|@lcb|@lcm"; } print "$lc1|@lcb"; } print "|@lcb\n";   #=> foo bar baz|x y|x y|foo bar baz|a b
 { my @clc; eval { @clc = caller(0) }; my $cl1 = "$clc[3]/" . ($clc[4] ? 1 : 0); eval q{ @clc = caller(0) }; print "$cl1 $clc[3]/", ($clc[4] ? 1 : 0), "\n"; }   #=> (eval)/0 (eval)/0
+sub cl11 { my @s = caller(0); scalar @s } print cl11(), " ", eval q< my @s = caller(0); return scalar @s; >, "\n";   #=> 11 11

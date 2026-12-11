@@ -509,7 +509,9 @@ static PN p5_caller(Potion *P, PN cl, PN self, PN n) {
   if (f == PN_NIL) return PN_NIL;
   r = PN_PUSH(PN_PUSH(PN_PUSH(PN_TUP0(), PN_TUPLE_AT(f, 0)), PN_TUPLE_AT(f, 1)), PN_TUPLE_AT(f, 2));
   if (full) { PN sn = PN_TUPLE_AT(f, 3); /* hasargs: false for an eval frame */
-    r = PN_PUSH(PN_PUSH(PN_PUSH(r, sn), PN_NUM(PN_IS_STR(sn) && !strcmp(PN_STR_PTR(sn), "(eval)") ? 0 : 1)), PN_NIL); }
+    r = PN_PUSH(PN_PUSH(PN_PUSH(r, sn), PN_NUM(PN_IS_STR(sn) && !strcmp(PN_STR_PTR(sn), "(eval)") ? 0 : 1)), PN_NIL);
+    /* evaltext, is_require, hints, bitmask, hinthash: perl's 11 elements */
+    r = PN_PUSH(PN_PUSH(PN_PUSH(PN_PUSH(PN_PUSH(r, PN_NIL), PN_NIL), PN_ZERO), PN_STR0), PN_NIL); }
   return r;
 }
 /* MSG without a trailing newline gets " at FILE line N.\n" (an empty message the DEFAULT text) */
