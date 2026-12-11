@@ -55,7 +55,9 @@ static int rx_match(const pcre2_code *re, PCRE2_SPTR subj, PCRE2_SIZE len, PCRE2
         pcre2_set_callout(rx_p5_ctx, rx_p5_tramp, NULL);
         pcre2_set_match_limit(rx_p5_ctx, RX_MATCH_LIMIT);
       }
+      rx_p5_callout(rx_p5_P, NULL, "p5:begin", 0, 0, NULL, 0); /* the handler saves state ($^R) a failed match restores */
       rc = pcre2_match(re, (PCRE2_SPTR)copy, len, off, opts, data, rx_p5_ctx);
+      rx_p5_callout(rx_p5_P, NULL, "p5:end", 0, 0, NULL, rc);
       free(copy);
       return rc == PCRE2_ERROR_MATCHLIMIT ? PCRE2_ERROR_NOMATCH : rc;
     }

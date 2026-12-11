@@ -337,3 +337,5 @@ sub cgab { my $h = sub { ++$b }; $b = 7; $h->(); my $q = qr/(?{++$b})/; "x" =~ $
 { my $vcx = ""; my $vcr = (vec($vcx, 1, 64) = 12345678901); my $vcy = "abc"; vec($vcy, 0, 8) = 65; my $vcz = ""; vec($vcz, 3, 4) = 15; print "$vcr ", length($vcx), " ", vec($vcx, 1, 64), " ", vec("abc", 1, 16), " ", vec("abc", 3, 4), " $vcy ", unpack("H*", $vcz), "\n"; }   #=> 12345678901 16 12345678901 25344 6 Abc 00f0
 { $a = 9223372036854775807; my $pqc = $a++; print unpack("q", pack("q", 12345678901)), " ", unpack("Q", pack("Q", "18446744073709551615")), " ", unpack("q>", pack("q>", -2)), " $a $pqc\n"; }   #=> 12345678901 18446744073709551615 -2 9223372036854775808 9223372036854775807
 { local $_ = "123x123"; my @emr = /(\d*|x)/g; my $emc = 0; $emc++ while "123x123" =~ /(\d*|x)/g; local $" = "|"; my $emq = q{v="f"}; $emq =~ /(\")/; print "@emr $emc ", ($emq =~ /$1/ ? "q" : "-"), "\n"; }   #=> 123||x|123| 5 q
+{ our $rrx = $^R = 67; "foot" =~ /foo(?{$rrx = 12; 75})[t]/; my $rr1 = $^R; $^R = 67; "foot" =~ /foo(?{$rrx = 13; 75})[xy]/; print "$rr1 $^R $rrx\n"; }   #=> 75 67 13
+{ package RxPkg; our $rxc = 2; $::rxc = 3; "" =~ /(?{ $rxc = 4 })/; print "$rxc $::rxc\n"; }   #=> 4 3

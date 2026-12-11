@@ -1195,10 +1195,21 @@ static PN p5_qrwrap(Potion *P, PN cl, PN self, PN flags, PN pat) {
  * the callouts (?C"p5:K") / (?C"p5c:K") and returns the pattern; the callout runs the closure, $^R is its value,
  * a condition (p5c) is true when it is */
 static PN p5_rx_codes;
+static PN p5_rx_saved_R[32]; /* $^R before each running match (nested by the code blocks): a failed match puts it back */
+static int p5_rx_depth;
 static int p5_rx_callout(Potion *P, void *data, const char *tag, long start, long cur, const size_t *ov, int top) {
   int cond = !strncmp(tag, "p5c:", 4);
   long k;
   PN c, r;
+  if (!strcmp(tag, "p5:begin")) {
+    if (p5_rx_depth < 32) p5_rx_saved_R[p5_rx_depth] = potion_send(P->lobby, PN_STR("$^R"));
+    p5_rx_depth++;
+    return 0;
+  }
+  if (!strcmp(tag, "p5:end")) {
+    if (p5_rx_depth > 0 && --p5_rx_depth < 32 && top < 0) potion_define_global(P, PN_STR("$^R"), p5_rx_saved_R[p5_rx_depth]);
+    return 0;
+  }
   if (!cond && strncmp(tag, "p5:", 3)) return 0;
   k = atol(tag + (cond ? 4 : 3));
   c = p5_rx_codes ? potion_table_at(P, PN_NIL, p5_rx_codes, PN_NUM(k)) : PN_NIL;
@@ -1224,7 +1235,8 @@ static int p5_rx_callout(Potion *P, void *data, const char *tag, long start, lon
 }
 static PN p5_rxreg(Potion *P, PN cl, PN self, PN pat, PN regs) {
   PN_SIZE i;
-  if (!p5_rx_codes) { p5_rx_codes = potion_table_empty(P); potion_gc_root(P, &p5_rx_codes); potion_regex_set_callout(P, p5_rx_callout); }
+  if (!p5_rx_codes) { int ri; p5_rx_codes = potion_table_empty(P); potion_gc_root(P, &p5_rx_codes); potion_regex_set_callout(P, p5_rx_callout);
+                      for (ri = 0; ri < 32; ri++) { p5_rx_saved_R[ri] = PN_NIL; potion_gc_root(P, &p5_rx_saved_R[ri]); } }
   for (i = 0; PN_IS_TUPLE(regs) && i + 1 < PN_TUPLE_LEN(regs); i += 2)
     potion_table_set(P, p5_rx_codes, PN_TUPLE_AT(regs, i), PN_TUPLE_AT(regs, i + 1));
   return pat;

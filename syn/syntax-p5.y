@@ -3245,9 +3245,11 @@ static void p5_top_scalar(PN e) {
   if (p5_local_depth != 0) p5_sub_global(PN_S(lhs, 0));
   else p5_viv_scalar(PN_S(lhs, 0));
 }
-static void p5_viv_begin(Potion *P) {
+static void p5_viv_begin(Potion *P, const char *fn) {
   p5_subnest_save(P);
-  p5_pkg_save(); p5_hh_save(P, 1); p5_pkg[0] = 0; /* a file starts in main */ if (p5_viv_depth < 16) { p5_viv_subs[p5_viv_depth] = p5_sub_defs; p5_viv_base[p5_viv_depth++] = p5_viv_n; } }
+  p5_pkg_save(); p5_hh_save(P, 1);
+  if (!(fn && fn[0] == '<' && strcmp(fn, "<eval>") && strcmp(fn, "<stdin>"))) p5_pkg[0] = 0; /* a file starts in main; the code of
+                                                    (?{ }), "@{[ ]}" and s///e is in the package of its place */ if (p5_viv_depth < 16) { p5_viv_subs[p5_viv_depth] = p5_sub_defs; p5_viv_base[p5_viv_depth++] = p5_viv_n; } }
 /* `%h = {}` / `@a = ()` statements for the containers first mentioned by an element assignment
  * in this parse, in front of the program */
 static int p5_parse_depth;
@@ -8235,7 +8237,7 @@ statements =
         (sep? l2:stmt-line s2:stmt { PN w; s2 = p5_decl_mark(P, s2); w = PN_IS_TUPLE(s2) ? s2 : p5_with_loc(P, G->filename, PN_INT(l2), p5_voidctx(P, s2)); PN_SIZE wi; for (wi = 0; wi < PN_TUPLE_LEN(w); wi++) s1 = PN_PUSH(s1, PN_TUPLE_AT(w, wi)); $$ = s1 } )* sep?
     | ''              { $$ = PN_NIL }
 begin-mark = '' { p5_begin_start(); }
-vivstart = '' { p5_viv_begin(P); }
+vivstart = '' { p5_viv_begin(P, G->filename); }
 
 # __END__ / __DATA__: the rest of the file is the handle DATA
 dataend = "CORE::"? ("__END__" | "__DATA__") !utfw [ \t]* '\r'? '\n'? < .* >
