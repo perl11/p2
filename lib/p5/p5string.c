@@ -521,8 +521,13 @@ static PN p5_split(Potion *P, PN cl, PN self, PN pat, PN str, PN limit) {
   if (!PN_IS_STR(str)) return out;
   s = PN_STR_PTR(str);
   len = PN_STR_LEN(str);
-  if (awk) {
+  if (awk) { /* leading white space (also the Unicode one \s knows) is skipped */
     while (pos < len && (s[pos] == ' ' || s[pos] == '\t' || s[pos] == '\n' || s[pos] == '\r' || s[pos] == '\f')) pos++;
+    if (pos < len && (unsigned char)s[pos] >= 0x80) {
+      PN rec = potion_send(str, potion_str(P, "match_at"), PN_STR("\\G\\s+"), PN_NUM(pos));
+      if (PN_IS_TUPLE(rec) && PN_INT(PN_TUPLE_AT(rec, 0)) == pos) pos = PN_INT(PN_TUPLE_AT(rec, 1));
+      s = PN_STR_PTR(str);
+    }
     pat = PN_STR("\\s+");
   }
   if (len == 0) return out;
