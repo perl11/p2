@@ -3287,6 +3287,7 @@ static void p5_viv_begin(Potion *P, const char *fn) {
  * in this parse, in front of the program */
 static int p5_parse_depth;
 static int p5_evalparse; /* the parse of an eval STRING (file name "<eval>") */
+static int p5_caller_used; /* the source mentions caller: statements record (pkg, file, line, frame), subs push a frame */
 static int p5_want_used;
 static PN p5_want_call(Potion *P, long lineno, PN line, int ctx);
 static PN p5_viv_prologue(Potion *P, PN stmts) {
@@ -3330,6 +3331,15 @@ static PN p5_viv_prologue(Potion *P, PN stmts) {
                                              ("@{[ .. ]}", s///e): its value is its first statement */
     pre = PN_PUSH(pre, potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5envinit"),
             potion_source(P, AST_LIST, PN_TUP0(), PN_NIL, PN_NIL, 1, P->line), PN_NIL, 1, P->line)), PN_NIL, PN_NIL, 1, P->line));
+  if (p5_caller_used && p5_evalparse) { /* caller inside an eval string: its frame "(eval)" (p5_with_loc uses $__cfev) */
+    PN fs = potion_source(P, AST_ASSIGN, potion_source(P, AST_MSG, PN_STR("$__cfev"), PN_NIL, PN_NIL, 1, P->line),
+              potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5callerenter"),
+                potion_source(P, AST_LIST, PN_TUP(potion_source(P, AST_VALUE, PN_STR("(eval)"), PN_NIL, PN_NIL, 1, P->line)), PN_NIL, PN_NIL, 1, P->line),
+                PN_NIL, 1, P->line)), PN_NIL, PN_NIL, 1, P->line), PN_NIL, 1, P->line);
+    PN np = PN_TUP(fs); PN_SIZE k;
+    for (k = 0; k < PN_TUPLE_LEN(pre); k++) np = PN_PUSH(np, PN_TUPLE_AT(pre, k));
+    pre = np;
+  }
   if (p5_want_used && p5_evalparse) { /* wantarray at the top of an eval string: the context of the eval */
     PN caps[PN_AST_CAPS];
     PN pat = potion_source(P, AST_MSG, PN_STR("$__wa"), potion_ast_wild(P, -1), PN_NIL, 0, PN_NIL);
@@ -3346,7 +3356,6 @@ static PN p5_viv_prologue(Potion *P, PN stmts) {
   return pre;
 }
 static int p5_want_used; /* the source mentions wantarray */
-static int p5_caller_used; /* the source mentions caller: statements record (pkg, file, line, frame), subs push a frame */
 static int p5_isa_dyn; /* the source localizes or truncates an @ISA: method lookup reads the global @Pkg::ISA (p5isalive) */
 static int p5_pos_used; /* the source mentions pos(): a statement `$x =~ m//g;` walks, else it is a plain match
                            (the pos table cannot see that the variable was assigned the same text again) */
@@ -7317,6 +7326,7 @@ static PN p5_with_loc(Potion *P, const char *file, long line, PN stmt) {
                                                potion_source(P, AST_VALUE, PN_NUM(line), PN_NIL, PN_NIL, line, PN_NIL)),
                                                potion_source(P, AST_VALUE, potion_str(P, p5_pkg[0] ? p5_pkg : "main"), PN_NIL, PN_NIL, line, PN_NIL)),
                                                p5_subnest > 0 ? potion_source(P, AST_MSG, PN_STR("$__cf"), PN_NIL, PN_NIL, line, PN_NIL)
+                                               : p5_evalparse ? potion_source(P, AST_MSG, PN_STR("$__cfev"), PN_NIL, PN_NIL, line, PN_NIL)
                                                               : potion_source(P, AST_VALUE, PN_NIL, PN_NIL, PN_NIL, line, PN_NIL)), PN_NIL, PN_NIL, line, PN_NIL),
             PN_NIL, line, PN_NIL)), PN_NIL, PN_NIL, line, PN_NIL);
     return PN_PUSH(PN_TUP(set), stmt);
