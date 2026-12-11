@@ -7193,7 +7193,7 @@ static PN p5_listctx(Potion *P, PN item) {
     if (PN_IS_PTR(m) && PN_VTYPE(m) == PN_TSOURCE && PN_PART(m) == AST_MSG && PN_IS_STR(PN_S(m, 0)) && !strcmp(PN_STR_PTR(PN_S(m, 0)), "p5matchg")) {
       PN args = PN_S(m, 1), items = PN_S(args, 0);
       { PN nm = PN_STR("p5matchall"); PN_SRC(m)->a[0] = PN_SRC(nm); PN_TOUCH(m); }
-      { PN a0 = PN_PUSH(PN_TUP(PN_TUPLE_AT(items, 0)), PN_TUPLE_AT(items, 1)); PN_SRC(args)->a[0] = PN_SRC(a0); PN_TOUCH(args); }   /* pattern, pos key */
+      { PN a0 = PN_PUSH(PN_PUSH(PN_TUP(PN_TUPLE_AT(items, 0)), PN_TUPLE_AT(items, 1)), PN_TUPLE_AT(items, 2)); PN_SRC(args)->a[0] = PN_SRC(a0); PN_TOUCH(args); }   /* pattern, pos key, /c */
       PN_TOUCH(args); PN_TOUCH(m);
     }
     break;

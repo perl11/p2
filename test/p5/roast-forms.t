@@ -316,3 +316,4 @@ sub cas_f { join(",", @_) }
 { my @wfw; local $SIG{__WARN__} = sub { push @wfw, $_[0] }; my $wfa = [1]; warn $wfa; local $@ = "WE\n"; warn; print ref($wfw[0]), " ", ($wfw[1] =~ /^WE\n\t\.\.\.caught at / ? "caught" : "no"), "\n"; }   #=> ARRAY caught
 { "I like pie" =~ /(I) (like) (pie)/; my $mms = "@- | @+"; my %mmh; { local $; = "x"; $mmh{"foo", "bar"} = 1; } print "$mms | ", join(",", keys %mmh), "\n"; }   #=> 0 0 2 7 | 10 1 6 10 | fooxbar
 { my $evi = 0; my $evs = "a{b}c{d}"; while (eval $evs =~ /(.*?)\{(.*?)\}/g) { $evi++; last if $evi > 5 } print "$evi ", eval(2 + 3), "\n"; }   #=> 2 5
+{ local $_ = "ababacadaea"; my $gca = join ":", /b./gc; my $gcb = join ":", /a./gc; my $gcc = pos; print "$gca $gcb $gcc\n"; }   #=> ba:ba ad:ae 10
