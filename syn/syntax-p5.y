@@ -8387,13 +8387,25 @@ static int p5_synfail(Potion *P, int line, const char *msg, const char *file, in
                      potion_str(P, file ? file : "-"), PN_NUM(eof)) == PN_TRUE;
 }
 
+/* the rest of a failed parse has a match `/` (after = ( , ! ~ or at its start) without a closing one: perl's lexer error */
+static int p5_unterminated_rx(const char *s, long n) {
+  long i;
+  char prev = 0;
+  for (i = 0; i < n && s[i]; i++) {
+    if (s[i] == '/' && (prev == 0 || strchr("=(,!~", prev))) return memchr(s + i + 1, '/', (size_t)(n - i - 1)) == NULL;
+    if (s[i] == '#' ) { while (i < n && s[i] && s[i] != '\n') i++; continue; }
+    if (!isspace((unsigned char)s[i])) prev = s[i];
+  }
+  return 0;
+}
 %}
 
 perl5 = vivstart -- repl-mark s:statements end-of-file
    { if (p5_repl) s = p5_local_blockend(P, G->lineno, P->line, s); s = p5_data_stmts(P, s); p5_top_args(P, s); $$ = P->source = PN_AST(CODE, p5_viv_prologue(P, p5_end_append(P, p5_predeclare(P, s))));
      s = (PN)(G->buf+G->pos);
      if (yyleng && G->pos < G->limit) YY_ERROR("** Syntax error"); /* (yyleng is the last capture: `[]` alone left one) */
-     else if (G->pos < G->limit && *(char*)s) YY_ERROR("** Internal parser error: Couldn't parse all statements") /* an empty input (s/x//e) never fills buf */ }
+     else if (G->pos < G->limit && *(char*)s) YY_ERROR(p5_unterminated_rx((const char *)s, G->limit - G->pos) ? "Search pattern not terminated"
+                                                         : "** Internal parser error: Couldn't parse all statements") /* an empty input (s/x//e) never fills buf */ }
 
 # AST BLOCK captures lexicals
 # Note that if/else blocks (mblock) do not capture lexicals
