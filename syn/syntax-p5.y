@@ -2190,8 +2190,10 @@ static PN p5_state_decl(Potion *P, long lineno, PN line, const char *sigil, PN n
          : potion_source(P, AST_VALUE, PN_NIL, PN_NIL, PN_NIL, lineno, line);
   body = potion_source(P, AST_BLOCK, PN_PUSH(PN_TUP(set), potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_ASSIGN, gv, init, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line)),
                        PN_NIL, PN_NIL, lineno, line);
-  return potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_if,
+  /* the value is the variable also when it was set before: if (!$__si_N) { ..; $__st = INIT } else { $__st } */
+  return potion_source(P, AST_EXPR, PN_PUSH(PN_TUP(potion_source(P, AST_MSG, PN_if,
            potion_source(P, AST_LIST, PN_TUP(potion_source(P, AST_NOT, fv, PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line), body, lineno, line)),
+           potion_source(P, AST_MSG, PN_else, PN_NIL, potion_source(P, AST_BLOCK, PN_TUP(potion_source(P, AST_MSG, potion_str(P, glob), PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line), lineno, line)),
          PN_NIL, PN_NIL, lineno, line);
 }
 /* -E: p5neg(E) (perl's string negation: -"foo" is "-foo"); a number literal is 0 - E */

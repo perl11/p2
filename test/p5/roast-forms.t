@@ -369,3 +369,4 @@ sub LTQ::TIESCALAR { bless [], "LTQ" } sub LTQ::FETCH { "F" } sub LTQ::STORE {}
 { my @la = (7, 8); my $ly = 1; my $l1 = sub { if ($ly) { @la } }->(); my $l2 = sub { return $ly ? do { 1; @la } : 0 }->(); my $l3 = sub { if (!$ly) { 1 } else { @la, 9 } }->(); my @l4 = sub { if ($ly) { @la } }->(); print "$l1 $l2 $l3 @l4\n"; }   #=> 2 2 9 7 8
 { use utf8; my $qm = quotemeta("a.\x{263A}\x{D7}\x{D8}"); print length($qm), " ", ($qm eq "a\\.\\\x{263A}\\\x{D7}\x{D8}" ? "ok" : "no"), "\n"; }   #=> 8 ok
 { my $fa = "HeLLo.*"; print "\F$fa\E|", (defined(lc(undef)) ? 1 : 0), uc(5), CORE::fc("AB"), "\n"; }   #=> hello.*|15ab
+{ use feature "state"; my @sr = map { state $sx = $_; } qw(a b c); my $sf = sub { state $sy = shift; }; print "@sr ", $sf->(1), $sf->(2), "\n"; }   #=> a a a 11
