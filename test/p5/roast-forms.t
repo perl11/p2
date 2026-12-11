@@ -361,3 +361,5 @@ sub cl11 { my @s = caller(0); scalar @s } print cl11(), " ", eval q< my @s = cal
 sub LTQ::TIESCALAR { bless [], "LTQ" } sub LTQ::FETCH { "F" } sub LTQ::STORE {}
 { local $_ = "out"; my $lt = ""; { local *_; $_ = "in"; } $lt .= $_; { local *_; tie $_, "LTQ"; $lt .= $_; } $_ = "ab"; s/a/A/; print "$lt $_\n"; }   #=> outF Ab
 { my %dk = (g => "G", 2 => "two"); "g" =~ /(.)/; print "$dk{lc $1}|$dk{ uc($1) }|$dk{1+1}\n"; }   #=> G||two
+{ my $pr = []; print sprintf("%p", $pr) =~ /^[0-9a-f]+$/ ? "ok" : "no", sprintf("%-20p|", $pr) =~ /^[0-9a-f]+ +\|$/ ? "ok" : "no", "\n"; }   #=> okok
+{ my $bm = "a" =~ /a/; print sprintf("%d %.1f %x|%-3p|", $bm, 1 == 1, 2 > 1, 1) =~ /^1 1\.0 1\|[0-9a-f]+ *\|$/ ? "ok" : "no", "\n"; }   #=> ok

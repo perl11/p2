@@ -252,6 +252,7 @@ static double p5_fmt_dbl(Potion *P, PN v) {
   long long iv; double d;
   if (PN_IS_DBL(v)) return PN_DBL(v);
   if (PN_IS_INT(v)) return (double)PN_INT(v);
+  if (v == PN_TRUE) return 1.0;
   if (PN_IS_BIG(v)) return (double)(long long)p5_fmt_uv(v);
   if (PN_IS_STR(v)) { p5_fmt_str_num(v, &iv, &d); return d; }
   return PN_IS_NUM(v) ? PN_DBL(v) : 0.0;
@@ -259,6 +260,7 @@ static double p5_fmt_dbl(Potion *P, PN v) {
 /* the integer of %d %u %x %o %b: a number as p5_fmt_uv, a string by its numeric prefix */
 static unsigned long long p5_fmt_int(PN v) {
   long long iv; double d;
+  if (v == PN_TRUE) return 1; /* a comparison or match result */
   if (PN_IS_STR(v)) {
     if (p5_fmt_str_num(v, &iv, &d)) return (unsigned long long)iv;
     if (d >= 9223372036854775808.0) return d >= 18446744073709551615.0 ? ~0ULL : (unsigned long long)d;
@@ -326,7 +328,10 @@ static PN p5_sprintf(Potion *P, PN cl, PN self, PN fmt, PN a, PN b, PN c, PN d, 
 /* * or *N$ (an explicit argument index) of a width or precision; p is at the * */
 #define P5_STARARG(dst) do { const char *q_ = p + 1; long n_ = 0; while (isdigit((unsigned char)*q_)) n_ = n_ * 10 + (*q_++ - '0'); \
     if (q_ > p + 1 && *q_ == '$') { dst = n_ > 0 && n_ <= (long)nargs ? args[n_ - 1] : (missing++, PN_NIL); p = q_ + 1; } else { dst = P5_NEXTARG(); p++; } } while (0)
-  for (p = PN_STR_PTR(fmt); *p; ) {
+  char *fcopy = malloc(PN_STR_LEN(fmt) + 1); /* the format: a collection (a stringification, a warn handler) moves the string */
+  if (!fcopy) potion_allocation_error();
+  memcpy(fcopy, PN_STR_PTR(fmt), PN_STR_LEN(fmt)); fcopy[PN_STR_LEN(fmt)] = '\0';
+  for (p = fcopy; *p; ) {
     const char *dir = p;
     int left = 0, zero = 0, plus = 0, space = 0, alt = 0, vec = 0, hasprec = 0;
     long width = 0, prec = 0, idx = 0, miss0 = missing; /* an invalid conversion is no missing argument */
@@ -366,7 +371,8 @@ static PN p5_sprintf(Potion *P, PN cl, PN self, PN fmt, PN a, PN b, PN c, PN d, 
       break;
     }
     if (vec && !strchr("diuoxXbBDUO", *p)) goto invalid; /* %vs, %vf: no vector form (the argument stays) */
-    v = idx > 0 ? (idx <= (long)nargs ? args[idx - 1] : (missing++, PN_NIL)) : (strchr("csdiuoxXeEfFgGbBDUO", *p) ? P5_NEXTARG() : PN_NIL);
+    if (*p == 'p' && (alt || plus || space)) goto invalid;
+    v = idx > 0 ? (idx <= (long)nargs ? args[idx - 1] : (missing++, PN_NIL)) : (strchr("csdiuoxXeEfFgGbBDUOp", *p) ? P5_NEXTARG() : PN_NIL);
     switch (*p) {
     case 'c': {
       unsigned long long cp = p5_fmt_int(v);
@@ -376,6 +382,12 @@ static PN p5_sprintf(Potion *P, PN cl, PN self, PN fmt, PN a, PN b, PN c, PN d, 
       else if (cp < 0x10000) { ch[cn++] = (char)(0xE0 | (cp >> 12)); ch[cn++] = (char)(0x80 | ((cp >> 6) & 0x3F)); ch[cn++] = (char)(0x80 | (cp & 0x3F)); }
       else { ch[cn++] = (char)(0xF0 | ((cp >> 18) & 7)); ch[cn++] = (char)(0x80 | ((cp >> 12) & 0x3F)); ch[cn++] = (char)(0x80 | ((cp >> 6) & 0x3F)); ch[cn++] = (char)(0x80 | (cp & 0x3F)); }
       p5_fmt_pad(&out, "", ch, (size_t)cn, width, left, zero && !left);
+      break;
+    }
+    case 'p': { /* %p: the address of the value, lowercase hex */
+      char hb[32];
+      int hn = snprintf(hb, sizeof hb, "%lx", (unsigned long)(PN_IS_PTR(v) ? (PN)potion_fwd(v) : v));
+      p5_fmt_pad(&out, "", hb, hn, width, left, zero && !left);
       break;
     }
     case 's': {
@@ -451,10 +463,8 @@ static PN p5_sprintf(Potion *P, PN cl, PN self, PN fmt, PN a, PN b, PN c, PN d, 
       p5buf_add(&out, dir, (size_t)(p - dir) + 1);
       if (p5_warn_enabled(P)) {
         char dbuf[64];
-        long off = (long)(p - PN_STR_PTR(fmt)); /* the warn handler may allocate: the collector moves the format */
         snprintf(dbuf, sizeof dbuf, "Invalid conversion in sprintf: \"%.*s\"", (int)((p - dir) + 1 < 50 ? (p - dir) + 1 : 50), dir);
         potion_send(P->lobby, PN_STR("warn"), potion_str(P, dbuf));
-        p = PN_STR_PTR(fmt) + off;
       }
       break;
     }
@@ -462,7 +472,7 @@ static PN p5_sprintf(Potion *P, PN cl, PN self, PN fmt, PN a, PN b, PN c, PN d, 
   }
 #undef P5_NEXTARG
 #undef P5_STARARG
-  r = potion_str2(P, out.p, out.len); free(out.p);
+  r = potion_str2(P, out.p, out.len); free(out.p); free(fcopy);
   if (args != fixed) free((void *)args);
   if (missing && args != fixed && p5_warn_enabled(P)) /* the exact argument list (the parser packs it): one warning per missing one */
     while (missing-- > 0) potion_send(P->lobby, PN_STR("warn"), PN_STR("Missing argument in sprintf"));
