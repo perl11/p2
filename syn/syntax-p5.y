@@ -6161,10 +6161,13 @@ static PN p5_regexp_code(Potion *P, long lineno, char *literal, long len) {
         if (PN_IS_PTR(code) && potion_ptr_type(code) == PN_TSOURCE) stmts = PN_S(code, 0);
         if (stmts == PN_NIL || !PN_IS_TUPLE(stmts) || PN_TUPLE_LEN(stmts) == 0)
           stmts = PN_TUP(potion_source(P, AST_VALUE, PN_NIL, PN_NIL, PN_NIL, lineno, P->line));
-        regs = PN_PUSH(PN_PUSH(regs, potion_source(P, AST_VALUE, PN_NUM(k), PN_NIL, PN_NIL, lineno, P->line)),
-                 potion_source(P, AST_EXPR, PN_TUP(p5_sub_proto(P, lineno, P->line, potion_source(P, AST_BLOCK, stmts, PN_NIL, PN_NIL, lineno, P->line))),
-                   PN_NIL, PN_NIL, lineno, P->line));
-        o += sprintf(out + o, cond ? "(?(?C\"p5c:%ld\")" : "(?C\"p5:%ld\")", k);
+        { /* $_ is the subject (a parameter: also inside a map block, whose $_ is its own parameter) */
+          PN sig = PN_PUSH(PN_PUSH(PN_PUSH(PN_TUP0(), PN_STR("$_")), PN_NUM(':')), PN_NIL);
+          PN pr = potion_source(P, AST_PROTO, potion_source(P, AST_LIST, sig, PN_NIL, PN_NIL, lineno, P->line),
+                    potion_source(P, AST_BLOCK, stmts, PN_NIL, PN_NIL, lineno, P->line), PN_NIL, lineno, P->line);
+          regs = PN_PUSH(PN_PUSH(regs, potion_source(P, AST_VALUE, PN_NUM(k), PN_NIL, PN_NIL, lineno, P->line)),
+                   potion_source(P, AST_EXPR, PN_TUP(pr), PN_NIL, PN_NIL, lineno, P->line)); }
+        o += sprintf(out + o, cond ? "(?(?=(?C\"p5c:%ld\"))" : "(?C\"p5:%ld\")", k); /* the condition: a lookahead the callout fails */
         i = e + 1; /* the ) of (?{..}); a condition keeps its own ( (?(..) open */
         if (cond) i = e + 1;
         continue;

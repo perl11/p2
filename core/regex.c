@@ -225,6 +225,7 @@ static char *rx_fix_backrefs(const char *p, size_t n, size_t *outn) {
         for (m = i + 1; m < j; m++) if (p[m] > '7') oct = 0;
         if (oct) { o[k++] = '\\'; o[k++] = 'o'; o[k++] = '{'; for (m = i + 1; m < j; m++) o[k++] = p[m]; o[k++] = '}'; i = j; changed = 1; continue; }
       }
+      if (v > groups && p[i + 1] >= '8') { i++; while (i < j) o[k++] = p[i++]; changed = 1; continue; } /* \8, \87: the digits (perl) */
       while (i < j) o[k++] = p[i++];
       continue;
     }

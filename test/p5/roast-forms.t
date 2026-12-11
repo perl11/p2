@@ -331,3 +331,4 @@ sub main::mfp_call { print "mfp @_\n" }
 our %dlh = (a => 1, b => 2, c => 3); our @dla = qw(a b c);
 { my $dlv = delete local $dlh{b}; my $dlc = delete local $dla[2]; print scalar(keys %dlh), " $dlv ", (exists $dlh{b} ? "e" : "ne"), " ", scalar(@dla), " $dlc | "; } print join(",", map {"$_=$dlh{$_}"} sort keys %dlh), " @dla\n";   #=> 2 2 ne 2 c | a=1,b=2,c=3 a b c
 our %dls = (a => 1, d => 4); { my ($dsd, $dsz) = delete local @dls{qw/d zzz/}; print scalar(keys %dls), " $dsd ", (defined $dsz ? "def" : "undef"), " | "; } print join(",", map {"$_=$dls{$_}"} sort keys %dls), "\n";   #=> 1 4 undef | a=1,d=4
+print "a" =~ /^(?(?{0})b|a)$/ ? "y" : "n", "Axyz" =~ /^(A)((?(?{0})abc|xyz))$/ ? " $1-$2" : " n", "Aabc" =~ /^(A)((?(?{1})abc|xyz))$/ ? " $2" : " n", "\n";   #=> y A-xyz abc

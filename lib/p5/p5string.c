@@ -1218,7 +1218,7 @@ static int p5_rx_callout(Potion *P, void *data, const char *tag, long start, lon
     topic = potion_str(P, subj);
     save = potion_send(P->lobby, PN_STR("$_"));
     potion_define_global(P, PN_STR("$_"), topic);
-    r = potion_send(c, PN_STR("p5callv"), PN_TUP0());
+    r = potion_send(c, PN_STR("p5callv"), PN_TUP(topic));
     potion_define_global(P, PN_STR("$_"), save);
   }
   if (cond) return PN_TEST(r) && r != PN_ZERO && !(PN_IS_STR(r) && (PN_STR_LEN(r) == 0 || (PN_STR_LEN(r) == 1 && PN_STR_PTR(r)[0] == '0'))) ? 0 : 1;
