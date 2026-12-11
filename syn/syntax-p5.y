@@ -1900,6 +1900,8 @@ static PN p5_aasign_list(Potion *P, long lineno, PN line, PN e) {
     out = PN_PUSH(out, potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_LIST, vars, PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line));
     return potion_source(P, AST_EXPR, out, PN_NIL, PN_NIL, lineno, line); }
 }
+static int p5_want_used;
+static PN p5_want_call(Potion *P, long lineno, PN line, int ctx);
 static PN p5_listop(Potion *P, long lineno, PN line, const char *op, PN block, PN items) {
   /* a single item (@a, (1,2,3), keys %h) already is the list; the natives wrap a
    * lone scalar themselves */
@@ -1915,6 +1917,14 @@ static PN p5_listop(Potion *P, long lineno, PN line, const char *op, PN block, P
     if (PN_IS_PTR(it) && PN_VTYPE(it) == PN_TSOURCE && (PN_PART(it) == AST_VALUE ||
         (PN_PART(it) == AST_MSG && PN_S(it, 1) == PN_NIL && PN_IS_STR(PN_S(it, 0)) && PN_STR_PTR(PN_S(it, 0))[0] == '$')))
       lst = potion_source(P, AST_LIST, items, PN_NIL, PN_NIL, lineno, line);
+  }
+  if (p5_want_used && PN_IS_TUPLE(items)) { /* sort f(): the calls of the list are in list context (wantarray is 1) */
+    PN_SIZE ci; int callish = 0;
+    for (ci = 0; ci < PN_TUPLE_LEN(items) && !callish; ci++) callish = p5_is_callish(PN_TUPLE_AT(items, ci));
+    if (callish)
+      lst = potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5wantend"),
+              potion_source(P, AST_LIST, PN_PUSH(PN_TUP(potion_source(P, AST_EXPR, PN_TUP(p5_want_call(P, lineno, line, 1)), PN_NIL, PN_NIL, lineno, line)), lst),
+                PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
   }
   PN msg;
   if (block != PN_NIL && (!strcmp(op, "p5map") || !strcmp(op, "p5grep"))) {
