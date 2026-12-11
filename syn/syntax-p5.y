@@ -3976,6 +3976,42 @@ static PN p5_proto_ctx(Potion *P, long lineno, PN line, PN m, PN items) {
   if (!(pr = p5_proto_of(PN_STR_PTR(PN_S(m, 0)), PN_STR_LEN(PN_S(m, 0))))) return items;
   return p5_proto_walk(P, lineno, line, items, &pr, &rest);
 }
+/* &f(..) ignores the prototype: the MSG nodes of those calls */
+static PN p5_ampcalls;
+static PN p5_amp_note(Potion *P, PN m) {
+  if (!p5_ampcalls) { p5_ampcalls = PN_TUP0(); potion_gc_root(P, &p5_ampcalls); }
+  p5_ampcalls = PN_PUSH(p5_ampcalls, m);
+  return m;
+}
+static int p5_is_ampcall(PN m) {
+  PN_SIZE i;
+  if (!p5_ampcalls) return 0;
+  for (i = PN_TUPLE_LEN(p5_ampcalls); i > 0; i--) if (PN_TUPLE_AT(p5_ampcalls, i - 1) == m) return 1;
+  return 0;
+}
+/* f(1) for `sub f ()` / f(1, 2, 3) for `sub f ($$)`: perl's compile error "Too many arguments for main::f" (here when
+   the call runs); arrays among the arguments are not counted */
+static PN p5_toomany(Potion *P, long lineno, PN line, PN m, PN items) {
+  const char *nm, *pr;
+  long nl, max = 0, i;
+  char msg[200];
+  if (!PN_IS_TUPLE(items) || !PN_IS_STR(PN_S(m, 0)) || PN_TUPLE_LEN(items) == 0) return PN_NIL;
+  nm = PN_STR_PTR(PN_S(m, 0)); nl = PN_STR_LEN(PN_S(m, 0));
+  if ((pr = p5_proto_of(nm, nl))) {
+    for (; *pr; pr++) {
+      if (*pr == '@' || *pr == '%') return PN_NIL;
+      if (*pr == ';' || *pr == ' ') continue;
+      if (*pr == '\\') { pr++; if (*pr == '[') while (*pr && *pr != ']') pr++; }
+      max++;
+    }
+  } else if (!(p5_noargsub(nm, nl) && !(nl == 8 && (!strncmp(nm, "__LINE__", 8) || !strncmp(nm, "__FILE__", 8))))) return PN_NIL;
+  for (i = 0; i < (long)PN_TUPLE_LEN(items); i++) if (p5_arrayish(P, PN_TUPLE_AT(items, i))) return PN_NIL;
+  if ((long)PN_TUPLE_LEN(items) <= max || p5_is_ampcall(m)) return PN_NIL;
+  snprintf(msg, sizeof msg, "Too many arguments for %s%.*s", memchr(nm, ':', nl) ? "" : "main::", (int)nl, nm);
+  return potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("die"),
+           potion_source(P, AST_LIST, PN_TUP(potion_source(P, AST_VALUE, potion_str(P, msg), PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line),
+           PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
+}
 static PN p5_unparen_args(Potion *P, PN items) {
   PN un = PN_TUP0();
   PN_SIZE k, m;
@@ -9735,20 +9771,22 @@ calllist = &(("shift" | "pop") !utfw) u:p5unary - list-start - list-end -   # sh
              if (!p5_macro_call(P, G->lineno, P->line, m, PN_NIL)) { PN_SRC(m)->a[1] = PN_SRC(PN_AST(LIST, PN_NIL)); PN_TOUCH(m); }
              $$ = PN_TUP(m) }
          | m:name - l:list -
-           { PN sc = (p5_qualify_call(P, m), PN_NIL);
-             PN pa = p5_proto_ctx(P, G->lineno, P->line, m, p5_call_assigns(P, m, PN_S(l, 0)));   /* f($x = 5): an assignment argument, no named one */
+           { PN sc = (p5_qualify_call(P, m), PN_NIL), tm = p5_toomany(P, G->lineno, P->line, m, PN_S(l, 0));   /* f(1) for sub f (): a die */
+             PN pa = tm != PN_NIL ? PN_S(l, 0) : p5_proto_ctx(P, G->lineno, P->line, m, p5_call_assigns(P, m, PN_S(l, 0)));   /* f($x = 5): an assignment argument, no named one */
              if (pa != PN_S(l, 0)) { PN_SRC(l)->a[0] = PN_SRC(pa); PN_TOUCH(l); }
-             int mc = p5_macro_call(P, G->lineno, P->line, m, p5_unparen_args(P, PN_S(l, 0)));
-             if (!mc) sc = p5_spread_call(P, G->lineno, P->line, m, p5_unparen_args(P, PN_S(l, 0)));
-             if (mc) $$ = PN_TUP(m);
+             int mc = tm != PN_NIL ? 0 : p5_macro_call(P, G->lineno, P->line, m, p5_unparen_args(P, PN_S(l, 0)));
+             if (!mc && tm == PN_NIL) sc = p5_spread_call(P, G->lineno, P->line, m, p5_unparen_args(P, PN_S(l, 0)));
+             if (tm != PN_NIL) $$ = PN_TUP(tm);
+             else if (mc) $$ = PN_TUP(m);
              else if (sc != PN_NIL) $$ = sc;
              else { PN_SRC(m)->a[1] = PN_SRC(PN_AST(LIST, p5_pad_args(P, m, PN_S(l, 0)))); PN_TOUCH(m); $$ = PN_TUP(m); } }
          | m:name - list-start l:callexprs list-end -
-           { PN sc = (p5_qualify_call(P, m), PN_NIL);
-             PN la = p5_proto_ctx(P, G->lineno, P->line, m, p5_call_assigns(P, m, l));
-             int mc = p5_macro_call(P, G->lineno, P->line, m, p5_unparen_args(P, la));
-             if (!mc) sc = p5_spread_call(P, G->lineno, P->line, m, p5_unparen_args(P, la));
-             if (mc) $$ = PN_TUP(m);
+           { PN sc = (p5_qualify_call(P, m), PN_NIL), tm = p5_toomany(P, G->lineno, P->line, m, l);   /* f(1) for sub f (): a die */
+             PN la = tm != PN_NIL ? l : p5_proto_ctx(P, G->lineno, P->line, m, p5_call_assigns(P, m, l));
+             int mc = tm != PN_NIL ? 0 : p5_macro_call(P, G->lineno, P->line, m, p5_unparen_args(P, la));
+             if (!mc && tm == PN_NIL) sc = p5_spread_call(P, G->lineno, P->line, m, p5_unparen_args(P, la));
+             if (tm != PN_NIL) $$ = PN_TUP(tm);
+             else if (mc) $$ = PN_TUP(m);
              else if (sc != PN_NIL) $$ = sc;
              else { PN_SRC(m)->a[1] = PN_SRC(PN_AST(LIST, p5_pad_args(P, m, la))); PN_TOUCH(m); $$ = PN_TUP(m); } }
          # a constant (a sub with an empty prototype) without parentheses: CONST, CONST->[1], CONST->{k}
@@ -9992,8 +10030,8 @@ name = "main::" !':' m:qid - !'::' { $$ = PN_AST(MSG, m) }   # main::f(..): main
     | !keyword !('v' [0-9]+ ('.' [0-9] | !utfw !(- '=>'))) m:qid -      { $$ = PN_AST(MSG, m) }   # v5.10: a v-string, not the call v5 .10
     | "::" !':' m:qid -     { $$ = PN_AST(MSG, m) }  # ::name is main::name; main-package subs are registered unqualified, so the plain name (a current-package sub of the same name, if any, still wins via p5_qualify_call)
      # &foo(...) / &foo: a call of the sub foo (subs are defined without the sigil)
-     | '&' "main::" !':' m:qid -  { $$ = PN_AST(MSG, m) }
-     | !keyword '&' m:qid -  { $$ = PN_AST(MSG, m) }
+     | '&' "main::" !':' m:qid -  { $$ = p5_amp_note(P, PN_AST(MSG, m)) }
+     | !keyword '&' m:qid -  { $$ = p5_amp_note(P, PN_AST(MSG, m)) }
      | '&' < '::' IDFIRST utfw* ('::' utfw+)* > -   # &::is(...): ::name is a sub of the main package,
        { $$ = PN_AST(MSG, PN_STRN(yytext + 2, yyleng - 2)) }   # registered under its plain name
      | !keyword m:funcvar - { $$ = PN_AST(MSG, m) }
