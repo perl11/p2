@@ -3412,7 +3412,7 @@ static PN p5_viv_prologue(Potion *P, PN stmts) {
   return pre;
 }
 static int p5_want_used; /* the source mentions wantarray */
-static int p5_isa_dyn; /* the source localizes or truncates an @ISA: method lookup reads the global @Pkg::ISA (p5isalive) */
+static int p5_isa_dyn; /* the source localizes, truncates or pushes onto an @ISA: method lookup reads the global @Pkg::ISA (p5isalive) */
 static int p5_pos_used; /* the source mentions pos(): a statement `$x =~ m//g;` walks, else it is a plain match
                            (the pos table cannot see that the variable was assigned the same text again) */
 /* is E a call whose context the caller decides: f(..), $o->m(..), $c->(..)? */
@@ -6016,6 +6016,12 @@ static PN p5_push(Potion *P, long lineno, PN line, PN op, PN arr, PN items) {
       int vi, have = 0;
       for (vi = 0; vi < p5_viv_n && !have; vi++) if (!strcmp(p5_viv[vi], PN_STR_PTR(PN_S(an, 0)))) have = 1;
       if (!have) p5_viv_add(PN_STR_PTR(PN_S(an, 0)));
+    } else if (PN_IS_PTR(an) && PN_VTYPE(an) == PN_TSOURCE && PN_PART(an) == AST_MSG && PN_S(an, 1) == PN_NIL && PN_IS_STR(PN_S(an, 0)) &&
+               PN_STR_PTR(PN_S(an, 0))[0] == '@' && strstr(PN_STR_PTR(PN_S(an, 0)), "::")) {
+      /* push @Pkg::a, ..: a package array springs to life (@Pkg::ISA too: the method lookup reads it) */
+      PN viv = p5_fix_assign(P, lineno, line, potion_source(P, AST_ASSIGN, an, p5_defor(P, lineno, line, an, p5_newcont(P, lineno, line, 1)), PN_NIL, lineno, line));
+      arr = potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_BLOCK, PN_PUSH(PN_TUP(potion_source(P, AST_EXPR, PN_TUP(viv), PN_NIL, PN_NIL, lineno, line)), an),
+              PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
     }
   }
   out = PN_TUP(arr);
@@ -11539,7 +11545,8 @@ PN p2_parse(Potion *P, PN code, char *filename) {
   int old_mainparse = p5_mainparse;
   p5_mainparse = p5_parse_depth == 0 && filename && filename[0] != '<'; /* the program itself: not an eval string, a snippet, a required file */
   if (p5_mainparse) { p5_eval_used = strstr(PN_STR_PTR(code), "eval") != NULL; p5_mainvars_n = 0; }
-  p5_isa_dyn = strstr(PN_STR_PTR(code), "ISA") && (strstr(PN_STR_PTR(code), "local @") || strstr(PN_STR_PTR(code), "local *") || strstr(PN_STR_PTR(code), "$#"));
+  p5_isa_dyn = strstr(PN_STR_PTR(code), "ISA") && (strstr(PN_STR_PTR(code), "local @") || strstr(PN_STR_PTR(code), "local *") || strstr(PN_STR_PTR(code), "$#") ||
+                                                   strstr(PN_STR_PTR(code), "push")); /* push @Pkg::ISA, .. */
   p5_pos_used = p5_mentions_pos(PN_STR_PTR(code));
   p5_lsep_used = strstr(PN_STR_PTR(code), "$\"") != NULL;
   p5_goto_used = strstr(PN_STR_PTR(code), "goto") != NULL;

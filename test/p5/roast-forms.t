@@ -375,3 +375,4 @@ sub LTQ::TIESCALAR { bless [], "LTQ" } sub LTQ::FETCH { "F" } sub LTQ::STORE {}
 { open(CLU, "<", $0) or die; my $cu = <CLU>; print join("|", close CLU, "x"), "\n"; }   #=> 1|x
 require mro;
 { package MroA; our @ISA = (); package MroB; our @ISA = qw(MroA); package MroC; our @ISA = qw(MroB); package main; eval { mro::get_linear_isa("MroC", "C3") }; my $mi = $@ =~ /^Invalid mro name: 'C3'/ ? "inv" : "no"; my $mu = mro::is_universal("MroA") ? 1 : 0; @UNIVERSAL::ISA = qw(MroC); $mu .= mro::is_universal("MroA") ? 1 : 0; @UNIVERSAL::ISA = (); print join(",", sort @{mro::get_isarev("MroA")}), " $mi $mu\n"; }   #=> MroB,MroC inv 01
+{ package PqProg; sub pw { "w" } package main; push @PqFoo::list, 1, 2; push @PqCed::ISA, "PqProg"; print "@PqFoo::list ", PqCed->pw, " ", (PqCed->isa("PqProg") ? 1 : 0), "\n"; }   #=> 1 2 w 1
