@@ -2864,6 +2864,18 @@ static PN p5_hoist_splice(Potion *P, PN stmts) {
   }
   return out;
 }
+/* sub NAME (PROTO): the prototype text of the sub in the table %P5::PROTO (prototype(\&f), lib/p5/p5oo.c) */
+static PN p5_qname(Potion *P, PN n);
+static char p5_pending_proto[64]; /* the prototype of the sub being defined, for p5_sub_def (p5defsub's 3rd argument) */
+static int p5_has_pending_proto;
+static void p5_proto_record(Potion *P, PN name, PN pr) {
+  int k = 0;
+  long i;
+  p5_has_pending_proto = PN_IS_STR(pr);
+  if (!p5_has_pending_proto) return;
+  for (i = 0; i < PN_STR_LEN(pr) && k < 63; i++) if (PN_STR_PTR(pr)[i] != ' ' && PN_STR_PTR(pr)[i] != '\t') p5_pending_proto[k++] = PN_STR_PTR(pr)[i];
+  p5_pending_proto[k] = 0;
+}
 static PN p5_sub_def(Potion *P, long lineno, PN line, PN name, PN proto) {
   PN qn = p5_qname(P, name);
   PN rhs = potion_source(P, AST_EXPR, PN_TUP(proto), PN_NIL, PN_NIL, lineno, line);
@@ -2872,18 +2884,14 @@ static PN p5_sub_def(Potion *P, long lineno, PN line, PN name, PN proto) {
     qn = PN_STR(PN_STR_PTR(qn) + 6); /* sub main::f is f: main-package subs are registered unqualified */
   p5_note_sub(qn);
   lhs = potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, qn, PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
-  if (!strstr(PN_STR_PTR(qn), "::")) {
-    /* a sub of main: also registered as main::NAME for symbolic calls (&{"name"}(..)) */
+  { PN args;
+    int main = !strstr(PN_STR_PTR(qn), "::"); /* a sub of main: also registered as main::NAME for symbolic calls (&{"name"}(..)) */
+    args = PN_PUSH(PN_TUP(p5_str_value(P, main ? PN_STRCAT("main::", PN_STR_PTR(qn)) : qn)), rhs);
+    if (p5_has_pending_proto) { args = PN_PUSH(args, p5_str_value(P, potion_str(P, p5_pending_proto))); p5_has_pending_proto = 0; } /* prototype(\&f) */
+    if (!main) lhs = potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, qn, PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
     rhs = potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5defsub"),
-            potion_source(P, AST_LIST, PN_PUSH(PN_TUP(p5_str_value(P, PN_STRCAT("main::", PN_STR_PTR(qn)))), rhs), PN_NIL, PN_NIL, lineno, line),
-            PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
-    return potion_source(P, AST_ASSIGN, lhs, rhs, PN_NIL, lineno, line);
-  }
-  lhs = potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, qn, PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
-  rhs = potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5defsub"),
-          potion_source(P, AST_LIST, PN_PUSH(PN_TUP(p5_str_value(P, qn)), rhs), PN_NIL, PN_NIL, lineno, line),
-          PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
-  return potion_source(P, AST_ASSIGN, lhs, rhs, PN_NIL, lineno, line);
+            potion_source(P, AST_LIST, args, PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
+    return potion_source(P, AST_ASSIGN, lhs, rhs, PN_NIL, lineno, line); }
 }
 /* exists &name / defined &name: the CODE slot of the glob is not undef */
 static PN p5_sub_exists(Potion *P, long lineno, PN line, PN name) {
@@ -8627,8 +8635,8 @@ RETURN  = "return" !utfw -
 p5-siglist = list-start args2* list-end { $$ = PN_AST(LIST, P->source); P->source = PN_NIL }
 #TODO: store name globally
 # sub f ($$;@) {...}: a prototype is only sigils, so it is parsed and ignored
-p5proto = '(' [$@%&*;\\ \t_+\[\]]* ')' -
-        | '(' [^)$@%\n]* ')' -   # an illegal prototype (`sub (x)`): perl warns and ignores it; no sigils, so no signature
+p5proto = '(' < [$@%&*;\\ \t_+\[\]]* > ')' - { $$ = PN_STRN(yytext, yyleng) }   # the prototype text: prototype(\&f)
+        | '(' [^)$@%\n]* ')' - { $$ = PN_NIL }   # an illegal prototype (`sub (x)`): perl warns and ignores it; no sigils, so no signature
 # sub attributes (:lvalue, :method, :Name(args)) are parsed and ignored
 subattrs = ( ':' - !':' [A-Za-z_] [A-Za-z0-9_]* ( '(' [^)]* ')' )? - )*
 # declaration attributes (my/our/state): `my $x :attr(args) ...`, the optional trailing
@@ -8639,8 +8647,8 @@ declattrs = ( ':' - !':' [A-Za-z0-9_] [A-Za-z0-9_]* ( '(' [^)]* ')' )? - )*
             ( ':' - !':' )?
 # a forward declaration: sub name; / sub name($$);
 subdecl = SUB qid - ( p5proto )? subattrs ';' - { $$ = PN_TUP0() }
-subrout = SUB n:qid { p5_set_cursub(n); p5_subnest_in(); } - p5proto subattrs b:lbblock
-          { $$ = p5_subnest_out(P, G->lineno, P->line, p5_sub_def(P, G->lineno, P->line, n, p5_cf_proto(P, G->lineno, P->line, p5_sub_proto(P, G->lineno, P->line, p5_cursub_named(P, G->lineno, P->line, b)))), 1) }
+subrout = SUB n:qid { p5_set_cursub(n); p5_subnest_in(); } - pr:p5proto subattrs b:lbblock
+          { p5_proto_record(P, n, pr); $$ = p5_subnest_out(P, G->lineno, P->line, p5_sub_def(P, G->lineno, P->line, n, p5_cf_proto(P, G->lineno, P->line, p5_sub_proto(P, G->lineno, P->line, p5_cursub_named(P, G->lineno, P->line, b)))), 1) }
         | SUB n:qid { p5_set_cursub(n); p5_subnest_in(); } - l:p5-siglist subattrs b:lbblock
           { $$ = p5_subnest_out(P, G->lineno, P->line, p5_sub_def(P, G->lineno, P->line, n, p5_cf_proto(P, G->lineno, P->line, PN_AST2(PROTO, l, p5_cursub_named(P, G->lineno, P->line, b)))), 1) }
         | SUB n:qid { p5_set_cursub(n); p5_subnest_in(); } - subattrs b:lbblock

@@ -78,9 +78,14 @@ static PN p5_subnames(Potion *P, PN cl, PN self) { return p5_keys(P, p5_subs); }
 static PN p5_pkgnames(Potion *P, PN cl, PN self) { return p5_keys(P, p5_pkgs); }
 
 /* sub Pkg::name {..}: the registered closure is the value of the definition */
-static PN p5_defsub(Potion *P, PN cl, PN self, PN name, PN closure) {
+static PN p5_defsub(Potion *P, PN cl, PN self, PN name, PN closure, PN proto) {
   const char *n, *c;
   PN rk = potion_str(P, "$P2::repl");
+  if (PN_IS_STR(proto)) { /* sub NAME (PROTO): prototype(\&f) */
+    PN tab = potion_send(P->lobby, PN_STR("%P5::PROTO"));
+    if (!PN_IS_TABLE(tab)) { tab = potion_table_empty(P); potion_define_global(P, PN_STR("%P5::PROTO"), tab); }
+    potion_table_put(P, PN_NIL, tab, PN_STR_LEN(name) > 6 && !strncmp(PN_STR_PTR(name), "main::", 6) ? potion_str(P, PN_STR_PTR(name) + 6) : name, proto);
+  }
   if (PN_STR_LEN(name) > 2 && strstr(PN_STR_PTR(name), "::")) {
     /* a sub is a lobby global too: an eval STRING (compiled as its own program, where the sub is no
      * local), the later inputs of the p2 -d loop and other subs call it by name (`*X::y = sub {..}`
@@ -580,9 +585,26 @@ static const struct { const char *name, *proto; } p5_core_protos[] = {
 static PN p5_prototype(Potion *P, PN cl, PN self, PN x) {
   char nm[128];
   int i;
+  PN tab = potion_send(P->lobby, PN_STR("%P5::PROTO"));
+  if (PN_IS_PTR(x) && PN_TYPE(x) == PN_TCLOSURE) { /* prototype(\&f): the name of the sub, then its recorded prototype */
+    struct PNTable *t = (struct PNTable *)potion_fwd(p5_subs);
+    unsigned k;
+    if (!PN_IS_TABLE(tab)) return PN_NIL;
+    for (k = kh_begin(t); k != kh_end(t); k++)
+      if (kh_exist(PN, t, k) && kh_val(PN, t, k) == x) {
+        PN nmk = kh_key(PN, t, k), r = potion_table_at(P, PN_NIL, tab, nmk);
+        if (r == PN_NIL && PN_IS_STR(nmk) && !strncmp(PN_STR_PTR(nmk), "main::", 6)) r = potion_table_at(P, PN_NIL, tab, potion_str(P, PN_STR_PTR(nmk) + 6));
+        if (r != PN_NIL) return r;
+      }
+    return PN_NIL;
+  }
   if (!PN_IS_STR(x)) return PN_NIL;
   snprintf(nm, sizeof nm, "%s", PN_STR_PTR(x));
-  if (strncmp(nm, "CORE::", 6)) return PN_NIL;
+  if (strncmp(nm, "CORE::", 6)) { /* prototype("name") / prototype("&name") */
+    const char *n2 = nm[0] == '&' ? nm + 1 : nm;
+    if (!strncmp(n2, "main::", 6)) n2 += 6;
+    return PN_IS_TABLE(tab) ? potion_table_at(P, PN_NIL, tab, potion_str(P, n2)) : PN_NIL;
+  }
   for (i = 0; p5_core_protos[i].name; i++)
     if (!strcmp(p5_core_protos[i].name, nm + 6)) {
       if (p5_core_protos[i].proto && p5_core_protos[i].proto[0] == '\001') break;
@@ -622,7 +644,7 @@ static PN p5_cursub_top(Potion *P, PN cl, PN self) { return PN_NIL; }
 
 /* the registry of named subs for the typeglobs (p5glob.c) */
 PN p5_sub_get(Potion *P, PN name) { return potion_table_at(P, PN_NIL, p5_subs, name); }
-void p5_sub_set(Potion *P, PN name, PN closure) { p5_defsub(P, PN_NIL, PN_NIL, name, closure); }
+void p5_sub_set(Potion *P, PN name, PN closure) { p5_defsub(P, PN_NIL, PN_NIL, name, closure, PN_NIL); }
 void p5_sub_del(Potion *P, PN name) { potion_send(p5_subs, PN_STR("remove"), name); }
 
 /* UNIVERSAL::NAME (isa, can): every class inherits them, so `can` finds them */
@@ -973,7 +995,7 @@ static PN p5_exporter(Potion *P, PN module, PN target, PN exp, PN ok, PN tags, P
     m = potion_table_at(P, PN_NIL, p5_subs, potion_str(P, from));
     if (m == PN_NIL) continue;
     snprintf(to, sizeof to, "%s::%s", tgt, nm);
-    p5_defsub(P, PN_NIL, PN_NIL, potion_str(P, to), m);
+    p5_defsub(P, PN_NIL, PN_NIL, potion_str(P, to), m, PN_NIL);
   }
   return PN_TRUE;
 }
@@ -1046,7 +1068,7 @@ void p5_oo_init(Potion *P) {
   potion_method(P->lobby, "p5pkg", p5_pkg, "name=o");
   potion_method(P->lobby, "p5subnames", p5_subnames, 0);
   potion_method(P->lobby, "p5pkgnames", p5_pkgnames, 0);
-  potion_method(P->lobby, "p5defsub", p5_defsub, "name=o,cl=o");
+  potion_method(P->lobby, "p5defsub", p5_defsub, "name=o,cl=o|proto=o");
   potion_method(P->lobby, "p5setisa", p5_setisa, "pkg=o,list=o");
   potion_method(P->lobby, "p5isapush", p5_isapush, "pkg=o,item=o");
   potion_method(P->lobby, "p5isalive", p5_isalive, 0);

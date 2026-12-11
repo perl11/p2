@@ -348,3 +348,5 @@ sub cgab { my $h = sub { ++$b }; $b = 7; $h->(); my $q = qr/(?{++$b})/; "x" =~ $
 { my $sut; substr($sut, 0, 1) = "X"; my $suu; substr($suu, 0, 0, "ab"); my $sun = 12345; substr($sun, 1, 2) = "x"; print "$sut $suu $sun\n"; }   #=> X ab 1x45
 { my %eah = (a => 1); my @eau = each %eah; @eau = each %eah; my $eac = @eau; eval q{@eau = (3, 4)}; print "$eac ", scalar(@eau), "\n"; }   #=> 0 2
 { my %hsa; my $hsr = [ %hsa = (1,2,1,3,1,4,1,5) ]; print join(":", %hsa = qw(a 1 a 2 b 3 c 4 d 5 d 6)), " $#$hsr @$hsr ", join(":", %hsa = (1..3)), "\n"; }   #=> a:2:b:3:c:4:d:6 1 1 5 1:2:3:
+sub ptra () { 1 } sub ptrb ($$) { 1 } sub ptrc { 1 }
+print "[", prototype(\&ptra), "] ", prototype(\&ptrb), " ", (prototype(\&ptrc) // "u"), " ", prototype("ptrb"), "\n";   #=> [] $$ u $$
