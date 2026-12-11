@@ -207,14 +207,29 @@ sub done_testing {
 
 sub done { done_testing(); }
 
-# unique file names in the current directory, and their removal
+# 0 -> A, 25 -> Z, 26 -> AA ..: undef for a negative number or one needing more than MAX_CHAR letters
+sub _num_to_alpha {
+    my ($num, $max_char) = @_;
+    return undef unless defined $num && $num =~ /^\d+$/;
+    my $s = "";
+    my $n = $num + 1;
+    while ($n > 0) { $n--; $s = chr(65 + $n % 26) . $s; $n = int($n / 26); }
+    return undef if $max_char && length($s) > $max_char;
+    return $s;
+}
+# unique file names in the current directory (tmpPIDA, tmpPIDB, .. tmpPIDZZ, like perl's), and their removal
 $TMPN = 0;
 sub tempfile {
-    $TMPN = $TMPN + 1;
-    my $f = "tmp" . $$ . "_" . $TMPN;
-    $TMPFILES{$f} = 1;
-    return $f;
+    while (1) {
+        my $alpha = _num_to_alpha($TMPN, 2);
+        last unless defined $alpha;
+        my $f = "tmp" . $$ . $alpha;
+        $TMPN = $TMPN + 1;
+        if (!$TMPFILES{$f} && !-e $f) { $TMPFILES{$f} = 1; return $f; }
+    }
+    die "Can't find temporary file name starting \"tmp$$\"";
 }
+tempfile();   # the first name is taken (perl's test.pl reserves it for _fresh_perl)
 END { foreach my $f (keys %TMPFILES) { unlink($f); unlink("$f.bak"); } }
 
 sub unlink_all {
