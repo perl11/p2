@@ -363,3 +363,4 @@ sub LTQ::TIESCALAR { bless [], "LTQ" } sub LTQ::FETCH { "F" } sub LTQ::STORE {}
 { my %dk = (g => "G", 2 => "two"); "g" =~ /(.)/; print "$dk{lc $1}|$dk{ uc($1) }|$dk{1+1}\n"; }   #=> G||two
 { my $pr = []; print sprintf("%p", $pr) =~ /^[0-9a-f]+$/ ? "ok" : "no", sprintf("%-20p|", $pr) =~ /^[0-9a-f]+ +\|$/ ? "ok" : "no", "\n"; }   #=> okok
 { my $bm = "a" =~ /a/; print sprintf("%d %.1f %x|%-3p|", $bm, 1 == 1, 2 > 1, 1) =~ /^1 1\.0 1\|[0-9a-f]+ *\|$/ ? "ok" : "no", "\n"; }   #=> ok
+{ local $@ = "foo"; eval undef; my $eu = "[$@]"; my @ea = qw(a b c); my @eb = eval @ea; print "$eu @eb\n"; }   #=> [] 3

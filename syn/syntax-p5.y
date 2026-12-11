@@ -2042,6 +2042,8 @@ static PN p5_evalstr_ast(Potion *P, long lineno, PN line, PN e) {
   char names[4096];
   int i, j, nn = 0, cnt = 0;
   names[0] = 0;
+  { PN un = p5_unparen(P, e); /* eval @a: the code is the count (scalar context) */
+    if (p5_is_arrvar(un)) e = potion_source(P, AST_EXPR, PN_PUSH(PN_TUP(un), potion_source(P, AST_MSG, PN_STR("length"), PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line); }
   for (i = p5_lex_n - 1; i >= 0 && cnt < 64; i--) { /* the innermost first: a later `my $x` shadows an earlier one */
     int dup = 0;
     for (j = p5_lex_n - 1; j > i && !dup; j--) if (!strcmp(p5_lex_names[j], p5_lex_names[i])) dup = 1;

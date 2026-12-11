@@ -161,7 +161,7 @@ static PN p5_evalstr(Potion *P, PN cl, PN self, PN names, PN refs) {
   struct PNParseRoot *roots = P->parse_roots; /* a syntax error longjmps out of a running parse */
   struct p5_evlex ev;
   if (self == PN_TRUE || PN_IS_INT(self) || (PN_IS_PTR(self) && PN_IS_DBL(self))) self = p5_tostr(P, self); /* eval 1, eval($s =~ /x/) */
-  if (!PN_IS_STR(self)) return PN_NIL;
+  if (!PN_IS_STR(self)) { p5_set_errsv(P, PN_STR0); return PN_NIL; } /* eval undef: as eval "", $@ is cleared */
   if (eval_str >= 3000) { /* each level takes C stack: a runaway recursion through eval STRING
                              is an error, not a stack overflow */
     p5_set_errsv(P, PN_STR("Deep recursion in eval STRING (3000 levels)\n"));
