@@ -3208,6 +3208,17 @@ static PN p5_our_decl(Potion *P, PN l) {
   }
   return PN_TUP0();
 }
+static PN p5_our_list(Potion *P, PN l) {
+  PN_SIZE oi;
+  if (!(PN_IS_PTR(l) && PN_VTYPE(l) == PN_TSOURCE && PN_IS_TUPLE(PN_S(l, 0)))) return PN_TUP0();
+  for (oi = 0; oi < PN_TUPLE_LEN(PN_S(l, 0)); oi++) {
+    PN it = PN_TUPLE_AT(PN_S(l, 0), oi);
+    while (PN_IS_PTR(it) && PN_VTYPE(it) == PN_TSOURCE && PN_PART(it) == AST_EXPR && PN_IS_TUPLE(PN_S(it, 0)) && PN_TUPLE_LEN(PN_S(it, 0)) == 1)
+      it = PN_TUPLE_AT(PN_S(it, 0), 0);
+    if (PN_IS_PTR(it) && PN_VTYPE(it) == PN_TSOURCE && PN_PART(it) == AST_MSG && PN_S(it, 1) == PN_NIL) p5_our_decl(P, it);
+  }
+  return PN_TUP0();
+}
 /* a bare global scalar (`$x = 1;` at the top level of a file, `local $x`) is created when the program starts, like the
  * aggregates: a sub defined above it, and called later, then reads the same variable */
 static int p5_viv_subs[16]; /* p5_sub_defs at the start of each file being parsed */
@@ -8323,6 +8334,8 @@ stmt = dataend
         { p5_in_our = 0; $$ = p5_our_decl(P, l) }
     | OUR { p5_in_our = 1; } l:scalar &(- (semi | '}' | !.)) sep?   # our $x;  (in a sub: the global, see p5_our_decl)
         { p5_in_our = 0; $$ = p5_our_decl(P, l) }
+    | OUR { p5_in_our = 1; } l:list &(- (semi | '}' | !.)) sep?   # our ($x, @a): each one declared
+        { p5_in_our = 0; $$ = p5_our_list(P, l) }
     | OUR { p5_in_our = 1; } s:stmt                 { p5_in_our = 0; $$ = s }
     | LOCAL ssn:stashslice stk:stashkey - &(semi | '}' | !.) sep?   # local @Pkg::{NAMES};: the globs are gone until the block end
         { $$ = p5_stash_slice(P, G->lineno, P->line, ssn, stk, PN_NIL, 1) }

@@ -339,3 +339,4 @@ sub cgab { my $h = sub { ++$b }; $b = 7; $h->(); my $q = qr/(?{++$b})/; "x" =~ $
 { local $_ = "123x123"; my @emr = /(\d*|x)/g; my $emc = 0; $emc++ while "123x123" =~ /(\d*|x)/g; local $" = "|"; my $emq = q{v="f"}; $emq =~ /(\")/; print "@emr $emc ", ($emq =~ /$1/ ? "q" : "-"), "\n"; }   #=> 123||x|123| 5 q
 { our $rrx = $^R = 67; "foot" =~ /foo(?{$rrx = 12; 75})[t]/; my $rr1 = $^R; $^R = 67; "foot" =~ /foo(?{$rrx = 13; 75})[xy]/; print "$rr1 $^R $rrx\n"; }   #=> 75 67 13
 { package RxPkg; our $rxc = 2; $::rxc = 3; "" =~ /(?{ $rxc = 4 })/; print "$rxc $::rxc\n"; }   #=> 4 3
+{ our ($pcf, $pcb); my $pcs = "abcde"; my $pcm = $pcs =~ /b(?{$pcf = $_; $pcb = pos})c/ ? 1 : 0; print "$pcm $pcf $pcb ", (defined pos($pcs) ? "d" : "u"), "\n"; }   #=> 1 abcde 2 u
