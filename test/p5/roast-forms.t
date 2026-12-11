@@ -358,3 +358,6 @@ sub cl11 { my @s = caller(0); scalar @s } print cl11(), " ", eval q< my @s = cal
 { local $_ = "aXbX"; s/X/pos/ge; my $so = "ab"; $so =~ s/(a)/\101\1/; print "$_ $so\n"; }   #=> a1b3 Aab
 { local $_ = "aaaaa"; pos = 3; my $gn = s/\Ga/x/g; my $g1 = "$_ $gn"; $_ = "aaaaa"; $gn = s/\Ga/y/g; print "$g1 $_ $gn\n"; }   #=> aaaxx 2 yyyyy 5
 { local $_ = "xx"; my $en = s/(\d*|x)/<$1>/g; print "$en $_\n"; }   #=> 5 <><x><><x><>
+sub LTQ::TIESCALAR { bless [], "LTQ" } sub LTQ::FETCH { "F" } sub LTQ::STORE {}
+{ local $_ = "out"; my $lt = ""; { local *_; $_ = "in"; } $lt .= $_; { local *_; tie $_, "LTQ"; $lt .= $_; } $_ = "ab"; s/a/A/; print "$lt $_\n"; }   #=> outF Ab
+{ my %dk = (g => "G", 2 => "two"); "g" =~ /(.)/; print "$dk{lc $1}|$dk{ uc($1) }|$dk{1+1}\n"; }   #=> G||two

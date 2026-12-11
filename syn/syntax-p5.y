@@ -1362,12 +1362,13 @@ static void p5_tie_forget(int i) {
   memmove(&p5_tied_depth[i], &p5_tied_depth[i + 1], sizeof p5_tied_depth[0] * (p5_tied_n - i - 1));
   p5_tied_n--;
 }
+static int p5_local_in_block(PN name);
 static void p5_tie_note(PN name) {
   int i;
   if (!PN_IS_STR(name) || PN_STR_LEN(name) >= 64) return;
   for (i = 0; i < p5_tied_n; i++) if (!strcmp(p5_tied_names[i], PN_STR_PTR(name))) return;
   if (p5_tied_n < 64) {
-    p5_tied_depth[p5_tied_n] = !strcmp(p5_my_last, PN_STR_PTR(name)) ? p5_local_depth : -1;
+    p5_tied_depth[p5_tied_n] = !strcmp(p5_my_last, PN_STR_PTR(name)) || p5_local_in_block(name) ? p5_local_depth : -1;
     strcpy(p5_tied_names[p5_tied_n++], PN_STR_PTR(name));
   }
 }
@@ -2058,6 +2059,13 @@ static PN p5_evalstr_ast(Potion *P, long lineno, PN line, PN e) {
             PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line);
   else msg = potion_source(P, AST_MSG, PN_STR("p5evalstr"), potion_source(P, AST_LIST, args, PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line);
   return potion_source(P, AST_EXPR, PN_PUSH(PN_TUPIF(e), msg), PN_NIL, PN_NIL, lineno, line);
+}
+/* is NAME localized in the current block (`local *_; tie $_, ..`: the tie ends with the block) */
+static int p5_local_in_block(PN name) {
+  int i = p5_local_depth > 0 && p5_local_depth <= 16 ? p5_local_marks[p5_local_depth - 1] : 0;
+  for (; i < p5_local_n; i++)
+    if (PN_IS_STR(p5_local_names[i]) && PN_STR_LEN(p5_local_names[i]) == PN_STR_LEN(name) && !strcmp(PN_STR_PTR(p5_local_names[i]), PN_STR_PTR(name))) return 1;
+  return 0;
 }
 static void p5_local_blockstart(Potion *P) {
   p5_pkg_save();
@@ -8542,7 +8550,7 @@ stmt = dataend
         { $$ = PN_AST(VALUE, PN_NIL) }
     | LOCAL l:scalar - sep?
         { p5_local_note_of(P, l); $$ = PN_AST2(ASSIGN, l, PN_AST(VALUE, PN_NIL)) }
-    | LOCAL '*' < [@!/\\,;.] > - &(semi | '}' | !.) sep?   # local *@: the scalar slot of a punctuation glob ($@) is saved and undef
+    | LOCAL '*' < [@!/\\,;._] > - &(semi | '}' | !.) sep?   # local *@ / local *_: the scalar slot of a punctuation glob ($@) is saved and undef
         { PN punct_v = PN_AST(MSG, PN_STRCAT("$", yytext)); p5_local_note_of(P, punct_v); $$ = PN_AST2(ASSIGN, punct_v, PN_AST(VALUE, PN_NIL)) }
     # local $h{k} = v / local $a[i] = v: the element is saved and restored at the end of the
     # block (a key that did not exist is deleted again)
@@ -10716,6 +10724,11 @@ dqel = '$' n:dqid '[' { p5_dq_flush(P); } - i:mvalue - ']' {
 }
      # the text before an element is a piece first (p5_dq_flush): a 'key' string literal uses P->pbuf
      | '$' n:dqid '{' { p5_dq_flush(P); } - k:mvalue - '}' {
+  P->dqpieces = PN_PUSH(P->dqpieces, p5_tel(P, G->lineno, P->line, p5_vn(P, "%", n), PN_AST(LIST, PN_TUP(k))));
+  P->pbuf = potion_asm_clear(P, P->pbuf);
+}
+     # "$h{lc $1}" / "$l{my $a || $1}": any expression as the key
+     | '$' n:dqid '{' { p5_dq_flush(P); } - k:eqs - '}' {
   P->dqpieces = PN_PUSH(P->dqpieces, p5_tel(P, G->lineno, P->line, p5_vn(P, "%", n), PN_AST(LIST, PN_TUP(k))));
   P->pbuf = potion_asm_clear(P, P->pbuf);
 }
