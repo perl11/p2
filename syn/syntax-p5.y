@@ -9568,6 +9568,8 @@ calllist = &(("shift" | "pop") !utfw) u:p5unary - list-start - list-end -   # sh
 # EXPR is a named unary operand: `eval "a", "b"` is (eval "a"), "b".
 blockeval  = "eval" !utfw - b:block   { $$ = PN_AST(EXPR, PN_TUP(PN_AST3(MSG, PN_STR("p5eval"), PN_NIL, p5_eval_frame(P, G->lineno, P->line, b)))) }
 stringeval = "eval" !utfw - '(' - e:eqs - ')' - { $$ = p5_evalstr_ast(P, G->lineno, P->line, e) }   # eval(EXPR) is a call: no operator after it is part of the argument
+           | "eval" !utfw - !'{' v:plainscalar - '=~' - x:regexp   # eval $s =~ /re/: =~ binds tighter than the named unary
+             { $$ = p5_evalstr_ast(P, G->lineno, P->line, p5_matchval(P, G->lineno, P->line, v, x, 0)) }
            | "eval" !utfw - !'{' e:bitshift { $$ = p5_evalstr_ast(P, G->lineno, P->line, p5_unparen(P, e)) }
 call = m:name - { $$ = PN_TUP(p5_qualify_call(P, m)) }
 # $r->[i] / $h->{k} / $r->[0]{k}: tuple [base, key1, key2, ...]

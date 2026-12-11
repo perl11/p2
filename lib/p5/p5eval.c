@@ -159,6 +159,7 @@ static PN p5_evalstr(Potion *P, PN cl, PN self, PN names, PN refs) {
   volatile int sig = p5_in_sig;
   struct PNParseRoot *roots = P->parse_roots; /* a syntax error longjmps out of a running parse */
   struct p5_evlex ev;
+  if (self == PN_TRUE || PN_IS_INT(self) || (PN_IS_PTR(self) && PN_IS_DBL(self))) self = p5_tostr(P, self); /* eval 1, eval($s =~ /x/) */
   if (!PN_IS_STR(self)) return PN_NIL;
   if (eval_str >= 3000) { /* each level takes C stack: a runaway recursion through eval STRING
                              is an error, not a stack overflow */
