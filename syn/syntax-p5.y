@@ -8092,6 +8092,13 @@ static PN p5_asg_stmt(Potion *P, long lineno, PN line, PN l, PN e, PN (*mk)(Poti
   return p5_wordop_asg(P, e, mk, &u);
 }
 
+/* `#line N "FILE"`: the next line is line N (of FILE): the actions run in source order, the end-of-line action counts */
+#define p5_line_directive(G, num, file, flen) p5_line_dir(&(G)->lineno, &(G)->filename, num, file, flen)
+static void p5_line_dir(int *lineno, char **filename, const char *num, const char *file, long flen) {
+  if (num) *lineno = atoi(num) - 1;
+  if (file) { char *f = malloc(flen + 1); if (f) { memcpy(f, file, flen); f[flen] = 0; *filename = f; p5_cur_filename = f; } }
+}
+
 static int p5_synfail(Potion *P, int line, const char *msg, const char *file, int eof) {
   if (p5_soft_parse && p5_soft_parse == p5_parse_depth) { p5_soft_failed = 1; return 1; } /* a module of use/require: p5_use_module drops it */
   return potion_send(P->lobby, potion_str(P, "p5synfail"), potion_str(P, msg), PN_NUM(line),
@@ -10835,7 +10842,9 @@ sep = semi (pod | space | comment | semi)*
 pod = end-of-line '=' [a-zA-Z]
       (!(end-of-line '=cut') (end-of-line | utf8))*
       (end-of-line '=cut' (!end-of-line utf8)*)?
-comment	= '#' (!end-of-line utf8)*
+comment	= &{ G->pos == 0 || G->buf[G->pos - 1] == '\n' } '#' [ \t]* "line" [ \t]+ < [0-9]+ > [ \t]* { p5_line_directive(G, yytext, NULL, 0) }
+          ( '"' < [^"\n]+ > '"' { p5_line_directive(G, NULL, yytext, yyleng) } | < [^ \t\r\n]+ > { p5_line_directive(G, NULL, yytext, yyleng) } )? [ \t]* &end-of-line   # #line 3 "file": perl's line directive
+        | '#' (!end-of-line utf8)*
 # PSXSPC
 # \240 U+A0 NO-BREAK SPACE
 # \205 U+85 NEL
