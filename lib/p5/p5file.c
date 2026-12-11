@@ -482,6 +482,32 @@ static PN p5_readline1(Potion *P, PN cl, PN self) {
   }
 }
 
+/* handle => its name in ", <NAME> line N" of die/warn messages (open(TARGET, ..), p5_fh_label in the parser) */
+static PN p5_fh_labels;
+/**\memberof Lobby
+  p5fhlabel(FH, NAME): the result of open, named NAME; FH */
+static PN p5_fhlabel(Potion *P, PN cl, PN self, PN fh, PN name) {
+  if (PN_IS_PTR(fh) && PN_VTYPE(fh) == PN_TFILE && PN_IS_STR(name)) potion_table_put(P, PN_NIL, p5_fh_labels, fh, name);
+  return fh;
+}
+/* ", <NAME> line N" of the last handle read while its $. is not 0 (a die/warn message ends with it), else nil */
+PN p5_lastfh_suffix(Potion *P) {
+  PN fh = potion_send(P->lobby, PN_STR("*^LASTFH")), name;
+  struct PNFile *f;
+  long n;
+  char buf[128];
+  if (!(PN_IS_PTR(fh) && PN_VTYPE(fh) == PN_TFILE)) return PN_NIL;
+  f = (struct PNFile *)fh;
+  if (f->fd < 0 || f->fd >= p5nbufs || (n = p5bufs[f->fd].lines) <= 0) return PN_NIL;
+  name = potion_table_at(P, PN_NIL, p5_fh_labels, fh);
+  if (!PN_IS_STR(name)) {
+    if (f->fd != 0) return PN_NIL;
+    name = PN_STR("STDIN");
+  }
+  snprintf(buf, sizeof buf, ", <%.*s> line %ld", (int)(PN_STR_LEN(name) > 80 ? 80 : PN_STR_LEN(name)), PN_STR_PTR(name), n);
+  return potion_str(P, buf);
+}
+
 /* p5_readline1 and the line counter $. of that handle */
 static long p5_argv_lines;
 static PN p5_readline(Potion *P, PN cl, PN self) {
@@ -1248,6 +1274,9 @@ void p5_file_init(Potion *P) {
   PN file_vt = PN_VTABLE(PN_TFILE);
   potion_method(P->lobby, "p5open2", p5_open2, "spec=o");
   potion_method(P->lobby, "p5open3", p5_open3, "mode=o,path=o");
+  potion_gc_root(P, &p5_fh_labels);
+  p5_fh_labels = potion_table_empty(P);
+  potion_method(P->lobby, "p5fhlabel", p5_fhlabel, "fh=o,name=o");
   potion_method(file_vt, "p5readline", p5_readline, 0);
   potion_method(file_vt, "p5readall", p5_read_all, 0);
   potion_method(file_vt, "p5eof", p5_eof, 0);

@@ -163,6 +163,11 @@ static PN p5_glob_say(Potion *P, PN cl, PN self, PN str) {
   return potion_send(fh, PN_STR("p5say"), str);
 }
 
+static PN p5_glob_readline(Potion *P, PN cl, PN self) {
+  PN fh = p5_glob_io(P, self);
+  if (fh == PN_NIL || !PN_IS_PTR(fh) || PN_VTYPE(fh) != PN_TFILE) return PN_NIL;
+  return potion_send(fh, PN_STR("p5readline"));
+}
 
 /* undef *NAME: the sub (and the scalar/array/hash slots) of the glob are gone */
 static PN p5_globundef(Potion *P, PN cl, PN self, PN name, PN pkg) {
@@ -187,6 +192,7 @@ void p5_glob_init(Potion *P) {
   potion_method(p5_glob_vt, "p5callv", p5_glob_callv, "args=o");
   potion_method(p5_glob_vt, "p5print", p5_glob_print, "str=o");
   potion_method(p5_glob_vt, "p5say", p5_glob_say, "str=o");
+  potion_method(p5_glob_vt, "p5readline", p5_glob_readline, 0);
   potion_method(P->lobby, "p5glob", p5_glob_new, "name=o,pkg=o");
   potion_method(P->lobby, "p5globset", p5_globset, "name=o,pkg=o,v=o");
   potion_method(P->lobby, "p5globsetall", p5_globsetall, "names=o,pkg=o,vals=o");

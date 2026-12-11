@@ -215,7 +215,7 @@ sub sw_w { print $_ }
 { $| = 1; $_ = 5; for (1, 2) { sw_w() } my $su = ""; my @sa = ("a", 9); for (@sa) { my $v; eval { $v = $_++ }; $su .= "[$v][$_]" } print "|$_|$su|"; local $_ = sub { "<@_>" }; print $_->(1, 2), "\n"; }   #=> 12|5|[a][b][9][10]|<1 2>
 my $dmi = 1; sub dmt { my $dmi = 7; $dmi } sub dmu { my $dmi = 5; my $dmi2 = $dmi; sub { $dmi = shift if @_; $dmi } }
 { dmt(); my $dmf = dmu(); my $dmg = dmu(); $dmf->(8); my @dmq; my $dmk = "1"; $dmq[$dmk] = 5; print "$dmi ", $dmf->(), $dmg->(), " ", scalar(@dmq), "$dmq[1]\n"; }   #=> 1 85 25
-{ my $shx = 10; { my $shx = $shx + 1; print "$shx "; } my @shc; for my $shx (1, 2) { push @shc, sub { $shx } } print "$shx ", $shc[0]->(), $shc[1]->(), " "; my $shh = "y"; sub shrd { open(my $h, "<", \$shh); my $l = <$h>; return $l; } print shrd(), "\n"; }   #=> 11 10 12 y
+{ my $shx = 10; { my $shx = $shx + 1; print "$shx "; } my @shc; for my $shx (1, 2) { push @shc, sub { $shx } } print "$shx ", $shc[0]->(), $shc[1]->(), " "; my $shh = "y"; sub shrd { open(my $h, "<", \$shh); my $l = <$h>; close $h; return $l; } print shrd(), "\n"; }   #=> 11 10 12 y
 { package OvFt; use overload fallback => 1, -X => sub { "-$_[1]" }; }
 { my %fk = (-X => 1, -foo => 2); my $oft = bless [], "OvFt"; print join(",", sort keys %fk), " ", -r $oft, " ", eval("-r -w \$oft"), " [", -s "/dev/null", "]\n"; }   #=> -X,-foo -r -r [0]
 sub srt_bk { $a lt $b ? 1 : $a gt $b ? -1 : 0 }
@@ -320,3 +320,5 @@ sub cas_f { join(",", @_) }
 { local $_ = "abcdef\n"; my @glx = m/./g; my $glp = $`; my @gly = ("a1b2" =~ /(\d)/g); print "$glp $1\n"; }   #=> abcde 2
 our $olf = "orig"; my $olfile = "/tmp/p2_openlocal_$$"; my $olb;
 { open(local $olf, "+>", $olfile) or die; print $olf "SomeData\n"; seek($olf, 0, 0); $olb = <$olf>; close $olf; } unlink $olfile; chomp $olb; print "$olb $olf\n";   #=> SomeData orig
+{ my $fhn = "/tmp/p2_fhlabel_$$"; open(my $fhw, ">", $fhn) or die; print $fhw "a\nb\n"; close $fhw; our @fhla; open($fhla[0], "<", $fhn) or die; my $fhl = readline($fhla[0]); eval { die "fhm" }; my $e1 = $@; close $fhla[0]; eval { die "fhm" }; unlink $fhn; print $e1 =~ /, <\$fhla\[\.\.\.\]> line 1\.$/ ? "label " : "nolabel ", $@ =~ /fhm at .* line \d+\.$/ ? "closed\n" : "?\n"; }   #=> label closed
+{ my $shv = 1; sub shpar { $shv = shift; } shpar(5); our $shg; sub shpar2 { $shg = shift; } shpar2(6); local $SIG{__WARN__} = sub { $@ = shift }; warn "shw\n"; print "$shv $shg $@"; }   #=> 5 6 shw

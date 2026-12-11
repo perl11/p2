@@ -1229,7 +1229,9 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
 - **`eval`/`die`:** `eval { BLOCK }` (setjmp frame in `potion_p5_eval`,
   `core/objmodel.c`) returns the block value; `die`/`warn` are lobby
   methods, `$@` is a lobby global; an uncaught `die` exits 255. `die`/`warn` without a trailing newline say ` at FILE line N.` (the line of the statement: a statement that mentions them
-  starts with `p5setloc`, `p5_with_loc`; no `, <FH> line M`). An `eval "string"` with a
+  starts with `p5setloc`, `p5_with_loc`), then `, <NAME> line M` while the last handle read has `$.` > 0 (`p5_lastfh_suffix`,
+  the name from the open target: `FH`, `$fh`, `$a[...]`, `$h{...}`, `p5fhlabel`; `close` resets it). Divergence: a lexical handle
+  is never closed by its scope end (no refcounts), so its suffix stays where perl has none; `chunk` for a non-"\n" `$/` is missing. An `eval "string"` with a
   COMPILE error (parse ok, the compiler rejected the AST) sets `$@` too: `potion_syntax_error`
   calls the `P->syntax_error_hook` field before the fatal exit, `p5_syntax_error_hook` (p5eval.c,
   registered in `p5_eval_init`) longjmps to the eval frame with the message in `$@`; outside an

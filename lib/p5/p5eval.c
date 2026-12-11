@@ -267,8 +267,10 @@ static PN p5_hook_source(Potion *P, PN r) {
   struct { char *b; size_t n, cap; } o = { NULL, 0, 0 };
   PN code;
   if (PN_IS_PTR(first) && PN_VTYPE(first) == PN_TFILE) {
+    PN last = potion_send(P->lobby, PN_STR("*^LASTFH")); /* the source read is no readline of the program: no ", <$fh> line N" */
     PN lines = potion_send(first, PN_STR("p5readall"));
     PN_SIZE k;
+    potion_define_global(P, PN_STR("*^LASTFH"), last);
     for (k = 0; PN_IS_TUPLE(lines) && k < PN_TUPLE_LEN(lines); k++) {
       PN s = PN_TUPLE_AT(lines, k);
       if (!PN_IS_STR(s)) continue;
@@ -515,13 +517,16 @@ static PN p5_locmsg(Potion *P, PN msg, const char *dflt) {
   /* strdup: PN_STR_PTR() gives a char* into a GC string; potion_str_format() measures,
    * then allocates (a GC may run), which moves text/p5_locfile and dangles the raw char*
    * on the second vsnprintf pass. The C-malloc'd copies survive the collection. */
+  PN sfx = p5_lastfh_suffix(P); /* ", <$fh> line 3" */
+  char *x = strdup(PN_IS_STR(sfx) ? PN_STR_PTR(sfx) : "");
   char *t = strdup(PN_STR_PTR(text));
   char *f = PN_IS_STR(p5_locfile) ? strdup(PN_STR_PTR(p5_locfile)) : NULL;
   if (f && p5_locline > 0)
-    full = potion_str_format(P, "%s at %s line %ld.\n", t, f, p5_locline);
+    full = potion_str_format(P, "%s at %s line %ld%s.\n", t, f, p5_locline, x);
   else
     full = potion_str_format(P, "%s\n", t);
   free(t);
+  free(x);
   if (f) free(f);
   return potion_str2(P, PN_STR_PTR(full), PN_STR_LEN(full)); /* interned: p5 'eq' compares identities */
 }

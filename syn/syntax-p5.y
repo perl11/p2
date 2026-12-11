@@ -4640,6 +4640,10 @@ static PN p5_shift_stmt(Potion *P, PN st) {
     PN_NIL, 0, PN_NIL);
   if (!potion_ast_match(P, pat, st, caps, PN_AST_PEEL) || !PN_IS_STR(caps[0]) || PN_STR_PTR(caps[0])[0] != '$' || p5_is_session(caps[0]))
     return PN_NIL;
+  while (PN_IS_PTR(st) && PN_VTYPE(st) == PN_TSOURCE && PN_PART(st) == AST_EXPR && PN_IS_TUPLE(PN_S(st, 0)) && PN_TUPLE_LEN(PN_S(st, 0)) == 1)
+    st = PN_TUPLE_AT(PN_S(st, 0), 0);
+  if (!(PN_IS_PTR(st) && PN_VTYPE(st) == PN_TSOURCE && PN_PART(st) == AST_ASSIGN && (PN)PN_SRC(st)->a[2] == PN_NUM(2))) /* p5_decl_mark */
+    return PN_NIL; /* $x = shift without my assigns an outer variable ($@, our $y, a file lexical): no parameter */
   return caps[0];
 }
 
@@ -7553,6 +7557,26 @@ static int p5_fh_note(const char *s) {
   return 1;
 }
 
+/* the name perl gives the handle of open(TARGET, ..) in ", <NAME> line N" of die/warn: FH, $f, $a[...], $h{...}; nil if none */
+static PN p5_fh_label(Potion *P, PN t) {
+  const char *n;
+  long len;
+  char buf[80];
+  while (PN_IS_PTR(t) && PN_VTYPE(t) == PN_TSOURCE && PN_PART(t) == AST_EXPR && PN_IS_TUPLE(PN_S(t, 0)) && PN_TUPLE_LEN(PN_S(t, 0)) == 1)
+    t = PN_TUPLE_AT(PN_S(t, 0), 0);
+  if (!(PN_IS_PTR(t) && PN_VTYPE(t) == PN_TSOURCE && PN_PART(t) == AST_MSG && PN_IS_STR(PN_S(t, 0)))) return PN_NIL;
+  n = PN_STR_PTR(PN_S(t, 0)); len = PN_STR_LEN(PN_S(t, 0));
+  if (len < 2 || len > 60 || !strchr("$@%*", n[0])) return PN_NIL;
+  if (!strncmp(n + 1, "main::", 6)) { snprintf(buf, sizeof buf, "%c%s", n[0], n + 7); n = buf; }
+  else { memcpy(buf, n, len + 1); n = buf; }
+  if (n[0] == '*') return PN_S(t, 1) == PN_NIL ? potion_str(P, n + 1) : PN_NIL;
+  if (PN_S(t, 1) == PN_NIL) return n[0] == '$' ? potion_str(P, n) : PN_NIL;
+  if (n[0] == '$') return PN_NIL;
+  { char e[80];
+    snprintf(e, sizeof e, "$%s%s", n + 1, n[0] == '@' ? "[...]" : "{...}");
+    return potion_str(P, e); }
+}
+
 /* open(FH, MODE, PATH) / open(FH, "<PATH"): FH = p5open3(MODE, PATH) / p5open2(SPEC) */
 static PN p5_open(Potion *P, long lineno, PN line, PN target, PN args) {
   long n = PN_TUPLE_LEN(args);
@@ -7573,6 +7597,11 @@ static PN p5_open(Potion *P, long lineno, PN line, PN target, PN args) {
   call = potion_source(P, AST_EXPR,
            PN_TUP(potion_source(P, AST_MSG, PN_STR(n == 1 ? "p5open2" : "p5open3"), lst, PN_NIL, lineno, line)),
            PN_NIL, PN_NIL, lineno, line);
+  { PN lb = p5_fh_label(P, target);
+    if (lb != PN_NIL)
+      call = potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5fhlabel"),
+               potion_source(P, AST_LIST, PN_PUSH(PN_TUP(call), potion_source(P, AST_VALUE, lb, PN_NIL, PN_NIL, lineno, line)),
+                             PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line); }
   /* an EXPR: a bare assignment as a call argument (ok(open(my $fh, ..))) is lost */
   return potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_ASSIGN, target, call, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
 }
@@ -9833,7 +9862,8 @@ selfh = !("undef" !utfw) < [A-Za-z_] [A-Za-z0-9_]* ('::' [A-Za-z_] [A-Za-z0-9_]*
 fhval = fhname | scalar
 fhfn = "fileno" { $$ = PN_STR("fileno") } | "getc" { $$ = PN_STR("getc") }
 dirop = "readdir" { $$ = PN_STR("p5readdir") } | "closedir" { $$ = PN_STR("p5closedir") } | "rewinddir" { $$ = PN_STR("p5rewinddir") }
-fhtarget = MY i:scalar { $$ = i } | OUR { p5_in_our = 1; } i:scalar { p5_in_our = 0; $$ = i } | i:scalar { $$ = i }
+fhtarget = i:listel &(- (comma | fatcomma)) { $$ = i } | i:hashel &(- (comma | fatcomma)) { $$ = i }   # open($fh[0], ..) / open($h{k}, ..)
+         | MY i:scalar { $$ = i } | OUR { p5_in_our = 1; } i:scalar { p5_in_our = 0; $$ = i } | i:scalar { $$ = i }
          | LOCAL i:scalar { p5_local_note_of(P, i); $$ = i }   # open(local $f, ..): the global, restored at the block end
          | &( < [A-Za-z_] [A-Za-z0-9_]* ('::' [A-Za-z_] [A-Za-z0-9_]*)* > &{ p5_fh_note(yytext) } ) fhname
          | ['"] < [A-Za-z0-9_]+ ('::' [A-Za-z0-9_]+)* > ['"] - &comma   # open "12", ..: a string names the handle
@@ -9848,8 +9878,13 @@ fhprint = i:fhidup &(space+ ([\"'$@\\(] | !(("if" | "unless" | "for" | "foreach"
 readline = '<>' - { $$ = PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5argvread"), PN_AST(LIST, PN_TUP(PN_AST(MSG, PN_STR("@ARGV"))))))) }
         | '<' h:fhval '>' -
         { $$ = PN_AST(EXPR, PN_PUSH(PN_TUP(h), PN_AST(MSG, PN_STR("p5readline")))) }
+        | "readline" !utfw - ( list-start - h:rlarg - list-end | h:rlarg ) -   # readline(FH) / readline(*FH) / readline($fh)
+        { $$ = PN_AST(EXPR, PN_PUSH(PN_TUP(h), PN_AST(MSG, PN_STR("p5readline")))) }
         | '<' < [-A-Za-z0-9_./~*?\[\]{}, ]+ > '>' &{ p5_globchars(yytext) } -   # <*.c> / <op/*> / <a b>: a file glob
         { $$ = PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("glob"), PN_AST(LIST, PN_TUP(PN_AST(VALUE, PN_STRN(yytext, yyleng))))))) }
+rlarg = '*' i:fhid - { $$ = PN_AST(MSG, PN_STRCAT("*", PN_STR_PTR(i))) }
+      | i:fhidup - &(list-end | sep | '}' | ')' | ';') { $$ = PN_AST(MSG, PN_STRCAT("*", PN_STR_PTR(i))) }
+      | e:eqs { $$ = e }
 local-mark = '' { p5_local_blockstart(P); }
 repl-mark = '' { if (p5_repl) p5_local_blockstart(P); }   # the input of p2 -d is one scope: `local` is restored at its end
 # `{ ... }` bodies of if/while/sub/do/eval/...: a block, never an anonymous hash, so a list may end it without a semicolon
