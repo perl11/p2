@@ -504,7 +504,9 @@ PN p5_lastfh_suffix(Potion *P) {
     if (f->fd != 0) return PN_NIL;
     name = PN_STR("STDIN");
   }
-  snprintf(buf, sizeof buf, ", <%.*s> line %ld", (int)(PN_STR_LEN(name) > 80 ? 80 : PN_STR_LEN(name)), PN_STR_PTR(name), n);
+  { PN rs = potion_send(P->lobby, PN_STR("$/")); /* perl says chunk when $/ is not "\n" */
+    int chunk = !(PN_IS_STR(rs) && PN_STR_LEN(rs) == 1 && PN_STR_PTR(rs)[0] == '\n');
+    snprintf(buf, sizeof buf, ", <%.*s> %s %ld", (int)(PN_STR_LEN(name) > 80 ? 80 : PN_STR_LEN(name)), PN_STR_PTR(name), chunk ? "chunk" : "line", n); }
   return potion_str(P, buf);
 }
 

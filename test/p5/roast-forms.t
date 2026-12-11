@@ -370,3 +370,4 @@ sub LTQ::TIESCALAR { bless [], "LTQ" } sub LTQ::FETCH { "F" } sub LTQ::STORE {}
 { use utf8; my $qm = quotemeta("a.\x{263A}\x{D7}\x{D8}"); print length($qm), " ", ($qm eq "a\\.\\\x{263A}\\\x{D7}\x{D8}" ? "ok" : "no"), "\n"; }   #=> 8 ok
 { my $fa = "HeLLo.*"; print "\F$fa\E|", (defined(lc(undef)) ? 1 : 0), uc(5), CORE::fc("AB"), "\n"; }   #=> hello.*|15ab
 { use feature "state"; my @sr = map { state $sx = $_; } qw(a b c); my $sf = sub { state $sy = shift; }; print "@sr ", $sf->(1), $sf->(2), "\n"; }   #=> a a a 11
+{ my $cw; local $SIG{__WARN__} = sub { $cw = shift }; open(my $cf, "<", $0); my $cl = <$cf>; { local $/ = undef; warn "w"; } print $cw =~ /, <\$cf> chunk 1\.$/ ? "ok" : "no:$cw", "\n"; close $cf; }   #=> ok
