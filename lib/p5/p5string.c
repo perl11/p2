@@ -868,9 +868,15 @@ static PN p5_matchpos(Potion *P, PN cl, PN self, PN pattern, PN key) {
   return PN_IS_TUPLE(rec) ? PN_TRUE : PN_FALSE;
 }
 /* pos($s): the character position after the last /g match, undef if none (KEY is "$s") */
+static PN p5_subst_subj = PN_NIL; /* while the replacement of an s///e runs: the subject and the match start (pos) */
+static long p5_subst_at = -1;
 static PN p5_pos(Potion *P, PN cl, PN self, PN key, PN subject) {
   PN s = p5_tostr(P, subject), e;
-  long off = p5_pos_of(P, key, s);
+  long off;
+  if (p5_subst_subj != PN_NIL && PN_IS_STR(s) && (s == p5_subst_subj || (PN_STR_LEN(s) == PN_STR_LEN(p5_subst_subj) &&
+      !memcmp(PN_STR_PTR(s), PN_STR_PTR(p5_subst_subj), PN_STR_LEN(s)))))
+    return PN_NUM(p5_chars(PN_STR_PTR(s), 0, p5_subst_at));
+  off = p5_pos_of(P, key, s);
   if (off < 0) return PN_NIL;
   e = potion_table_at(P, PN_NIL, p5_postab(P), key);
   if (PN_TUPLE_LEN(e) > 3) return PN_TUPLE_AT(e, 3);
@@ -959,7 +965,12 @@ static PN p5_substf(Potion *P, PN cl, PN self, PN pattern, PN closure, PN global
     long start, end;
     if (!PN_IS_TUPLE(rec)) break;
     start = PN_INT(PN_TUPLE_AT(rec, 0)); end = PN_INT(PN_TUPLE_AT(rec, 1));
-    r = p5_tostr(P, PN_CLOSURE_CALL2(P, closure, P->lobby, PN_NIL));
+    { PN osubj = p5_subst_subj; long oat = p5_subst_at;
+      static int rooted;
+      if (!rooted) { potion_gc_root(P, &p5_subst_subj); rooted = 1; }
+      p5_subst_subj = subject; p5_subst_at = start;
+      r = p5_tostr(P, PN_CLOSURE_CALL2(P, closure, P->lobby, PN_NIL));
+      p5_subst_subj = osubj; p5_subst_at = oat; }
     P5_APPEND(src + last, start - last);
     P5_APPEND(PN_STR_PTR(r), PN_STR_LEN(r));
     last = end; count++;

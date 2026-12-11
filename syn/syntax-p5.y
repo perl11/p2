@@ -7132,7 +7132,8 @@ static PN p5_subst(Potion *P, long lineno, PN subject, PN pat, PN repl, int glob
         if (!b) potion_allocation_error();
         b[o++] = '"';
         for (k = 0; k < rl; k++) {
-          if (r[k] == '\\' && k + 1 < rl && r[k + 1] >= '1' && r[k + 1] <= '9') { /* \1 in a replacement is $1 (perl), not chr(1) */
+          if (r[k] == '\\' && k + 1 < rl && r[k + 1] >= '1' && r[k + 1] <= '9' && !(k + 2 < rl && isdigit((unsigned char)r[k + 2]))) {
+            /* \1 in a replacement is $1 (perl), not chr(1); \101 is octal */
             b[o++] = '$'; b[o++] = r[++k];
           }
           else if (r[k] == '\\' && k + 1 < rl) { b[o++] = r[k]; b[o++] = r[++k]; }

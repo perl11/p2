@@ -355,3 +355,4 @@ print "[", prototype(\&ptra), "] ", prototype(\&ptrb), " ", (prototype(\&ptrc) /
 sub cl11 { my @s = caller(0); scalar @s } print cl11(), " ", eval q< my @s = caller(0); return scalar @s; >, "\n";   #=> 11 11
 { package BlF; sub mk { bless {} } } { my $bo = bless [], ""; my $be = eval { bless {}, $bo } ? "" : "die"; print ref(bless []), " ", ref(BlF::mk()), " ", ref($bo), " $be\n"; }   #=> main BlF main die
 { my (%sh, $sx); my $c1 = scalar(%sh = (1,2,1,3,1,5)); my $c2 = scalar(($sx,%sh) = (0,1,2,3)); print "$c1 $c2 $sx ", join(",", map {"$_=" . ($sh{$_} // "u")} sort keys %sh), " ", scalar(%sh = (1..3)), "\n"; }   #=> 6 4 0 1=2,3=u 3
+{ local $_ = "aXbX"; s/X/pos/ge; my $so = "ab"; $so =~ s/(a)/\101\1/; print "$_ $so\n"; }   #=> a1b3 Aab
