@@ -1150,7 +1150,7 @@ static PN p5_dq_group(Potion *P, long lineno, PN out, PN_SIZE start, int kind, i
   for (i = start; i < PN_TUPLE_LEN(out); i++)
     acc = acc == PN_NIL ? PN_TUPLE_AT(out, i) : p5_cat2(P, lineno, P->line, acc, PN_TUPLE_AT(out, i));
   if (acc == PN_NIL) return res;
-  acc = potion_source(P, AST_EXPR, PN_PUSH(PN_TUP(acc), potion_source(P, AST_MSG, PN_STR(kind == 'Q' ? "quotemeta" : kind == 'U' ? "uc" : "lc"),
+  acc = potion_source(P, AST_EXPR, PN_PUSH(PN_TUP(acc), potion_source(P, AST_MSG, PN_STR(kind == 'Q' ? "quotemeta" : kind == 'U' ? "uc" : kind == 'F' ? "p5fold" : "lc"),
                       PN_NIL, PN_NIL, lineno, P->line)), PN_NIL, PN_NIL, lineno, P->line);
   if (one) /* \u\L...: the first letter of the group's result */
     acc = potion_source(P, AST_EXPR, PN_PUSH(PN_TUP(acc), potion_source(P, AST_MSG, PN_STR(one == 'u' ? "ucfirst" : "lcfirst"), PN_NIL, PN_NIL, lineno, P->line)), PN_NIL, PN_NIL, lineno, P->line);
@@ -1184,7 +1184,7 @@ static PN p5_dq_finish(Potion *P, long lineno) {
       if (c == 'E') {
         if (sp > 0) { sp--; out = p5_dq_group(P, lineno, out, starts[sp], kinds[sp], gone[sp]); }
       } else if (c) {
-        if (c == 'U' || c == 'L') { /* \L\u is \u\L (perl swaps them); empty pieces between them do not count */
+        if (c == 'U' || c == 'L' || c == 'F') { /* \L\u is \u\L (perl swaps them); empty pieces between them do not count */
           int j = i + 1, c2 = 0;
           while (j < (int)PN_TUPLE_LEN(items)) {
             PN nx = PN_TUPLE_AT(items, j);
@@ -1194,7 +1194,7 @@ static PN p5_dq_finish(Potion *P, long lineno) {
           }
           if (c2 == 'u' || c2 == 'l') { one = c2; i = j; }
         }
-        if ((c == 'U' || c == 'L') && sp > 0 && (kinds[sp - 1] == 'U' || kinds[sp - 1] == 'L')) { sp--; out = p5_dq_group(P, lineno, out, starts[sp], kinds[sp], gone[sp]); }
+        if ((c == 'U' || c == 'L' || c == 'F') && sp > 0 && (kinds[sp - 1] == 'U' || kinds[sp - 1] == 'L' || kinds[sp - 1] == 'F')) { sp--; out = p5_dq_group(P, lineno, out, starts[sp], kinds[sp], gone[sp]); }
         if (sp < 16) { kinds[sp] = (char)c; gone[sp] = (char)one; one = 0; starts[sp] = PN_TUPLE_LEN(out); sp++; }
       } else out = PN_PUSH(out, it);
     }
@@ -10182,7 +10182,8 @@ method = v:methlhs - st:methstep
            $$ = v = nw != PN_NIL ? PN_TUP(nw) : p5_meth_step(P, PN_TUPIF(p5_meth_recv(P, v)), st) }
          ( - st2:methstep { $$ = v = p5_meth_step(P, v, st2) } )*
 
-name = "main::" !':' m:qid - !'::' { $$ = PN_AST(MSG, m) }   # main::f(..): main-package subs are registered unqualified
+name = "CORE::" < ("fc" | "lcfirst" | "ucfirst" | "lc" | "uc") > !utfw - { $$ = PN_AST(MSG, PN_STRN(yytext, yyleng)) }   # CORE::fc(..): the builtin
+     | "main::" !':' m:qid - !'::' { $$ = PN_AST(MSG, m) }   # main::f(..): main-package subs are registered unqualified
     | !keyword !('v' [0-9]+ ('.' [0-9] | !utfw !(- '=>'))) m:qid -      { $$ = PN_AST(MSG, m) }   # v5.10: a v-string, not the call v5 .10
     | "::" !':' m:qid -     { $$ = PN_AST(MSG, m) }  # ::name is main::name; main-package subs are registered unqualified, so the plain name (a current-package sub of the same name, if any, still wins via p5_qualify_call)
      # &foo(...) / &foo: a call of the sub foo (subs are defined without the sigil)
@@ -10769,7 +10770,7 @@ escx        = esc 'x' '{' < (!'}' utf8)* > '}'  { p5_put_numbrace(P, yytext, yyl
             | esc 'c' '\\' '\\'          { p5_put_cp(P, 28) }
             | esc 'c' < [@A-Za-z\[\\\]^_?] > { p5_put_cp(P, yytext[0] == '?' ? 127 : (toupper((unsigned char)yytext[0]) ^ 64)) }
 # \Q \U \L \E: a marker piece, p5_dq_join wraps the pieces up to the \E in quotemeta/uc/lc
-escm = esc < [QULEul] > {
+escm = esc < [QULEFul] > {
   char mk[2] = { 1, yytext[0] };
   P->dqpieces = PN_PUSH(P->dqpieces, PN_AST(VALUE, potion_bytes_string(P, PN_NIL, (PN)P->pbuf)));
   P->dqpieces = PN_PUSH(P->dqpieces, PN_AST(VALUE, PN_STRN(mk, 2)));

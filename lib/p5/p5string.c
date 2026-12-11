@@ -64,6 +64,11 @@ static PN p5_uc(Potion *P, PN cl, PN self) { return p5_case(P, self, P5C_UPPER, 
 static PN p5_lc(Potion *P, PN cl, PN self) { return p5_case(P, self, P5C_LOWER, 0); }
 static PN p5_ucfirst(Potion *P, PN cl, PN self) { return p5_case(P, self, P5C_TITLE, 1); }
 static PN p5_lcfirst(Potion *P, PN cl, PN self) { return p5_case(P, self, P5C_LOWER, 1); }
+static PN p5_uc_any(Potion *P, PN cl, PN self) { PN s = p5_tostr(P, self); return p5_case(P, PN_IS_STR(s) ? s : PN_STR(""), P5C_UPPER, 0); }
+static PN p5_lc_any(Potion *P, PN cl, PN self) { PN s = p5_tostr(P, self); return p5_lc(P, cl, PN_IS_STR(s) ? s : PN_STR("")); }
+static PN p5_ucfirst_any(Potion *P, PN cl, PN self) { PN s = p5_tostr(P, self); return p5_ucfirst(P, cl, PN_IS_STR(s) ? s : PN_STR("")); }
+static PN p5_lcfirst_any(Potion *P, PN cl, PN self) { PN s = p5_tostr(P, self); return p5_lcfirst(P, cl, PN_IS_STR(s) ? s : PN_STR("")); }
+static PN p5_fold_any(Potion *P, PN cl, PN self) { PN s = p5_tostr(P, self); return p5_case(P, PN_IS_STR(s) ? s : PN_STR(""), P5C_FOLD, 0); } /* "\F..": fc */
 static PN p5_fc(Potion *P, PN cl, PN self, PN s) { s = p5_tostr(P, s); return PN_IS_STR(s) ? p5_case(P, s, P5C_FOLD, 0) : PN_STR(""); }
 
 /* ref($x): "ARRAY" (tuple), "HASH" (table), "CODE" (closure), "GLOB" (file handle), "" otherwise.
@@ -1480,6 +1485,16 @@ void p5_string_init(Potion *P) {
   potion_method(P->lobby, "p5trcount", p5_trcount, 0);
   potion_method(str_vt, "p5chomp", p5_chomp, 0);
   potion_method(str_vt, "p5chop", p5_chop, 0);
+  { /* uc(undef) is "", uc(5) is "5" */
+    PN ov[4] = { PN_VTABLE(PN_TNIL), PN_VTABLE(PN_TNUMBER), PN_VTABLE(PN_TINTEGER), PN_VTABLE(PN_TDOUBLE) };
+    int vi;
+    for (vi = 0; vi < 4; vi++) {
+      potion_method(ov[vi], "uc", p5_uc_any, 0); potion_method(ov[vi], "lc", p5_lc_any, 0);
+      potion_method(ov[vi], "ucfirst", p5_ucfirst_any, 0); potion_method(ov[vi], "lcfirst", p5_lcfirst_any, 0);
+      potion_method(ov[vi], "p5fold", p5_fold_any, 0);
+    }
+    potion_method(str_vt, "p5fold", p5_fold_any, 0);
+  }
   potion_method(str_vt, "uc", p5_uc, 0);
   potion_method(str_vt, "lc", p5_lc, 0);
   potion_method(str_vt, "ucfirst", p5_ucfirst, 0);
