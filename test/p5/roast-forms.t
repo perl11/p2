@@ -340,3 +340,4 @@ sub cgab { my $h = sub { ++$b }; $b = 7; $h->(); my $q = qr/(?{++$b})/; "x" =~ $
 { our $rrx = $^R = 67; "foot" =~ /foo(?{$rrx = 12; 75})[t]/; my $rr1 = $^R; $^R = 67; "foot" =~ /foo(?{$rrx = 13; 75})[xy]/; print "$rr1 $^R $rrx\n"; }   #=> 75 67 13
 { package RxPkg; our $rxc = 2; $::rxc = 3; "" =~ /(?{ $rxc = 4 })/; print "$rxc $::rxc\n"; }   #=> 4 3
 { our ($pcf, $pcb); my $pcs = "abcde"; my $pcm = $pcs =~ /b(?{$pcf = $_; $pcb = pos})c/ ? 1 : 0; print "$pcm $pcf $pcb ", (defined pos($pcs) ? "d" : "u"), "\n"; }   #=> 1 abcde 2 u
+{ my $gps = 'abcde'; pos $gps = 2; my $gp1 = $gps =~ /\G../ ? $& : "-"; my $gp2 = $gps =~ /.\G./ ? $& : "-"; print $gps =~ /^\G/ ? 1 : 0, $gps =~ /^.\G/ ? 1 : 0, $gps =~ /^..\G/ ? 1 : 0, " $gp1 $gp2\n"; }   #=> 001 cd bc

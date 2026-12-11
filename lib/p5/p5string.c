@@ -842,7 +842,27 @@ static PN p5_matchg(Potion *P, PN cl, PN self, PN pattern, PN key, PN keep) {
 static PN p5_matchpos(Potion *P, PN cl, PN self, PN pattern, PN key) {
   PN subject = p5_tostr(P, self), rec;
   long off = PN_IS_STR(key) && PN_STR_LEN(key) ? p5_pos_of(P, key, subject) : -1; /* "": no variable */
-  rec = potion_send(subject, potion_str(P, "match_at"), p5_rx_empty(pattern), PN_NUM(off > 0 ? off : 0));
+  pattern = p5_rx_empty(pattern);
+  if (PN_IS_STR(pattern)) { /* \G is pos: a lookbehind of that many characters from the start (also after other items,
+                               /^..\G/, /.\G./), the match starts at 0 */
+    const char *p = PN_STR_PTR(pattern);
+    size_t n = PN_STR_LEN(pattern), i, k = 0;
+    char *buf = malloc(n * 24 + 64), rep[48]; /* a \\G (2 bytes) becomes at most 40 */
+    long chars = off > 0 ? p5_chars(PN_STR_PTR(subject), 0, off) : 0;
+    int rl = chars > 0 ? snprintf(rep, sizeof rep, "(?<=\\A(?s:.{%ld}))", chars) : snprintf(rep, sizeof rep, "\\A");
+    if (!buf) potion_allocation_error();
+    for (i = 0; i < n; i++) {
+      if (p[i] == '\\' && i + 1 < n) {
+        if (p[i + 1] == 'G') { memcpy(buf + k, rep, rl); k += rl; i++; continue; }
+        buf[k++] = p[i++];
+      }
+      buf[k++] = p[i];
+    }
+    { PN np = potion_str2(P, buf, k); free(buf);
+      rec = potion_send(subject, potion_str(P, "match_at"), np, PN_NUM(0));
+      return PN_IS_TUPLE(rec) ? PN_TRUE : PN_FALSE; }
+  }
+  rec = potion_send(subject, potion_str(P, "match_at"), pattern, PN_NUM(off > 0 ? off : 0));
   return PN_IS_TUPLE(rec) ? PN_TRUE : PN_FALSE;
 }
 /* pos($s): the character position after the last /g match, undef if none (KEY is "$s") */
