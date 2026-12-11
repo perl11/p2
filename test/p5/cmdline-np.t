@@ -27,4 +27,8 @@ $r = `$^X -c $f 2>&1`;
 print join("|", sort split(/\n/, $r)), "\n";   #=> b1|b2|cmdline-np.tmp syntax OK
 $r = `printf 'x\\0y\\0' | $^X -0 -l -pe 1`;
 print length($r), "\n";                        #=> 4
+$r = `$^X -e '#!perl -G' 2>&1`; print $r;           #=> Unrecognized switch: -G  (-h will show valid options) at -e line 1.
+$r = `$^X -e '#!perl -l
+print 7'`; print "[$r]\n";                       #=> [7
+#=> ]
 unlink($f); unlink("$f.bak");

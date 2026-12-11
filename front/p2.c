@@ -749,11 +749,15 @@ int main(int argc, char *argv[]) {
     if (buf == PN_NIL) fn = argv[i++];
     for (; i < argc; i++) PN_PUSH(args, PN_STR(argv[i]));
     potion_define_global(P, PN_STR("@ARGV"), args);
-    if (buf == PN_NIL && fn && !sw.xskip) { /* #!/usr/bin/perl -n -l0: the switches of the script's first line */
-      FILE *fp = fopen(fn, "rb");
+    if (!sw.xskip && (buf != PN_NIL || fn)) { /* #!/usr/bin/perl -n -l0: the switches of the script's (or -e code's) first line */
+      FILE *fp = buf == PN_NIL ? fopen(fn, "rb") : NULL;
       char line[512];
-      if (fp) {
-        if (fgets(line, sizeof line, fp) && line[0] == '#' && line[1] == '!' && (strstr(line, "perl") || strstr(line, "p2"))) {
+      int got = 0;
+      if (buf != PN_NIL) { size_t ll = strcspn(PN_STR_PTR(buf), "\n"); if (ll > sizeof line - 2) ll = sizeof line - 2;
+                           memcpy(line, PN_STR_PTR(buf), ll); line[ll] = '\n'; line[ll + 1] = 0; got = 1; }
+      else if (fp) got = fgets(line, sizeof line, fp) != NULL;
+      if (got) {
+        if (line[0] == '#' && line[1] == '!' && (strstr(line, "perl") || strstr(line, "p2"))) {
           char *t = strpbrk(line, " \t"); /* after the interpreter path */
           int bad = 0;
           while (t && *t && !bad) {
@@ -764,6 +768,13 @@ int main(int argc, char *argv[]) {
             e = t + strcspn(t, " \t\r\n");
             last = *e == 0;
             *e = 0;
+            if (strcmp(t, "--") && t[1]) { /* perl's messages: these switches cannot be on the #! line, the others are unknown */
+              const char *where = buf != PN_NIL ? "-e" : fn;
+              if (strchr("efxESV", t[1])) { fprintf(stderr, "Can't emulate -%c on #! line at %s line 1.\n", t[1], where); rc = 255; goto END; }
+              if (t[1] == 'M' || t[1] == 'm') { fprintf(stderr, "Too late for \"-%c\" option at %s line 1.\n", t[1], where); rc = 255; goto END; }
+              if (t[1] == 'I' && t[2]) { potion_loader_insert(P, 0, potion_str(P, t + 2)); if (last) break; t = e + 1; continue; } /* #!perl -Idir */
+              if (!strchr("npawWXFl0siMmTtUuCdD", t[1])) { fprintf(stderr, "Unrecognized switch: %s  (-h will show valid options) at %s line 1.\n", t, where); rc = 255; goto END; }
+            }
             if (strcmp(t, "--")) {
               char *copy = strdup(t + 1), *r = p2_switches(P, copy, &sw, &bad); /* -e is not allowed there, and -F's text must live on */
               if (r) bad = 1;
@@ -774,7 +785,7 @@ int main(int argc, char *argv[]) {
             t = e + 1;
           }
         }
-        fclose(fp);
+        if (fp) fclose(fp);
       }
     }
     if (sw.sargs) { /* -s: the leading -name[=value] arguments up to -- or a non-switch are $name = value (or 1) */
