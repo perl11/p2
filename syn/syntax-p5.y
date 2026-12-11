@@ -1412,6 +1412,14 @@ static PN p5_list_assigns(Potion *P, PN items) {
   return items;
 }
 static PN p5_list_items(Potion *P, long lineno, PN line, PN items);
+/* the arguments of a call of NAME: an assignment is one (f($x = 5)), except for a sub with a signature, whose
+   calls take named arguments (p2) */
+static int p5_is_sigsub(const char *name, long len);
+static PN p5_call_assigns(Potion *P, PN name, PN items) {
+  PN nm = PN_S(name, 0);
+  if (PN_IS_STR(nm) && p5_is_sigsub(PN_STR_PTR(nm), PN_STR_LEN(nm))) return items;
+  return p5_list_assigns(P, items);
+}
 /* tie VAR, CLASS, LIST: VAR = p5tie(sigil, CLASS, [LIST]); the value is the tie object (p5tobj) */
 static PN p5_tie_ast(Potion *P, long lineno, PN line, PN var, PN cls, PN args) {
   PN name = PN_S(var, 0), kind, call, asg;
@@ -2383,12 +2391,25 @@ static const char *p5_proto_of(const char *name, long len) {
     if (!strncmp(p5_proto_names[i], name, len) && p5_proto_names[i][len] == 0) return p5_protos[i];
   return NULL;
 }
+/* subs with a signature (`sub min ($x, $y)`): their calls take named arguments, min($y = 12, $x = 89) (p2) */
+static char p5_sigsub_names[128][48];
+static int p5_sig_n;
+static int p5_is_sigsub(const char *name, long len) {
+  int i;
+  for (i = 0; i < p5_sig_n; i++)
+    if (!strncmp(p5_sigsub_names[i], name, len) && p5_sigsub_names[i][len] == 0) return 1;
+  return 0;
+}
 static void p5_note_proto(const char *pkg, const char *name, long len, const char *pr, long plen) {
   char q[48], o[16];
   long j, k = 0;
   int dollar = 0;
   for (j = 0; j < plen; j++) {
     if (pr[j] == ' ' || pr[j] == '\t') continue;
+    if (isalpha((unsigned char)pr[j]) && p5_sig_n < 128 && len < 47) { /* a signature */
+      snprintf(p5_sigsub_names[p5_sig_n++], 48, "%.*s", (int)len, name);
+      return;
+    }
     if (!strchr("$@%&*;\\[]+_", pr[j]) || k >= (long)sizeof o - 1) return; /* a signature or too long */
     if (pr[j] == '$') dollar = 1;
     o[k++] = pr[j];
@@ -9506,7 +9527,7 @@ calllist = &(("shift" | "pop") !utfw) u:p5unary - list-start - list-end -   # sh
              $$ = PN_TUP(m) }
          | m:name - l:list -
            { PN sc = (p5_qualify_call(P, m), PN_NIL);
-             PN pa = p5_proto_ctx(P, G->lineno, P->line, m, PN_S(l, 0));
+             PN pa = p5_proto_ctx(P, G->lineno, P->line, m, p5_call_assigns(P, m, PN_S(l, 0)));   /* f($x = 5): an assignment argument, no named one */
              if (pa != PN_S(l, 0)) { PN_SRC(l)->a[0] = PN_SRC(pa); PN_TOUCH(l); }
              int mc = p5_macro_call(P, G->lineno, P->line, m, p5_unparen_args(P, PN_S(l, 0)));
              if (!mc) sc = p5_spread_call(P, G->lineno, P->line, m, p5_unparen_args(P, PN_S(l, 0)));
@@ -9515,7 +9536,7 @@ calllist = &(("shift" | "pop") !utfw) u:p5unary - list-start - list-end -   # sh
              else { PN_SRC(m)->a[1] = PN_SRC(PN_AST(LIST, p5_pad_args(P, m, PN_S(l, 0)))); PN_TOUCH(m); $$ = PN_TUP(m); } }
          | m:name - list-start l:callexprs list-end -
            { PN sc = (p5_qualify_call(P, m), PN_NIL);
-             PN la = p5_proto_ctx(P, G->lineno, P->line, m, l);
+             PN la = p5_proto_ctx(P, G->lineno, P->line, m, p5_call_assigns(P, m, l));
              int mc = p5_macro_call(P, G->lineno, P->line, m, p5_unparen_args(P, la));
              if (!mc) sc = p5_spread_call(P, G->lineno, P->line, m, p5_unparen_args(P, la));
              if (mc) $$ = PN_TUP(m);
