@@ -822,6 +822,10 @@ static PN p5_linear_isa(Potion *P, PN cl, PN self, PN cls, PN kind) {
   PN lin[P5_MAXLIN], out = PN_TUP0();
   int n, k;
   cls = p5_tostr(P, cls);
+  if (PN_IS_STR(kind) && strcmp(PN_STR_PTR(kind), "c3") && strcmp(PN_STR_PTR(kind), "dfs")) {
+    char kb[128]; snprintf(kb, sizeof kb, "%s", PN_STR_PTR(kind));
+    return p5_die_msg(P, potion_str_format(P, "Invalid mro name: '%s'", kb));
+  }
   if (PN_IS_STR(kind) && !strcmp(PN_STR_PTR(kind), "c3")) {
     n = potion_c3_linearize(P, cls, p5_parents, NULL, lin);
     if (n < 0)
@@ -835,6 +839,10 @@ static PN p5_linear_isa(Potion *P, PN cl, PN self, PN cls, PN kind) {
 /* use mro 'c3' / 'dfs' in a package; mro::set_mro(PKG, KIND), mro::get_mro(PKG) */
 static PN p5_set_mro(Potion *P, PN cl, PN self, PN pkg, PN kind) {
   kind = p5_tostr(P, kind);
+  if (PN_IS_STR(kind) && strcmp(PN_STR_PTR(kind), "c3") && strcmp(PN_STR_PTR(kind), "dfs")) {
+    char kb[128]; snprintf(kb, sizeof kb, "%s", PN_STR_PTR(kind));
+    return p5_die_msg(P, potion_str_format(P, "Invalid mro name: '%s'", kb));
+  }
   if (!strcmp(PN_STR_PTR(kind), "c3")) potion_table_set(P, p5_c3tab, p5_tostr(P, pkg), PN_TRUE);
   else potion_table_set(P, p5_c3tab, p5_tostr(P, pkg), PN_NIL);
   potion_table_set(P, p5_pkgs, p5_tostr(P, pkg), PN_TRUE);
@@ -842,6 +850,32 @@ static PN p5_set_mro(Potion *P, PN cl, PN self, PN pkg, PN kind) {
 }
 static PN p5_get_mro(Potion *P, PN cl, PN self, PN pkg) {
   return potion_table_at(P, PN_NIL, p5_c3tab, p5_tostr(P, pkg)) != PN_NIL ? PN_STR("c3") : PN_STR("dfs");
+}
+static int p5_streq(PN a, PN b) { return PN_IS_STR(a) && PN_IS_STR(b) && PN_STR_LEN(a) == PN_STR_LEN(b) && !memcmp(PN_STR_PTR(a), PN_STR_PTR(b), PN_STR_LEN(a)); }
+/* mro::get_isarev(PKG): the known packages that inherit from PKG */
+static PN p5_get_isarev(Potion *P, PN cl, PN self, PN pkg) {
+  PN names, out = PN_TUP0(), lin[P5_MAXLIN];
+  PN_SIZE i;
+  pkg = p5_tostr(P, pkg);
+  names = p5_keys(P, p5_pkgs);
+  for (i = 0; i < PN_TUPLE_LEN(names); i++) {
+    PN nm = PN_TUPLE_AT(names, i);
+    int n, k;
+    if (!PN_IS_STR(nm) || p5_streq(nm, pkg)) continue;
+    n = p5_mro(P, nm, lin);
+    for (k = 1; k < n; k++) if (PN_IS_STR(lin[k]) && p5_streq(lin[k], pkg)) { out = PN_PUSH(out, nm); break; }
+  }
+  return out;
+}
+/* mro::is_universal(PKG): PKG is UNIVERSAL or one of its ancestors (@UNIVERSAL::ISA) */
+static PN p5_is_universal(Potion *P, PN cl, PN self, PN pkg) {
+  PN lin[P5_MAXLIN];
+  int n, k;
+  pkg = p5_tostr(P, pkg);
+  if (!PN_IS_STR(pkg)) return PN_FALSE;
+  n = p5_mro(P, PN_STR("UNIVERSAL"), lin);
+  for (k = 0; k < n; k++) if (PN_IS_STR(lin[k]) && p5_streq(lin[k], pkg)) return PN_TRUE;
+  return PN_FALSE;
 }
 
 /* $self->next::method(ARGS) written in sub NAME of package PKG: the next sub NAME after PKG in the
@@ -1061,6 +1095,8 @@ void p5_oo_init(Potion *P) {
   potion_method(P->lobby, "p5mro", p5_set_mro, "pkg=o,kind=o");
   potion_method(P->lobby, "mro::set_mro", p5_set_mro, "pkg=o,kind=o");
   potion_method(P->lobby, "mro::get_mro", p5_get_mro, "pkg=o");
+  potion_method(P->lobby, "mro::get_isarev", p5_get_isarev, "pkg=o");
+  potion_method(P->lobby, "mro::is_universal", p5_is_universal, "pkg=o");
   potion_method(P->lobby, "p5next", p5_next, "pkg=o,sub=o,kind=o,inv=o,args=o");
   p5_blessed = potion_table_empty(P); potion_gc_root(P, &p5_blessed);
   p5_subs = potion_table_empty(P);    potion_gc_root(P, &p5_subs);

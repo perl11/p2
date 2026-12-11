@@ -373,3 +373,5 @@ sub LTQ::TIESCALAR { bless [], "LTQ" } sub LTQ::FETCH { "F" } sub LTQ::STORE {}
 { my $cw; local $SIG{__WARN__} = sub { $cw = shift }; open(my $cf, "<", $0); my $cl = <$cf>; { local $/ = undef; warn "w"; } print $cw =~ /, <\$cf> chunk 1\.$/ ? "ok" : "no:$cw", "\n"; close $cf; }   #=> ok
 { my $bf = eval { open my $bfh, "<&", "no_such_handle_x"; 1 } ? "no" : $@; print $bf =~ /^Bad filehandle: no_such_handle_x at / ? "ok" : "no:$bf", "\n"; }   #=> ok
 { open(CLU, "<", $0) or die; my $cu = <CLU>; print join("|", close CLU, "x"), "\n"; }   #=> 1|x
+require mro;
+{ package MroA; our @ISA = (); package MroB; our @ISA = qw(MroA); package MroC; our @ISA = qw(MroB); package main; eval { mro::get_linear_isa("MroC", "C3") }; my $mi = $@ =~ /^Invalid mro name: 'C3'/ ? "inv" : "no"; my $mu = mro::is_universal("MroA") ? 1 : 0; @UNIVERSAL::ISA = qw(MroC); $mu .= mro::is_universal("MroA") ? 1 : 0; @UNIVERSAL::ISA = (); print join(",", sort @{mro::get_isarev("MroA")}), " $mi $mu\n"; }   #=> MroB,MroC inv 01
