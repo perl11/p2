@@ -560,8 +560,19 @@ static PN p5_die(Potion *P, PN cl, PN self, PN msg) {
   exit(255);
 }
 
+static PN p5_dieref(Potion *P, PN self, PN msg);
 static PN p5_warn(Potion *P, PN cl, PN self, PN msg) {
-  PN text = p5_locmsg(P, p5_msg(self, msg), "Warning: something's wrong");
+  PN ref = p5_dieref(P, self, msg), m = p5_msg(self, msg), text;
+  if (ref != PN_NIL) { /* warn $ref: the handler gets the reference */
+    if (p5_sig_call(P, "__WARN__", ref)) return PN_TRUE;
+    { PN str = p5_tostr(P, ref); fputs(PN_STR_PTR(str), stderr); fputs("\n", stderr); }
+    return PN_TRUE;
+  }
+  if (!PN_IS_STR(m) || PN_STR_LEN(m) == 0) { /* warn "" / warn: $@ "\t...caught" when there is one */
+    PN err = potion_send(P->lobby, PN_STR("$@"));
+    if (PN_IS_STR(err) && PN_STR_LEN(err) > 0) m = PN_STRCAT(PN_STR_PTR(err), "\t...caught");
+  }
+  text = p5_locmsg(P, m, "Warning: something's wrong");
   if (p5_sig_call(P, "__WARN__", text)) return PN_TRUE;
   fputs(PN_STR_PTR(text), stderr);
   return PN_TRUE;
