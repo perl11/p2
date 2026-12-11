@@ -3525,6 +3525,9 @@ static PN p5_fix_assign(Potion *P, long lineno, PN line, PN n) {
   if (PN_IS_PTR(n) && PN_VTYPE(n) == PN_TSOURCE && PN_PART(n) == AST_ASSIGN) { /* @b = @a copies */
     PN c = p5_copy_rhs(P, PN_S(n, 0), PN_S(n, 1));
     if (p5_is_arrvar(PN_S(n, 0)) && p5_readline_all(P, PN_S(n, 1)) != PN_NIL) c = p5_readline_all(P, PN_S(n, 1)); /* @a = <FH> */
+    else if (p5_is_arrvar(PN_S(n, 0)) && p5_is_each(PN_S(n, 1))) /* @a = each %h: at the end the empty list, not undef */
+      c = potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5listof"),
+            potion_source(P, AST_LIST, PN_TUP(PN_S(n, 1)), PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
     if (c != PN_S(n, 1)) { PN_SRC(n)->a[1] = PN_SRC(c); PN_TOUCH(n); }
   }
   if (PN_IS_PTR(n) && PN_VTYPE(n) == PN_TSOURCE && PN_PART(n) == AST_ASSIGN) { /* $x = splice(..): the last removed element */

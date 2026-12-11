@@ -661,9 +661,11 @@ static PN p5_chomp(Potion *P, PN cl, PN self) {
 }
 /* substr($s, OFF, LEN) = R: the string with that part replaced (LEN nil: to the end); outside of the string it dies */
 static PN p5_substrset(Potion *P, PN cl, PN self, PN off, PN len, PN repl) {
-  long nb = PN_STR_LEN(self), n = p5_u8_chars(PN_STR_PTR(self), nb), o, l;
+  long nb, n, o, l;
   PN r, out;
   char *buf;
+  if (!PN_IS_STR(self)) self = self == PN_NIL ? PN_STR0 : p5_tostr(P, self); /* substr($undef, 0, 1) = "X", a number */
+  nb = PN_STR_LEN(self); n = p5_u8_chars(PN_STR_PTR(self), nb);
   if (!p5_substr_range(n, off, len, &o, &l))
     return potion_send(P->lobby, PN_STR("die"), PN_STR("substr outside of string"));
   r = p5_tostr(P, repl);
@@ -1443,6 +1445,8 @@ void p5_string_init(Potion *P) {
   potion_method(P->lobby, "utf8::native_to_unicode", p5_utf8_ident, "n=o");
   potion_method(P->lobby, "utf8::unicode_to_native", p5_utf8_ident, "n=o");
   potion_method(str_vt, "p5substrset", p5_substrset, "off=o,len=o,repl=o");
+  { int vi; PN vts[4] = { PN_VTABLE(PN_TNIL), PN_VTABLE(PN_TNUMBER), PN_VTABLE(PN_TINTEGER), PN_VTABLE(PN_TDOUBLE) };
+    for (vi = 0; vi < 4; vi++) potion_method(vts[vi], "p5substrset", p5_substrset, "off=o,len=o,repl=o"); }
   potion_method(PN_VTABLE(PN_TNIL), "p5chomp", p5_chomp_id, 0);
   potion_method(PN_VTABLE(PN_TTUPLE), "p5chomp", p5_chomp_list, 0);
   potion_method(PN_VTABLE(PN_TTUPLE), "p5chop", p5_chop_list, 0);

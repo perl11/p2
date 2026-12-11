@@ -345,3 +345,5 @@ sub cgab { my $h = sub { ++$b }; $b = 7; $h->(); my $q = qr/(?{++$b})/; "x" =~ $
 { package RfMeth; sub new { bless {}, shift } package main; eval { RfMeth->new->nosuch }; print $@; my @mia = (1, main->can("nope") ? 1 : 0); print "@mia\n"; }   #=> Can't locate object method "nosuch" via package "RfMeth" at test/p5/roast-forms.t line 345.
 #=> 1 0
 { local $_ = "pff"; printf(STDOUT "%s|", $_); printf("%d\n", 7); }   #=> pff|7
+{ my $sut; substr($sut, 0, 1) = "X"; my $suu; substr($suu, 0, 0, "ab"); my $sun = 12345; substr($sun, 1, 2) = "x"; print "$sut $suu $sun\n"; }   #=> X ab 1x45
+{ my %eah = (a => 1); my @eau = each %eah; @eau = each %eah; my $eac = @eau; eval q{@eau = (3, 4)}; print "$eac ", scalar(@eau), "\n"; }   #=> 0 2
