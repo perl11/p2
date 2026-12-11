@@ -7417,7 +7417,7 @@ static PN p5_matchval(Potion *P, long lineno, PN line, PN subject,
  * that may call an XSUB (when a module booted XSUBs): a croak there is a die at the caller's line. */
 /* the natives whose die/warn message carries the position: die, warn, substr (outside of string), sprintf (invalid conversion) */
 static const char *const p5_loc_names[] = { "die", "warn", "substr", "p5substrset", "sprintf", "p5sprintf", "p5ftest",
-                                              "p5meth", NULL }; /* $o->m: "Can't locate object method .. at FILE line N." */
+                                              "p5meth", "p5open3", NULL }; /* $o->m: "Can't locate object method .. at FILE line N." */
 static PN p5_pat_loc[sizeof p5_loc_names / sizeof p5_loc_names[0]];
 static void p5_xscall_node(Potion *P, PN node, void *ud) { /* must not allocate */
   const char *n;

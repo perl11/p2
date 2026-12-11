@@ -164,9 +164,11 @@ static PN p5_popen(Potion *P, PN cmd, int wr) {
 
 /* open(FH, ">&STDOUT"), open(FH, "<&", $fh), ">&=N":
    a duplicate of a handle, a standard handle name or a file descriptor */
+static char p5_dup_badname[128]; /* the handle name p5_dupopen did not find ("" for a file descriptor) */
 static PN p5_dupopen(Potion *P, int flags, PN target) {
   int fd = -1, nfd;
   struct PNFile *file;
+  p5_dup_badname[0] = 0;
   if (PN_IS_PTR(target) && PN_VTYPE(target) == PN_TFILE) fd = ((struct PNFile *)target)->fd;
   else if (PN_IS_INT(target)) fd = (int)PN_INT(target);
   else {
@@ -186,6 +188,7 @@ static PN p5_dupopen(Potion *P, int flags, PN target) {
       PN g = potion_send(P->lobby, potion_str(P, gname));
       if (PN_IS_PTR(g) && PN_VTYPE(g) == PN_TFILE)
         fd = ((struct PNFile *)g)->fd;
+      else snprintf(p5_dup_badname, sizeof p5_dup_badname, "%s", nm);
     }
   }
   if (fd < 0 || (nfd = dup(fd)) < 0) {
@@ -210,7 +213,13 @@ static PN p5_open3(Potion *P, PN cl, PN self, PN mode, PN path) {
     if (amp && amp > m && amp - m <= 3 && strspn(m, "+<>") == (size_t)(amp - m)) {
       int fl = !strncmp(m, "+<", 2) ? O_RDWR : !strncmp(m, ">>", 2) ?
         O_WRONLY | O_APPEND : *m == '>' ? O_WRONLY : O_RDONLY;
-      return p5_dupopen(P, fl, path);
+      PN r = p5_dupopen(P, fl, path);
+      if (r == PN_NIL && p5_dup_badname[0]) { /* open($fh, "<&", NAME) of no handle: perl dies "Bad filehandle: NAME" */
+        char eb[200];
+        snprintf(eb, sizeof eb, "Bad filehandle: %s", p5_dup_badname);
+        return potion_send(P->lobby, PN_STR("die"), potion_str(P, eb));
+      }
+      return r;
     }
   }
   if (!strncmp(m, "-|", 2)) return p5_popen(P, p5_tostr(P, path), 0); /* open(FH, "-|", CMD): read from a command */
