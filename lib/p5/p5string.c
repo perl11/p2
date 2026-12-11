@@ -964,10 +964,16 @@ static PN p5_substf(Potion *P, PN cl, PN self, PN pattern, PN closure, PN global
   memcpy(src, PN_STR_PTR(subject), len);
   pattern = p5_rx_empty(pattern);
 #define P5_APPEND(p, n) do { size_t nn_ = (n); if (blen + nn_ + 1 > bcap) { bcap = (blen + nn_ + 1) * 2; buf = realloc(buf, bcap); if (!buf) potion_allocation_error(); } memcpy(buf + blen, (p), nn_); blen += nn_; } while (0)
+  int ne = 0; /* after an empty match: first a non-empty match at the same place (perl, PCRE2_NOTEMPTY_ATSTART) */
   while (pos <= len) {
-    PN rec = potion_send(subject, potion_str(P, "match_at"), pattern, PN_NUM(pos)), r;
+    PN rec = potion_send(subject, potion_str(P, ne ? "match_at_ne" : "match_at"), pattern, PN_NUM(pos)), r;
     long start, end;
-    if (!PN_IS_TUPLE(rec)) break;
+    if (!PN_IS_TUPLE(rec)) {
+      if (!ne) break;
+      ne = 0; pos++; /* no non-empty match there: on one character further */
+      while (pos < len && (src[pos] & 0xC0) == 0x80) pos++;
+      continue;
+    }
     start = PN_INT(PN_TUPLE_AT(rec, 0)); end = PN_INT(PN_TUPLE_AT(rec, 1));
     { PN osubj = p5_subst_subj; long oat = p5_subst_at;
       static int rooted;
@@ -979,10 +985,8 @@ static PN p5_substf(Potion *P, PN cl, PN self, PN pattern, PN closure, PN global
     P5_APPEND(PN_STR_PTR(r), PN_STR_LEN(r));
     last = end; count++;
     if (!PN_TEST(global)) break;
-    if (end == start) { /* an empty match: go on one character further */
-      pos = end + 1;
-      while (pos < len && (src[pos] & 0xC0) == 0x80) pos++;
-    } else pos = end;
+    ne = end == start;
+    pos = end;
   }
   P5_APPEND(src + last, len - last);
 #undef P5_APPEND
