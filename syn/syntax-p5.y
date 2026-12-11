@@ -9501,7 +9501,7 @@ expr = o:fhop - "STDERR" !utfw - l:listexprs
         { $$ = PN_AST(EXPR, PN_PUSH(PN_TUP(h), PN_AST(MSG, o))) }
     | "close" !utfw - list-start - h:fhval - list-end -
         { $$ = PN_AST(EXPR, PN_PUSH(PN_TUP(h), PN_AST(MSG, PN_STR("p5close")))) }
-    | "close" !utfw - h:fhval !(- comma)
+    | "close" !utfw - h:fhval   # close FH, 'x': a named unary operator, the comma ends its operand
         { $$ = PN_AST(EXPR, PN_PUSH(PN_TUP(h), PN_AST(MSG, PN_STR("p5close")))) }
     # binmode(FH [, LAYER]): a no-op (p2 has no newline translation); true if FH is open
     | "binmode" !utfw - list-start - h:fhval - comma - l:eqs - list-end -
