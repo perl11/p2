@@ -7107,6 +7107,8 @@ static PN p5_mod_assign(Potion *P, long lineno, PN target, PN call) {
 /* `$s =~ s/PAT/REPL/flags`  =>  `($s = $s->subst(/PAT/, "REPL", global))->p5subcount`: the new
  * string is stored, the value of the expression is the number of substitutions. REPL is literal
  * text using PCRE2's $1/${1} group syntax. */
+static PN p5_pos_key(Potion *P, PN subject);
+static int p5_rx_has_G(PN pattern);
 static PN p5_subst(Potion *P, long lineno, PN subject, PN pat, PN repl, int global, PN flags) {
   PN target, source = p5_mod_subject(P, subject, &target);
   PN regex, valrepl, args, msg, call, assign;
@@ -7123,7 +7125,8 @@ static PN p5_subst(Potion *P, long lineno, PN subject, PN pat, PN repl, int glob
     int e = memchr(PN_STR_PTR(flags), 'e', PN_STR_LEN(flags)) != NULL;
     const char *r = PN_STR_PTR(repl);
     size_t rl = PN_STR_LEN(repl);
-    if (e || memchr(r, '$', rl) || memchr(r, '@', rl) || memchr(r, '\\', rl)) {
+    int hasg = p5_rx_has_G(regex); /* s/\G../: p5substf starts at pos() */
+    if (e || hasg || memchr(r, '$', rl) || memchr(r, '@', rl) || memchr(r, '\\', rl)) {
       PN code, stmts = PN_NIL, text;
       if (e) text = repl;
       else { /* a double quoted string */
@@ -7148,8 +7151,9 @@ static PN p5_subst(Potion *P, long lineno, PN subject, PN pat, PN repl, int glob
       if (stmts != PN_NIL) {
         PN proto = p5_sub_proto(P, lineno, P->line, potion_source(P, AST_BLOCK, stmts, PN_NIL, PN_NIL, lineno, P->line));
         args = potion_source(P, AST_LIST,
-            PN_PUSH(PN_PUSH(PN_TUP(regex), potion_source(P, AST_EXPR, PN_TUP(proto), PN_NIL, PN_NIL, lineno, P->line)),
+            PN_PUSH(PN_PUSH(PN_PUSH(PN_TUP(regex), potion_source(P, AST_EXPR, PN_TUP(proto), PN_NIL, PN_NIL, lineno, P->line)),
                     potion_source(P, AST_VALUE, global ? PN_TRUE : PN_FALSE, PN_NIL, PN_NIL, lineno, P->line)),
+                    potion_source(P, AST_VALUE, hasg ? p5_pos_key(P, target) : PN_STR(""), PN_NIL, PN_NIL, lineno, P->line)),
             PN_NIL, PN_NIL, lineno, P->line);
         msg = potion_source(P, AST_MSG, PN_STR("p5substf"), args, PN_NIL, lineno, P->line);
         call = potion_source(P, AST_EXPR, PN_PUSH(PN_TUP(source), msg), PN_NIL, PN_NIL, lineno, P->line);

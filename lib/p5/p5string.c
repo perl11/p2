@@ -950,9 +950,13 @@ static PN p5_subst_m(Potion *P, PN cl, PN self, PN pattern, PN repl, PN global) 
 }
 /* STR.p5substf(PATTERN, CLOSURE, GLOBAL): s/// whose replacement is computed for every match by
  * CLOSURE (it sees $1, $& of that match); p5subcount is the number of substitutions */
-static PN p5_substf(Potion *P, PN cl, PN self, PN pattern, PN closure, PN global) {
+static PN p5_substf(Potion *P, PN cl, PN self, PN pattern, PN closure, PN global, PN key) {
   PN subject = p5_tostr(P, self), out = PN_NIL;
   long len = PN_STR_LEN(subject), pos = 0, last = 0, count = 0;
+  if (PN_IS_STR(key) && PN_STR_LEN(key)) { /* s/\G../: from pos(), where PCRE's \G (the start offset) is */
+    long off = p5_pos_of(P, key, subject);
+    if (off > 0) pos = off;
+  }
   char *src = malloc(len + 1), *buf = NULL;
   size_t blen = 0, bcap = 0;
   PN result;
@@ -984,6 +988,7 @@ static PN p5_substf(Potion *P, PN cl, PN self, PN pattern, PN closure, PN global
 #undef P5_APPEND
   potion_regex_nsubst = count;
   result = count ? PN_STRN(buf ? buf : "", blen) : subject;
+  if (count && PN_IS_STR(key) && PN_STR_LEN(key)) potion_table_put(P, PN_NIL, p5_postab(P), key, PN_NIL); /* the changed string has no pos */
   (void)out;
   free(src); free(buf);
   return result;
@@ -1434,7 +1439,7 @@ void p5_string_init(Potion *P) {
   potion_method(P->lobby, "p5matchall", p5_matchall, "pattern=o|key=o,keep=o");
   potion_method(P->lobby, "p5matchpos", p5_matchpos, "pattern=o,key=o");
   potion_method(P->lobby, "p5subst", p5_subst_m, "pattern=o,repl=o,global=o");
-  potion_method(P->lobby, "p5substf", p5_substf, "pattern=o,closure=o,global=o");
+  potion_method(P->lobby, "p5substf", p5_substf, "pattern=o,closure=o,global=o|key=o");
   potion_method(P->lobby, "p5subcount", p5_subcount, 0);
   potion_method(P->lobby, "p5tr", p5_tr_m, "from=o,to=o,flags=o");
   potion_method(P->lobby, "p5trcount", p5_trcount, 0);
