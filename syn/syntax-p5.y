@@ -5988,7 +5988,7 @@ static int p5_arrayish(Potion *P, PN item) {
     PN names = PN_TUP0();
     static const char *ops[] = { "p5aref", "p5slice", "p5sliceof", "p5matchall", "p5matchl", "p5range", "p5map", "p5mapr", "p5grep", "p5sort", "keys",
                                  "values", "reverse", "p5lreverse", "split", "p5each", "p5lrepeat", "p5splice", "glob", "p5unpack", "p5unpackl",
-                                 "p5gmtimel", "p5localtimel", "p5readdirall", "p5globall", "p5times", 0 };
+                                 "p5gmtimel", "p5localtimel", "p5readdirall", "p5globall", "p5times", "p5hassign", 0 };
     int k;
     for (k = 0; ops[k]; k++) names = PN_PUSH(names, PN_STR(ops[k]));
     p5_pat_array_bare = potion_source(P, AST_MSG, sigil, PN_NIL, potion_ast_wild(P, -1), 0, PN_NIL); potion_gc_root(P, &p5_pat_array_bare);
@@ -8562,7 +8562,13 @@ myassign = MY i:global d:declattrs assign e:eqs -  { $$ = p5_asg_stmt(P, G->line
 mylassign = MY l:list d:declattrs assign r:cond-rhs -  { $$ = p5_aasign_count(P, G->lineno, P->line, l, r) }
 cond-rhs = r:listrhs &(- ')') &(!("or" | "and") !utfw) { $$ = r }
          | e:eqs             { $$ = PN_AST(LIST, PN_TUP(e)) }
-listitem = fatkey | mylassign | m:myassign { $$ = PN_AST(EXPR, PN_TUP(m)) } | myopassign | listasg | rangeset   # f(my $z = 2): an assignment, not a named argument
+listitem = fatkey | mylassign | m:myassign { $$ = PN_AST(EXPR, PN_TUP(m)) } | myopassign | listasg | hashasgitem | rangeset   # f(my $z = 2): an assignment, not a named argument
+# join(":", %h = LIST): the hash is assigned in place, the value is its pairs in the order of the first key (p5hassign)
+hashasgitem = &(hashvar - '=' ![=~>]) h:hashvar - assign e:rangeset
+          { PN u = e;
+            while (PN_IS_PTR(u) && PN_VTYPE(u) == PN_TSOURCE && PN_PART(u) == AST_EXPR && PN_IS_TUPLE(PN_S(u, 0)) && PN_TUPLE_LEN(PN_S(u, 0)) == 1) u = PN_TUPLE_AT(PN_S(u, 0), 0);
+            if (PN_IS_PTR(u) && PN_VTYPE(u) == PN_TSOURCE && PN_PART(u) == AST_LIST) e = p5_flatten_multi(P, G->lineno, P->line, u); /* (1..3), (@a, 1) */
+            $$ = PN_AST(EXPR, PN_PUSH(PN_TUP(h), PN_AST2(MSG, PN_STR("p5hassign"), PN_AST(LIST, PN_TUP(p5_listctx(P, e)))))) }
 # map EXPR, (%h, $x) = LIST: a list assignment as an item; its value is the target list after the assignment
 listasg = countasg
         | &(balparen - '=' ![=~>]) l:list - assign r:listrhs -

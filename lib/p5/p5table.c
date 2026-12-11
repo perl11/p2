@@ -667,6 +667,27 @@ static PN p5_asetall(Potion *P, PN cl, PN self, PN l) {
   PN_GET_TUPLE(self)->len = 0;
   return p5_pushall(P, cl, self, l);
 }
+/* %h = LIST as a value (join ":", %h = LIST): the hash gets the pairs in place (a later key wins, an odd list ends
+   with undef); the value is the pairs with each key once, in the order of its first appearance, its last value */
+static PN p5_hassign(Potion *P, PN cl, PN self, PN v) {
+  PN l = v == PN_NIL ? PN_TUP0() : PN_IS_TUPLE(v) ? p5_flatlist(P, v) : PN_IS_TABLE(v) ? p5_table_pairs(P, v) : PN_TUP(v);
+  PN ks, order = PN_TUP0(), out = PN_TUP0();
+  PN_SIZE i;
+  if (PN_TUPLE_LEN(l) == 1 && PN_IS_TUPLE(PN_TUPLE_AT(l, 0))) l = PN_TUPLE_AT(l, 0); /* (1..3): the range list */
+  if (!PN_IS_PTR(self) || PN_TYPE(self) != PN_TTABLE) return out;
+  ks = potion_send(self, PN_STR("keys"));
+  for (i = 0; PN_IS_TUPLE(ks) && i < PN_TUPLE_LEN(ks); i++) potion_table_delete(P, PN_NIL, self, PN_TUPLE_AT(ks, i));
+  for (i = 0; i < PN_TUPLE_LEN(l); i += 2) {
+    PN k = p5_tostr(P, PN_TUPLE_AT(l, i)), val = i + 1 < PN_TUPLE_LEN(l) ? PN_TUPLE_AT(l, i + 1) : PN_NIL;
+    if (potion_table_exists(P, PN_NIL, self, k) != PN_TRUE) order = PN_PUSH(order, k);
+    potion_table_put(P, PN_NIL, self, k, val);
+  }
+  for (i = 0; i < PN_TUPLE_LEN(order); i++) {
+    PN k = PN_TUPLE_AT(order, i);
+    out = PN_PUSH(PN_PUSH(out, k), potion_table_at(P, PN_NIL, self, k));
+  }
+  return p5_listret(P, PN_NIL, P->lobby, out, PN_FALSE);
+}
 /* %$r = LIST: the hash the reference points to gets the pairs of the table T in place */
 static PN p5_hsetall(Potion *P, PN cl, PN self, PN t) {
   PN ks, src;
@@ -1046,6 +1067,7 @@ void p5_table_init(Potion *P) {
   potion_method(tpl_vt, "p5slicedel", p5_slicedel, "cont=o");
   potion_method(tpl_vt, "p5pushall", p5_pushall, "l=o");
   potion_method(tpl_vt, "p5asetall", p5_asetall, "l=o");
+  potion_method(PN_VTABLE(PN_TTABLE), "p5hassign", p5_hassign, "l=o");
   potion_method(PN_VTABLE(PN_TTABLE), "p5hsetall", p5_hsetall, "t=o");
   potion_method(tpl_vt, "table", p5_tuple_table, 0);
   potion_method(PN_VTABLE(PN_TTABLE), "table", p5_table_table, 0);
