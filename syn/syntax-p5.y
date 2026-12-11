@@ -11135,7 +11135,8 @@ PN p2_parse(Potion *P, PN code, char *filename) {
   { /* $` and $' cost a copy of the subject per match: published only once a source mentions them */
     static int first = 1;
     const char *c = PN_STR_PTR(code);
-    if (first) { potion_regex_prepost = 0; first = 0; }
+    if (first && p5_mainparse) { potion_regex_prepost = 0; first = 0; } /* the program's own source decides: a compiled program
+                                                                          (no parse of it) keeps them, an eval string only adds */
     if (strstr(c, "$`") || strstr(c, "$'") || strstr(c, "${`}") || strstr(c, "${'}") || strstr(c, "PREMATCH") || strstr(c, "POSTMATCH"))
       potion_regex_prepost = 1;
   }
