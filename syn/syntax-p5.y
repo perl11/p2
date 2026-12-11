@@ -5014,7 +5014,10 @@ static PN p5_return_items(Potion *P, long lineno, PN line, PN items) {
   PN lst;
   if (!PN_IS_TUPLE(items) || PN_TUPLE_LEN(items) == 0) return items;
   if (PN_TUPLE_LEN(items) == 1) {
-    PN arg = p5_unparen(P, PN_TUPLE_AT(items, 0));
+    PN arg = p5_unparen(P, PN_TUPLE_AT(items, 0)), w = arg;
+    while (PN_IS_PTR(w) && PN_VTYPE(w) == PN_TSOURCE && PN_PART(w) == AST_EXPR && PN_IS_TUPLE(PN_S(w, 0)) && PN_TUPLE_LEN(PN_S(w, 0)) == 1) w = PN_TUPLE_AT(PN_S(w, 0), 0);
+    if (PN_IS_PTR(w) && PN_VTYPE(w) == PN_TSOURCE && PN_PART(w) == AST_LIST && PN_IS_TUPLE(PN_S(w, 0)) && PN_TUPLE_LEN(PN_S(w, 0)) >= 2)
+      return p5_return_items(P, lineno, line, PN_S(w, 0)); /* return (@a, @b): the items of the list are flattened */
     return PN_TUP(p5_arrayish(P, arg) || p5_do_arrayish(P, arg) ? p5_listret_wrap(P, lineno, line, arg, p5_is_listlit(P, arg)) : arg);
   }
   lst = p5_flatten_multi(P, lineno, line, potion_source(P, AST_LIST, items, PN_NIL, PN_NIL, lineno, line));

@@ -365,3 +365,4 @@ sub LTQ::TIESCALAR { bless [], "LTQ" } sub LTQ::FETCH { "F" } sub LTQ::STORE {}
 { my $bm = "a" =~ /a/; print sprintf("%d %.1f %x|%-3p|", $bm, 1 == 1, 2 > 1, 1) =~ /^1 1\.0 1\|[0-9a-f]+ *\|$/ ? "ok" : "no", "\n"; }   #=> ok
 { local $@ = "foo"; eval undef; my $eu = "[$@]"; my @ea = qw(a b c); my @eb = eval @ea; print "$eu @eb\n"; }   #=> [] 3
 { eval q{$sp = /}; print $@ =~ /^Search pattern not terminated/ ? "ok" : "no:$@", "\n"; }   #=> ok
+{ my @ra = (7, 8); my @rb = (1, 2, 3); my $rf = sub { return (@ra, @rb) }; my @rr = $rf->(); print scalar(@rr), " @rr\n"; }   #=> 5 7 8 1 2 3
