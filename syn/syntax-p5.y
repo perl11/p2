@@ -2083,8 +2083,17 @@ static void p5_local_note_item(Potion *P, PN v) {
     PN keys = PN_NIL, b = p5_slice_target(PN_S(v, 0), &keys);
     if (b != PN_NIL) { /* local(@a[4, 6]), local(@h{qw(a b)}): every element */
       PN_SIZE k;
-      for (k = 0; k < PN_TUPLE_LEN(keys); k++)
-        p5_local_note(P, potion_source(P, AST_MSG, PN_S(b, 0), potion_source(P, AST_LIST, PN_TUP(PN_TUPLE_AT(keys, k)), PN_NIL, PN_NIL, 0, PN_NIL), PN_NIL, 0, PN_NIL));
+      for (k = 0; k < PN_TUPLE_LEN(keys); k++) {
+        PN kk = PN_TUPLE_AT(keys, k);
+        while (PN_IS_PTR(kk) && PN_VTYPE(kk) == PN_TSOURCE && PN_PART(kk) == AST_EXPR && PN_IS_TUPLE(PN_S(kk, 0)) && PN_TUPLE_LEN(PN_S(kk, 0)) == 1)
+          kk = PN_TUPLE_AT(PN_S(kk, 0), 0);
+        if (PN_IS_PTR(kk) && PN_VTYPE(kk) == PN_TSOURCE && PN_PART(kk) == AST_LIST && PN_IS_TUPLE(PN_S(kk, 0))) { /* qw(a b): a nested list */
+          PN_SIZE j;
+          for (j = 0; j < PN_TUPLE_LEN(PN_S(kk, 0)); j++)
+            p5_local_note(P, potion_source(P, AST_MSG, PN_S(b, 0), potion_source(P, AST_LIST, PN_TUP(PN_TUPLE_AT(PN_S(kk, 0), j)), PN_NIL, PN_NIL, 0, PN_NIL), PN_NIL, 0, PN_NIL));
+        } else
+          p5_local_note(P, potion_source(P, AST_MSG, PN_S(b, 0), potion_source(P, AST_LIST, PN_TUP(kk), PN_NIL, PN_NIL, 0, PN_NIL), PN_NIL, 0, PN_NIL));
+      }
     } else
       p5_local_note(P, v); /* local ($x, $SIG{k}) = ..: a global hash element, saved like `local $SIG{k}` */
   }
@@ -9749,7 +9758,14 @@ p5splice = "splice" !utfw - list-start - a:listvar - comma - o:eqs - t:splice-re
            { $$ = p5_splice_ast(P, G->lineno, P->line, a, PN_AST(VALUE, PN_ZERO), PN_PUSH(PN_PUSH(PN_TUP(PN_AST(VALUE, PN_NIL)), PN_AST(VALUE, PN_NIL)), PN_AST(VALUE, PN_NIL))) }
          | "splice" !utfw - a:listvar - &(semi | '}' | !. | ')')
            { $$ = p5_splice_ast(P, G->lineno, P->line, a, PN_AST(VALUE, PN_ZERO), PN_PUSH(PN_PUSH(PN_TUP(PN_AST(VALUE, PN_NIL)), PN_AST(VALUE, PN_NIL)), PN_AST(VALUE, PN_NIL))) }
-p5delslice = "delete" !utfw - p:slicepair
+p5delslice = "delete" !utfw - LOCAL p:slicepair   # delete local @h{LIST} / @a[LIST]: every element localized, then deleted
+           { PN so;
+             p5_local_note_item(P, p5_slice(P, G->lineno, P->line, PN_TUPLE_AT(p, 0), PN_TUPLE_AT(p, 1)));
+             so = p5_slice_op(P, G->lineno, P->line, PN_TUPLE_AT(p, 0), PN_TUPLE_AT(p, 1), PN_NIL);
+             { PN items = PN_S(so, 0), msg = PN_TUPLE_AT(items, PN_TUPLE_LEN(items) - 1);
+               PN_SRC(msg)->a[0] = PN_SRC(PN_STR("p5slicedel")); PN_TOUCH(msg); }
+             $$ = PN_TUP(so) }
+         | "delete" !utfw - p:slicepair
            { PN so = p5_slice_op(P, G->lineno, P->line, PN_TUPLE_AT(p, 0), PN_TUPLE_AT(p, 1), PN_NIL);
              PN items = PN_S(so, 0), msg = PN_TUPLE_AT(items, PN_TUPLE_LEN(items) - 1);
              PN_SRC(msg)->a[0] = PN_SRC(PN_STR("p5slicedel")); PN_TOUCH(msg);
