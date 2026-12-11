@@ -688,7 +688,15 @@ int main(int argc, char *argv[]) {
           if (a[1]) arg = a + 1;
           else if (i + 1 < argc) arg = argv[++i];  /* the code is not a script argument */
           potion_define_global(P, potion_str(P, "$0"), potion_str(P, big ? "-E" : "-e"));
-          if (arg) buf = potion_str(P, arg);
+          if (arg) { /* several -e: the lines of one program */
+            if (buf != PN_NIL && PN_IS_STR(buf)) {
+              size_t bl = PN_STR_LEN(buf), al = strlen(arg);
+              char *j = malloc(bl + al + 2);
+              memcpy(j, PN_STR_PTR(buf), bl); j[bl] = '\n'; memcpy(j + bl + 1, arg, al + 1);
+              buf = potion_str(P, j);
+              free(j);
+            } else buf = potion_str(P, arg);
+          }
           if (big) P->flags = (P->flags & ~MAX_SYNTAX) + MODE_P2;
         }
         if (!bad) continue;

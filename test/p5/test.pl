@@ -264,7 +264,7 @@ sub runperl {
 # $opt: { stderr => 1, stdin => TEXT, switches => [...] } (all optional)
 sub fresh_perl {
     my ($prog, $opt) = @_;
-    my $stderr = (ref($opt) eq 'HASH' && $opt->{stderr}) ? 1 : 0;
+    my $stderr = (ref($opt) eq 'HASH' && exists $opt->{stderr}) ? $opt->{stderr} : 1; # perl: stderr unless asked otherwise
     my $stdin  = (ref($opt) eq 'HASH') ? $opt->{stdin} : undef;
     my $sw = "";
     if (ref($opt) eq 'HASH' && defined $opt->{switches}) { $sw = join ' ', @{$opt->{switches}}; }
@@ -279,6 +279,9 @@ sub fresh_perl {
     if (defined $stdin) { $stdin =~ s/'/'\\''/g; $cmd = "printf '%s' '" . $stdin . "' | " . $cmd; }
     my $out = readpipe($cmd);
     unlink $tmp;
+    $out =~ s/\n+$//;                       # perl's t/test.pl cleans the output up like this
+    $out =~ s/at\s+\Q$tmp\E\s+line/at - line/g;
+    $out =~ s/of\s+\Q$tmp\E\s+aborted/of - aborted/g;
     return $out;
 }
 # fresh_perl_is($prog, $expected, $opt_or_label, $name): run $prog fresh, output must equal $expected
@@ -290,6 +293,7 @@ sub fresh_perl_is {
     if (ref($a3) eq 'HASH') { $opt = $a3; $name = $a4; }
     elsif (defined $a3) { $name = $a3; }
     else { $name = $a4; }
+    $expected =~ s/\n+$//;
     is(fresh_perl($prog, $opt), $expected, $name);
 }
 sub fresh_perl_like {
