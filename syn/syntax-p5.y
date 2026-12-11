@@ -9252,6 +9252,9 @@ expr = o:fhop - "STDERR" !utfw - l:listexprs
     | "printf" !utfw - "STDERR" !utfw - l:listexprs  { $$ = p5_printf_fh(P, G->lineno, P->line, PN_NIL, "eprint", l) }
     | "printf" !utfw - "STDOUT" !utfw - l:listexprs  { $$ = p5_printf_fh(P, G->lineno, P->line, PN_NIL, "p5oprint", l) }
     | "printf" !utfw - h:fhprint - l:listexprs  { $$ = p5_printf_fh(P, G->lineno, P->line, h, "p5print", l) }
+    | "printf" !utfw - list-start - "STDERR" !utfw - l:listexprs - list-end -  { $$ = p5_printf_fh(P, G->lineno, P->line, PN_NIL, "eprint", l) }   # printf(STDOUT "..", ..)
+    | "printf" !utfw - list-start - "STDOUT" !utfw - l:listexprs - list-end -  { $$ = p5_printf_fh(P, G->lineno, P->line, PN_NIL, "p5oprint", l) }
+    | "printf" !utfw - list-start - h:fhprint - l:listexprs - list-end -  { $$ = p5_printf_fh(P, G->lineno, P->line, h, "p5print", l) }
     | "printf" !utfw - list-start - l:listexprs - list-end -  { $$ = p5_printf(P, G->lineno, P->line, l) }
     | "printf" !utfw - l:listexprs                           { $$ = p5_printf(P, G->lineno, P->line, l) }
     | "open" !utfw - list-start - t:fhtarget - (comma | fatcomma) - l:listexprs - list-end -

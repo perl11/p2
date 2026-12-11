@@ -344,3 +344,4 @@ sub cgab { my $h = sub { ++$b }; $b = 7; $h->(); my $q = qr/(?{++$b})/; "x" =~ $
 { my $chf = "/tmp/p2_chomp_$$"; open(my $chw, ">", $chf) or die; print $chw "a\nb\nc\n"; close $chw; open(my $chr, "<", $chf) or die; chomp(my @chl = <$chr>); close $chr; unlink $chf; print join(":", @chl), "\n"; }   #=> a:b:c
 { package RfMeth; sub new { bless {}, shift } package main; eval { RfMeth->new->nosuch }; print $@; my @mia = (1, main->can("nope") ? 1 : 0); print "@mia\n"; }   #=> Can't locate object method "nosuch" via package "RfMeth" at test/p5/roast-forms.t line 345.
 #=> 1 0
+{ local $_ = "pff"; printf(STDOUT "%s|", $_); printf("%d\n", 7); }   #=> pff|7
