@@ -22,4 +22,9 @@ $r = `$^X -lpe '\$_ .= "!"' $f`;
 print join("|", split(/\n/, $r)), "\n";        #=> a:b c!|d:e f!
 my @l = `cat $f`;
 print scalar(@l), "\n";                        #=> 2
+open($o, '>', $f) or die; print $o "BEGIN { print qq(b1\\n) } CHECK { print qq(b2\\n) } INIT { print qq(b3\\n) } print qq(b4\\n); END { print qq(b5\\n) }\n"; close $o;
+$r = `$^X -c $f 2>&1`;
+print join("|", sort split(/\n/, $r)), "\n";   #=> b1|b2|cmdline-np.tmp syntax OK
+$r = `printf 'x\\0y\\0' | $^X -0 -l -pe 1`;
+print length($r), "\n";                        #=> 4
 unlink($f); unlink("$f.bak");

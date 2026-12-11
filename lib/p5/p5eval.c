@@ -671,21 +671,23 @@ static PN p5_system(Potion *P, PN cl, PN self, PN cmd) {
 static PN p5_readpipe(Potion *P, PN cl, PN self, PN cmd) {
   FILE *fp;
   p5_env_sync(P);
-  char buf[4096];
-  size_t n;
-  PN out = PN_STR("");
+  char buf[4096], *acc = NULL;
+  size_t n, len = 0;
+  PN out;
   cmd = p5_tostr(P, cmd);
   if (!PN_IS_STR(cmd)) return PN_NIL;
   fflush(stdout);
   fp = popen(PN_STR_PTR(cmd), "r");
   if (!fp) { p5_set_status(P, -1); return PN_NIL; }
-  while ((n = fread(buf, 1, sizeof buf, fp)) > 0) {
-    char *oc = strdup(PN_STR_PTR(out)); /* copy: the alloc inside potion_str_format may move out */
-    out = potion_str_format(P, "%s%.*s", oc, (int)n, buf);
-    free(oc);
+  while ((n = fread(buf, 1, sizeof buf, fp)) > 0) { /* a malloc'ed buffer: the output may have NUL bytes */
+    char *na = realloc(acc, len + n + 1);
+    if (!na) { free(acc); potion_allocation_error(); }
+    acc = na; memcpy(acc + len, buf, n); len += n;
   }
   p5_set_status(P, pclose(fp));
-  return potion_str2(P, PN_STR_PTR(out), PN_STR_LEN(out)); /* interned: p5 eq compares identities */
+  out = potion_str2(P, acc ? acc : "", len); /* interned: p5 eq compares identities */
+  free(acc);
+  return out;
 }
 
 /* unlink LIST: the number of files removed (the parser pads the call to 6 arguments with nil) */

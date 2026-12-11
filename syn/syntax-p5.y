@@ -4630,7 +4630,9 @@ static PN p5_end_append(Potion *P, PN stmts) {
   PN out;
   int runtime = p5_main_done;
   if (p5_parse_depth <= 1) p5_main_done = 1;
-  if (!p5_end_rooted || p5_parse_depth > 1) return stmts;
+  if (p5_parse_depth > 1) return stmts;
+  if (PN_EXEC_MODE(P) == EXEC_CHECK && !runtime) { p5_end_root(P); return p5_end_append_all(P, stmts); } /* perl -c */
+  if (!p5_end_rooted) return stmts;
   if (PN_TUPLE_LEN(p5_end_blocks) == 0 && PN_TUPLE_LEN(p5_check_blocks) == 0 && PN_TUPLE_LEN(p5_init_blocks) == 0 && !p5_phase_used) return stmts;
   if (runtime && PN_IS_TUPLE(stmts) && PN_TUPLE_LEN(stmts) > 0) { /* the value of a do FILE / eval STRING is its last statement: the blocks go before it */
     PN last = PN_TUPLE_AT(stmts, PN_TUPLE_LEN(stmts) - 1), rest = PN_TUP0();
@@ -4647,6 +4649,11 @@ static PN p5_end_append_all(Potion *P, PN stmts) {
   if (p5_phase_used) out = PN_PUSH(out, p5_phase_set(P, "CHECK"));
   n = PN_TUPLE_LEN(p5_check_blocks);
   for (i = n; i > 0; i--) out = PN_PUSH(out, PN_TUPLE_AT(p5_check_blocks, i - 1));
+  if (PN_EXEC_MODE(P) == EXEC_CHECK) { /* perl -c: only the CHECK blocks run (front/p2.c) */
+    p5_end_blocks = PN_TUP0(); p5_check_blocks = PN_TUP0(); p5_init_blocks = PN_TUP0();
+    p5_phase_used = 0;
+    return out;
+  }
   if (p5_phase_used) out = PN_PUSH(out, p5_phase_set(P, "INIT"));
   n = PN_TUPLE_LEN(p5_init_blocks);
   for (i = 0; i < n; i++) out = PN_PUSH(out, PN_TUPLE_AT(p5_init_blocks, i));

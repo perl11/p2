@@ -275,6 +275,11 @@ static PN p2_cmd_exec(Potion *P, PN buf, char *filename, char *compile) {
     fprintf(stderr, "** p2 built without JIT support\n");
 #endif
   }
+  else if (exec == EXEC_CHECK && !in_p6_mode) { /* perl -c: the program is its CHECK blocks only (syn/syntax-p5.y p5_end_append_all) */
+    potion_vm(P, code, P->lobby, PN_NIL, 0, NULL);
+    fflush(stdout);
+    fprintf(stderr, "%s syntax OK\n", filename ? filename : "-");
+  }
   /* EXEC_CHECK / EXEC_COMPILE: don't execute, leave 'code' as the
    * compiled Proto for the caller (p2_cmd_compile dumps it to bytecode;
    * -c just wanted to confirm it compiles). */
@@ -470,8 +475,11 @@ static char *p2_switches(Potion *P, char *a, struct p2sw *sw, int *bad) {
       long v = strtol(a + 1, &e, 8);
       char ors[2] = { '\n', 0 };
       sw->chomp = 1;
-      if (e != a + 1) ors[0] = (char)v;
-      potion_define_global(P, potion_str(P, "$\\"), potion_str2(P, ors, 1));
+      if (e != a + 1) { ors[0] = (char)v; potion_define_global(P, potion_str(P, "$\\"), potion_str2(P, ors, 1)); }
+      else { /* $\ = $/: after a -0 that is its separator */
+        PN rs = potion_send(P->lobby, potion_str(P, "$/"));
+        potion_define_global(P, potion_str(P, "$\\"), PN_IS_STR(rs) ? rs : potion_str2(P, ors, 1));
+      }
       a = e;
       break;
     }
