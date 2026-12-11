@@ -322,3 +322,9 @@ our $olf = "orig"; my $olfile = "/tmp/p2_openlocal_$$"; my $olb;
 { open(local $olf, "+>", $olfile) or die; print $olf "SomeData\n"; seek($olf, 0, 0); $olb = <$olf>; close $olf; } unlink $olfile; chomp $olb; print "$olb $olf\n";   #=> SomeData orig
 { my $fhn = "/tmp/p2_fhlabel_$$"; open(my $fhw, ">", $fhn) or die; print $fhw "a\nb\n"; close $fhw; our @fhla; open($fhla[0], "<", $fhn) or die; my $fhl = readline($fhla[0]); eval { die "fhm" }; my $e1 = $@; close $fhla[0]; eval { die "fhm" }; unlink $fhn; print $e1 =~ /, <\$fhla\[\.\.\.\]> line 1\.$/ ? "label " : "nolabel ", $@ =~ /fhm at .* line \d+\.$/ ? "closed\n" : "?\n"; }   #=> label closed
 { my $shv = 1; sub shpar { $shv = shift; } shpar(5); our $shg; sub shpar2 { $shg = shift; } shpar2(6); local $SIG{__WARN__} = sub { $@ = shift }; warn "shw\n"; print "$shv $shg $@"; }   #=> 5 6 shw
+sub DpErr::PROPAGATE { bless [$_[0][0] + 2], "DpOut" }
+{ eval { eval { die "dpH\n"; }; die if $@; }; my $dpa = $@ =~ /^dpH\n\t\.\.\.propagated at / ? "prop" : "?"; eval { eval { die [5]; }; die if $@; }; my $dpb = $@->[0]; eval { eval { die bless [7], "DpErr"; }; die if $@; }; print "$dpa $dpb ", ref($@), " $@->[0]\n"; }   #=> prop 5 DpOut 9
+sub DpErr::PROPAGATE { bless [$_[0][0] + 2], "DpOut" }
+{ eval { eval { die "dpH\n"; }; die if $@; }; my $dpa = $@ =~ /^dpH\n\t\.\.\.propagated at / ? "prop" : "?"; eval { eval { die [5]; }; die if $@; }; my $dpb = $@->[0]; eval { eval { die bless [7], "DpErr"; }; die if $@; }; print "$dpa $dpb ", ref($@), " $@->[0]\n"; }   #=> prop 5 DpOut 9
+mfp_call(3);   #=> mfp 3
+sub main::mfp_call { print "mfp @_\n" }

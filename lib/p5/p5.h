@@ -38,6 +38,7 @@ void p5_sub_set(Potion *P, PN name, PN closure); /* register a named sub */
 void p5_sub_del(Potion *P, PN name); /* undef *Pkg::name: forget the sub */
 PN p5_call_method(Potion *P, PN closure, PN recv, PN args); /* closure.call(recv, args...) with the signature defaults */
 PN p5_class_of(Potion *P, PN v);
+PN p5_method_of(Potion *P, PN v, const char *name); /* the method NAME of the class of blessed V, or nil */
 int p5_is_glob(Potion *P, PN v); /* a glob object *name (lib/p5/p5glob.c) */
 PN p5_overload_find(Potion *P, PN obj, const char *key); /* the code of use overload, or nil */
 PN p5_overload_str(Potion *P, PN obj); /* "$obj" through an overloaded "", or nil */ /* the package a reference is blessed into, or nil */

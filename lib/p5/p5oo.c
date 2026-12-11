@@ -210,6 +210,11 @@ static PN p5_find(Potion *P, PN cls, PN name, int skip) {
   }
   return PN_NIL;
 }
+/* the method NAME of the class of V (blessed), nil if there is none */
+PN p5_method_of(Potion *P, PN v, const char *name) {
+  PN cls = p5_class_of(P, v);
+  return cls == PN_NIL ? PN_NIL : p5_find(P, cls, potion_str(P, name), 0);
+}
 
 static int p5_is_isa(Potion *P, PN cls, PN parent) {
   PN lin[P5_MAXLIN];

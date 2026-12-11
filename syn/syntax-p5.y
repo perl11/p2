@@ -2467,6 +2467,8 @@ static void p5_prescan_subs(const char *src, long n) {
         if (pk == 8) {
           if (f - b == 4 && !strncmp(src + b, "main", 4)) pkg[0] = 0;
           else { memcpy(pkg, src + b, f - b); pkg[f - b] = 0; }
+        } else if (f - b > 6 && !strncmp(src + b, "main::", 6) && !memchr(src + b + 6, ':', f - b - 6)) {
+          p5_note_presub(src + b + 6, f - b - 6); /* sub main::f (also inside another package) is f */
         } else if (!pkg[0]) {
           p5_note_presub(src + b, f - b); /* a main sub may be called f(@_) before its definition: the arguments are spread */
         } else if (pkg[0] && !memchr(src + b, ':', f - b)) {
@@ -2832,6 +2834,8 @@ static PN p5_sub_def(Potion *P, long lineno, PN line, PN name, PN proto) {
   PN qn = p5_qname(P, name);
   PN rhs = potion_source(P, AST_EXPR, PN_TUP(proto), PN_NIL, PN_NIL, lineno, line);
   PN lhs;
+  if (PN_STR_LEN(qn) > 6 && !strncmp(PN_STR_PTR(qn), "main::", 6) && !strstr(PN_STR_PTR(qn) + 6, "::"))
+    qn = PN_STR(PN_STR_PTR(qn) + 6); /* sub main::f is f: main-package subs are registered unqualified */
   p5_note_sub(qn);
   lhs = potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, qn, PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
   if (!strstr(PN_STR_PTR(qn), "::")) {

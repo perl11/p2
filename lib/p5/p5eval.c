@@ -35,6 +35,7 @@ static PN p5_eval(Potion *P, PN cl, PN self, PN block) {
     return PN_NIL;
   frame.prev = eval_top;
   eval_top = &frame;
+  p5_set_errsv(P, PN_STR("")); /* perl clears $@ when an eval starts */
   if (setjmp(frame.jb) == 0) {
     result = PN_CLOSURE_CALL2(P, block, P->lobby, PN_NIL);
     eval_top = frame.prev;
@@ -180,6 +181,7 @@ static PN p5_evalstr(Potion *P, PN cl, PN self, PN names, PN refs) {
   frame.prev = eval_top;
   eval_top = &frame;
   eval_str++;
+  p5_set_errsv(P, PN_STR(""));
   if (setjmp(frame.jb) == 0) {
     result = potion_send(self, potion_str(P, "eval"));
     eval_top = frame.prev;
@@ -553,8 +555,17 @@ static PN p5_dieref(Potion *P, PN self, PN msg) {
   return PN_NIL;
 }
 static PN p5_die(Potion *P, PN cl, PN self, PN msg) {
-  PN ref = p5_dieref(P, self, msg);
-  PN text = ref != PN_NIL ? ref : p5_locmsg(P, p5_msg(self, msg), "Died");
+  PN ref = p5_dieref(P, self, msg), m = p5_msg(self, msg), text;
+  if (ref == PN_NIL && (!PN_IS_STR(m) || PN_STR_LEN(m) == 0)) { /* die / die "": the error in $@ goes on */
+    PN err = potion_send(P->lobby, PN_STR("$@"));
+    if (PN_IS_PTR(err) && !PN_IS_STR(err) && p5_dieref(P, self, err) != PN_NIL) {
+      PN pr = p5_method_of(P, err, "PROPAGATE"); /* $@->PROPAGATE(FILE, LINE) is the new error, else the reference itself */
+      ref = pr != PN_NIL ? potion_send(pr, PN_STR("p5callv"), PN_PUSH(PN_PUSH(PN_TUP(err),
+              PN_IS_STR(p5_locfile) ? p5_locfile : PN_STR("-")), PN_NUM(p5_locline))) : err;
+    } else if (PN_IS_STR(err) && PN_STR_LEN(err) > 0)
+      m = PN_STRCAT(PN_STR_PTR(err), "\t...propagated");
+  }
+  text = ref != PN_NIL ? ref : p5_locmsg(P, m, "Died");
   p5_sig_call(P, "__DIE__", text); /* a handler that returns lets the die go on */
   if (eval_top) {
     p5_set_errsv(P, text);
