@@ -449,6 +449,28 @@ static PN p5_keys(Potion *P, PN cl, PN self) {
 static PN p5_values(Potion *P, PN cl, PN self) {
   return p5_hash_kv(P, cl, self, 0);
 }
+/* keys @a / values @a: the indices / the elements; both reset the each iterator of the array */
+static PN p5_akeys(Potion *P, PN cl, PN self) {
+  PN_SIZE i, n;
+  PN out;
+  self = potion_fwd(self);
+  *p5_iter_slot(self) = 0;
+  n = PN_TUPLE_LEN(self);
+  out = potion_tuple_with_size(P, n);
+  for (i = 0; i < n; i++) PN_TUPLE_AT(out, i) = PN_NUM(i);
+  return out;
+}
+static PN p5_avalues(Potion *P, PN cl, PN self) {
+  PN_SIZE i, n;
+  PN out;
+  self = potion_fwd(self);
+  *p5_iter_slot(self) = 0;
+  n = PN_TUPLE_LEN(self);
+  out = potion_tuple_with_size(P, n);
+  for (i = 0; i < n; i++) PN_TUPLE_AT(out, i) = PN_TUPLE_AT(self, i);
+  PN_TOUCH(out);
+  return out;
+}
 
 /* INDICES.p5slice(container): the slice @a[...] / @h{...}; nested lists in the
  * index list (ranges) are flattened, negative array indices count from the end */
@@ -1061,6 +1083,8 @@ void p5_table_init(Potion *P) {
   potion_method(PN_VTABLE(PN_TTABLE), "put", p5_tput_t, "key=o,value=o"); /* the core put: the table is the value */
   potion_method(PN_VTABLE(PN_TTABLE), "keys", p5_keys, 0);   /* also resets the each iterator */
   potion_method(PN_VTABLE(PN_TTABLE), "values", p5_values, 0);
+  potion_method(PN_VTABLE(PN_TTUPLE), "keys", p5_akeys, 0);   /* keys @a: the indices */
+  potion_method(PN_VTABLE(PN_TTUPLE), "values", p5_avalues, 0);
   potion_method(tpl_vt, "p5map", p5_map, "block=&");
   potion_method(tpl_vt, "p5mapr", p5_mapr, "block=&");
   potion_method(tpl_vt, "p5grep", p5_grep, "block=&");

@@ -1640,6 +1640,15 @@ static char p5_mainvars[512][64];
 static void p5_sub_global(PN name);
 static PN p5_flatten_multi(Potion *P, long lineno, PN line, PN list_ast);
 /* is E (in single EXPRs) the call NAME(..)? */
+static int p5_is_each(PN e) { /* EXPR[.., MSG p5each]: each %h / each @a */
+  PN m;
+  while (PN_IS_PTR(e) && PN_VTYPE(e) == PN_TSOURCE && PN_PART(e) == AST_EXPR && PN_IS_TUPLE(PN_S(e, 0)) && PN_TUPLE_LEN(PN_S(e, 0)) == 1 &&
+         PN_IS_PTR(PN_TUPLE_AT(PN_S(e, 0), 0)) && PN_VTYPE(PN_TUPLE_AT(PN_S(e, 0), 0)) == PN_TSOURCE && PN_PART(PN_TUPLE_AT(PN_S(e, 0), 0)) == AST_EXPR)
+    e = PN_TUPLE_AT(PN_S(e, 0), 0);
+  if (!(PN_IS_PTR(e) && PN_VTYPE(e) == PN_TSOURCE && PN_PART(e) == AST_EXPR && PN_IS_TUPLE(PN_S(e, 0)) && PN_TUPLE_LEN(PN_S(e, 0)) >= 2)) return 0;
+  m = PN_TUPLE_AT(PN_S(e, 0), PN_TUPLE_LEN(PN_S(e, 0)) - 1);
+  return PN_IS_PTR(m) && PN_VTYPE(m) == PN_TSOURCE && PN_PART(m) == AST_MSG && PN_IS_STR(PN_S(m, 0)) && !strcmp(PN_STR_PTR(PN_S(m, 0)), "p5each");
+}
 static int p5_is_named_call(PN e, const char *name) {
   while (PN_IS_PTR(e) && PN_VTYPE(e) == PN_TSOURCE && PN_PART(e) == AST_EXPR && PN_IS_TUPLE(PN_S(e, 0)) && PN_TUPLE_LEN(PN_S(e, 0)) == 1) e = PN_TUPLE_AT(PN_S(e, 0), 0);
   return PN_IS_PTR(e) && PN_VTYPE(e) == PN_TSOURCE && PN_PART(e) == AST_MSG && PN_IS_STR(PN_S(e, 0)) && !strcmp(PN_STR_PTR(PN_S(e, 0)), name) && PN_S(e, 1) != PN_NIL;
@@ -1775,7 +1784,8 @@ static PN p5_aasign(Potion *P, long lineno, PN line, PN lhs, PN r) {
   if (!PN_IS_TUPLE(items) || PN_TUPLE_LEN(items) < 2) {
     PN_SIZE nt = PN_IS_TUPLE(PN_S(lhs, 0)) ? PN_TUPLE_LEN(PN_S(lhs, 0)) : 0;
     int firstel = nt == 1 && PN_IS_TUPLE(items) && PN_TUPLE_LEN(items) == 1 &&
-                  (p5_is_callish(PN_TUPLE_AT(items, 0)) || p5_is_range(PN_TUPLE_AT(items, 0)) || p5_is_named_call(PN_TUPLE_AT(items, 0), "caller"));   /* my ($x) = (5..9) / caller */
+                  (p5_is_callish(PN_TUPLE_AT(items, 0)) || p5_is_range(PN_TUPLE_AT(items, 0)) || p5_is_named_call(PN_TUPLE_AT(items, 0), "caller") ||
+                   p5_is_each(PN_TUPLE_AT(items, 0)));   /* my ($x) = (5..9) / caller / each @a */
     PN_TUPLE_EACH(PN_S(lhs, 0), i, v, {
     if (p5_undef_target(P, v)) continue;
       PN el = p5_list_elem(P, lineno, line, r, i);
