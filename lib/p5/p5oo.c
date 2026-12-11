@@ -725,7 +725,7 @@ static PN p5_meth(Potion *P, PN cl, PN self, PN name, PN args) {
       }
     }
     { char cb[256]; snprintf(cb, sizeof cb, "%s", PN_STR_PTR(cls));
-      return p5_die_msg(P, potion_str_format(P, "Can't locate object method \"%s\" via package \"%s\"\n", nm, cb)); }
+      return p5_die_msg(P, potion_str_format(P, "Can't locate object method \"%s\" via package \"%s\"", nm, cb)); } /* a package that exists: no "perhaps you forgot to load" */
   }
   { /* not a class: the builtin methods of the value (potion message send) */
     PN clo;
@@ -757,7 +757,7 @@ static PN p5_super(Potion *P, PN cl, PN self, PN pkg, PN inv, PN name, PN args) 
     if (!strcmp(cb1, "can")) return p5_u_can(P, cl, self, inv, a0);
     if (!strcmp(cb1, "VERSION")) return p5_meth(P, cl, inv, name, args);
     snprintf(cb2, sizeof cb2, "%s", PN_STR_PTR(pkg));
-    return p5_die_msg(P, potion_str_format(P, "Can't locate object method \"%s\" via package \"%s\"\n", cb1, cb2));
+    return p5_die_msg(P, potion_str_format(P, "Can't locate object method \"%s\" via package \"%s\"", cb1, cb2));
   }
   return p5_invoke(P, m, inv, args);
 }

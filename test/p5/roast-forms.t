@@ -342,3 +342,5 @@ sub cgab { my $h = sub { ++$b }; $b = 7; $h->(); my $q = qr/(?{++$b})/; "x" =~ $
 { our ($pcf, $pcb); my $pcs = "abcde"; my $pcm = $pcs =~ /b(?{$pcf = $_; $pcb = pos})c/ ? 1 : 0; print "$pcm $pcf $pcb ", (defined pos($pcs) ? "d" : "u"), "\n"; }   #=> 1 abcde 2 u
 { my $gps = 'abcde'; pos $gps = 2; my $gp1 = $gps =~ /\G../ ? $& : "-"; my $gp2 = $gps =~ /.\G./ ? $& : "-"; print $gps =~ /^\G/ ? 1 : 0, $gps =~ /^.\G/ ? 1 : 0, $gps =~ /^..\G/ ? 1 : 0, " $gp1 $gp2\n"; }   #=> 001 cd bc
 { my $chf = "/tmp/p2_chomp_$$"; open(my $chw, ">", $chf) or die; print $chw "a\nb\nc\n"; close $chw; open(my $chr, "<", $chf) or die; chomp(my @chl = <$chr>); close $chr; unlink $chf; print join(":", @chl), "\n"; }   #=> a:b:c
+{ package RfMeth; sub new { bless {}, shift } package main; eval { RfMeth->new->nosuch }; print $@; my @mia = (1, main->can("nope") ? 1 : 0); print "@mia\n"; }   #=> Can't locate object method "nosuch" via package "RfMeth" at test/p5/roast-forms.t line 345.
+#=> 1 0

@@ -957,7 +957,16 @@ static int p5_fmt_expand(const char *in, long len, P5Text *outp) {
  * queued bodies in left-to-right order. This deliberately reuses str1/str2,
  * including their interpolation behavior, rather than adding a second string
  * AST builder. */
+static int p5_hd_depth, p5_hd_extra;
+static PN p5_expand_heredocs1(Potion *P, PN code);
 static PN p5_expand_heredocs(Potion *P, PN code) {
+  PN r;
+  p5_hd_depth++;
+  r = p5_expand_heredocs1(P, code);
+  p5_hd_depth--;
+  return r;
+}
+static PN p5_expand_heredocs1(Potion *P, PN code) {
   long len = (long)PN_STR_LEN(code);
   /* GC may move or free the Perl string while the output asm buffer grows, so
    * scan a private copy of the source text. */
@@ -991,11 +1000,15 @@ static PN p5_expand_heredocs(Potion *P, PN code) {
       out = p5_write_heredoc(P, out, input, &h);
       emit = h.end;
       scan = h.end;
-      on_line = 1;
+      on_line++;
     }
     if (out)
       out = potion_asm_write(P, out, input + emit,
                              (size_t)(next - emit));
+    if (p5_hd_depth > 1) p5_hd_extra += on_line; /* a heredoc in a heredoc body: its line goes after the outer one */
+    else if (on_line) { int k; /* the terminator line of each heredoc: the body lines are newlines of the literal */
+      for (k = 0; k < on_line + p5_hd_extra && out; k++) out = potion_asm_write(P, out, "\n", 1);
+      p5_hd_extra = 0; }
     pos = on_line ? body_cursor : next;
   }
   free(input);
@@ -2939,8 +2952,9 @@ static PN p5_meth_recv(Potion *P, PN v) {
       PN cw = p5_compile_word(P, PN_SRC(v)->loc.lineno, PN_SRC(v)->line, v);
       if (cw != PN_NIL) return cw;
     }
-    if ((isupper((unsigned char)nm[0]) || (nm[0] & 0x80) || strstr(nm, "::")) && !p5_is_subname(nm, PN_STR_LEN(PN_S(v, 0))))
-      return p5_str_value(P, PN_S(v, 0)); /* Class->method */
+    if ((isalpha((unsigned char)nm[0]) || nm[0] == '_' || (nm[0] & 0x80) || strstr(nm, "::")) && !p5_is_subname(nm, PN_STR_LEN(PN_S(v, 0))) &&
+        !p5_is_presub(nm, PN_STR_LEN(PN_S(v, 0))) && strcmp(nm, "self"))
+      return p5_str_value(P, PN_S(v, 0)); /* Class->method, main->import: a bareword that is no sub (self: the p2 lobby) */
   }
   return v;
 }
@@ -4361,6 +4375,15 @@ static void p5_bg_cb(Potion *P, PN t, void *ud) {
   PN_TOUCH(t);
 }
 static void p5_top_args(Potion *P, PN t);
+/* the line of the last token before the parse position (the white space after it may span lines) */
+#define p5_end_line(G) p5_end_line1((G)->buf, (G)->pos, (G)->lineno)
+static long p5_end_line1(const char *buf, int pos, long lineno) {
+  while (pos > 0 && (buf[pos - 1] == ' ' || buf[pos - 1] == '\t' || buf[pos - 1] == '\n' || buf[pos - 1] == '\r')) {
+    if (buf[pos - 1] == '\n') lineno--;
+    pos--;
+  }
+  return lineno;
+}
 /* run BEGIN block B at parse time; the statements for its place in the program */
 static PN p5_begin_run(Potion *P, long lineno, PN line, PN b) {
   struct p5_bgst bg;
@@ -4374,7 +4397,14 @@ static PN p5_begin_run(Potion *P, long lineno, PN line, PN b) {
     snprintf(full, sizeof full, "%cREPL::__bg_%s", bg.names[i][0], bg.names[i] + 1);
     potion_define_global(P, potion_str(P, full), bg.names[i][0] == '$' ? PN_NIL : bg.names[i][0] == '@' ? PN_TUP0() : potion_table_empty(P));
   }
-  p2_eval(P, b);
+  { /* an uncaught die in the block adds "BEGIN failed--compilation aborted at FILE line N." (lib/p5/p5eval.c p5_die) */
+    PN prev = potion_send(P->lobby, PN_STR("$P5::BEGIN_AT"));
+    char at[300];
+    snprintf(at, sizeof at, "%s line %ld", p5_cur_filename ? p5_cur_filename : "-", lineno);
+    potion_define_global(P, PN_STR("$P5::BEGIN_AT"), potion_str(P, at));
+    p2_eval(P, b);
+    potion_define_global(P, PN_STR("$P5::BEGIN_AT"), prev);
+  }
   for (i = 0; i < bg.n; i++) {
     char full[80];
     PN k, v, src;
@@ -7210,8 +7240,9 @@ static PN p5_matchval(Potion *P, long lineno, PN line, PN subject,
  * records the position of the statement (perl reports the line of the statement too). So does a statement
  * that may call an XSUB (when a module booted XSUBs): a croak there is a die at the caller's line. */
 /* the natives whose die/warn message carries the position: die, warn, substr (outside of string), sprintf (invalid conversion) */
-static const char *const p5_loc_names[] = { "die", "warn", "substr", "p5substrset", "sprintf", "p5sprintf", "p5ftest", NULL };
-static PN p5_pat_loc[6];
+static const char *const p5_loc_names[] = { "die", "warn", "substr", "p5substrset", "sprintf", "p5sprintf", "p5ftest",
+                                              "p5meth", NULL }; /* $o->m: "Can't locate object method .. at FILE line N." */
+static PN p5_pat_loc[sizeof p5_loc_names / sizeof p5_loc_names[0]];
 static void p5_xscall_node(Potion *P, PN node, void *ud) { /* must not allocate */
   const char *n;
   long l, i;
@@ -8281,7 +8312,7 @@ stmt = dataend
         { $$ = p5_state_decl(P, G->lineno, P->line, "%", n, PN_NIL) }
     | pkgdecl
     | BEGIN begin-mark b:block  { if (p5_begin_end()) $$ = b;
-                                  else { $$ = p5_begin_run(P, G->lineno, P->line, b); } }
+                                  else { $$ = p5_begin_run(P, p5_end_line(G), P->line, b); } }
     | END b:block               { p5_end_add(P, b); $$ = PN_TUP0(); }
     | "CHECK" !utfw - b:block   { p5_check_add(P, b); $$ = PN_TUP0(); }
     | "INIT" !utfw - b:block    { p5_init_add(P, b); $$ = PN_TUP0(); }
@@ -10690,6 +10721,7 @@ dqexpr = '@{[' < ( !']}' . )* > ']}' {
   PN saved = P->dqpieces, lit, code, first = PN_NIL;
   char *buf = (char *)malloc(yyleng + 24);
   int bn;
+  for (bn = 0; bn < yyleng; bn++) if (yytext[bn] == '\n') G->lineno++; /* the lines of the expression (no end_of_line there) */
   if (!buf) potion_allocation_error();
   lit = PN_AST(VALUE, potion_bytes_string(P, PN_NIL, (PN)P->pbuf));
   bn = snprintf(buf, yyleng + 24, "join(' ', %.*s);", (int)yyleng, yytext);

@@ -571,8 +571,9 @@ static PN p5_die(Potion *P, PN cl, PN self, PN msg) {
     p5_set_errsv(P, text);
     longjmp(eval_top->jb, 1);
   }
-  { PN str = p5_tostr(P, text);
-    if (PN_IS_STR(str)) fputs(PN_STR_PTR(str), stderr); }
+  { PN str = p5_tostr(P, text), bat = potion_send(P->lobby, PN_STR("$P5::BEGIN_AT"));
+    if (PN_IS_STR(str)) fputs(PN_STR_PTR(str), stderr);
+    if (PN_IS_STR(bat)) fprintf(stderr, "BEGIN failed--compilation aborted at %s.\n", PN_STR_PTR(bat)); }
   potion_destroy(P);
   exit(255);
 }

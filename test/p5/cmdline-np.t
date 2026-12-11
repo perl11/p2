@@ -31,4 +31,6 @@ $r = `$^X -e '#!perl -G' 2>&1`; print $r;           #=> Unrecognized switch: -G 
 $r = `$^X -e '#!perl -l
 print 7'`; print "[$r]\n";                       #=> [7
 #=> ]
+$r = `$^X -e 'BEGIN { die "phooey\\n" }' 2>&1`; print $r;   #=> phooey
+#=> BEGIN failed--compilation aborted at -e line 1.
 unlink($f); unlink("$f.bak");
