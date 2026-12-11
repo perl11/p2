@@ -328,3 +328,5 @@ sub DpErr::PROPAGATE { bless [$_[0][0] + 2], "DpOut" }
 { eval { eval { die "dpH\n"; }; die if $@; }; my $dpa = $@ =~ /^dpH\n\t\.\.\.propagated at / ? "prop" : "?"; eval { eval { die [5]; }; die if $@; }; my $dpb = $@->[0]; eval { eval { die bless [7], "DpErr"; }; die if $@; }; print "$dpa $dpb ", ref($@), " $@->[0]\n"; }   #=> prop 5 DpOut 9
 mfp_call(3);   #=> mfp 3
 sub main::mfp_call { print "mfp @_\n" }
+our %dlh = (a => 1, b => 2, c => 3); our @dla = qw(a b c);
+{ my $dlv = delete local $dlh{b}; my $dlc = delete local $dla[2]; print scalar(keys %dlh), " $dlv ", (exists $dlh{b} ? "e" : "ne"), " ", scalar(@dla), " $dlc | "; } print join(",", map {"$_=$dlh{$_}"} sort keys %dlh), " @dla\n";   #=> 2 2 ne 2 c | a=1,b=2,c=3 a b c

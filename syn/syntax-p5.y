@@ -2226,6 +2226,18 @@ static PN p5_local_empty(Potion *P, long lineno, PN line, PN var) {
   return potion_source(P, AST_ASSIGN, var, init, PN_NIL, lineno, line);
 }
 static void p5_viv_scalar(PN name);
+/* delete local ELEM: ELEM is MSG %h(LIST k) / MSG @a(LIST i) */
+static int p5_dl_shape(PN l) {
+  return PN_IS_PTR(l) && PN_VTYPE(l) == PN_TSOURCE && PN_PART(l) == AST_MSG && PN_IS_STR(PN_S(l, 0)) && PN_S(l, 1) != PN_NIL &&
+         (PN_STR_PTR(PN_S(l, 0))[0] == '%' || PN_STR_PTR(PN_S(l, 0))[0] == '@');
+}
+static PN p5_delete_local(Potion *P, PN l) {
+  if (!p5_dl_shape(l)) return PN_TUP(l); /* a tied element: no delete */
+  int h = PN_STR_PTR(PN_S(l, 0))[0] == '%';
+  long ln = PN_SRC(l)->loc.lineno;
+  return PN_PUSH(PN_TUP(potion_source(P, AST_MSG, PN_S(l, 0), PN_NIL, PN_NIL, ln, P->line)),
+                 potion_source(P, AST_MSG, PN_STR(h ? "delete" : "p5delete"), PN_S(l, 1), PN_NIL, ln, P->line));
+}
 static PN p5_local_note_of(Potion *P, PN scalar_ast) { p5_viv_scalar(PN_S(scalar_ast, 0)); return p5_local_note(P, PN_S(scalar_ast, 0)); }
 static PN p5_str_value(Potion *P, PN s);
 /* local @a / local %h / local @{"name"} (saved, restored at the block end); local @$r / %{EXPR}: p5localref at run time
@@ -9766,7 +9778,9 @@ p5tie = "tie" !utfw - '(' - MY? v:tvar - (comma | fatcomma) - (cls:fatkey - fatc
         { $$ = p5_untie_ast(P, G->lineno, P->line, v) }
       | "untie" !utfw - v:tvar
         { $$ = p5_untie_ast(P, G->lineno, P->line, v) }
-p5delete = "delete" !utfw - c:elemchain
+p5delete = "delete" !utfw - LOCAL l:localelem   # delete local $h{k} / $a[i]: saved at the block start, restored at its end
+           { p5_local_note(P, l); $$ = p5_delete_local(P, l) }
+         | "delete" !utfw - c:elemchain
            { $$ = PN_TUP(p5_elem_op(P, G->lineno, P->line, c, "p5delete", PN_NIL)) }
          | "delete" !utfw - '$' h:gid - '[' - i:eqs - ']' -
            { $$ = PN_PUSH(PN_TUP(PN_AST(MSG, p5_vn(P, "@", h))),
