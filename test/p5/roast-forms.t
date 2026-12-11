@@ -314,3 +314,4 @@ sub cas_f { join(",", @_) }
 { my @eaa = qw(x y z); my ($eak) = each @eaa; my @eak = keys @eaa; my @eav = values @eaa; my ($eak2, $eav2) = each @eaa; print "$eak|@eak|@eav|$eak2 $eav2\n"; }   #=> 0|0 1 2|x y z|0 x
 { eval "\n#line 7 \"ld_fake.pl\"\ndie 'ldx'"; print $@; }   #=> ldx at ld_fake.pl line 7.
 { my @wfw; local $SIG{__WARN__} = sub { push @wfw, $_[0] }; my $wfa = [1]; warn $wfa; local $@ = "WE\n"; warn; print ref($wfw[0]), " ", ($wfw[1] =~ /^WE\n\t\.\.\.caught at / ? "caught" : "no"), "\n"; }   #=> ARRAY caught
+{ "I like pie" =~ /(I) (like) (pie)/; my $mms = "@- | @+"; my %mmh; { local $; = "x"; $mmh{"foo", "bar"} = 1; } print "$mms | ", join(",", keys %mmh), "\n"; }   #=> 0 0 2 7 | 10 1 6 10 | fooxbar

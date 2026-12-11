@@ -10097,7 +10097,7 @@ hashel  = < '$+' '{' - k:id - '}' > -          # $+{name}: the named group of th
             items = PN_TUP(p5_unparen(P, k));
             for (ki = 0; ki < PN_TUPLE_LEN(ks); ki++) items = PN_PUSH(items, p5_unparen(P, PN_TUPLE_AT(ks, ki)));
             key = PN_AST(EXPR, PN_PUSH(PN_TUP(PN_AST(LIST, items)), PN_AST2(MSG, PN_STR("p5joins"),
-                    PN_AST(LIST, PN_TUP(PN_AST(VALUE, PN_STR("\034")))))));
+                    PN_AST(LIST, PN_TUP(PN_AST(MSG, PN_STR("$;"))))))); 
             $$ = p5_tel(P, G->lineno, P->line, p5_vn(P, "%", h), PN_AST(LIST, PN_TUP(key))) }
         | < '$' h:gid - '::' - '{' - k:id - '}' > -          # $Foo::{key}: package symbol-table element
           { $$ = p5_tel(P, G->lineno, P->line, p5_vn(P, "%", PN_STRCAT(PN_STR_PTR(h), "::")), PN_AST(LIST, PN_TUP(PN_AST(VALUE, k)))) }
@@ -10374,7 +10374,7 @@ escc = esc < utf8 > { P->pbuf = potion_asm_write(P, P->pbuf, yytext, yyleng) }
 
 q2 = ["]
 e2 = '\\' ["] { P->pbuf = potion_asm_write(P, P->pbuf, "\"", 1) }
-c2 = < (!q2 !esc !(('$' (IDFIRST | '::' IDFIRST | '$' IDFIRST | '{^' [A-Z_] | '{$' IDFIRST | '{' IDFIRST | '{' [1-9] | '{' [ \t]* '\\' | [ \t]+ '{' ('^' [A-Z_] | IDFIRST) | [1-9] | '0' ![0-9] | '&' | '@' | '!' | '?' | '^' [A-Z] | ',' | ';' | '.' | '/' | '`' | ['] | '$' !'{' | '+' | '-' '[' | '#' (IDFIRST | '$' IDFIRST | '{$' IDFIRST))) | ('@' (IDFIRST | '$' IDFIRST | '{[' | '{$'))) utf8)+ > { P->pbuf = potion_asm_write(P, P->pbuf, yytext, yyleng) }
+c2 = < (!q2 !esc !(('$' (IDFIRST | '::' IDFIRST | '$' IDFIRST | '{^' [A-Z_] | '{$' IDFIRST | '{' IDFIRST | '{' [1-9] | '{' [ \t]* '\\' | [ \t]+ '{' ('^' [A-Z_] | IDFIRST) | [1-9] | '0' ![0-9] | '&' | '@' | '!' | '?' | '^' [A-Z] | ',' | ';' | '.' | '/' | '`' | ['] | '$' !'{' | '+' | '-' '[' | '#' (IDFIRST | '$' IDFIRST | '{$' IDFIRST))) | ('@' (IDFIRST | '$' IDFIRST | '{[' | '{$' | [-+] ![\[{]))) utf8)+ > { P->pbuf = potion_asm_write(P, P->pbuf, yytext, yyleng) }
 # "$a[1]" / "$a[$i]" / "$h{key}" / "$h{$k}": subscripted interpolation,
 # same AST as the listel/hashel code rules but without their trailing
 # whitespace skipping (which would eat literal spaces in the string).
@@ -10433,7 +10433,7 @@ dqchain = '$' n:dqid '->' { p5_dq_flush(P); } k:dqkey { $$ = k = PN_PUSH(PN_TUP(
 dqkeyin = k:id { $$ = PN_AST(VALUE, k) } | k:eqs { $$ = k }
 dqidx = i:eqs { $$ = i }
 dqkey2 = '->'? k:dqkey { $$ = k }
-dqvar = dqcaret | dqerr | dqrefchain | dqchain | dqslice | dqexpr2 | dqexpr3 | dqexpr4 | dqel | dqmatch | dqmatchb | dqmvar | dqlastref | dqlastref2 | dqexpr | dqlastidx | dqderef3 | dqderef2 | dqderef | dqspecial | dqbrace | dqscalar | dqarray2 | dqarray
+dqvar = dqcaret | dqerr | dqrefchain | dqchain | dqslice | dqexpr2 | dqexpr3 | dqexpr4 | dqel | dqmatch | dqmatchb | dqmvar | dqlastref | dqlastref2 | dqexpr | dqlastidx | dqderef3 | dqderef2 | dqderef | dqspecial | dqbrace | dqscalar | dqarray2 | dqarray | dqmarr
 # "$#a": last index; "@a": the elements joined with a space
 dqlastidx = '$#' n:dqid {
   P->dqpieces = PN_PUSH(P->dqpieces, PN_AST(VALUE, potion_bytes_string(P, PN_NIL, (PN)P->pbuf)));
@@ -10471,6 +10471,13 @@ dqslicepair = '@' n:dqid '[' { p5_dq_flush(P); } l:listexprs - ']' { $$ = PN_PUS
 dqarray = '@' n:dqid {
   P->dqpieces = PN_PUSH(P->dqpieces, PN_AST(VALUE, potion_bytes_string(P, PN_NIL, (PN)P->pbuf)));
   P->dqpieces = PN_PUSH(P->dqpieces, PN_AST(EXPR, PN_PUSH(PN_TUP(PN_AST(MSG, p5_vn(P, "@", n))),
+      PN_AST2(MSG, PN_STR("p5joins"), PN_AST(LIST, PN_TUP(p5_listsep(P)))))));
+  P->pbuf = potion_asm_clear(P, P->pbuf);
+}
+# "@-" / "@+": the offsets of the last match
+dqmarr = '@' < [-+] > ![\[{] {
+  P->dqpieces = PN_PUSH(P->dqpieces, PN_AST(VALUE, potion_bytes_string(P, PN_NIL, (PN)P->pbuf)));
+  P->dqpieces = PN_PUSH(P->dqpieces, PN_AST(EXPR, PN_PUSH(PN_TUP(PN_AST(MSG, PN_STRCAT("@", yytext))),
       PN_AST2(MSG, PN_STR("p5joins"), PN_AST(LIST, PN_TUP(p5_listsep(P)))))));
   P->pbuf = potion_asm_clear(P, P->pbuf);
 }

@@ -1268,6 +1268,7 @@ void p5_string_init(Potion *P) {
   { int vi; PN nv[4] = { PN_VTABLE(PN_TNUMBER), PN_VTABLE(PN_TINTEGER), PN_VTABLE(PN_TDOUBLE), PN_VTABLE(PN_TBIGINT) };
     for (vi = 0; vi < 4; vi++) potion_method(nv[vi], "repeat", p5_num_repeat, "count=o"); }
   potion_define_global(P, PN_STR("$\""), PN_STR(" ")); /* the list separator of interpolated arrays */
+  potion_define_global(P, PN_STR("$;"), PN_STR("\034")); /* the separator of a multi-dimensional hash key $h{$a, $b} */
   potion_define_global(P, PN_STR("$]"), PN_STR("5.042003")); /* the perl version we emulate */
   potion_define_global(P, PN_STR("$["), PN_ZERO); /* the array base, deprecated, always 0 */
   potion_define_global(P, PN_STR("$^W"), PN_ZERO);

@@ -901,8 +901,8 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   compiles to `OP_GLOBAL` (`core/compile.c`), a read is the global lookup. `print`/`say` honour `$\` (`p5_lprint`, `p5_print`; `say`
   ignores it) and `$,` (only when the source text mentions `$,`: `p5_ofs_used`, `p5_cat` then joins with `p5joins`). `<FH>` honours
   `$/` (undef slurps, "" is paragraph mode, any string up to 63 bytes; list-context `<FH>` still splits at "\n"), interpolated
-  arrays join with `$"` (when the source mentions it, `p5_listsep`). Defaults `$/` and `$"` are defined in `p5_file_init`/`p5_string_init`.
-  Not read by anything yet: `$;` (multi-dimensional hash keys). `"$;"`/`"$,"` are not interpolated in strings.
+  arrays join with `$"` (when the source mentions it, `p5_listsep`). Defaults `$/`, `$"` and `$;` are defined in `p5_file_init`/`p5_string_init`;
+  `$h{$a, $b}` joins the key with `$;`. `"$;"`/`"$,"` are not interpolated in strings.
 - **In-place edit, `-n`/`-p`/`-i[ext]`, `select`, `system`/`readpipe`**: `$^I` (a lobby global; compile.c treats `$^X`-style caret variables
   except `$^H` as globals on assignment) makes `<>` (`p5_argv_read`, `lib/p5/p5file.c`) move each file to its backup
   (`bak.*` prefix, `*` = basename, no `*` = suffix, `*` alone = no backup), recreate it as `ARGVOUT` and `select` it.
