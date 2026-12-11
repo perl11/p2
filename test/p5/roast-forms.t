@@ -350,3 +350,4 @@ sub cgab { my $h = sub { ++$b }; $b = 7; $h->(); my $q = qr/(?{++$b})/; "x" =~ $
 { my %hsa; my $hsr = [ %hsa = (1,2,1,3,1,4,1,5) ]; print join(":", %hsa = qw(a 1 a 2 b 3 c 4 d 5 d 6)), " $#$hsr @$hsr ", join(":", %hsa = (1..3)), "\n"; }   #=> a:2:b:3:c:4:d:6 1 1 5 1:2:3:
 sub ptra () { 1 } sub ptrb ($$) { 1 } sub ptrc { 1 }
 print "[", prototype(\&ptra), "] ", prototype(\&ptrb), " ", (prototype(\&ptrc) // "u"), " ", prototype("ptrb"), "\n";   #=> [] $$ u $$
+@lcb = qw(a b); { local @lcb = local(@lcb) = qw(foo bar baz); my $lc1 = "@lcb"; { local (@lcm) = local(@lcb) = qw(x y); $lc1 .= "|@lcb|@lcm"; } print "$lc1|@lcb"; } print "|@lcb\n";   #=> foo bar baz|x y|x y|foo bar baz|a b

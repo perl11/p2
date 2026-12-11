@@ -8431,6 +8431,16 @@ stmt = dataend
     | "delete" !utfw - LOCAL ssn:stashslice stk:stashkey - &(semi | '}' | !.) sep?   # delete local @Pkg::{NAMES}: as local @Pkg::{NAMES}
         { $$ = p5_stash_slice(P, G->lineno, P->line, ssn, stk, PN_NIL, 1) }
     # local @a / %h [= LIST]: the statement is the normal list assignment, the saved name is its target
+    | LOCAL &[@%] lv:global - assign LOCAL l2:list assign r:listrhs - sep?   # local @a = local (@b) = LIST
+        { PN lw = PN_AST(LIST, PN_TUP(lv)); p5_local_note_list(P, lw); p5_local_note_list(P, l2);
+          { PN in = p5_aasign(P, G->lineno, P->line, l2, r);
+            PN out = p5_aasign(P, G->lineno, P->line, lw, l2);
+            $$ = PN_AST(EXPR, PN_PUSH(PN_TUP(in), out)); } }
+    | LOCAL &[@%] lv:global - assign LOCAL l2:list assign e:eqs - sep?   # local @a = local (@b) = qw(..)
+        { PN lw = PN_AST(LIST, PN_TUP(lv)); p5_local_note_list(P, lw); p5_local_note_list(P, l2);
+          { PN in = p5_aasign(P, G->lineno, P->line, l2, PN_AST(LIST, PN_TUP(p5_listctx(P, e))));
+            PN out = p5_aasign(P, G->lineno, P->line, lw, l2);
+            $$ = PN_AST(EXPR, PN_PUSH(PN_TUP(in), out)); } }
     | LOCAL &[@%] lv:hashvar - &(semi | '}' | !.) sep?
         { $$ = p5_local_agg(P, G->lineno, P->line, "%", lv) }
     | LOCAL &[@%] lv:listvar - &(semi | '}' | !.) sep?
