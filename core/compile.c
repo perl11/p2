@@ -644,7 +644,11 @@ void potion_source_asmb(Potion *P, struct PNProto * volatile f, struct PNLoop *l
 	     /* *FH: the bareword file handle of open(FH, ..) inside a sub is the global handle, not a local of the sub */
 	     (PN_STR_LEN(PN_S(lhs,0)) > 1 && PN_STR_PTR(PN_S(lhs,0))[0] == '*' && lhs->a[1] == PN_NIL) ||
 	     /* @INC = (..): the module search path (and its code hooks) is the global */
-	     (PN_STR_LEN(PN_S(lhs,0)) == 4 && !strcmp(PN_STR_PTR(PN_S(lhs,0)), "@INC") && lhs->a[1] == PN_NIL))) {
+	     (PN_STR_LEN(PN_S(lhs,0)) == 4 && !strcmp(PN_STR_PTR(PN_S(lhs,0)), "@INC") && lhs->a[1] == PN_NIL) ||
+	     /* $a / $b without a `my`: the sort variables are lobby globals, also when a sub or closure assigns them */
+	     (PN_STR_LEN(PN_S(lhs,0)) == 2 && PN_STR_PTR(PN_S(lhs,0))[0] == '$' && (PN_STR_PTR(PN_S(lhs,0))[1] == 'a' || PN_STR_PTR(PN_S(lhs,0))[1] == 'b') &&
+	      lhs->a[1] == PN_NIL && t->a[2] != (vPN(Source))PN_NUM(2) && !potion_name_bound(P, f, PN_S(lhs,0)) &&
+	      !((P->flags & MAX_SYNTAX) >= MODE_P6 && (P->flags & MAX_SYNTAX) < MODE_P6 + (1<<EXEC_BITS))))) {
           num = PN_PUTF(f, values, PN_S(lhs,0));
           PN_ASM2(OP_LOADK, breg, num);
           opcode = OP_GLOBAL;
@@ -743,7 +747,10 @@ void potion_source_asmb(Potion *P, struct PNProto * volatile f, struct PNLoop *l
       vPN(Source) lhs = t->a[0];
 #ifdef P2
       /* $_++ of the lobby global $_ (no map/grep block binds it): read, compute, store the global */
-      if (PN_IS_STR(PN_S(lhs,0)) && PN_STR_LEN(PN_S(lhs,0)) == 2 && !strcmp(PN_STR_PTR(PN_S(lhs,0)), "$_") &&
+      if (PN_IS_STR(PN_S(lhs,0)) && PN_STR_LEN(PN_S(lhs,0)) == 2 && (!strcmp(PN_STR_PTR(PN_S(lhs,0)), "$_") ||
+          /* $a++ / $b--: the sort globals of p5 (see AST_ASSIGN) */
+          ((!strcmp(PN_STR_PTR(PN_S(lhs,0)), "$a") || !strcmp(PN_STR_PTR(PN_S(lhs,0)), "$b")) &&
+           !((P->flags & MAX_SYNTAX) >= MODE_P6 && (P->flags & MAX_SYNTAX) < MODE_P6 + (1<<EXEC_BITS)))) &&
           !potion_name_bound(P, f, PN_S(lhs,0))) {
         PN_SIZE nk = PN_PUTF(f, values, PN_S(lhs,0));
         int post = PN_IS_INT(PN_S(t,1));

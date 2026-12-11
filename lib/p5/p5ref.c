@@ -16,7 +16,8 @@ static PN p5_mkref(Potion *P, PN cl, PN self, PN c) {
   PN box = PN_NIL, ref;
   if (PN_IS_PTR(c) && PN_TYPE(c) == PN_TCLOSURE && ((struct PNClosure *)c)->extra >= 2)
     box = ((struct PNClosure *)c)->data[1];
-  if (!PN_IS_REF(box)) box = potion_ref(P, PN_NIL); /* not a captured variable: a fresh box */
+  if (!PN_IS_REF(box)) /* not a captured variable (a lobby global: $a, $b, $,): a box with its value */
+    box = potion_ref(P, PN_IS_PTR(c) && PN_TYPE(c) == PN_TCLOSURE ? PN_CLOSURE_CALL2(P, c, P->lobby, PN_NIL) : PN_NIL);
   ref = potion_object_new(P, PN_NIL, p5_sref_vt);
   ((struct PNObject *)ref)->ivars[0] = box;
   return ref;

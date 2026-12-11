@@ -3788,10 +3788,52 @@ static int p5_block_names(PN blk, PN *names, int nn, int max) {
   return nn;
 }
 static int p5_parse_depth;
+/* does a closure (PROTO) inside N mention NAME? */
+static int p5_proto_mentions(PN n, PN name) {
+  long i;
+  if (n == PN_NIL || !PN_IS_PTR(n)) return 0;
+  if (PN_IS_TUPLE(n)) {
+    for (i = 0; i < (long)PN_TUPLE_LEN(n); i++) if (p5_proto_mentions(PN_TUPLE_AT(n, i), name)) return 1;
+    return 0;
+  }
+  if (potion_ptr_type(n) != PN_TSOURCE) return 0;
+  if (PN_PART(n) == AST_PROTO) { int m = 0, a = 0; p5_scan(n, name, &m, &a); return m; }
+  for (i = 0; i < 3; i++) if (p5_proto_mentions(PN_S(n, i), name)) return 1;
+  return 0;
+}
+/* `my $f = sub { $x }; $x = 5;`: a package variable is one variable, but the first assignment of a top level
+   name makes a fresh local, which the closure made before does not see. Such a name is set to undef at the
+   program start, so the closure captures the variable the later assignment writes. */
+static PN p5_closure_globals(Potion *P, PN stmts) {
+  PN pre = PN_TUP0(), seen = PN_TUP0();
+  long i, j, k;
+  for (i = 1; i < (long)PN_TUPLE_LEN(stmts); i++) {
+    PN st = PN_TUPLE_AT(stmts, i), nm;
+    const char *c;
+    while (PN_IS_PTR(st) && PN_VTYPE(st) == PN_TSOURCE && PN_PART(st) == AST_EXPR && PN_IS_TUPLE(PN_S(st, 0)) && PN_TUPLE_LEN(PN_S(st, 0)) == 1)
+      st = PN_TUPLE_AT(PN_S(st, 0), 0);
+    if (!PN_IS_PTR(st) || PN_VTYPE(st) != PN_TSOURCE || PN_PART(st) != AST_ASSIGN || (PN)PN_SRC(st)->a[2] == PN_NUM(2)) continue;
+    if ((nm = p5_assign_name(st)) == PN_NIL || PN_STR_LEN(nm) < 2) continue;
+    c = PN_STR_PTR(nm);
+    if (c[0] != '$' || !(isalpha((unsigned char)c[1]) || c[1] == '_') || strstr(c, "::") || !strcmp(c, "$_")) continue;
+    for (k = 0; k < (long)PN_TUPLE_LEN(seen); k++) if (PN_TUPLE_AT(seen, k) == nm) break;
+    if (k < (long)PN_TUPLE_LEN(seen)) continue;
+    for (j = 0; j < i; j++) if (p5_proto_mentions(PN_TUPLE_AT(stmts, j), nm)) break;
+    if (j == i) continue;
+    seen = PN_PUSH(seen, nm);
+    pre = PN_PUSH(pre, potion_source(P, AST_ASSIGN,
+            potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, nm, PN_NIL, PN_NIL, 1, P->line)), PN_NIL, PN_NIL, 1, P->line),
+            potion_source(P, AST_VALUE, PN_NIL, PN_NIL, PN_NIL, 1, P->line), PN_NIL, 1, P->line));
+  }
+  if (PN_TUPLE_LEN(pre) == 0) return stmts;
+  for (i = 0; i < (long)PN_TUPLE_LEN(stmts); i++) pre = PN_PUSH(pre, PN_TUPLE_AT(stmts, i));
+  return pre;
+}
 static PN p5_predeclare(Potion *P, PN stmts) {
   PN pre = PN_TUP0(), subs = PN_TUP0(), rest = PN_TUP0(), seen = PN_TUP0();
   long i, j, k;
   stmts = p5_hoist_splice(P, stmts);
+  if (p5_parse_depth <= 1 && PN_IS_TUPLE(stmts)) stmts = p5_closure_globals(P, stmts);
   /* not for a required file: its subs are spliced into a BEGIN block, and
    * hoisting there breaks compiled (.tc) programs (not root-caused) */
   if (p5_parse_depth > 1 || !PN_IS_TUPLE(stmts) || !p5_has_forward_ref(P, stmts)) return stmts;
@@ -8925,7 +8967,11 @@ listrhs = l:list { p5_list_assigns(P, PN_S(l, 0)); $$ = l }   # my @a = (1, $x =
         | v:listvar !('[' | '{')  { $$ = PN_AST(LIST, PN_TUP(PN_AST(EXPR, PN_TUP(v)))) }   # not the start of a slice @a[..] / @h{..}
 
 #TODO most of these stack-like assign-expr cases can probably go away
-sets = e:eqs
+vecasg = "vec" !utfw - '(' - v:scalar - comma - o:eqs - comma - bb:eqs - ')' - assign ![=~>] - e:sets   # vec($x, OFF, BITS) = V: through \$x
+        { $$ = PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5vecset"), PN_AST(LIST, PN_PUSH(PN_PUSH(PN_PUSH(PN_TUP(
+                 p5_scalar_ref(P, G->lineno, P->line, v)), p5_unparen(P, o)), p5_unparen(P, bb)), p5_unparen(P, e)))))) }
+sets = v:vecasg { $$ = v }
+     | e:eqs
        ( assign '(' - &('(' - !')') l:list - assign r:cond-rhs - ')' - &(semi | ')' | ',' | '}' | !. | or | and)   # !($n = (($a, $b) = LIST)): the count of the right side
                              { e = PN_AST2(ASSIGN, e, p5_aasign_count(P, G->lineno, P->line, l, r)) }
        | assign '(' - ')' - assign r:cond-rhs &(- (semi | ')' | ',' | '}' | !. | or | and))   # ($n = () = LIST)
@@ -9980,6 +10026,7 @@ vstring = < ( 'v' [0-9]+ ('.' [0-9_]+)+ | [0-9]+ '.' [0-9]+ ('.' [0-9]+)+ ) > !u
         | < 'v' [0-9]+ > !utfw !('.' [0-9]) !(- '=>')   # v65: one character
           { $$ = PN_AST(VALUE, p5_vstring(P, yytext, yyleng)) }
 value = e:vstring - { $$ = e }
+      | v:vecasg { $$ = v }
       | RETURN &(semi | '}' | ')' | !.) { $$ = PN_AST(EXPR, PN_TUP(PN_AST(MSG, PN_return))) }   # f(1), return;: a bare return as the last list item
       | STATE '$' n:gid - assign ![=~>] - e:eqs   # my $x = state $y = 42: the state variable is the value
         { PN decl = p5_state_decl(P, G->lineno, P->line, "$", n, p5_unparen(P, e));

@@ -157,6 +157,7 @@ static PN p5_sort(Potion *P, PN cl, PN self, PN block) {
     if (n) PN_TUPLE_AT(out, 0) = PN_TUPLE_AT(self, 0);
     return out;
   }
+  volatile PN sa = potion_send(P->lobby, PN_STR("$a")), sb = potion_send(P->lobby, PN_STR("$b")); /* sort localizes $a and $b */
   a = malloc(sizeof(PN) * n); b = malloc(sizeof(PN) * n);
   for (i = 0; i < n; i++) a[i] = PN_TUPLE_AT(self, i);
   for (w = 1; w < n; w *= 2) {
@@ -171,6 +172,7 @@ static PN p5_sort(Potion *P, PN cl, PN self, PN block) {
   }
   for (i = 0; i < n; i++) PN_TUPLE_AT(out, i) = a[i];
   free((void *)a); free((void *)b);
+  if (PN_TYPE(block) == PN_TCLOSURE) { p5_set_global(P, "$a", sa); p5_set_global(P, "$b", sb); }
   return out;
 }
 

@@ -65,6 +65,15 @@ static long long p5pk_ll(PN v) {
   return 0;
 }
 
+/* a 64-bit value: a bigint or a string beyond the IV range as unsigned */
+static unsigned long long p5pk_u64(PN v) {
+  uint64_t u;
+  if (PN_IS_BIG(v) && potion_big_to_u64(v, &u)) return u;
+  if (PN_IS_STR(v)) { const char *c = PN_STR_PTR(v); while (*c == ' ') c++; return *c == '-' ? (unsigned long long)strtoll(c, NULL, 10) : strtoull(c, NULL, 10); }
+  if (PN_IS_DBL(v)) { double d = PN_DBL(v); return d >= 9223372036854775808.0 ? (unsigned long long)d : (unsigned long long)(long long)d; }
+  return (unsigned long long)p5pk_ll(v);
+}
+
 /* fixed-width integer store/load */
 static void p5pk_u(struct p5pk *o, unsigned long long v, int n, int be) {
   char t[8];
@@ -141,6 +150,7 @@ static void p5pk_packnum(struct p5pk *o, char c, int bang, int be, PN v) {
     case 's': case 'S': if (be) p5pk_u(o, (unsigned long long)x, 2, 1); else p5pk_nat_i(o, x, 2); break;
     case 'i': case 'I': if (be) p5pk_u(o, (unsigned long long)x, 4, 1); else p5pk_nat_i(o, x, 4); break;
     case 'l': case 'L': if (be) p5pk_u(o, (unsigned long long)x, bang ? 8 : 4, 1); else p5pk_nat_i(o, x, (bang ? 8 : 4)); break;
+    case 'q': case 'Q': case 'j': case 'J': p5pk_u(o, p5pk_u64(v), 8, be); break;
     case 'n': p5pk_u(o, (unsigned long long)x, 2, 1); break;
     case 'v': p5pk_u(o, (unsigned long long)x, 2, 0); break;
     case 'N': p5pk_u(o, (unsigned long long)x, 4, 1); break;
@@ -408,7 +418,7 @@ static PN p5unpack_parse(Potion *P, PN self, PN tpl) {
       if (cnt < 0) cnt = 0;
       for (long k = 0; k < cnt; k++) {
         if (d.star) { /* N* / s*: as many whole values as the data holds */
-          size_t w = strchr("sSnv", d.type) ? 2 : strchr("iINVf", d.type) ? 4 : strchr("dDF", d.type) ? 8
+          size_t w = strchr("sSnv", d.type) ? 2 : strchr("iINVf", d.type) ? 4 : strchr("dDFqQjJ", d.type) ? 8
                    : (d.type == 'l' || d.type == 'L') ? (d.bang ? 8 : 4) : 1;
           if (pos + w > blen) break;
         }
@@ -427,6 +437,8 @@ static PN p5unpack_parse(Potion *P, PN self, PN tpl) {
               PUSHVAL(pos+(size_t)w<=blen ? PN_NUM(p5pk_get_s(b+pos,w,d.be)) : PN_NUM(0)); pos += w; break; }
           case 'L': { int w = d.bang ? 8 : 4;
               PUSHVAL(pos+(size_t)w<=blen ? PN_NUM((long)p5pk_get(b+pos,w,d.be)) : PN_NUM(0)); pos += w; break; }
+          case 'q': case 'j': PUSHVAL(pos+8<=blen ? potion_big_from_i64(P, (int64_t)p5pk_get(b+pos,8,d.be)) : PN_NUM(0)); pos += 8; break;
+          case 'Q': case 'J': PUSHVAL(pos+8<=blen ? potion_big_from_u64(P, (uint64_t)p5pk_get(b+pos,8,d.be)) : PN_NUM(0)); pos += 8; break;
           case 'n': PUSHVAL(pos+2<=blen ? PN_NUM((int)p5pk_get(b+pos,2,1)) : PN_NUM(0)); pos += 2; break;
           case 'v': PUSHVAL(pos+2<=blen ? PN_NUM((int)p5pk_get(b+pos,2,0)) : PN_NUM(0)); pos += 2; break;
           case 'N': PUSHVAL(pos+4<=blen ? PN_NUM((long)p5pk_get(b+pos,4,1)) : PN_NUM(0)); pos += 4; break;

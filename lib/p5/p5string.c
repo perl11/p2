@@ -1270,10 +1270,76 @@ static PN p5_rxdyn(Potion *P, PN cl, PN self, PN pat, PN codes) {
   }
   return pat;
 }
+static double p5_vnum(Potion *P, PN v) {
+  if (PN_IS_INT(v)) return (double)PN_INT(v);
+  if (PN_IS_DBL(v)) return PN_DBL(v);
+  if (PN_IS_STR(v)) return strtod(PN_STR_PTR(v), NULL);
+  return 0;
+}
+/* vec(STR, OFFSET, BITS): the OFFSETth BITS wide unsigned field of STR; fields of 8 bits and more are big endian,
+   smaller ones fill a byte from its low bits */
+static int p5_vec_bits(Potion *P, PN bits) {
+  long b = PN_IS_INT(bits) ? PN_INT(bits) : (long)p5_vnum(P, bits);
+  return (b == 1 || b == 2 || b == 4 || b == 8 || b == 16 || b == 32 || b == 64) ? (int)b : 0;
+}
+static PN p5_vec(Potion *P, PN cl, PN self, PN str, PN off, PN bits) {
+  PN s = p5_tostr(P, str);
+  long o = PN_IS_INT(off) ? PN_INT(off) : (long)p5_vnum(P, off);
+  int b = p5_vec_bits(P, bits);
+  const unsigned char *c = (const unsigned char *)PN_STR_PTR(s);
+  size_t n = PN_STR_LEN(s);
+  if (!b) return potion_send(P->lobby, PN_STR("die"), PN_STR("Illegal number of bits in vec"));
+  if (o < 0) return PN_ZERO;
+  if (b < 8) {
+    size_t byte = (size_t)o * b / 8;
+    int sh = (int)(((size_t)o * b) % 8);
+    return byte < n ? PN_NUM((c[byte] >> sh) & ((1 << b) - 1)) : PN_ZERO;
+  } else {
+    size_t nb = b / 8, at = (size_t)o * nb, i;
+    uint64_t v = 0;
+    for (i = 0; i < nb; i++) v = (v << 8) | (at + i < n ? c[at + i] : 0);
+    return b == 64 ? potion_big_from_u64(P, v) : PN_NUM((long)v);
+  }
+}
+/* vec($x, OFFSET, BITS) = VAL through the reference \$x: the string grows with NUL bytes; the value is VAL */
+static PN p5_vecset(Potion *P, PN cl, PN self, PN ref, PN off, PN bits, PN val) {
+  PN cur = potion_send(ref, PN_STR("p5deref")), s;
+  long o = PN_IS_INT(off) ? PN_INT(off) : (long)p5_vnum(P, off);
+  int b = p5_vec_bits(P, bits);
+  uint64_t v;
+  size_t n, need;
+  unsigned char *buf;
+  if (!b) return potion_send(P->lobby, PN_STR("die"), PN_STR("Illegal number of bits in vec"));
+  if (o < 0) return potion_send(P->lobby, PN_STR("die"), PN_STR("Negative offset to vec in lvalue context"));
+  if (PN_IS_BIG(val)) { if (!potion_big_to_u64(val, &v)) v = 0; }
+  else if (PN_IS_INT(val)) v = (uint64_t)PN_INT(val);
+  else v = (uint64_t)(long long)p5_vnum(P, val);
+  s = cur == PN_NIL ? PN_STR0 : p5_tostr(P, cur);
+  n = PN_STR_LEN(s);
+  need = b < 8 ? ((size_t)o * b) / 8 + 1 : ((size_t)o + 1) * (b / 8);
+  buf = calloc(need > n ? need : n, 1);
+  if (!buf) potion_allocation_error();
+  memcpy(buf, PN_STR_PTR(s), n);
+  if (b < 8) {
+    size_t byte = (size_t)o * b / 8;
+    int sh = (int)(((size_t)o * b) % 8);
+    unsigned mask = ((1u << b) - 1) << sh;
+    buf[byte] = (unsigned char)((buf[byte] & ~mask) | ((v << sh) & mask));
+  } else {
+    size_t nb = b / 8, at = (size_t)o * nb, i;
+    for (i = 0; i < nb; i++) buf[at + nb - 1 - i] = (unsigned char)(v >> (8 * i));
+  }
+  s = potion_str2(P, (char *)buf, need > n ? need : n);
+  free(buf);
+  potion_send(ref, PN_STR("p5assign"), s);
+  return val;
+}
 void p5_string_init(Potion *P) {
   potion_regex_error_hook = p5_rx_error;
   { int vi; PN nv[4] = { PN_VTABLE(PN_TNUMBER), PN_VTABLE(PN_TINTEGER), PN_VTABLE(PN_TDOUBLE), PN_VTABLE(PN_TBIGINT) };
     for (vi = 0; vi < 4; vi++) potion_method(nv[vi], "repeat", p5_num_repeat, "count=o"); }
+  potion_method(P->lobby, "vec", p5_vec, "str=o,off=o,bits=o");
+  potion_method(P->lobby, "p5vecset", p5_vecset, "ref=o,off=o,bits=o,val=o");
   potion_define_global(P, PN_STR("$\""), PN_STR(" ")); /* the list separator of interpolated arrays */
   potion_define_global(P, PN_STR("$;"), PN_STR("\034")); /* the separator of a multi-dimensional hash key $h{$a, $b} */
   potion_define_global(P, PN_STR("$]"), PN_STR("5.042003")); /* the perl version we emulate */
