@@ -898,6 +898,8 @@ static PN p5_matchall(Potion *P, PN cl, PN self, PN pattern, PN key, PN keep) {
     }
   } else all = potion_regex_all(P, PN_NIL, subject, pattern, PN_NUM(0));
   if (!PN_IS_TUPLE(all)) return out;
+  if (off <= 0 && PN_TUPLE_LEN(all) > 0) /* $&, $`, $1.. are the ones of the last match (match_at publishes them) */
+    potion_send(subject, potion_str(P, "match_at"), pattern, PN_TUPLE_AT(PN_TUPLE_AT(all, PN_TUPLE_LEN(all) - 1), 0));
   if (keep == PN_TRUE && haskey && PN_TUPLE_LEN(all) > 0) { /* //gc in list context: pos is the end of the last match */
     long en = PN_INT(PN_TUPLE_AT(PN_TUPLE_AT(all, PN_TUPLE_LEN(all) - 1), 1));
     potion_table_put(P, PN_NIL, p5_postab(P), key, p5_posrec(P, subject, en, 0, p5_chars(PN_STR_PTR(subject), 0, en)));
