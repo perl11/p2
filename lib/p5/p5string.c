@@ -826,13 +826,8 @@ static PN p5_matchg(Potion *P, PN cl, PN self, PN pattern, PN key, PN keep) {
     again = PN_TUPLE_LEN(old) > 2 && PN_TUPLE_AT(old, 2) == PN_TRUE; /* the last match was empty */
     chars = PN_TUPLE_LEN(old) > 3 ? PN_INT(PN_TUPLE_AT(old, 3)) : p5_chars(PN_STR_PTR(subject), 0, off);
   }
-  rec = potion_send(subject, potion_str(P, "match_at"), pattern, PN_NUM(off));
-  if (PN_IS_TUPLE(rec) && again && PN_INT(PN_TUPLE_AT(rec, 0)) == off && PN_INT(PN_TUPLE_AT(rec, 1)) == off) {
-    /* an empty match at the old position is not taken twice: look one character further */
-    long o2 = off + 1;
-    while (o2 < (long)PN_STR_LEN(subject) && (((unsigned char)PN_STR_PTR(subject)[o2]) & 0xC0) == 0x80) o2++;
-    rec = o2 > (long)PN_STR_LEN(subject) ? PN_NIL : potion_send(subject, potion_str(P, "match_at"), pattern, PN_NUM(o2));
-  }
+  /* after an empty match the next one may start there, but not be empty there */
+  rec = potion_send(subject, potion_str(P, again ? "match_at_ne" : "match_at"), pattern, PN_NUM(off));
   if (!PN_IS_TUPLE(rec)) {
     if (keep != PN_TRUE) potion_table_put(P, PN_NIL, tab, key, PN_NIL); /* m//gc keeps pos */
     return PN_FALSE;
@@ -886,20 +881,22 @@ static PN p5_matchall(Potion *P, PN cl, PN self, PN pattern, PN key, PN keep) {
   pattern = p5_rx_empty(pattern);
   if (off > 0) { /* from pos(): match_at walks the matches (potion_regex_all starts at 0) */
     long o = off, len = PN_STR_LEN(subject);
+    int ne = 0; /* after an empty match the next may not be empty at the same place */
     all = PN_TUP0();
     while (o <= len) {
-      PN rec = potion_send(subject, potion_str(P, "match_at"), pattern, PN_NUM(o));
+      PN rec = potion_send(subject, potion_str(P, ne ? "match_at_ne" : "match_at"), pattern, PN_NUM(o));
       long st, en;
       if (!PN_IS_TUPLE(rec)) break;
       all = PN_PUSH(all, rec);
       st = PN_INT(PN_TUPLE_AT(rec, 0)); en = PN_INT(PN_TUPLE_AT(rec, 1));
-      if (en > st) o = en;
-      else { o = en + 1; while (o < len && (((unsigned char)PN_STR_PTR(subject)[o]) & 0xC0) == 0x80) o++; }
+      o = en; ne = en == st;
+      if (ne && o >= len) break;
     }
   } else all = potion_regex_all(P, PN_NIL, subject, pattern, PN_NUM(0));
   if (!PN_IS_TUPLE(all)) return out;
   if (off <= 0 && PN_TUPLE_LEN(all) > 0) /* $&, $`, $1.. are the ones of the last match (match_at publishes them) */
-    potion_send(subject, potion_str(P, "match_at"), pattern, PN_TUPLE_AT(PN_TUPLE_AT(all, PN_TUPLE_LEN(all) - 1), 0));
+  { PN lr = PN_TUPLE_AT(all, PN_TUPLE_LEN(all) - 1); /* a non-empty one: not the empty match that may be at its start */
+    potion_send(subject, potion_str(P, PN_TUPLE_AT(lr, 1) != PN_TUPLE_AT(lr, 0) ? "match_at_ne" : "match_at"), pattern, PN_TUPLE_AT(lr, 0)); }
   if (keep == PN_TRUE && haskey && PN_TUPLE_LEN(all) > 0) { /* //gc in list context: pos is the end of the last match */
     long en = PN_INT(PN_TUPLE_AT(PN_TUPLE_AT(all, PN_TUPLE_LEN(all) - 1), 1));
     potion_table_put(P, PN_NIL, p5_postab(P), key, p5_posrec(P, subject, en, 0, p5_chars(PN_STR_PTR(subject), 0, en)));

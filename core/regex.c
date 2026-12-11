@@ -689,9 +689,10 @@ PN potion_regex_all(Potion *P, PN cl, PN subject, PN pattern, PN limit) {
                         0, 0, PN_NIL);
   }
   len = PN_STR_LEN(subject);
+  uint32_t mopts = 0;
   while (off <= len && (max <= 0 || found < max)) {
     PN rec;
-    rc = rx_match(regex, (PCRE2_SPTR)PN_STR_PTR(subject), len, off, 0, data, NULL);
+    rc = rx_match(regex, (PCRE2_SPTR)PN_STR_PTR(subject), len, off, mopts, data, NULL);
     if (rc < 0) {
       if (rc != PCRE2_ERROR_NOMATCH) all = potion_regex_runtime_error(P, rc);
       break;
@@ -709,11 +710,11 @@ PN potion_regex_all(Potion *P, PN cl, PN subject, PN pattern, PN limit) {
     }
     all = PN_PUSH(all, rec);
     found++;
-    if (ovector[1] > ovector[0]) off = ovector[1];
-    else {
-      off = ovector[1] + 1;
-      while (off < len && (((unsigned char)PN_STR_PTR(subject)[off]) & 0xC0) == 0x80) off++;
-    }
+    off = ovector[1];
+    /* after an empty match the next one may not be empty at the same place (perl: "123x" =~ /(\d*|x)/g
+       finds "x" there), but may start at it */
+    mopts = ovector[1] == ovector[0] ? PCRE2_NOTEMPTY_ATSTART : 0;
+    if (mopts && off >= len) break;
   }
   pcre2_match_data_free(data);
   pcre2_code_free(regex);
@@ -722,7 +723,13 @@ PN potion_regex_all(Potion *P, PN cl, PN subject, PN pattern, PN limit) {
 
 /// SUBJECT.match_at(PATTERN, OFFSET): match from the byte offset OFFSET: the tuple (start, end,
 /// group1, ...) with nil for unset groups, else nil. A match publishes $&, $1.. like String.match.
-PN potion_regex_match_at(Potion *P, PN cl, PN subject, PN pattern, PN off) {
+static PN rx_match_at(Potion *P, PN subject, PN pattern, PN off, uint32_t xopts);
+PN potion_regex_match_at(Potion *P, PN cl, PN subject, PN pattern, PN off) { return rx_match_at(P, subject, pattern, off, 0); }
+/** match_at_ne: match_at that does not take an empty match at the offset itself (the //g step after an empty match) */
+PN potion_regex_match_at_ne(Potion *P, PN cl, PN subject, PN pattern, PN off) {
+  return rx_match_at(P, subject, pattern, off, PCRE2_NOTEMPTY_ATSTART);
+}
+static PN rx_match_at(Potion *P, PN subject, PN pattern, PN off, uint32_t xopts) {
   PN error = PN_NIL, rec = PN_NIL;
   pcre2_code *regex;
   pcre2_match_data *data;
@@ -744,7 +751,7 @@ PN potion_regex_match_at(Potion *P, PN cl, PN subject, PN pattern, PN off) {
   /* PCRE2 checks the whole subject for valid UTF-8 on every call: an m//g loop over a long string was
    * quadratic. A subject that passed once (the previous one) is matched without the check */
   rc = rx_match(regex, (PCRE2_SPTR)PN_STR_PTR(subject), PN_STR_LEN(subject), o,
-                   subject == rx_valid_subj ? PCRE2_NO_UTF_CHECK : 0, data, NULL);
+                   (subject == rx_valid_subj ? PCRE2_NO_UTF_CHECK : 0) | xopts, data, NULL);
   if (rc >= 0 || rc == PCRE2_ERROR_NOMATCH) rx_valid_subj = subject;
   if (rc >= 0) {
     ovector = pcre2_get_ovector_pointer(data);
@@ -860,4 +867,5 @@ void potion_regex_init(Potion *P) {
                 "pattern=S,replacement=S,global=o");
   potion_method(str_vt, "captures", potion_regex_captures, "pattern=S");
   potion_method(str_vt, "match_at", potion_regex_match_at, "pattern=S,offset=N");
+  potion_method(str_vt, "match_at_ne", potion_regex_match_at_ne, "pattern=S,offset=N");
 }

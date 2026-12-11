@@ -6251,7 +6251,7 @@ modifiers_done:
       if (literal[1 + i] == '\\') { i++; continue; }
       if (literal[1 + i] == '$' && i + 1 < n &&
           (isalpha((unsigned char)literal[2 + i]) || literal[2 + i] == '_' || (literal[2 + i] == '{' && i + 2 < n && isalpha((unsigned char)literal[3 + i])) ||
-           p5_rx_refexpr(literal + 1 + i, n - i) > 0)) { interp = 1; break; }
+           (literal[2 + i] >= '1' && literal[2 + i] <= '9') || p5_rx_refexpr(literal + 1 + i, n - i) > 0)) { interp = 1; break; }
     }
     if (interp) {
       PN acc = PN_NIL;
@@ -6276,6 +6276,19 @@ modifiers_done:
                   potion_source(P, AST_VALUE, PN_STRN(literal + 1 + start, i - start), PN_NIL, PN_NIL, lineno, P->line));
           if (first != PN_NIL) acc = p5_cat2(P, lineno, P->line, acc, first);
           start = i + rl; i = start - 1;
+          continue;
+        }
+        if (literal[1 + i] == '$' && i + 1 < n && literal[2 + i] >= '1' && literal[2 + i] <= '9') { /* /$1/: the group of the last match */
+          long j = i + 1;
+          PN code, first = PN_NIL;
+          while (j < n && isdigit((unsigned char)literal[1 + j])) j++;
+          code = p2_parse(P, PN_STRCAT(PN_STR_PTR(PN_STRN(literal + 1 + i, j - i)), ";"), "<@{[]}>");
+          if (PN_IS_PTR(code) && potion_ptr_type(code) == PN_TSOURCE && PN_IS_TUPLE(PN_S(code, 0)) && PN_TUPLE_LEN(PN_S(code, 0)) > 0)
+            first = PN_TUPLE_AT(PN_S(code, 0), 0);
+          acc = p5_cat2(P, lineno, P->line, acc,
+                  potion_source(P, AST_VALUE, PN_STRN(literal + 1 + start, i - start), PN_NIL, PN_NIL, lineno, P->line));
+          if (first != PN_NIL) acc = p5_cat2(P, lineno, P->line, acc, first);
+          start = j; i = j - 1;
           continue;
         }
         if (literal[1 + i] == '$' && i + 1 < n &&
