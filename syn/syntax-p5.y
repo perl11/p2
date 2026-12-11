@@ -1727,6 +1727,50 @@ static PN p5_aasign_slices(Potion *P, long lineno, PN line, PN lhs) {
   }
   return changed ? potion_source(P, AST_LIST, out, PN_NIL, PN_NIL, lineno, line) : lhs;
 }
+static PN p5_aasign(Potion *P, long lineno, PN line, PN lhs, PN r);
+/* scalar(LHS = RHS): the assignment through a temporary array, its value the number of RHS elements */
+static PN p5_aasign_scalar(Potion *P, long lineno, PN line, PN lhs, PN r) {
+  static int ctr = 0;
+  char nb[40];
+  int nn = snprintf(nb, sizeof nb, "@__sc_%d", ctr++);
+  PN tl = potion_source(P, AST_LIST, PN_TUP(potion_source(P, AST_MSG, PN_STRN(nb, nn), PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
+  PN s1 = PN_TUP0(), a[1];
+  long k;
+  PN one = PN_IS_TUPLE(PN_S(r, 0)) && PN_TUPLE_LEN(PN_S(r, 0)) == 1 ? PN_TUPLE_AT(PN_S(r, 0), 0) : PN_NIL;
+  while (PN_IS_PTR(one) && PN_VTYPE(one) == PN_TSOURCE && PN_PART(one) == AST_EXPR && PN_IS_TUPLE(PN_S(one, 0)) && PN_TUPLE_LEN(PN_S(one, 0)) == 1)
+    one = PN_TUPLE_AT(PN_S(one, 0), 0);
+  if (one != PN_NIL && !(PN_IS_PTR(one) && PN_VTYPE(one) == PN_TSOURCE && PN_PART(one) == AST_LIST) && !p5_is_range(one)) /* one item (a match, a call): its list */
+    a[0] = potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_ASSIGN, PN_TUPLE_AT(PN_S(tl, 0), 0),
+             potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5listof"),
+               potion_source(P, AST_LIST, PN_TUP(p5_listctx(P, PN_TUPLE_AT(PN_S(r, 0), 0))), PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line)),
+               PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
+  else a[0] = p5_aasign(P, lineno, line, tl, r);
+  { /* EXPR[ASSIGN, ASSIGN, ..]: statements; in an expression only a first ASSIGN is one */
+    PN e = a[0];
+    if (PN_IS_PTR(e) && PN_VTYPE(e) == PN_TSOURCE && PN_PART(e) == AST_EXPR && PN_IS_TUPLE(PN_S(e, 0))) {
+      PN_TUPLE_EACH(PN_S(e, 0), i, v, {
+        s1 = PN_PUSH(s1, PN_IS_PTR(v) && PN_VTYPE(v) == PN_TSOURCE && PN_PART(v) == AST_ASSIGN ? potion_source(P, AST_EXPR, PN_TUP(v), PN_NIL, PN_NIL, lineno, line) : v);
+      });
+    } else s1 = PN_PUSH(s1, e);
+  }
+  { /* the targets from the temporary: a slurpy @a / %h takes the rest, the targets after it are empty */
+    long nt = PN_IS_TUPLE(PN_S(lhs, 0)) ? (long)PN_TUPLE_LEN(PN_S(lhs, 0)) : 0, slurpy = -1;
+    for (k = 0; k < nt; k++) if (p5_slurpy_sigil(P, PN_TUPLE_AT(PN_S(lhs, 0), k))) { slurpy = k; break; }
+    for (k = 0; k < nt; k++) {
+      PN v = PN_TUPLE_AT(PN_S(lhs, 0), k), value;
+      if (p5_undef_target(P, v)) continue;
+      if (slurpy < 0 || k <= slurpy) value = p5_tmp_elem(P, lineno, line, nb, nn, k, slurpy < 0 ? nt : k + 1, v);
+      else value = p5_slurpy_sigil(P, v) ? potion_source(P, AST_LIST, PN_TUP0(), PN_NIL, PN_NIL, lineno, line) : potion_source(P, AST_VALUE, PN_NIL, PN_NIL, PN_NIL, lineno, line);
+      if (slurpy >= 0 && k > slurpy && p5_slurpy_sigil(P, v) == '%')
+        value = potion_source(P, AST_EXPR, PN_PUSH(PN_TUP(value), potion_source(P, AST_MSG, PN_STR("table"), PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
+      { PN as = p5_aa_asg(P, lineno, line, v, value);
+        s1 = PN_PUSH(s1, PN_IS_PTR(as) && PN_VTYPE(as) == PN_TSOURCE && PN_PART(as) == AST_ASSIGN ? potion_source(P, AST_EXPR, PN_TUP(as), PN_NIL, PN_NIL, lineno, line) : as); }
+    }
+  }
+  s1 = PN_PUSH(s1, potion_source(P, AST_EXPR, PN_PUSH(PN_TUP(potion_source(P, AST_MSG, PN_STRN(nb, nn), PN_NIL, PN_NIL, lineno, line)),
+         potion_source(P, AST_MSG, PN_STR("length"), PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line));
+  return potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_BLOCK, s1, PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
+}
 static PN p5_aasign(Potion *P, long lineno, PN line, PN lhs, PN r) {
   static int ctr = 0;
   if (PN_IS_TUPLE(PN_S(lhs, 0)) && PN_TUPLE_LEN(PN_S(lhs, 0)) >= 1) lhs = p5_aasign_slices(P, lineno, line, lhs);
@@ -9440,6 +9484,12 @@ expr = o:fhop - "STDERR" !utfw - l:listexprs
         { $$ = PN_AST(EXPR, PN_PUSH(PN_TUPIF(p5_unparen(P, x)), PN_AST(MSG, PN_STR("p5sreverse")))) }
     | "scalar" !utfw - "reverse" !utfw - !list-start x:eqs      # scalar reverse STR: string reverse
         { $$ = PN_AST(EXPR, PN_PUSH(PN_TUPIF(p5_unparen(P, x)), PN_AST(MSG, PN_STR("p5sreverse")))) }
+    | "scalar" !utfw - list-start - &(hashvar - '=' ![=~>]) h:hashvar - assign e:eqs - list-end -   # scalar(%h = LIST): the count of LIST
+        { $$ = p5_aasign_scalar(P, G->lineno, P->line, PN_AST(LIST, PN_TUP(h)), PN_AST(LIST, PN_TUP(e))) }
+    | "scalar" !utfw - list-start - MY? l:list assign r:listrhs - list-end -   # scalar(($x, %h) = LIST): the count of LIST
+        { $$ = p5_aasign_scalar(P, G->lineno, P->line, l, r) }
+    | "scalar" !utfw - list-start - MY? l:list assign e:eqs - list-end -   # scalar(($x) = f()): the count of the list
+        { $$ = p5_aasign_scalar(P, G->lineno, P->line, l, PN_AST(LIST, PN_TUP(e))) }
     | "scalar" !utfw - list-start - e:eqs - list-end -
         { $$ = p5_scalar_of(P, G->lineno, P->line, e) }
     | "scalar" !utfw - e:eqs
