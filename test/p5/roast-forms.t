@@ -318,3 +318,5 @@ sub cas_f { join(",", @_) }
 { my $evi = 0; my $evs = "a{b}c{d}"; while (eval $evs =~ /(.*?)\{(.*?)\}/g) { $evi++; last if $evi > 5 } print "$evi ", eval(2 + 3), "\n"; }   #=> 2 5
 { local $_ = "ababacadaea"; my $gca = join ":", /b./gc; my $gcb = join ":", /a./gc; my $gcc = pos; print "$gca $gcb $gcc\n"; }   #=> ba:ba ad:ae 10
 { local $_ = "abcdef\n"; my @glx = m/./g; my $glp = $`; my @gly = ("a1b2" =~ /(\d)/g); print "$glp $1\n"; }   #=> abcde 2
+our $olf = "orig"; my $olfile = "/tmp/p2_openlocal_$$"; my $olb;
+{ open(local $olf, "+>", $olfile) or die; print $olf "SomeData\n"; seek($olf, 0, 0); $olb = <$olf>; close $olf; } unlink $olfile; chomp $olb; print "$olb $olf\n";   #=> SomeData orig

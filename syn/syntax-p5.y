@@ -9834,6 +9834,7 @@ fhval = fhname | scalar
 fhfn = "fileno" { $$ = PN_STR("fileno") } | "getc" { $$ = PN_STR("getc") }
 dirop = "readdir" { $$ = PN_STR("p5readdir") } | "closedir" { $$ = PN_STR("p5closedir") } | "rewinddir" { $$ = PN_STR("p5rewinddir") }
 fhtarget = MY i:scalar { $$ = i } | OUR { p5_in_our = 1; } i:scalar { p5_in_our = 0; $$ = i } | i:scalar { $$ = i }
+         | LOCAL i:scalar { p5_local_note_of(P, i); $$ = i }   # open(local $f, ..): the global, restored at the block end
          | &( < [A-Za-z_] [A-Za-z0-9_]* ('::' [A-Za-z_] [A-Za-z0-9_]*)* > &{ p5_fh_note(yytext) } ) fhname
          | ['"] < [A-Za-z0-9_]+ ('::' [A-Za-z0-9_]+)* > ['"] - &comma   # open "12", ..: a string names the handle
            { $$ = PN_AST(MSG, PN_STRCAT("*", PN_STR_PTR(PN_STRN(yytext, yyleng)))) }
