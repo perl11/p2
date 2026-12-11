@@ -43,9 +43,15 @@ PN p5_class_of(Potion *P, PN v) {
 }
 
 /* bless REF, CLASS */
+PN p5_overload_str(Potion *P, PN obj);
 static PN p5_bless(Potion *P, PN cl, PN self, PN ref, PN cls) {
-  PN name = (cls == PN_NIL || !PN_IS_PTR(cls)) ? (p5_runtime_pkg != PN_NIL ? p5_runtime_pkg : PN_STR("main")) : p5_tostr(P, cls);
+  PN name;
   struct PNObject *o;
+  if (PN_IS_PTR(cls) && !PN_IS_STR(cls) && PN_TYPE(cls) != PN_TNUMBER && PN_TYPE(cls) != PN_TBIGINT &&
+      (p5_class_of(P, cls) == PN_NIL || p5_overload_str(P, cls) == PN_NIL))
+    return potion_send(P->lobby, PN_STR("die"), PN_STR("Attempt to bless into a reference"));
+  name = (cls == PN_NIL || cls == PN_P5NOARG) ? (p5_runtime_pkg != PN_NIL ? p5_runtime_pkg : PN_STR("main")) : p5_tostr(P, cls);
+  if (PN_IS_STR(name) && PN_STR_LEN(name) == 0) name = PN_STR("main"); /* bless REF, "": main */
   if (!PN_IS_PTR(ref) || PN_IS_STR(ref)) return ref;
   o = (struct PNObject *)potion_fwd(ref);
   if (p5_class_of(P, ref) == PN_NIL) o->uniq = (PNUniq)(++p5_bless_n);

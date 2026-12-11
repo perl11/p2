@@ -4111,6 +4111,9 @@ static PN p5_pad_args(Potion *P, PN name, PN items) {
       items = PN_PUSH(PN_TUP(PN_TUPLE_AT(items, 0)), potion_source(P, AST_EXPR, PN_TUP(arr1 ? PN_TUPLE_AT(rest, 0) : p5_flatten_multi(P, 0, PN_NIL, potion_source(P, AST_LIST, rest, PN_NIL, PN_NIL, 0, PN_NIL))), PN_NIL, PN_NIL, 0, PN_NIL));
     }
   }
+  if (PN_STR_LEN(nm) == 5 && !memcmp(PN_STR_PTR(nm), "bless", 5) && PN_TUPLE_LEN(items) == 1 && !p5_arrayish(P, PN_TUPLE_AT(items, 0)))
+    /* bless REF: the package of the code (where it is compiled, not where it runs) */
+    items = PN_PUSH(items, potion_source(P, AST_VALUE, potion_str(P, p5_pkg[0] ? p5_pkg : "main"), PN_NIL, PN_NIL, 0, PN_NIL));
   for (i = 0; pads[i].n; i++)
     if (strlen(pads[i].n) == PN_STR_LEN(nm) && !memcmp(pads[i].n, PN_STR_PTR(nm), PN_STR_LEN(nm))) {
       while ((int)PN_TUPLE_LEN(items) < pads[i].max)
