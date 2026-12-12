@@ -391,3 +391,4 @@ require mro;
 { my %he = (); my %hf = (a => 1); my %hu; print !%he ? "e" : "n", %hf ? "y" : "-", %hu ? "y" : "-", "\n"; }   #=> ey-
 { open(STFH, "<", $0) or die; my @st = stat(STFH); my ($snl) = (stat(STFH))[3]; my @sg = stat(*STFH); print scalar(@st), " $snl ", scalar(@sg), "\n"; close STFH; }   #=> 13 1 13
 { my $ftn = "/tmp/p2-ft-$$.txt"; open(my $fw, ">", $ftn) or die; print $fw "text line\n" x 5; close $fw; open(FTFH, "<", $ftn) or die; unlink $ftn; my $ft = (-T FTFH ? "T" : "-") . (-B FTFH ? "B" : "-"); my @fa = <FTFH>; print "$ft", (-T FTFH ? "T" : "-"), (-B FTFH ? "B" : "-"), "\n"; close FTFH; }   #=> T-TB
+{ my @sa = stat "Makefile"; my @sb = stat _; eval { lstat _ }; my $le = $@ =~ /^The stat preceding lstat\(\) wasn't an lstat at / ? 1 : 0; lstat "Makefile"; eval { lstat _ }; print scalar(@sb), " ", ($sa[7] == $sb[7] ? 1 : 0), " $le [$@]\n"; }   #=> 13 1 1 []

@@ -957,9 +957,9 @@ static PN p5_data(Potion *P, PN cl, PN self, PN text) {
  * "_" is the file of the last test. Undef when the file does not exist, "" for false. */
 static time_t p5_basetime;
 static int p5_ft_lstat; /* the last stat of a filetest was the lstat of -l: -l _ needs that */
+static char lastpath[1024]; /* the file of the last stat / file test: the file of "_" */
 static PN p5_ftest(Potion *P, PN cl, PN self, PN op, PN arg) {
   static struct stat st;
-  static char lastpath[1024];
   int o = PN_STR_PTR(op)[0], ok;
   const char *path = NULL;
   PN sv = PN_NIL;
@@ -1204,9 +1204,25 @@ static PN p5_statlist(Potion *P, PN file, int l) {
     PN h = p5_strfh(P, file);
     if (h != PN_NIL) file = h;
   }
-  if (p5_isfh(file)) ok = fstat(((struct PNFile *)file)->fd, &st) == 0;
-  else ok = (l ? lstat(p5_cpath(P, file), &st) : stat(p5_cpath(P, file), &st)) == 0;
-  p5_ft_lstat = l;
+  if (p5_is_glob(P, file)) { PN s = p5_tostr(P, file); if (PN_IS_STR(s) && !strcmp(PN_STR_PTR(s), "*main::_")) file = PN_STR("_"); }
+  if (PN_IS_STR(file) && PN_STR_LEN(file) == 1 && PN_STR_PTR(file)[0] == '_') { /* stat _: the file of the last stat */
+    if (l && !p5_ft_lstat) return potion_send(P->lobby, PN_STR("die"), PN_STR("The stat preceding lstat() wasn't an lstat"));
+    ok = lastpath[0] && (l ? lstat(lastpath, &st) : stat(lastpath, &st)) == 0;
+    if (!ok) { p5_oserr(P); return PN_TUP0(); }
+  } else {
+    if (p5_isfh(file)) {
+      PN fp = ((struct PNFile *)file)->path;
+      ok = fstat(((struct PNFile *)file)->fd, &st) == 0;
+      if (PN_IS_STR(fp)) { strncpy(lastpath, PN_STR_PTR(fp), sizeof lastpath - 1); lastpath[sizeof lastpath - 1] = 0; }
+      else lastpath[0] = 0;
+      l = 0; /* stat of a handle is no lstat */
+    } else {
+      const char *cp = p5_cpath(P, file);
+      ok = (l ? lstat(cp, &st) : stat(cp, &st)) == 0;
+      strncpy(lastpath, cp, sizeof lastpath - 1); lastpath[sizeof lastpath - 1] = 0;
+    }
+    p5_ft_lstat = l;
+  }
   if (!ok) { p5_oserr(P); return PN_TUP0(); }
   out = PN_TUP0();
   out = PN_PUSH(out, PN_NUM((long)st.st_dev));

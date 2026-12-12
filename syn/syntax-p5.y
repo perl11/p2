@@ -4201,6 +4201,9 @@ static PN p5_pad_args(Potion *P, PN name, PN items) {
     if (PN_IS_PTR(it) && PN_VTYPE(it) == PN_TSOURCE && PN_PART(it) == AST_MSG && PN_S(it, 1) == PN_NIL && PN_IS_STR(PN_S(it, 0)) &&
         PN_STR_LEN(PN_S(it, 0)) > 0 && isupper((unsigned char)PN_STR_PTR(PN_S(it, 0))[0]) && !p5_is_subname(PN_STR_PTR(PN_S(it, 0)), PN_STR_LEN(PN_S(it, 0))))
       items = PN_TUP(potion_source(P, AST_MSG, PN_STRCAT("*", PN_STR_PTR(PN_S(it, 0))), PN_NIL, PN_NIL, 0, PN_NIL));
+    else if (PN_IS_PTR(it) && PN_VTYPE(it) == PN_TSOURCE && PN_PART(it) == AST_MSG && PN_S(it, 1) == PN_NIL && PN_IS_STR(PN_S(it, 0)) &&
+             PN_STR_LEN(PN_S(it, 0)) == 1 && PN_STR_PTR(PN_S(it, 0))[0] == '_')
+      items = PN_TUP(p5_str_value(P, PN_STR("_"))); /* stat _: the file of the last stat */
   }
   if (PN_STR_LEN(nm) == 5 && !memcmp(PN_STR_PTR(nm), "bless", 5) && PN_TUPLE_LEN(items) == 1 && !p5_arrayish(P, PN_TUPLE_AT(items, 0)))
     /* bless REF: the package of the code (where it is compiled, not where it runs) */
@@ -7511,7 +7514,7 @@ static PN p5_matchval(Potion *P, long lineno, PN line, PN subject,
  * that may call an XSUB (when a module booted XSUBs): a croak there is a die at the caller's line. */
 /* the natives whose die/warn message carries the position: die, warn, substr (outside of string), sprintf (invalid conversion) */
 static const char *const p5_loc_names[] = { "die", "warn", "substr", "p5substrset", "sprintf", "p5sprintf", "p5ftest",
-                                              "p5meth", "p5open3", "p5table", "p5anontable", NULL }; /* $o->m: "Can't locate object method .. at FILE line N." */
+                                              "p5meth", "p5open3", "p5table", "p5anontable", "lstat", NULL }; /* $o->m: "Can't locate object method .. at FILE line N." */
 static PN p5_pat_loc[sizeof p5_loc_names / sizeof p5_loc_names[0]];
 static void p5_xscall_node(Potion *P, PN node, void *ud) { /* must not allocate */
   const char *n;
