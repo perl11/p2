@@ -384,3 +384,4 @@ require mro;
 { my %uh = (foo => "hi"); undef $uh{foo}; my @ua = (1, 2); undef $ua[0]; my $ur = {a => 1}; undef $ur->{a}; print defined($uh{foo}) ? "d" : "u", exists $uh{foo} ? "e" : "n", defined $ua[0] ? "d" : "u", scalar(@ua), defined $ur->{a} ? "d" : "u", "\n"; }   #=> ueu2u
 { my $wz = sub { while (0) { } }; my $we = sub { while ("") { } }; print "[", scalar($wz->()), "][", scalar($we->()), "]\n"; }   #=> [0][]
 { my $SFH = "SFHX"; open($SFH, "<", $0) or die; my $s1 = <$SFH>; my $s2 = <SFHX>; print((length($s1) && length($s2)) ? "ok" : "no", " $SFH ", eof(SFHX) ? 1 : 0, "\n"); close $SFH; }   #=> ok SFHX 0
+{ my $SKF = "SKFX"; open($SKF, "<", $0) or die; my $k1 = <$SKF>; my $kp = tell($SKF); seek($SKF, 0, 0); my $k2 = <SKFX>; print(($k1 eq $k2 && $kp > 0) ? "ok" : "no", " ", tell(NO_SUCH_FH), "\n"); close $SKF; }   #=> ok -1

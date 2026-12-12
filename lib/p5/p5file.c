@@ -531,6 +531,9 @@ static PN p5_str_eof(Potion *P, PN cl, PN self) { PN h = p5_strfh(P, self); retu
 static PN p5_str_close(Potion *P, PN cl, PN self) { PN h = p5_strfh(P, self); return h == PN_NIL ? PN_FALSE : potion_send(h, PN_STR("p5close")); }
 static PN p5_str_print(Potion *P, PN cl, PN self, PN str) { PN h = p5_strfh(P, self); return h == PN_NIL ? PN_FALSE : potion_send(h, PN_STR("p5print"), str); }
 static PN p5_str_say(Potion *P, PN cl, PN self, PN str) { PN h = p5_strfh(P, self); return h == PN_NIL ? PN_FALSE : potion_send(h, PN_STR("p5say"), str); }
+static PN p5_str_seek(Potion *P, PN cl, PN self, PN pos, PN wh) { PN h = p5_strfh(P, self); return h == PN_NIL ? PN_FALSE : potion_send(h, PN_STR("p5seek"), pos, wh); }
+static PN p5_str_tell(Potion *P, PN cl, PN self) { PN h = p5_strfh(P, self); return h == PN_NIL ? PN_NUM(-1) : potion_send(h, PN_STR("p5tell")); }
+static PN p5_tell_nil(Potion *P, PN cl, PN self) { return PN_NUM(-1); }
 static PN p5_symkeep(Potion *P, PN cl, PN self, PN old, PN h) {
   return PN_IS_STR(old) && PN_STR_LEN(old) > 0 ? old : h;
 }
@@ -1329,7 +1332,9 @@ void p5_file_init(Potion *P) {
     potion_method(svt, "p5eof", p5_str_eof, 0);
     potion_method(svt, "p5close", p5_str_close, 0);
     potion_method(svt, "p5print", p5_str_print, "str=o");
-    potion_method(svt, "p5say", p5_str_say, "str=o"); }
+    potion_method(svt, "p5say", p5_str_say, "str=o");
+    potion_method(svt, "p5seek", p5_str_seek, "pos=o,whence=o");
+    potion_method(svt, "p5tell", p5_str_tell, 0); }
   potion_gc_root(P, &p5_fh_labels);
   p5_fh_labels = potion_table_empty(P);
   potion_method(P->lobby, "p5fhlabel", p5_fhlabel, "fh=o,name=o");
@@ -1356,6 +1361,7 @@ void p5_file_init(Potion *P) {
   potion_method(P->lobby, "glob", p5_glob, "pat=o");
   potion_method(P->lobby, "p5globall", p5_globall, "pat=o");   /* list context: all the matches */
   potion_method(PN_VTABLE(PN_TNIL), "p5eof", p5_eof_nil, 0);
+  potion_method(PN_VTABLE(PN_TNIL), "p5tell", p5_tell_nil, 0); /* tell(UNOPENED): -1 */
   potion_method(P->lobby, "fileno", p5_fileno, "h=o");
   potion_method(P->lobby, "getc", p5_getc, "h=o");
   potion_method(P->lobby, "flock", p5_flock, "h=o,op=o");
