@@ -401,3 +401,4 @@ require mro;
 { $! = 0; print NOSUCHFH "x"; my $eb = $!+0; open(my $df, "<", "."); my $dl = <$df>; my $de = $!+0; print $eb > 0 ? 1 : 0, " ", defined $dl ? "d" : "u", " ", $de > 0 ? 1 : 0, "\n"; }   #=> 1 u 1
 { open(RDFH, "<", $0) or die; my $rdb; my $rdn = read RDFH, $rdb, 3; read RDFH, $rdb, 2, 3; print "$rdn ", length($rdb), "\n"; close RDFH; }   #=> 3 5
 { sub dsn { 1 } eval q{do dsn("arg")}; my $dse = $@ =~ /\Asyntax error/ ? 1 : 0; $@ = "x"; $! = 0; my $dsr = do "/nonexistent/p2-do-file"; print "$dse [$@] ", defined $dsr ? "d" : "u", " ", ($!+0 > 0 ? 1 : 0), "\n"; }   #=> 1 [] u 1
+{ my @lrb = (21, 22); my @lrx = ((do { @lrb }) x 2); my @lry = (5, (do { my $z; @lrb }) x 0); print "@lrx|@lry\n"; }   #=> 21 22 21 22|5

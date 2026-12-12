@@ -6347,8 +6347,8 @@ static PN p5_listlit_array(Potion *P, PN p) {
   PN l = p;
   if (PN_IS_PTR(l) && PN_VTYPE(l) == PN_TSOURCE && PN_PART(l) == AST_EXPR && PN_IS_TUPLE(PN_S(l, 0)) && PN_TUPLE_LEN(PN_S(l, 0)) == 1) l = PN_TUPLE_AT(PN_S(l, 0), 0);
   if (PN_IS_PTR(l) && PN_VTYPE(l) == PN_TSOURCE && PN_PART(l) == AST_LIST && PN_IS_TUPLE(PN_S(l, 0)) && PN_TUPLE_LEN(PN_S(l, 0)) == 1 &&
-      p5_arrayish(P, PN_TUPLE_AT(PN_S(l, 0), 0)) && !p5_is_listlit(P, PN_TUPLE_AT(PN_S(l, 0), 0)))
-    return PN_TUPLE_AT(PN_S(l, 0), 0);
+      (p5_arrayish(P, PN_TUPLE_AT(PN_S(l, 0), 0)) || p5_do_arrayish(P, PN_TUPLE_AT(PN_S(l, 0), 0))) && !p5_is_listlit(P, PN_TUPLE_AT(PN_S(l, 0), 0)))
+    return PN_TUPLE_AT(PN_S(l, 0), 0); /* (@a) x 2, (do { .. @a }) x 2 */
   return p;
 }
 /* (0, @a, 3) => [0].p5ext(@a).p5ext([3]): consecutive scalar items stay one run */
