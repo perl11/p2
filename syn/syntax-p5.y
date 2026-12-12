@@ -5065,10 +5065,24 @@ static int p5_do_arrayish(Potion *P, PN e);
 /* ITEMS ending in an array (a, @b / a, do { .. @b }): p5listretk(HEAD, LAST), whose scalar is the count of LAST (the
    comma operator gives the scalar of its last item); NIL when the last item is no array */
 static PN p5_listret_k(Potion *P, long lineno, PN line, PN items) {
-  PN last, head = PN_TUP0();
+  PN last, head = PN_TUP0(), rep = potion_source(P, AST_VALUE, PN_NIL, PN_NIL, PN_NIL, lineno, line);
   PN_SIZE i, n;
   if (!PN_IS_TUPLE(items) || (n = PN_TUPLE_LEN(items)) < 2) return PN_NIL;
   last = p5_unparen(P, PN_TUPLE_AT(items, n - 1));
+  { /* (do { .. @b }) x N: LAST is the block, its count repeated is the scalar */
+    PN w = last;
+    while (PN_IS_PTR(w) && PN_VTYPE(w) == PN_TSOURCE && PN_PART(w) == AST_EXPR && PN_IS_TUPLE(PN_S(w, 0)) && PN_TUPLE_LEN(PN_S(w, 0)) == 1 &&
+           PN_IS_PTR(PN_TUPLE_AT(PN_S(w, 0), 0)) && PN_VTYPE(PN_TUPLE_AT(PN_S(w, 0), 0)) == PN_TSOURCE && PN_PART(PN_TUPLE_AT(PN_S(w, 0), 0)) == AST_EXPR)
+      w = PN_TUPLE_AT(PN_S(w, 0), 0);
+    if (PN_IS_PTR(w) && PN_VTYPE(w) == PN_TSOURCE && PN_PART(w) == AST_EXPR && PN_IS_TUPLE(PN_S(w, 0)) && PN_TUPLE_LEN(PN_S(w, 0)) == 2) {
+      PN m = PN_TUPLE_AT(PN_S(w, 0), 1);
+      if (PN_IS_PTR(m) && PN_VTYPE(m) == PN_TSOURCE && PN_PART(m) == AST_MSG && PN_IS_STR(PN_S(m, 0)) && !strcmp(PN_STR_PTR(PN_S(m, 0)), "p5lrepeat") &&
+          PN_IS_PTR(PN_S(m, 1)) && PN_IS_TUPLE(PN_S(PN_S(m, 1), 0)) && PN_TUPLE_LEN(PN_S(PN_S(m, 1), 0)) == 1) {
+        rep = PN_TUPLE_AT(PN_S(PN_S(m, 1), 0), 0);
+        last = PN_TUPLE_AT(PN_S(w, 0), 0);
+      }
+    }
+  }
   if (!((p5_arrayish(P, last) || p5_do_arrayish(P, last)) && !p5_is_listlit(P, last))) return PN_NIL;
   {
     PN w = last;
@@ -5078,7 +5092,7 @@ static PN p5_listret_k(Potion *P, long lineno, PN line, PN items) {
   }
   for (i = 0; i + 1 < n; i++) head = PN_PUSH(head, PN_TUPLE_AT(items, i));
   return potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5listretk"),
-           potion_source(P, AST_LIST, PN_PUSH(PN_TUP(p5_list_items(P, lineno, line, head)), last), PN_NIL, PN_NIL, lineno, line),
+           potion_source(P, AST_LIST, PN_PUSH(PN_PUSH(PN_TUP(p5_list_items(P, lineno, line, head)), last), rep), PN_NIL, PN_NIL, lineno, line),
            PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
 }
 /* do { ..; @a }: a do block whose last statement is a list (return do { @a } is a list result) */

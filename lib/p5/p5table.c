@@ -29,6 +29,7 @@ int p5_is_listret(PN v) {
   v = potion_fwd(v);
   return PN_TYPE(v) == PN_TTUPLE && ((struct PNObject *)v)->uniq >= P5_LISTUNIQ_K;
 }
+static Potion *p5_tblP; /* p5_listret_scalar builds the string of (LIST) x N */
 /* a list result in scalar context ($n = f(), scalar(f())) */
 PN p5_listret_scalar(PN v) {
   if (!p5_is_listret(v)) return v;
@@ -36,6 +37,13 @@ PN p5_listret_scalar(PN v) {
   if (((struct PNObject *)v)->uniq == P5_LISTUNIQ) return PN_NUM(PN_TUPLE_LEN(v));
   if (((struct PNObject *)v)->uniq == P5_LISTUNIQ_K) {
     struct PNTuple *t = (struct PNTuple *)v;
+    if (t->alloc > t->len + 1 && PN_IS_INT(t->set[t->len]) && PN_IS_INT(t->set[t->len + 1]) && p5_tblP) {
+      /* (.., (@b) x N): the scalar repetition of the count of @b */
+      Potion *P = p5_tblP;
+      long rep = PN_INT(t->set[t->len + 1]);
+      PN one = potion_send(t->set[t->len], PN_string);
+      return rep > 0 ? potion_send(one, PN_STR("repeat"), PN_NUM(rep)) : PN_STR("");
+    }
     if (t->alloc > t->len && PN_IS_INT(t->set[t->len])) return t->set[t->len];
   }
   return PN_TUPLE_LEN(v) ? PN_TUPLE_AT(v, PN_TUPLE_LEN(v) - 1) : PN_NIL;
@@ -72,23 +80,30 @@ static PN p5_listret(Potion *P, PN cl, PN self, PN v, PN comma) {
   return c;
 }
 /* return LIST, LAST with an array valued LAST: HEAD and the elements of LAST, in scalar context the count of LAST */
-static PN p5_listretk(Potion *P, PN cl, PN self, PN head, PN last) {
+static PN p5_listretk(Potion *P, PN cl, PN self, PN head, PN last, PN rep) {
   PN c = PN_TUP0();
   PN_SIZE i, k;
+  long nrep = rep == PN_NIL || rep == PN_P5NOARG ? -1 : PN_IS_INT(rep) ? PN_INT(rep) : PN_IS_NUM(rep) ? (long)PN_DBL(rep) : 0;
   int count = PN_IS_PTR(last) && PN_TYPE(potion_fwd(last)) == PN_TTUPLE &&
               (!p5_is_listret(last) || ((struct PNObject *)potion_fwd(last))->uniq == P5_LISTUNIQ);
   if (PN_IS_TUPLE(head)) { head = p5_flatlist(P, head); for (i = 0; i < PN_TUPLE_LEN(head); i++) c = PN_PUSH(c, PN_TUPLE_AT(head, i)); }
   else c = PN_PUSH(c, head);
-  if (PN_IS_TUPLE(last)) { PN l = p5_flatlist(P, last); k = PN_TUPLE_LEN(l); for (i = 0; i < k; i++) c = PN_PUSH(c, PN_TUPLE_AT(l, i)); }
+  if (PN_IS_TUPLE(last)) {
+    PN l = p5_flatlist(P, last);
+    long r;
+    k = PN_TUPLE_LEN(l);
+    for (r = 0; r < (nrep < 0 ? 1 : nrep); r++) for (i = 0; i < k; i++) c = PN_PUSH(c, PN_TUPLE_AT(l, i));
+  }
   else { c = PN_PUSH(c, last); k = 1; count = 0; }
-  if (count) { /* the count behind the elements: a copy with one spare slot */
+  if (count) { /* the count behind the elements (and the repetition of (LAST) x N): a copy with spare slots */
     PN_SIZE n = PN_TUPLE_LEN(c);
-    PN d = potion_tuple_with_size(P, n + 1);
+    PN d = potion_tuple_with_size(P, n + (nrep < 0 ? 1 : 2));
     struct PNTuple *t;
     for (i = 0; i < n; i++) PN_TUPLE_AT(d, i) = PN_TUPLE_AT(c, i);
     PN_TOUCH(d);
     t = (struct PNTuple *)potion_fwd(d);
     t->set[n] = PN_NUM(k); t->len = n;
+    if (nrep >= 0) t->set[n + 1] = PN_NUM(nrep);
     t->uniq = P5_LISTUNIQ_K;
     return d;
   }
@@ -1102,6 +1117,7 @@ static PN p5_hlen(Potion *P, PN cl, PN self) {
 static PN p5_tablef(Potion *P, PN cl, PN self) { return p5_tbl_of(P, self, 0); }
 static PN p5_anontablef(Potion *P, PN cl, PN self) { return p5_tbl_of(P, self, 1); }
 void p5_table_init(Potion *P) {
+  p5_tblP = P;
   potion_method(P->lobby, "p5begcopy", p5_begcopy, "cur=o,beg=o");
   potion_method(PN_VTABLE(PN_TTUPLE), "p5exists", p5_aexists, "key=o");
   potion_method(PN_VTABLE(PN_TTUPLE), "p5delete", p5_adelete, "key=o");
@@ -1130,7 +1146,7 @@ void p5_table_init(Potion *P) {
   potion_method(tpl_vt, "p5lrepeat", potion_tuple_repeat, "count=o");
   potion_method(P->lobby, "p5aslist", p5_aslist, "v=o");
   potion_method(P->lobby, "p5listret", p5_listret, "v=o,comma=o");
-  potion_method(P->lobby, "p5listretk", p5_listretk, "head=o,last=o");
+  potion_method(P->lobby, "p5listretk", p5_listretk, "head=o,last=o,rep=o");
   potion_method(P->lobby, "p5listlen", p5listlen, "v=o");
   potion_method(P->lobby, "p5listof", p5_listof, "v=o");
   potion_method(P->lobby, "p5first2", p5_first2, "a=o,b=o");
