@@ -148,7 +148,7 @@ static int p5_sort_cmp(Potion *P, PN block, PN x, PN y) {
  * string order */
 static PN p5_sort(Potion *P, PN cl, PN self, PN block) {
   PN_SIZE n, w, i;
-  PN *a, *b, *t;
+  volatile PN a, b, t; /* GC tuples, not malloc'ed arrays: the compare block allocates and a collection moves the elements */
   PN out;
   if (!PN_IS_TUPLE(self)) self = PN_TUP(self);
   n = PN_TUPLE_LEN(self);
@@ -158,20 +158,26 @@ static PN p5_sort(Potion *P, PN cl, PN self, PN block) {
     return out;
   }
   volatile PN sa = potion_send(P->lobby, PN_STR("$a")), sb = potion_send(P->lobby, PN_STR("$b")); /* sort localizes $a and $b */
-  a = malloc(sizeof(PN) * n); b = malloc(sizeof(PN) * n);
-  for (i = 0; i < n; i++) a[i] = PN_TUPLE_AT(self, i);
+  a = potion_tuple_with_size(P, n);
+  b = potion_tuple_with_size(P, n);
+  for (i = 0; i < n; i++) { PN_TUPLE_AT(a, i) = PN_TUPLE_AT(self, i); }
+  PN_TOUCH(a);
   for (w = 1; w < n; w *= 2) {
     for (i = 0; i < n; i += 2 * w) {
       PN_SIZE l = i, m = i + w < n ? i + w : n, r = i + 2 * w < n ? i + 2 * w : n, k = i, p = m;
-      while (l < m && p < r)
-        b[k++] = p5_sort_cmp(P, block, a[l], a[p]) <= 0 ? a[l++] : a[p++];
-      while (l < m) b[k++] = a[l++];
-      while (p < r) b[k++] = a[p++];
+      while (l < m && p < r) {
+        int c = p5_sort_cmp(P, block, PN_TUPLE_AT(a, l), PN_TUPLE_AT(a, p));
+        PN_TUPLE_AT(b, k) = c <= 0 ? PN_TUPLE_AT(a, l++) : PN_TUPLE_AT(a, p++); k++;
+        PN_TOUCH(b);
+      }
+      while (l < m) { PN_TUPLE_AT(b, k) = PN_TUPLE_AT(a, l++); k++; }
+      while (p < r) { PN_TUPLE_AT(b, k) = PN_TUPLE_AT(a, p++); k++; }
+      PN_TOUCH(b);
     }
     t = a; a = b; b = t;
   }
-  for (i = 0; i < n; i++) PN_TUPLE_AT(out, i) = a[i];
-  free((void *)a); free((void *)b);
+  for (i = 0; i < n; i++) { PN_TUPLE_AT(out, i) = PN_TUPLE_AT(a, i); }
+  PN_TOUCH(out);
   if (PN_TYPE(block) == PN_TCLOSURE) { p5_set_global(P, "$a", sa); p5_set_global(P, "$b", sb); }
   return out;
 }
