@@ -499,6 +499,41 @@ static PN p5_fhlabel(Potion *P, PN cl, PN self, PN fh, PN name) {
   if (PN_IS_PTR(fh) && PN_VTYPE(fh) == PN_TFILE && PN_IS_STR(name)) potion_table_put(P, PN_NIL, p5_fh_labels, fh, name);
   return fh;
 }
+/* open($fh, ..) where $fh holds a name: the handle is the global *NAME (perl's symbolic file handle) */
+static PN p5_symfh(Potion *P, PN cl, PN self, PN old, PN h) {
+  if (PN_IS_STR(old) && PN_STR_LEN(old) > 0 && PN_IS_PTR(h) && PN_VTYPE(h) == PN_TFILE) {
+    char gn[140];
+    const char *nm = PN_STR_PTR(old);
+    if (*nm == '*') nm++;
+    if (!strncmp(nm, "main::", 6)) nm += 6;
+    snprintf(gn, sizeof gn, "*%s", nm);
+    potion_define_global(P, potion_str(P, gn), h);
+    potion_table_put(P, PN_NIL, p5_fh_labels, h, potion_str(P, gn + 1));
+  }
+  return h;
+}
+/* a string used as a handle ($fh = 'TST'; <$fh>, eof($fh), close $fh, print $fh ..): the global handle *TST */
+static PN p5_strfh(Potion *P, PN name) {
+  char gn[140];
+  const char *nm = PN_STR_PTR(name);
+  PN g;
+  if (PN_STR_LEN(name) == 0 || PN_STR_LEN(name) > 120) return PN_NIL;
+  if (*nm == '*') nm++;
+  if (!strncmp(nm, "main::", 6)) nm += 6;
+  snprintf(gn, sizeof gn, "*%s", nm);
+  g = potion_str(P, gn);
+  if (potion_bind(P, P->lobby, g) == PN_NIL) return PN_NIL;
+  g = potion_send(P->lobby, g);
+  return PN_IS_PTR(g) && PN_VTYPE(g) == PN_TFILE ? g : PN_NIL;
+}
+static PN p5_str_readline(Potion *P, PN cl, PN self) { PN h = p5_strfh(P, self); return h == PN_NIL ? PN_NIL : potion_send(h, PN_STR("p5readline")); }
+static PN p5_str_eof(Potion *P, PN cl, PN self) { PN h = p5_strfh(P, self); return h == PN_NIL ? PN_TRUE : potion_send(h, PN_STR("p5eof")); }
+static PN p5_str_close(Potion *P, PN cl, PN self) { PN h = p5_strfh(P, self); return h == PN_NIL ? PN_FALSE : potion_send(h, PN_STR("p5close")); }
+static PN p5_str_print(Potion *P, PN cl, PN self, PN str) { PN h = p5_strfh(P, self); return h == PN_NIL ? PN_FALSE : potion_send(h, PN_STR("p5print"), str); }
+static PN p5_str_say(Potion *P, PN cl, PN self, PN str) { PN h = p5_strfh(P, self); return h == PN_NIL ? PN_FALSE : potion_send(h, PN_STR("p5say"), str); }
+static PN p5_symkeep(Potion *P, PN cl, PN self, PN old, PN h) {
+  return PN_IS_STR(old) && PN_STR_LEN(old) > 0 ? old : h;
+}
 /* ", <NAME> line N" of the last handle read while its $. is not 0 (a die/warn message ends with it), else nil */
 PN p5_lastfh_suffix(Potion *P) {
   PN fh = potion_send(P->lobby, PN_STR("*^LASTFH")), name;
@@ -1287,6 +1322,14 @@ void p5_file_init(Potion *P) {
   PN file_vt = PN_VTABLE(PN_TFILE);
   potion_method(P->lobby, "p5open2", p5_open2, "spec=o");
   potion_method(P->lobby, "p5open3", p5_open3, "mode=o,path=o");
+  potion_method(P->lobby, "p5symfh", p5_symfh, "old=o,h=o");
+  potion_method(P->lobby, "p5symkeep", p5_symkeep, "old=o,h=o");
+  { PN svt = PN_VTABLE(PN_TSTRING);
+    potion_method(svt, "p5readline", p5_str_readline, 0);
+    potion_method(svt, "p5eof", p5_str_eof, 0);
+    potion_method(svt, "p5close", p5_str_close, 0);
+    potion_method(svt, "p5print", p5_str_print, "str=o");
+    potion_method(svt, "p5say", p5_str_say, "str=o"); }
   potion_gc_root(P, &p5_fh_labels);
   p5_fh_labels = potion_table_empty(P);
   potion_method(P->lobby, "p5fhlabel", p5_fhlabel, "fh=o,name=o");

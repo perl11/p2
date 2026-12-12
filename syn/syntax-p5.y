@@ -7941,6 +7941,13 @@ static PN p5_fh_label(Potion *P, PN t) {
     return potion_str(P, e); }
 }
 
+/* open($fh, ..) with a declared-before $fh: the value may be a handle name (open($TST, ..) with $TST = 'TST') */
+static PN p5_symfhs;
+static PN p5_symfh_note(Potion *P, PN t) {
+  if (!p5_symfhs) { p5_symfhs = PN_TUP0(); potion_gc_root(P, &p5_symfhs); }
+  p5_symfhs = PN_PUSH(p5_symfhs, t);
+  return t;
+}
 /* open(FH, MODE, PATH) / open(FH, "<PATH"): FH = p5open3(MODE, PATH) / p5open2(SPEC) */
 static PN p5_open(Potion *P, long lineno, PN line, PN target, PN args) {
   long n = PN_TUPLE_LEN(args);
@@ -7966,6 +7973,23 @@ static PN p5_open(Potion *P, long lineno, PN line, PN target, PN args) {
       call = potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5fhlabel"),
                potion_source(P, AST_LIST, PN_PUSH(PN_TUP(call), potion_source(P, AST_VALUE, lb, PN_NIL, PN_NIL, lineno, line)),
                              PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line); }
+  { PN_SIZE si; int sym = 0;
+    for (si = 0; p5_symfhs && si < PN_TUPLE_LEN(p5_symfhs) && !sym; si++) if (PN_TUPLE_AT(p5_symfhs, si) == target) sym = 1;
+    if (sym) { /* $fh holding a name ('TST') opens the handle TST and keeps the name: { $t = p5symfh($fh, OPEN); $fh = p5symkeep($fh, $t); $t } */
+      static int ctr;
+      char tn[32];
+      PN tmp, s1;
+      snprintf(tn, sizeof tn, "$__sf_%d", ctr++);
+      tmp = potion_source(P, AST_MSG, potion_str(P, tn), PN_NIL, PN_NIL, lineno, line);
+      s1 = PN_TUP(potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_ASSIGN, tmp,
+             potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5symfh"), potion_source(P, AST_LIST, PN_PUSH(PN_TUP(target), call), PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line),
+             PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line));
+      s1 = PN_PUSH(s1, potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_ASSIGN, target,
+             potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5symkeep"), potion_source(P, AST_LIST, PN_PUSH(PN_TUP(target), tmp), PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line),
+             PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line));
+      s1 = PN_PUSH(s1, tmp);
+      return potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_BLOCK, s1, PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
+    } }
   /* an EXPR: a bare assignment as a call argument (ok(open(my $fh, ..))) is lost */
   return potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_ASSIGN, target, call, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
 }
@@ -10295,7 +10319,7 @@ fhval = fhname | scalar
 fhfn = "fileno" { $$ = PN_STR("fileno") } | "getc" { $$ = PN_STR("getc") }
 dirop = "readdir" { $$ = PN_STR("p5readdir") } | "closedir" { $$ = PN_STR("p5closedir") } | "rewinddir" { $$ = PN_STR("p5rewinddir") }
 fhtarget = i:listel &(- (comma | fatcomma)) { $$ = i } | i:hashel &(- (comma | fatcomma)) { $$ = i }   # open($fh[0], ..) / open($h{k}, ..)
-         | MY i:scalar { $$ = i } | OUR { p5_in_our = 1; } i:scalar { p5_in_our = 0; $$ = i } | i:scalar { $$ = i }
+         | MY i:scalar { $$ = i } | OUR { p5_in_our = 1; } i:scalar { p5_in_our = 0; $$ = i } | i:scalar { $$ = p5_symfh_note(P, i) }
          | LOCAL i:scalar { p5_local_note_of(P, i); $$ = i }   # open(local $f, ..): the global, restored at the block end
          | &( < [A-Za-z_] [A-Za-z0-9_]* ('::' [A-Za-z_] [A-Za-z0-9_]*)* > &{ p5_fh_note(yytext) } ) fhname
          | ['"] < [A-Za-z0-9_]+ ('::' [A-Za-z0-9_]+)* > ['"] - &comma   # open "12", ..: a string names the handle
