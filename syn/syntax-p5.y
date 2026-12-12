@@ -10133,6 +10133,10 @@ p5push = o:pushop list-start - a:listvar - list-end -
            { $$ = p5_push(P, G->lineno, P->line, o, a, l) }
        | o:pushop a:listvar - &(semi | ')' | '}' | !.)   # push @a;: no elements, a tied array still gets PUSH
            { $$ = p5_push(P, G->lineno, P->line, o, a, PN_TUP0()) }
+       | o:pushop list-start - r:plainscalar - list-end -   # push($aref): perl 5.14-5.22 autoderef (like splice)
+           { $$ = p5_push(P, G->lineno, P->line, o, PN_AST(EXPR, PN_PUSH(PN_TUP(r), PN_AST(MSG, PN_STR("p5aref")))), PN_TUP0()) }
+       | o:pushop list-start - r:plainscalar - (comma | fatcomma) - l:listexprs - list-end -
+           { $$ = p5_push(P, G->lineno, P->line, o, PN_AST(EXPR, PN_PUSH(PN_TUP(r), PN_AST(MSG, PN_STR("p5aref")))), l) }
 # splice(@a, OFF [, LEN [, LIST]]): in place, the value is the removed elements
 splice-rest = comma - l:eqs - comma - r:listexprs { $$ = PN_PUSH(PN_PUSH(PN_TUP(p5_unparen(P, l)), PN_AST(EXPR, PN_TUP(PN_AST(LIST, r)))), PN_NIL) }
             | comma - l:eqs { $$ = PN_PUSH(PN_PUSH(PN_TUP(p5_unparen(P, l)), PN_AST(VALUE, PN_NIL)), PN_AST(VALUE, PN_NIL)) }

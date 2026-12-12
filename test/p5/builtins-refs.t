@@ -32,3 +32,4 @@ say ref({a => 1}); #=> HASH
 my $one = [7];
 say $one->[0]; #=> 7
 say ref($one); #=> ARRAY
+my $ar = [1, 2, 3]; my $c3 = unshift($ar); my $c4 = unshift($ar, 0); my $c6 = push($ar, 9, 8); print "$c3 $c4 $c6 @$ar\n";   #=> 3 4 6 0 1 2 3 9 8
