@@ -385,3 +385,5 @@ require mro;
 { my $wz = sub { while (0) { } }; my $we = sub { while ("") { } }; print "[", scalar($wz->()), "][", scalar($we->()), "]\n"; }   #=> [0][]
 { my $SFH = "SFHX"; open($SFH, "<", $0) or die; my $s1 = <$SFH>; my $s2 = <SFHX>; print((length($s1) && length($s2)) ? "ok" : "no", " $SFH ", eof(SFHX) ? 1 : 0, "\n"); close $SFH; }   #=> ok SFHX 0
 { my $SKF = "SKFX"; open($SKF, "<", $0) or die; my $k1 = <$SKF>; my $kp = tell($SKF); seek($SKF, 0, 0); my $k2 = <SKFX>; print(($k1 eq $k2 && $kp > 0) ? "ok" : "no", " ", tell(NO_SUCH_FH), "\n"); close $SKF; }   #=> ok -1
+{ my ($pin, $pout); pipe($pin, $pout) or die "pipe"; syswrite $pout, "pi\n"; close $pout; my $pl = "a"; $pl .= readline $pin; pipe PRD, PWR or die; print PWR "x\n"; close PWR; my $pm = <PRD>; chomp $pl; chomp $pm; print "$pl $pm\n"; }   #=> api x
+{ my ($ai, $ao); pipe $ai, $ao; my $at = 0; my $ar = eval { local $SIG{ALRM} = sub { $at = 1; die "abort\n" }; alarm 1; my $x = readline $ai; alarm 0; 1 }; print "t=$at ", (defined $ar ? "r" : "u"), " $@"; }   #=> t=1 u abort

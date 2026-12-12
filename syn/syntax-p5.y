@@ -7941,6 +7941,22 @@ static PN p5_fh_label(Potion *P, PN t) {
     return potion_str(P, e); }
 }
 
+/* pipe(R, W): { $__pp = p5pipe(); R = $__pp; W = p5pipew(); $__pp } (the read end, undef when it failed) */
+static PN p5_pipe_ast(Potion *P, long lineno, PN line, PN r, PN w) {
+  static int ctr;
+  char nb[32];
+  int nn = snprintf(nb, sizeof nb, "$__pp_%d", ctr++);
+  PN tmp = potion_source(P, AST_MSG, PN_STRN(nb, nn), PN_NIL, PN_NIL, lineno, line), s1, as;
+  s1 = PN_TUP(potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_ASSIGN, tmp, potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5pipe"),
+         potion_source(P, AST_LIST, PN_TUP0(), PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line));
+  as = p5_aa_asg(P, lineno, line, r, potion_source(P, AST_MSG, PN_STRN(nb, nn), PN_NIL, PN_NIL, lineno, line));
+  s1 = PN_PUSH(s1, PN_IS_PTR(as) && PN_VTYPE(as) == PN_TSOURCE && PN_PART(as) == AST_ASSIGN ? potion_source(P, AST_EXPR, PN_TUP(as), PN_NIL, PN_NIL, lineno, line) : as);
+  as = p5_aa_asg(P, lineno, line, w, potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5pipew"),
+         potion_source(P, AST_LIST, PN_TUP0(), PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line));
+  s1 = PN_PUSH(s1, PN_IS_PTR(as) && PN_VTYPE(as) == PN_TSOURCE && PN_PART(as) == AST_ASSIGN ? potion_source(P, AST_EXPR, PN_TUP(as), PN_NIL, PN_NIL, lineno, line) : as);
+  s1 = PN_PUSH(s1, potion_source(P, AST_MSG, PN_STRN(nb, nn), PN_NIL, PN_NIL, lineno, line));
+  return potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_BLOCK, s1, PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
+}
 /* open($fh, ..) with a declared-before $fh: the value may be a handle name (open($TST, ..) with $TST = 'TST') */
 static PN p5_symfhs;
 static PN p5_symfh_note(Potion *P, PN t) {
@@ -9543,6 +9559,8 @@ expr = o:fhop - "STDERR" !utfw - l:listexprs
         { $$ = p5_open(P, G->lineno, P->line, t, l) }
     | "open" !utfw - t:fhtarget - (comma | fatcomma) - &{ p5_nw_push(G) } ( l:listexprs &{ p5_nw_pop(1) } | &{ p5_nw_pop(0) } )   # open my $fh => "> file"; `open FH, F or die`: or ends the list
         { $$ = p5_open(P, G->lineno, P->line, t, l) }
+    | "pipe" !utfw - ( list-start - r:fhtarget - comma - w:fhtarget - list-end | r:fhtarget - comma - w:fhtarget ) -   # pipe(R, W): both ends
+        { $$ = p5_pipe_ast(P, G->lineno, P->line, r, w) }
     | "opendir" !utfw - list-start - t:fhtarget - comma - e:eqs - list-end -
         { $$ = potion_source(P, AST_ASSIGN, t, potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("opendir"),
             potion_source(P, AST_LIST, PN_TUP(p5_unparen(P, e)), PN_NIL, PN_NIL, G->lineno, P->line), PN_NIL, G->lineno, P->line)), PN_NIL, PN_NIL, G->lineno, P->line), PN_NIL, G->lineno, P->line) }

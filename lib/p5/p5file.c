@@ -203,6 +203,33 @@ static PN p5_dupopen(Potion *P, int flags, PN target) {
   file->mode = flags;
   return (PN)file;
 }
+/* pipe(READ, WRITE): the two ends as handles (the list (r, w)), the empty list on failure */
+static PN p5_fdfile(Potion *P, int fd, int mode) {
+  struct PNFile *file;
+  p5_buf(fd, 1);
+  file = (struct PNFile *)potion_object_new(P, PN_NIL, PN_VTABLE(PN_TFILE));
+  file->fd = fd;
+  file->path = PN_STR("pipe");
+  PN_TOUCH(file);
+  file->mode = mode;
+  return (PN)file;
+}
+static PN p5_pipe_w = PN_NIL; /* the write end of the last p5pipe, taken by p5pipew */
+static PN p5_pipe(Potion *P, PN cl, PN self) {
+  int fds[2];
+  static int rooted;
+  if (!rooted) { potion_gc_root(P, &p5_pipe_w); rooted = 1; }
+  p5_pipe_w = PN_NIL;
+#ifdef _WIN32
+  if (_pipe(fds, 65536, O_BINARY) != 0)
+#else
+  if (pipe(fds) != 0)
+#endif
+  { potion_define_global(P, PN_STR("$!"), PN_STR(strerror(errno))); return PN_NIL; }
+  p5_pipe_w = p5_fdfile(P, fds[1], O_WRONLY);
+  return p5_fdfile(P, fds[0], O_RDONLY);
+}
+static PN p5_pipew(Potion *P, PN cl, PN self) { PN w = p5_pipe_w; p5_pipe_w = PN_NIL; return w; }
 static PN p5_open3(Potion *P, PN cl, PN self, PN mode, PN path) {
   const char *m = PN_STR_PTR(mode);
   struct PNFile *file;
@@ -293,12 +320,13 @@ static PN p5_open2(Potion *P, PN cl, PN self, PN spec) {
 }
 
 /* append another chunk to the read buffer of fd; 0 on eof or error */
+static Potion *p5_fileP; /* for p5_fill: a read interrupted by alarm runs $SIG{ALRM} */
 static int p5_fill(struct PNFile *f) {
   char tmp[4096];
   struct p5buf *pb;
   ssize_t r;
   if (f->fd < 0) return 0;
-  while ((r = read(f->fd, tmp, sizeof tmp)) == -1 && errno == EINTR) ;
+  while ((r = read(f->fd, tmp, sizeof tmp)) == -1 && errno == EINTR) if (p5_fileP) p5_sig_dispatch(p5_fileP);
   if (r <= 0) return 0;
   pb = p5_buf(f->fd, 0);
   if (pb->pos == pb->len) pb->pos = pb->len = 0;
@@ -1310,6 +1338,7 @@ static PN p5_globall(Potion *P, PN cl, PN self, PN pat) {
 static PN p5_eof_nil(Potion *P, PN cl, PN self) { return PN_TRUE; } /* eof on a handle that was never opened */
 
 void p5_file_init(Potion *P) {
+  p5_fileP = P;
   { int i; for (i = 0; i < P5_MEMFDS; i++) { p5_memrefs[i] = PN_NIL; potion_gc_root(P, &p5_memrefs[i]); } }
   potion_define_global(P, PN_STR("$/"), PN_STR("\n")); /* the input record separator */
   potion_define_global(P, PN_STR("*ARGV"), PN_NIL);
@@ -1326,6 +1355,8 @@ void p5_file_init(Potion *P) {
   potion_method(P->lobby, "p5open2", p5_open2, "spec=o");
   potion_method(P->lobby, "p5open3", p5_open3, "mode=o,path=o");
   potion_method(P->lobby, "p5symfh", p5_symfh, "old=o,h=o");
+  potion_method(P->lobby, "p5pipe", p5_pipe, 0);
+  potion_method(P->lobby, "p5pipew", p5_pipew, 0);
   potion_method(P->lobby, "p5symkeep", p5_symkeep, "old=o,h=o");
   { PN svt = PN_VTABLE(PN_TSTRING);
     potion_method(svt, "p5readline", p5_str_readline, 0);

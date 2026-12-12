@@ -604,7 +604,7 @@ static PN p5_oct(Potion *P, PN cl, PN self) {
 }
 
 /* time and sleep */
-static PN p5_time(Potion *P, PN cl, PN self) { return PN_NUM((intptr_t)time(NULL)); }
+static PN p5_time(Potion *P, PN cl, PN self) { p5_sig_dispatch(P); return PN_NUM((intptr_t)time(NULL)); } /* a busy loop polls time: a pending alarm runs */
 /* times: (user, system, child user, child system) CPU seconds */
 static PN p5_times(Potion *P, PN cl, PN self, PN x) {
   double u, s, cu = 0, cs = 0;
@@ -679,7 +679,7 @@ static PN p5_localtimel(Potion *P, PN cl, PN self, PN t) { return p5_tmlist(P, P
 static PN p5_gmtimel(Potion *P, PN cl, PN self, PN t) { return p5_tmlist(P, P5_TNUM(t), 0); }
 static PN p5_sleep(Potion *P, PN cl, PN self) {
   intptr_t n = p5_iv(self);
-  if (n > 0) sleep((unsigned)n);
+  if (n > 0) { unsigned left = sleep((unsigned)n); p5_sig_dispatch(P); n -= left; } /* an alarm ends the sleep */
   return PN_NUM(n);
 }
 

@@ -1239,7 +1239,7 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   `p5_warn` / `p5_die` (`p5_sig_call`, `lib/p5/p5eval.c`; off while the handler runs, a die in it unwinds to the eval and
   resets that); `%SIG` is a lobby global like `%ENV` (`p5_tied_name`, `p5envinit` defines it), `local $SIG{k}` and
   `local ($x, $SIG{k}) = ..` restore it. `die REF` / `die OBJECT` set `$@` to the value (`p5_dieref`, no position text; `"$@->{k}"` interpolates, `dqerr`),
-  `die LIST` / `warn LIST` join their items (`p5_pad_args`). Missing: real signals (`$SIG{ALRM}`, `kill`), `$SIG{__DIE__}` for a
+  `die LIST` / `warn LIST` join their items (`p5_pad_args`). Missing: real signals (`kill`, `$SIG{ALRM}` outside the alarm check points), `$SIG{__DIE__}` for a
   die inside an `eval STRING` compile error.
   `localtime` / `gmtime` (`lib/p5/p5number.c`): the string by default, the 9 element list in list contexts (`p5_listctx` renames
   the message to `p5localtimel`, `scalar(..)` to `p5localtimes`); an out of range time is undef. No `strftime`/`POSIX`.
@@ -1371,8 +1371,9 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   where `$'` (post-match) and `/re/` on `$_` never make the condition
   false, because p2 lacks perl's per-regex match-position state;
   **op/sigdispatch.t** — `alarm 2` then `1 while 1` in an eval, which
-  needs a `$SIG{ALRM}` handler to interrupt the loop; p2 has no POSIX
-  signal/timer delivery. Both are deep feature gaps, not single fixes.
+  needs a `$SIG{ALRM}` handler to interrupt the loop: `alarm` (lib/p5/p5eval.c) only notes the signal, and
+  `p5_sig_dispatch` runs `$SIG{ALRM}` where a native checks it (an interrupted read of a handle, `time`, `sleep`,
+  `system`), not in a VM loop. Both are deep feature gaps, not single fixes.
   Fixed this round: op/defins.t and op/glob.t (the
   element/iterator assignment-value bullet above) and `op/reset.t` (was
   a real runtime hang, 120s serially: `require threads` returned success

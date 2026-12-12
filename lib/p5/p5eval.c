@@ -10,6 +10,7 @@
 #include <errno.h>
 #include <unistd.h>
 #include <sys/stat.h>
+#include <signal.h>
 #include "p5.h"
 
 /* p5 die/eval: eval { BLOCK } runs the block under a setjmp frame; die sets
@@ -551,6 +552,34 @@ static int p5_sig_call(Potion *P, const char *name, PN text) {
   return 1;
 }
 
+/* alarm N: SIGALRM after N seconds. The C handler only notes it; a blocking read of a handle is interrupted (no
+   SA_RESTART) and runs $SIG{ALRM} (p5_sig_dispatch), whose die leaves the read. Without a handler the process
+   ends like perl's (killed by SIGALRM) */
+#ifndef _WIN32
+static volatile sig_atomic_t p5_alrm_pending;
+static void p5_alrm_handler(int sig) { (void)sig; p5_alrm_pending = 1; }
+#endif
+static PN p5_alarm(Potion *P, PN cl, PN self, PN n) {
+#ifndef _WIN32
+  struct sigaction sa;
+  long secs = PN_IS_INT(n) ? PN_INT(n) : n == PN_NIL || n == PN_P5NOARG ? 0 : (long)PN_DBL(potion_send(n, PN_STR("number")));
+  memset(&sa, 0, sizeof sa);
+  sa.sa_handler = p5_alrm_handler;
+  sigemptyset(&sa.sa_mask);
+  sigaction(SIGALRM, &sa, NULL);
+  return PN_NUM(alarm(secs < 0 ? 0 : (unsigned)secs));
+#else
+  return PN_ZERO;
+#endif
+}
+void p5_sig_dispatch(Potion *P) {
+#ifndef _WIN32
+  if (!p5_alrm_pending) return;
+  p5_alrm_pending = 0;
+  if (!p5_sig_call(P, "ALRM", PN_STR("ALRM"))) { signal(SIGALRM, SIG_DFL); raise(SIGALRM); }
+#endif
+}
+
 /* the operand of die: a reference or an object (die { code => 42 }, die MyErr->new(..)) is $@ itself, no position text */
 static PN p5_dieref(Potion *P, PN self, PN msg) {
   PN v = msg != PN_NIL ? msg : (self != P->lobby ? self : PN_NIL);
@@ -669,6 +698,7 @@ static PN p5_system(Potion *P, PN cl, PN self, PN cmd) {
   if (!PN_IS_STR(cmd)) return PN_NUM(-1);
   fflush(stdout);
   st = system(PN_STR_PTR(cmd));
+  p5_sig_dispatch(P); /* an alarm during the command */
   return p5_set_status(P, st);
 }
 /* readpipe(CMD), `CMD`: the output of the command */
@@ -801,6 +831,7 @@ static PN p5_errnoname(Potion *P, PN cl, PN self, PN name) {
 }
 
 void p5_eval_init(Potion *P) {
+  potion_method(P->lobby, "alarm", p5_alarm, "n=o");
   P->syntax_error_hook = p5_syntax_error_hook;
   potion_method(P->lobby, "p5envinit", p5_env_init, 0);
   potion_method(P->lobby, "p5errnoname", p5_errnoname, "name=o");
