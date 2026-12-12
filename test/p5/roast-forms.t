@@ -405,3 +405,4 @@ require mro;
 { my @tpa = (11, 12); my $tps = sub { return do { 1; (wantarray ? reverse(@tpa) : '99') }; }; my @tpl = $tps->(); my $tpv = $tps->(); my $tpu = sub { return do { (0 ? @tpa : "98") } }->(); print "@tpl $tpv $tpu\n"; }   #=> 12 11 99 98
 { my @cla = (7, 8); my @clb = (11 .. 15); my $cl1 = sub { return do { 1; @cla, @clb } }->(); my $cl2 = sub { return do { 1; @cla }, do { 2; @clb } }->(); my $cl3 = sub { 1; @cla, @clb }->(); my @cl4 = sub { @cla, @clb }->(); print "$cl1 $cl2 $cl3 ", scalar(@cl4), "\n"; }   #=> 5 5 5 7
 { my @rpa = (11, 12); my @rpb = (21, 22, 23); my $rpc = sub { my ($y) = @_; return (do { my $z; @rpa }, (do { my $z; @rpb }) x $y); }; my $rp0 = $rpc->(0); my $rp2 = $rpc->(2); my @rpl = $rpc->(1); print "[$rp0] [$rp2] @rpl\n"; }   #=> [] [33] 11 12 21 22 23
+{ my $bsr = bsfunc(3); print "$bsr\n"; { package BSPkg; sub main::bsfunc { return $_[0] * 2 . __PACKAGE__ } } }   #=> 6BSPkg

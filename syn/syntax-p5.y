@@ -2889,9 +2889,14 @@ static void p5_subnest_restore(Potion *P) {
     p5_hoist_saved[p5_subnest_sp] = 0;
   }
 }
+static PN p5_lexsub_defs; /* the definitions of my sub / state sub / our sub: never lifted out of their block */
 static PN p5_subnest_out(Potion *P, long lineno, PN line, PN def, int named) {
   PN seq;
   int lv = p5_subnest, i, outer = 0;
+  if (lv < 64 && p5_lexsub_lv[lv]) {
+    if (!p5_lexsub_defs) { p5_lexsub_defs = PN_TUP0(); potion_gc_root(P, &p5_lexsub_defs); }
+    p5_lexsub_defs = PN_PUSH(p5_lexsub_defs, def);
+  }
   if (named && lv < 64 && p5_lexsub_lv[lv]) named = 0; /* my sub / state sub: not moved */
   if (named && lv > 1)
     for (i = 0; i < p5_sublex_n; i++) if (p5_sublex_lv[i] < lv) { /* a variable of an enclosing sub */
@@ -3951,10 +3956,107 @@ static PN p5_closure_globals(Potion *P, PN stmts) {
   for (i = 0; i < (long)PN_TUPLE_LEN(stmts); i++) pre = PN_PUSH(pre, PN_TUPLE_AT(stmts, i));
   return pre;
 }
+/* `f(); { package foo; sub main::f {..} }`: perl defines a named sub at compile time, also inside a bare block. A sub of
+   a top level bare block that uses none of the block's variables is moved in front of the block, so p5_predeclare can
+   hoist it; one that closes over a block lexical (`{ my $n; sub count { $n++ } }`) stays. */
+/* the variable names ($x @a %h) a statement mentions (outside nested subs too: a closure there shares them) */
+static void p5_var_names(PN n, PN *names, int *nn, int max) {
+  long i;
+  if (n == PN_NIL || !PN_IS_PTR(n) || *nn >= max) return;
+  if (PN_IS_TUPLE(n)) { for (i = 0; i < (long)PN_TUPLE_LEN(n); i++) p5_var_names(PN_TUPLE_AT(n, i), names, nn, max); return; }
+  if (potion_ptr_type(n) != PN_TSOURCE) return;
+  if (PN_PART(n) == AST_MSG && PN_IS_STR(PN_S(n, 0)) && strchr("$@%", PN_STR_PTR(PN_S(n, 0))[0]) && PN_STR_LEN(PN_S(n, 0)) > 1) {
+    int k;
+    for (k = 0; k < *nn; k++) if (names[k] == PN_S(n, 0)) break;
+    if (k == *nn) names[(*nn)++] = PN_S(n, 0);
+  }
+  for (i = 0; i < 3; i++) p5_var_names(PN_S(n, i), names, nn, max);
+}
+static int p5_is_lexsub_def(PN it) {
+  PN_SIZE k;
+  while (PN_IS_PTR(it) && PN_VTYPE(it) == PN_TSOURCE && PN_PART(it) == AST_EXPR && PN_IS_TUPLE(PN_S(it, 0)) && PN_TUPLE_LEN(PN_S(it, 0)) >= 1) {
+    for (k = 0; p5_lexsub_defs && k < PN_TUPLE_LEN(p5_lexsub_defs); k++) if (PN_TUPLE_AT(p5_lexsub_defs, k) == it) return 1;
+    it = PN_TUPLE_AT(PN_S(it, 0), PN_TUPLE_LEN(PN_S(it, 0)) - 1);
+  }
+  for (k = 0; p5_lexsub_defs && k < PN_TUPLE_LEN(p5_lexsub_defs); k++) if (PN_TUPLE_AT(p5_lexsub_defs, k) == it) return 1;
+  return 0;
+}
+static int p5_is_lexsub_name(PN name) { /* `my sub s2; sub s2 {..}`: the definition of a predeclared lexical sub */
+  PN_SIZE k;
+  for (k = 0; p5_lexsub_defs && k < PN_TUPLE_LEN(p5_lexsub_defs); k++) {
+    PN d = PN_TUPLE_AT(p5_lexsub_defs, k);
+    while (PN_IS_PTR(d) && PN_VTYPE(d) == PN_TSOURCE && PN_PART(d) == AST_EXPR && PN_IS_TUPLE(PN_S(d, 0)) && PN_TUPLE_LEN(PN_S(d, 0)) >= 1)
+      d = PN_TUPLE_AT(PN_S(d, 0), PN_TUPLE_LEN(PN_S(d, 0)) - 1);
+    if (p5_assign_name(d) == name) return 1;
+  }
+  return 0;
+}
+/* is NAME mentioned (called) by the statements STS[0..upto) or by the statements of the enclosing levels in PRIOR */
+static int p5_mentioned_before(PN prior, PN sts, long upto, PN name) {
+  long i;
+  int m = 0, a = 0;
+  for (i = 0; i < upto && !m; i++) p5_scan(PN_TUPLE_AT(sts, i), name, &m, &a);
+  for (i = 0; prior != PN_NIL && i < (long)PN_TUPLE_LEN(prior) && !m; i++) p5_scan(PN_TUPLE_AT(prior, i), name, &m, &a);
+  return m;
+}
+static PN p5_lift_block_subs(Potion *P, PN stmts, PN prior) {
+  PN out = PN_NIL;
+  long i, j, k;
+  for (i = 0; i < (long)PN_TUPLE_LEN(stmts); i++) {
+    PN st = PN_TUPLE_AT(stmts, i), sts, keep, lift, names[256];
+    int nn = 0;
+    if (!(PN_IS_PTR(st) && PN_VTYPE(st) == PN_TSOURCE && PN_PART(st) == AST_BLOCK && PN_IS_TUPLE(PN_S(st, 0)))) {
+      if (out != PN_NIL) out = PN_PUSH(out, st);
+      continue;
+    }
+    { PN pr = PN_TUP0(); /* the statements before this block, here and on the enclosing levels */
+      for (k = 0; k < i; k++) pr = PN_PUSH(pr, PN_TUPLE_AT(stmts, k));
+      for (k = 0; prior != PN_NIL && k < (long)PN_TUPLE_LEN(prior); k++) pr = PN_PUSH(pr, PN_TUPLE_AT(prior, k));
+      sts = p5_lift_block_subs(P, PN_S(st, 0), pr); } /* { .. { sub f {..} } }: the inner blocks first */
+    if (sts != PN_S(st, 0)) { PN_SRC(st)->a[0] = PN_SRC(sts); PN_TOUCH(st); }
+    for (j = 0; j < (long)PN_TUPLE_LEN(sts); j++) { /* the variables the other statements of the block mention */
+      PN it = PN_TUPLE_AT(sts, j);
+      if (!p5_is_subdef(P, it)) p5_var_names(it, names, &nn, 256);
+    }
+    if (nn >= 256) { if (out != PN_NIL) out = PN_PUSH(out, st); continue; } /* too many to tell */
+    keep = PN_TUP0(); lift = PN_TUP0();
+    for (j = 0; j < (long)PN_TUPLE_LEN(sts); j++) {
+      PN it = PN_TUPLE_AT(sts, j);
+      int uses = 0;
+      if (p5_is_subdef(P, it)) for (k = 0; k < nn && !uses; k++) uses = p5_proto_mentions(it, names[k]);
+      /* only a sub called before its block is defined (what perl's compile time definition changes) */
+      if (p5_is_subdef(P, it) && !uses && !p5_is_lexsub_def(it) && !p5_is_lexsub_name(p5_assign_name(it)) && p5_mentioned_before(prior, stmts, i, p5_assign_name(it))) lift = PN_PUSH(lift, it);
+      else keep = PN_PUSH(keep, it);
+    }
+    if (!PN_TUPLE_LEN(lift)) { if (out != PN_NIL) out = PN_PUSH(out, st); continue; }
+    if (out == PN_NIL) { out = PN_TUP0(); for (k = 0; k < i; k++) out = PN_PUSH(out, PN_TUPLE_AT(stmts, k)); }
+    for (k = 0; k < (long)PN_TUPLE_LEN(lift); k++) out = PN_PUSH(out, PN_TUPLE_AT(lift, k));
+    PN_SRC(st)->a[0] = PN_SRC(keep); PN_TOUCH(st);
+    out = PN_PUSH(out, st);
+  }
+  if (out == PN_NIL) out = stmts;
+  if (prior != PN_NIL && PN_IS_TUPLE(out)) { /* inside a block: a sub called by an earlier statement of the block goes to its front */
+    PN names[256], front = PN_TUP0(), back = PN_TUP0();
+    int nn = 0, moved = 0;
+    for (j = 0; j < (long)PN_TUPLE_LEN(out); j++) if (!p5_is_subdef(P, PN_TUPLE_AT(out, j))) p5_var_names(PN_TUPLE_AT(out, j), names, &nn, 256);
+    if (nn >= 256) return out;
+    for (j = 0; j < (long)PN_TUPLE_LEN(out); j++) {
+      PN it = PN_TUPLE_AT(out, j);
+      int uses = 0;
+      if (p5_is_subdef(P, it)) for (k = 0; k < nn && !uses; k++) uses = p5_proto_mentions(it, names[k]);
+      if (p5_is_subdef(P, it) && !uses && !p5_is_lexsub_def(it) && !p5_is_lexsub_name(p5_assign_name(it)) &&
+          p5_mentioned_before(PN_NIL, out, j, p5_assign_name(it))) { front = PN_PUSH(front, it); moved = 1; }
+      else back = PN_PUSH(back, it);
+    }
+    if (moved) { for (j = 0; j < (long)PN_TUPLE_LEN(back); j++) front = PN_PUSH(front, PN_TUPLE_AT(back, j)); out = front; }
+  }
+  return out;
+}
 static PN p5_predeclare(Potion *P, PN stmts) {
   PN pre = PN_TUP0(), subs = PN_TUP0(), rest = PN_TUP0(), seen = PN_TUP0();
   long i, j, k;
   stmts = p5_hoist_splice(P, stmts);
+  if (p5_parse_depth <= 1 && PN_IS_TUPLE(stmts)) stmts = p5_lift_block_subs(P, stmts, PN_NIL);
   if (p5_parse_depth <= 1 && PN_IS_TUPLE(stmts)) stmts = p5_closure_globals(P, stmts);
   /* not for a required file: its subs are spliced into a BEGIN block, and
    * hoisting there breaks compiled (.tc) programs (not root-caused) */

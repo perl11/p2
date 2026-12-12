@@ -772,7 +772,8 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   when an earlier top-level statement mentions a later top-level sub, the
   assigned names are predeclared and the subs hoisted; not done inside
   `require`d files, hoisting there breaks compiled .tc programs, not
-  root-caused; `sub` inside blocks is never hoisted), and
+  root-caused; a `sub` inside a bare block that an earlier statement calls is lifted in front of its block
+  (`p5_lift_block_subs`) unless it uses a variable the block mentions or is a `my`/`state`/`our` sub), and
   `last`/`next` outside a lexical loop is a compile error. `runperl`/`fresh_perl`
   mirror real perl 5.44's `_create_runperl`: `switches => [..]` elements are appended
   to the `$^X` command as is (an element may carry its own quoting, e.g. `-nE`,
