@@ -99,6 +99,7 @@ static PN p5_str_eprintln(Potion *P, PN cl, PN self) {
 /* use warnings (p5warnings, not lexical) or -w / $^W: the run-time warnings of the natives */
 static int p5_warn_on;
 static PN p5_warnings(Potion *P, PN cl, PN self, PN on) { p5_warn_on = PN_TEST(on); return PN_NIL; }
+static PN p5_warnon(Potion *P, PN cl, PN self) { return p5_warn_on ? PN_TRUE : PN_FALSE; }
 static int p5_warn_enabled(Potion *P) {
   PN w;
   if (p5_warn_on) return 1;
@@ -1531,6 +1532,7 @@ void p5_string_init(Potion *P) {
   potion_method(PN_VTABLE(PN_TNUMBER), "ref", p5_ref, 0);
   potion_method(P->lobby, "substr", p5_substr, "str=o,off=o|len=o");
   potion_method(P->lobby, "p5warnings", p5_warnings, "on=o");
+  potion_method(P->lobby, "p5warnon", p5_warnon, 0);
   potion_method(P->lobby, "index", p5_index, "str=o,sub=o|pos=o");
   potion_method(P->lobby, "rindex", p5_rindex, "str=o,sub=o|pos=o");
   potion_method(P->lobby, "quotemeta", p5quotemeta_fn, "str=o");

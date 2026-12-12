@@ -5008,6 +5008,19 @@ static int p5_is_arrvar(PN n);
 static int p5_is_rvalue(PN e);
 static void p5_viv_store(PN container);
 static PN p5_scalar_ref(Potion *P, long lineno, PN line, PN var);
+/* the EXPR[%h] nodes of \%h: p5_cond leaves them (a reference, not the count of keys) */
+static PN p5_hashrefs;
+static PN p5_hashref_note(Potion *P, PN e) {
+  if (!p5_hashrefs) { p5_hashrefs = PN_TUP0(); potion_gc_root(P, &p5_hashrefs); }
+  p5_hashrefs = PN_PUSH(p5_hashrefs, e);
+  return e;
+}
+static int p5_is_hashref(PN e) {
+  PN_SIZE i;
+  if (!p5_hashrefs) return 0;
+  for (i = PN_TUPLE_LEN(p5_hashrefs); i > 0; i--) if (PN_TUPLE_AT(p5_hashrefs, i - 1) == e) return 1;
+  return 0;
+}
 static PN p5_ref_of(Potion *P, long lineno, PN line, PN e) {
   PN n = e;
   if (p5_is_arrvar(e)) return potion_source(P, AST_EXPR, PN_PUSH(PN_TUP(e), potion_source(P, AST_MSG, PN_STR("p5refid"), PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
@@ -5019,6 +5032,8 @@ static PN p5_ref_of(Potion *P, long lineno, PN line, PN e) {
   }
   if (p5_is_rvalue(e))
     return potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5mkvref"), potion_source(P, AST_LIST, PN_TUP(e), PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
+  if (PN_IS_PTR(n) && PN_VTYPE(n) == PN_TSOURCE && PN_PART(n) == AST_MSG && PN_IS_STR(PN_S(n, 0)) && PN_STR_PTR(PN_S(n, 0))[0] == '%')
+    return p5_hashref_note(P, potion_source(P, AST_EXPR, PN_TUP(e), PN_NIL, PN_NIL, lineno, line));
   return potion_source(P, AST_EXPR, PN_TUP(e), PN_NIL, PN_NIL, lineno, line);
 }
 static PN p5_listret_wrap(Potion *P, long lineno, PN line, PN e, int comma) {
@@ -5371,6 +5386,14 @@ static PN p5_cond(Potion *P, long lineno, PN line, PN e) {
     PN l = PN_TUPLE_AT(PN_S(u, 0), 0); /* `()` in scalar context: undef */
     if (PN_IS_PTR(l) && PN_VTYPE(l) == PN_TSOURCE && PN_PART(l) == AST_LIST && (PN_S(l, 0) == PN_NIL || (PN_IS_TUPLE(PN_S(l, 0)) && PN_TUPLE_LEN(PN_S(l, 0)) == 0)))
       return potion_source(P, AST_VALUE, PN_NIL, PN_NIL, PN_NIL, lineno, line);
+  }
+  { /* %h in a condition (if (%h), !%h): its number of keys, an empty hash is false */
+    PN w = u; /* not \%h, which is EXPR[%h] (a hash is its own reference, p5_hashref_note) */
+    while (PN_IS_PTR(w) && PN_VTYPE(w) == PN_TSOURCE && PN_PART(w) == AST_EXPR && PN_IS_TUPLE(PN_S(w, 0)) && PN_TUPLE_LEN(PN_S(w, 0)) == 1 && !p5_is_hashref(w))
+      w = PN_TUPLE_AT(PN_S(w, 0), 0);
+    if (PN_IS_PTR(w) && PN_VTYPE(w) == PN_TSOURCE && PN_PART(w) == AST_MSG && PN_S(w, 1) == PN_NIL && PN_IS_STR(PN_S(w, 0)) &&
+        PN_STR_LEN(PN_S(w, 0)) > 1 && PN_STR_PTR(PN_S(w, 0))[0] == '%' && !(p5_tied_n && p5_tied_name(PN_S(w, 0))))
+      return potion_source(P, AST_EXPR, PN_PUSH(PN_TUP(w), potion_source(P, AST_MSG, PN_STR("p5hlen"), PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
   }
   if (potion_ast_match(P, p5_pat_cond, u, caps, 0) && potion_ast_match(P, p5_pat_cond_arr, caps[0], caps, 0)) {
     PN m = PN_TUPLE_AT(PN_S(u, 0), 0);
@@ -6161,7 +6184,17 @@ static PN p5_anonhash(Potion *P, long lineno, PN line, PN items) {
   PN lst = potion_source(P, AST_LIST, items, PN_NIL, PN_NIL, lineno, line);
   { PN f = p5_flatten_multi(P, lineno, line, lst); /* { n => 0, @_ }: array items are spread */
     if (f != lst) return potion_source(P, AST_EXPR, PN_PUSH(PN_TUP(f), potion_source(P, AST_MSG, PN_STR("table"), PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line); }
-  PN msg = potion_source(P, AST_MSG, PN_STR("table"), PN_NIL, PN_NIL, lineno, line);
+  int plain = PN_IS_TUPLE(items) && PN_TUPLE_LEN(items) % 2; /* {1, 2, 3}: an odd number of plain items warns (p5anontable) */
+  if (plain) {
+    PN_SIZE ai;
+    for (ai = 0; ai < PN_TUPLE_LEN(items) && plain; ai++) {
+      PN it = PN_TUPLE_AT(items, ai);
+      while (PN_IS_PTR(it) && PN_VTYPE(it) == PN_TSOURCE && PN_PART(it) == AST_EXPR && PN_IS_TUPLE(PN_S(it, 0)) && PN_TUPLE_LEN(PN_S(it, 0)) == 1) it = PN_TUPLE_AT(PN_S(it, 0), 0);
+      plain = PN_IS_PTR(it) && PN_VTYPE(it) == PN_TSOURCE && (PN_PART(it) == AST_VALUE ||
+              (PN_PART(it) == AST_MSG && PN_S(it, 1) == PN_NIL && PN_IS_STR(PN_S(it, 0)) && PN_STR_PTR(PN_S(it, 0))[0] == '$'));
+    }
+  }
+  PN msg = potion_source(P, AST_MSG, PN_STR(plain ? "p5anontable" : "table"), PN_NIL, PN_NIL, lineno, line);
   return potion_source(P, AST_EXPR, PN_PUSH(PN_TUP(lst), msg),
                        PN_NIL, PN_NIL, lineno, line);
 }
@@ -7470,7 +7503,7 @@ static PN p5_matchval(Potion *P, long lineno, PN line, PN subject,
  * that may call an XSUB (when a module booted XSUBs): a croak there is a die at the caller's line. */
 /* the natives whose die/warn message carries the position: die, warn, substr (outside of string), sprintf (invalid conversion) */
 static const char *const p5_loc_names[] = { "die", "warn", "substr", "p5substrset", "sprintf", "p5sprintf", "p5ftest",
-                                              "p5meth", "p5open3", NULL }; /* $o->m: "Can't locate object method .. at FILE line N." */
+                                              "p5meth", "p5open3", "p5table", "p5anontable", NULL }; /* $o->m: "Can't locate object method .. at FILE line N." */
 static PN p5_pat_loc[sizeof p5_loc_names / sizeof p5_loc_names[0]];
 static void p5_xscall_node(Potion *P, PN node, void *ud) { /* must not allocate */
   const char *n;
@@ -9149,7 +9182,7 @@ assigndecl0 =
       | p:slicepair assign x:rangeonly -    # @h{'a'..'z'} = 'A'..'Z'
           { $$ = p5_slice_op(P, G->lineno, P->line, PN_TUPLE_AT(p, 0), PN_TUPLE_AT(p, 1), x) }
       | MY? l:hashvar assign x:rangeonly -    # my %h = 1..4
-          { $$ = p5_hash_store(P, G->lineno, P->line, l, PN_AST(EXPR, PN_PUSH(PN_TUP(x), PN_AST(MSG, PN_STR("table"))))) }
+          { $$ = p5_hash_store(P, G->lineno, P->line, l, PN_AST(EXPR, PN_PUSH(PN_TUP(x), PN_AST(MSG, PN_STR("p5table"))))) }
       | MY? l:scalar d:declattrs assign x:rangeonly -    # my $r = /a/ .. /b/: the flip-flop
           { $$ = PN_AST2(ASSIGN, l, p5_scalar_range(P, G->lineno, P->line, l, x)) }
       | MY? l:listvar assign r:list !(- '[') rep c:eqs   # my @a = (LIST) x N
@@ -9169,13 +9202,13 @@ assigndecl0 =
                    PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5aslist"), PN_AST(LIST, PN_TUP(p5_listctx(P, e))))))) }
       | MY? l:listvar d:declattrs assign r:list !(- [\[?])       { PN f, rhs; p5_sub_global(PN_S(l, 0)); p5_list_assigns(P, PN_S(r, 0)); f = p5_flatten_multi(P, G->lineno, P->line, r); rhs = p5_copy_rhs(P, l, f != r ? f : p5_flatten1(P, r)); $$ = p5_isa_assign(P, G->lineno, P->line, l, rhs, PN_AST2(ASSIGN, l, rhs)) }   # not `@a = (COND) ? X : Y`; @a = (1, $x = 5): the item assigns
       | MY? l:hashvar d:declattrs assign r:list !(- [\[?])
-          { PN m = PN_AST(MSG, PN_STR("table")), fm;
+          { PN m = PN_AST(MSG, PN_STR("p5table")), fm;
             p5_list_assigns(P, PN_S(r, 0));
             fm = p5_flatten_multi(P, G->lineno, P->line, r);
             PN call = PN_AST(EXPR, PN_PUSH(PN_TUP(fm != r ? fm : p5_flatten1(P, r)), m));
             $$ = p5_hash_store(P, G->lineno, P->line, l, call) }
       | MY? l:hashvar assign e:eqs      # %h = @_ / %h = f(): the list's pairs
-          { $$ = p5_hash_store(P, G->lineno, P->line, l, PN_AST(EXPR, PN_PUSH(PN_TUPIF(e), PN_AST(MSG, PN_STR("table"))))) }
+          { $$ = p5_hash_store(P, G->lineno, P->line, l, PN_AST(EXPR, PN_PUSH(PN_TUPIF(e), PN_AST(MSG, PN_STR("p5table"))))) }
       | MY t:name l:list assign r:list    # typed lists
           { PN s1 = PN_TUP0(); PN_TUPLE_EACH(PN_S(l,0), i, v, {
             PN_SRC(v)->a[2] = PN_SRC(t); PN_TOUCH(v);

@@ -1030,6 +1030,39 @@ static PN p5_begcopy(Potion *P, PN cl, PN self, PN cur, PN beg) {
   if (PN_IS_TABLE(cur) && potion_send(cur, PN_STR("length")) == PN_ZERO) return beg;
   return cur;
 }
+/* %h = LIST (p5table) / {LIST} (p5anontable): the table of the pairs; with warnings on, an odd list warns "Odd number
+   of elements in hash assignment" (anonymous hash), a lone reference "Reference found where even-sized list expected" */
+static int p5_tbl_warn(Potion *P) {
+  PN w;
+  if (potion_send(P->lobby, PN_STR("p5warnon")) == PN_TRUE) return 1;
+  w = potion_send(P->lobby, PN_STR("$^W"));
+  return w != PN_NIL && w != PN_ZERO && w != PN_FALSE;
+}
+static PN p5_tbl_of(Potion *P, PN self, int anon) {
+  PN l = self;
+  if (!PN_IS_TUPLE(l)) {
+    int ref = PN_IS_PTR(l) && !PN_IS_STR(l) && !PN_IS_DBL(l) && !PN_IS_BIG(l) && l != PN_TRUE && l != PN_FALSE;
+    if (l == PN_NIL) return potion_send(l, PN_STR("table")); /* unchanged */
+    if (ref && p5_tbl_warn(P)) /* a plain value may be a list result of p2 that is no tuple: no odd warning */
+      potion_send(P->lobby, PN_STR("warn"), PN_STR("Reference found where even-sized list expected"));
+    /* the value itself (as before: a list result of p2 may arrive as a plain value) */
+  } else if ((l = p5_flatlist(P, l)), PN_TUPLE_LEN(l) % 2 && !(PN_TUPLE_LEN(l) == 1 && (PN_IS_TUPLE(PN_TUPLE_AT(l, 0)) || PN_TUPLE_AT(l, 0) == PN_NIL)) &&
+             p5_tbl_warn(P)) { /* (f(), k => v): a list result counts by its elements; a lone list value is one */
+    PN a = PN_TUPLE_AT(l, 0);
+    int ref = PN_TUPLE_LEN(l) == 1 && PN_IS_PTR(a) && !PN_IS_STR(a) && !PN_IS_DBL(a) && !PN_IS_BIG(a) && a != PN_TRUE && a != PN_FALSE;
+    potion_send(P->lobby, PN_STR("warn"), PN_STR(ref ? "Reference found where even-sized list expected"
+                                                     : anon ? "Odd number of elements in anonymous hash" : "Odd number of elements in hash assignment"));
+  }
+  return potion_send(l, PN_STR("table"));
+}
+/* %h in a condition: the number of keys (0 for an undef hash) */
+static PN p5_hlen(Potion *P, PN cl, PN self) {
+  if (PN_IS_PTR(self) && PN_TYPE(self) == PN_TTABLE) return potion_send(self, PN_STR("length"));
+  if (PN_IS_TUPLE(self)) return PN_NUM(PN_TUPLE_LEN(self) / 2);
+  return self == PN_NIL ? PN_ZERO : self;
+}
+static PN p5_tablef(Potion *P, PN cl, PN self) { return p5_tbl_of(P, self, 0); }
+static PN p5_anontablef(Potion *P, PN cl, PN self) { return p5_tbl_of(P, self, 1); }
 void p5_table_init(Potion *P) {
   potion_method(P->lobby, "p5begcopy", p5_begcopy, "cur=o,beg=o");
   potion_method(PN_VTABLE(PN_TTUPLE), "p5exists", p5_aexists, "key=o");
@@ -1068,6 +1101,10 @@ void p5_table_init(Potion *P) {
   potion_method(P->lobby, "p5firstel", p5_firstel, "v=o");
   potion_method(tpl_vt, "p5slicedel", p5_slicedel, "cont=o");
   potion_method(tpl_vt, "p5pushall", p5_pushall, "l=o");
+  { PN tv[9] = { tpl_vt, PN_VTABLE(PN_TNIL), PN_VTABLE(PN_TNUMBER), PN_VTABLE(PN_TINTEGER), PN_VTABLE(PN_TDOUBLE), PN_VTABLE(PN_TSTRING), PN_VTABLE(PN_TOBJECT),
+                  PN_VTABLE(PN_TTABLE), PN_VTABLE(PN_TCLOSURE) };
+    int ti;
+    for (ti = 0; ti < 9; ti++) { potion_method(tv[ti], "p5table", p5_tablef, 0); potion_method(tv[ti], "p5anontable", p5_anontablef, 0); potion_method(tv[ti], "p5hlen", p5_hlen, 0); } }
   potion_method(tpl_vt, "p5asetall", p5_asetall, "l=o");
   potion_method(PN_VTABLE(PN_TTABLE), "p5hassign", p5_hassign, "l=o");
   potion_method(PN_VTABLE(PN_TTABLE), "p5hsetall", p5_hsetall, "t=o");

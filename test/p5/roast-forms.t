@@ -387,3 +387,5 @@ require mro;
 { my $SKF = "SKFX"; open($SKF, "<", $0) or die; my $k1 = <$SKF>; my $kp = tell($SKF); seek($SKF, 0, 0); my $k2 = <SKFX>; print(($k1 eq $k2 && $kp > 0) ? "ok" : "no", " ", tell(NO_SUCH_FH), "\n"); close $SKF; }   #=> ok -1
 { my ($pin, $pout); pipe($pin, $pout) or die "pipe"; syswrite $pout, "pi\n"; close $pout; my $pl = "a"; $pl .= readline $pin; pipe PRD, PWR or die; print PWR "x\n"; close PWR; my $pm = <PRD>; chomp $pl; chomp $pm; print "$pl $pm\n"; }   #=> api x
 { my ($ai, $ao); pipe $ai, $ao; my $at = 0; my $ar = eval { local $SIG{ALRM} = sub { $at = 1; die "abort\n" }; alarm 1; my $x = readline $ai; alarm 0; 1 }; print "t=$at ", (defined $ar ? "r" : "u"), " $@"; }   #=> t=1 u abort
+{ use warnings; my @hw; local $SIG{__WARN__} = sub { push @hw, $_[0] }; my %hh = (1 .. 3); my $hr = { 1, 2, 3 }; my %hk = (a => 1); print scalar(@hw), " ", ($hw[0] =~ /^Odd number of elements in hash assignment at / ? 1 : 0), ($hw[1] =~ /^Odd number of elements in anonymous hash at / ? 1 : 0), "\n"; }   #=> 2 11
+{ my %he = (); my %hf = (a => 1); my %hu; print !%he ? "e" : "n", %hf ? "y" : "-", %hu ? "y" : "-", "\n"; }   #=> ey-
