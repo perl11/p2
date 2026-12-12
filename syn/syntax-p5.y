@@ -10440,7 +10440,8 @@ method = v:methlhs - st:methstep
 
 name = "CORE::" < ("fc" | "lcfirst" | "ucfirst" | "lc" | "uc") > !utfw - { $$ = PN_AST(MSG, PN_STRN(yytext, yyleng)) }   # CORE::fc(..): the builtin
      | "main::" !':' m:qid - !'::' { $$ = PN_AST(MSG, m) }   # main::f(..): main-package subs are registered unqualified
-    | !keyword !('v' [0-9]+ ('.' [0-9] | !utfw !(- '=>'))) m:qid -      { $$ = PN_AST(MSG, m) }   # v5.10: a v-string, not the call v5 .10
+    # do subname(..) / do $subref(..) are syntax errors since perl 5.20 (no call of `do`: the parse fails); do CORE() is a do FILE
+    | !keyword !('v' [0-9]+ ('.' [0-9] | !utfw !(- '=>'))) !("do" !utfw - !(("CORE" | "qq" | "qw" | "qx" | "qr" | "q" | "m" | "s" | "tr" | "y") !utfw) '$'? IDFIRST utfw* ('::' utfw+)* - '(') m:qid -      { $$ = PN_AST(MSG, m) }   # v5.10: a v-string, not the call v5 .10
     | "::" !':' m:qid -     { $$ = PN_AST(MSG, m) }  # ::name is main::name; main-package subs are registered unqualified, so the plain name (a current-package sub of the same name, if any, still wins via p5_qualify_call)
      # &foo(...) / &foo: a call of the sub foo (subs are defined without the sigil)
      | '&' "main::" !':' m:qid -  { $$ = p5_amp_note(P, PN_AST(MSG, m)) }

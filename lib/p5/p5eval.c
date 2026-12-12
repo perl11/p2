@@ -227,6 +227,11 @@ static PN p5_synfail(Potion *P, PN cl, PN self, PN msg, PN line, PN file, PN eof
   }
   cm = strdup(PN_STR_PTR(msg) + (strncmp(PN_STR_PTR(msg), "** ", 3) == 0 ? 3 : 0)); /* the format allocates: a GC string may move */
   if (!cm) potion_allocation_error();
+  if (!strncmp(cm, "Syntax error", 12) || !strncmp(cm, "Internal parser error", 21)) { /* perl's text: $@ =~ /^syntax error/ */
+    free(cm);
+    cm = strdup("syntax error");
+    if (!cm) potion_allocation_error();
+  }
   text = potion_str_format(P, "%s at (eval) line %d.\n", cm, (int)PN_INT(line));
   free(cm);
   p5_set_errsv(P, potion_str2(P, PN_STR_PTR(text), PN_STR_LEN(text)));
@@ -292,16 +297,24 @@ static PN p5_hook_source(Potion *P, PN r) {
 static int p5_dofile_missing; /* the last do FILE found no file */
 static char p5_dofile_path[4096]; /* the path the last do FILE read */
 static PN p5_dofile_hook = PN_NIL; /* the @INC hook that gave the source of the last do FILE, else nil: its %INC value */
+/* fopen of a file for do FILE: a directory is no file (errno EISDIR, *isdir set) */
+static FILE *p5_dofopen(const char *path, int *isdir) {
+  FILE *f = fopen(path, "rb");
+  struct stat st;
+  if (f && fstat(fileno(f), &st) == 0 && S_ISDIR(st.st_mode)) { fclose(f); *isdir = 1; errno = EISDIR; return NULL; }
+  return f;
+}
 static PN p5_dofile(Potion *P, PN cl, PN self, PN file) {
   char path[4096], *src;
   FILE *fp = NULL;
   long sz;
   PN code, orig = file;
+  int isdir = 0;
   file = p5_tostr(P, file);
   if (!PN_IS_STR(file) || PN_STR_LEN(file) == 0 || PN_STR_LEN(file) >= (long)sizeof path - 1) return PN_NIL;
   snprintf(path, sizeof path, "%s", PN_STR_PTR(file));
   { int explicit = path[0] == '/' || !strncmp(path, "./", 2) || !strncmp(path, "../", 3) || !PN_IS_STR(orig);
-  if (explicit && PN_IS_STR(orig)) fp = fopen(path, "rb");
+  if (explicit && PN_IS_STR(orig)) fp = p5_dofopen(path, &isdir);
   if (!fp) { /* @INC: its directories for a relative name, its code hooks for any */
     PN inc = potion_send(P->lobby, PN_STR("@INC"));
     PN_SIZE i;
@@ -332,12 +345,16 @@ static PN p5_dofile(Potion *P, PN cl, PN self, PN file) {
       }
       if (!PN_IS_STR(d) || explicit) continue;
       snprintf(path, sizeof path, "%s/%s", PN_STR_PTR(d), rel);
-      fp = fopen(path, "rb");
+      fp = p5_dofopen(path, &isdir);
     }
-    if (!fp && !explicit) { snprintf(path, sizeof path, "%s", rel); fp = fopen(path, "rb"); }
+    if (!fp && !explicit && !isdir) { snprintf(path, sizeof path, "%s", rel); fp = p5_dofopen(path, &isdir); }
   } }
   p5_dofile_missing = !fp;
-  if (!fp) { potion_define_global(P, PN_STR("$!"), PN_STR(strerror(errno))); return PN_NIL; }
+  if (!fp) { /* $! is the error (EISDIR when a directory of the name was found), $@ is cleared */
+    potion_define_global(P, PN_STR("$!"), PN_STR(strerror(isdir ? EISDIR : errno)));
+    p5_set_errsv(P, PN_STR(""));
+    return PN_NIL;
+  }
   snprintf(p5_dofile_path, sizeof p5_dofile_path, "%s", path);
   fseek(fp, 0, SEEK_END); sz = ftell(fp); fseek(fp, 0, SEEK_SET);
   src = malloc(sz + 1);
