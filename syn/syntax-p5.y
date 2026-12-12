@@ -5082,6 +5082,8 @@ static PN p5_return_items(Potion *P, long lineno, PN line, PN items) {
     if (p5_listret_branches(P, lineno, line, arg)) return PN_TUP(arg); /* return C ? do { .. } : do { .. } */
     return PN_TUP(p5_arrayish(P, arg) || p5_do_arrayish(P, arg) ? p5_listret_wrap(P, lineno, line, arg, p5_is_listlit(P, arg)) : arg);
   }
+  { PN_SIZE ri; /* return do { .. @a }, do { .. }: each block value is a list result, spliced into the list */
+    for (ri = 0; ri < PN_TUPLE_LEN(items); ri++) p5_listret_branches(P, lineno, line, PN_TUPLE_AT(items, ri)); }
   lst = p5_flatten_multi(P, lineno, line, potion_source(P, AST_LIST, items, PN_NIL, PN_NIL, lineno, line));
   if (PN_PART(lst) == AST_LIST) lst = potion_source(P, AST_EXPR, PN_TUP(lst), PN_NIL, PN_NIL, lineno, line);
   return PN_TUP(p5_listret_wrap(P, lineno, line, lst, 1));
@@ -5097,6 +5099,15 @@ static int p5_listret_branches(Potion *P, long lineno, PN line, PN e) {
          PN_IS_PTR(PN_TUPLE_AT(PN_S(u, 0), 0)) && PN_VTYPE(PN_TUPLE_AT(PN_S(u, 0), 0)) == PN_TSOURCE &&
          (PN_PART(PN_TUPLE_AT(PN_S(u, 0), 0)) == AST_EXPR || PN_PART(PN_TUPLE_AT(PN_S(u, 0), 0)) == AST_AND || PN_PART(PN_TUPLE_AT(PN_S(u, 0), 0)) == AST_OR))
     u = PN_TUPLE_AT(PN_S(u, 0), 0);
+  if (PN_IS_PTR(u) && PN_VTYPE(u) == PN_TSOURCE && PN_PART(u) == AST_EXPR && PN_IS_TUPLE(PN_S(u, 0)) && PN_TUPLE_LEN(PN_S(u, 0)) == 1) {
+    PN m = PN_TUPLE_AT(PN_S(u, 0), 0); /* do { ..; @a, @b }: the value of the block */
+    if (PN_IS_PTR(m) && PN_VTYPE(m) == PN_TSOURCE && PN_PART(m) == AST_MSG && PN_IS_STR(PN_S(m, 0)) && !strcmp(PN_STR_PTR(PN_S(m, 0)), "p5do") &&
+        PN_IS_PTR(PN_S(m, 2)) && PN_VTYPE(PN_S(m, 2)) == PN_TSOURCE && PN_PART(PN_S(m, 2)) == AST_BLOCK) {
+      PN blk = PN_S(m, 2), nb = p5_listret_last(P, lineno, line, blk);
+      if (nb != blk) { PN_SRC(m)->a[2] = PN_SRC(nb); PN_TOUCH(m); return 1; }
+      return 0;
+    }
+  }
   if (PN_IS_PTR(u) && PN_VTYPE(u) == PN_TSOURCE && (PN_PART(u) == AST_AND || PN_PART(u) == AST_OR) &&
       PN_IS_PTR(PN_S(u, 1)) && PN_VTYPE(PN_S(u, 1)) == PN_TSOURCE && PN_PART(PN_S(u, 1)) == AST_BLOCK) { /* if (C) { .. } without else */
     PN blk = PN_S(u, 1), nb = p5_listret_last(P, lineno, line, blk);
