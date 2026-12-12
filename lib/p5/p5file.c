@@ -963,7 +963,8 @@ static PN p5_ftest(Potion *P, PN cl, PN self, PN op, PN arg) {
   int o = PN_STR_PTR(op)[0], ok;
   const char *path = NULL;
   PN sv = PN_NIL;
-  if (!p5_basetime) p5_basetime = time(NULL);
+  { PN bt = potion_bind(P, P->lobby, PN_STR("$^T")) == PN_NIL ? PN_NIL : potion_send(P->lobby, PN_STR("$^T")); /* -M -A -C count from $^T, the program start */
+    p5_basetime = PN_IS_INT(bt) ? (time_t)PN_INT(bt) : PN_IS_DBL(bt) ? (time_t)PN_DBL(bt) : time(NULL); }
   { /* use overload -X => sub { ($obj, "r") }; a stacked -r -w $obj (arg "_") asks the same object again */
     static PN lastobj;
     static int rooted;
