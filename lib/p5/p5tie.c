@@ -129,11 +129,15 @@ static PN tar_list(Potion *P, PN cl, PN self) {
   return out;
 }
 static PN tar_push(Potion *P, PN cl, PN self, PN l) {
-  tie_call(P, TIE_OBJ(self), "PUSH", PN_IS_TUPLE(l) ? l : PN_TUP(l));
+  tie_call(P, TIE_OBJ(self), "PUSH", PN_IS_TUPLE(l) ? l : l == PN_NIL ? PN_TUP0() : PN_TUP(l));
+  return self;
+}
+static PN tar_setlast(Potion *P, PN cl, PN self, PN len) { /* $#a = N: STORESIZE(N + 1) */
+  tie_call1(P, TIE_OBJ(self), "STORESIZE", len);
   return self;
 }
 static PN tar_unshift(Potion *P, PN cl, PN self, PN l) {
-  tie_call(P, TIE_OBJ(self), "UNSHIFT", PN_IS_TUPLE(l) ? l : PN_TUP(l));
+  tie_call(P, TIE_OBJ(self), "UNSHIFT", PN_IS_TUPLE(l) ? l : l == PN_NIL ? PN_TUP0() : PN_TUP(l));
   return self;
 }
 static PN tar_pop(Potion *P, PN cl, PN self) { return tie_call0(P, TIE_OBJ(self), "POP"); }
@@ -228,6 +232,7 @@ void p5_tie_init(Potion *P) {
   potion_method(p5_tar_vt, "p5alen", tar_alen, 0);
   potion_method(p5_tar_vt, "p5pushall", tar_push, "l=o");
   potion_method(p5_tar_vt, "p5unshiftall", tar_unshift, "l=o");
+  potion_method(p5_tar_vt, "p5setlast", tar_setlast, "len=o");
   potion_method(p5_tar_vt, "pop", tar_pop, 0);
   potion_method(p5_tar_vt, "shift", tar_shift, 0);
   potion_method(p5_tar_vt, "p5splice", tar_splice, "off=o,len=o,list=o");

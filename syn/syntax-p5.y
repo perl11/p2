@@ -2723,6 +2723,7 @@ static int p5_sublex_lv[256], p5_sublex_n;
 static void p5_sublex_add(const char *sigil, const char *nm) {
   if (p5_sublex_n < 256) { snprintf(p5_sublex[p5_sublex_n], sizeof p5_sublex[0], "%s%s", sigil, nm); p5_sublex_lv[p5_sublex_n++] = p5_subnest; }
 }
+static PN p5_our_decl(Potion *P, PN l);
 static PN p5_vn(Potion *P, const char *sigil, PN name) {
   char buf[160];
   const char *nm;
@@ -2826,9 +2827,12 @@ static PN p5_vn(Potion *P, const char *sigil, PN name) {
       if (i >= 0) return potion_str2(P, key, kl);
     }
   }
-  if (!strncmp(nm, "main::", 6) && nm[6]) nm += 6; /* $main::x is the global $x */
-  else if (nm[0] == ':' && nm[1] == ':' && nm[2]) nm += 2;
+  int qmain = 0;
+  if (!strncmp(nm, "main::", 6) && nm[6]) { nm += 6; qmain = 1; } /* $main::x is the global $x */
+  else if (nm[0] == ':' && nm[1] == ':' && nm[2]) { nm += 2; qmain = 1; }
   len = snprintf(buf, sizeof buf, "%s%s", sigil, nm);
+  if (qmain && p5_subnest > 0 && !in_my && !p5_repl && !strstr(buf, "::") && len < 32 && (isalpha((unsigned char)buf[1]) || buf[1] == '_'))
+    p5_our_decl(P, potion_source(P, AST_MSG, potion_str2(P, buf, len), PN_NIL, PN_NIL, 0, PN_NIL)); /* $::x in a sub: the global, it exists from the start */
   if (p5_eval_used && p5_mainparse && !in_my && !p5_repl && p5_subnest == 0 && p5_parse_depth == 1 && len < 64 && p5_mainvars_n < 512 &&
       (sigil[0] == '$' || sigil[0] == '@' || sigil[0] == '%') && !strstr(buf, "::") && !p5_repl_special(sigil, buf + 1) &&
       strcmp(buf, "$a") && strcmp(buf, "$b")) {
@@ -6045,7 +6049,10 @@ static PN p5_push(Potion *P, long lineno, PN line, PN op, PN arr, PN items) {
     } else flat = p5_flatten_multi(P, lineno, line, lst);
     PN args = potion_source(P, AST_LIST, PN_TUP(potion_source(P, AST_EXPR, PN_TUP(flat), PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
     out = PN_PUSH(out, potion_source(P, AST_MSG, PN_STR(PN_STR_PTR(op)[0] == 'u' ? "p5unshiftall" : PN_STR_PTR(op)[0] == 'a' ? "p5asetall" : PN_STR_PTR(op)[0] == 'h' ? "p5hsetall" : "p5pushall"), args, PN_NIL, lineno, line));
-  } else if (PN_STR_PTR(op)[0] == 'a' || PN_STR_PTR(op)[0] == 'h') /* @$r = () / %$r = (): no elements */
+  } else if (PN_STR_PTR(op)[0] == 'p' || PN_STR_PTR(op)[0] == 'u') /* push @a: a tied array gets its PUSH / UNSHIFT call too */
+    out = PN_PUSH(out, potion_source(P, AST_MSG, PN_STR(PN_STR_PTR(op)[0] == 'u' ? "p5unshiftall" : "p5pushall"), potion_source(P, AST_LIST, PN_TUP(potion_source(P, AST_EXPR,
+            PN_TUP(potion_source(P, AST_LIST, PN_TUP0(), PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line));
+  else if (PN_STR_PTR(op)[0] == 'a' || PN_STR_PTR(op)[0] == 'h') /* @$r = () / %$r = (): no elements */
     out = PN_PUSH(out, potion_source(P, AST_MSG, PN_STR(PN_STR_PTR(op)[0] == 'a' ? "p5asetall" : "p5hsetall"), potion_source(P, AST_LIST, PN_TUP(potion_source(P, AST_EXPR,
             PN_TUP(potion_source(P, AST_LIST, PN_NIL, PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line));
   if (PN_STR_PTR(op)[0] != 'a' && PN_STR_PTR(op)[0] != 'h') /* the value is the new number of elements; of an assignment the container */
@@ -10124,6 +10131,8 @@ p5push = o:pushop list-start - a:listvar - list-end -
            { $$ = p5_push(P, G->lineno, P->line, o, a, l) }
        | o:pushop a:listvar - (comma | fatcomma) - l:listexprs   # push @a => LIST: => is a comma here
            { $$ = p5_push(P, G->lineno, P->line, o, a, l) }
+       | o:pushop a:listvar - &(semi | ')' | '}' | !.)   # push @a;: no elements, a tied array still gets PUSH
+           { $$ = p5_push(P, G->lineno, P->line, o, a, PN_TUP0()) }
 # splice(@a, OFF [, LEN [, LIST]]): in place, the value is the removed elements
 splice-rest = comma - l:eqs - comma - r:listexprs { $$ = PN_PUSH(PN_PUSH(PN_TUP(p5_unparen(P, l)), PN_AST(EXPR, PN_TUP(PN_AST(LIST, r)))), PN_NIL) }
             | comma - l:eqs { $$ = PN_PUSH(PN_PUSH(PN_TUP(p5_unparen(P, l)), PN_AST(VALUE, PN_NIL)), PN_AST(VALUE, PN_NIL)) }

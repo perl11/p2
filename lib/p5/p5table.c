@@ -655,6 +655,7 @@ static PN p5_creverse(Potion *P, PN cl, PN self) {
 static PN p5_first2(Potion *P, PN cl, PN self, PN a, PN b) { return a; } /* both evaluated in order, the first is the value */
 static PN p5_pushall(Potion *P, PN cl, PN self, PN l) {
   PN_SIZE i, n;
+  if (l == PN_NIL) return self; /* push @a; (an empty list literal) */
   if (!PN_IS_TUPLE(l)) return potion_tuple_push(P, self, l), self;
   n = PN_TUPLE_LEN(l); /* push @a, @a: only the elements there before */
   for (i = 0; i < n; i++) potion_tuple_push(P, self, PN_TUPLE_AT(l, i));
@@ -703,6 +704,7 @@ static PN p5_hsetall(Potion *P, PN cl, PN self, PN t) {
 }
 static PN p5_unshiftall(Potion *P, PN cl, PN self, PN l) {
   long i;
+  if (l == PN_NIL) return self; /* unshift @a; */
   if (!PN_IS_TUPLE(l)) { potion_tuple_unshift(P, PN_NIL, self, l); return self; }
   if (l == self) l = potion_send(l, potion_str(P, "clone")); /* unshift @a, @a */
   for (i = (long)PN_TUPLE_LEN(l) - 1; i >= 0; i--) potion_tuple_unshift(P, PN_NIL, self, PN_TUPLE_AT(l, i));

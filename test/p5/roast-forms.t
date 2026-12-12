@@ -380,3 +380,4 @@ require mro;
 { my $wl = ""; my $wt = sub { my $g = wantarray; $wl .= defined $g ? $g : "u"; 1 }; my $wc = sub { sort { $a <=> $b } $wt->() }; $wc->(); my @wg = grep { 1 } $wt->(); print "$wl\n"; }   #=> 11
 { local $_ = "12-345-6789"; /345/p; my $pm = "${^PREMATCH}|${^MATCH}|${^POSTMATCH}"; /(345)/; print "$pm ", (defined ${^MATCH} ? "d" : "u"), "\n"; }   #=> 12-|345|-6789 u
 { my @rq = (1, 2); "abc" =~ /(.)(.)/; my $ra = "A@{+}B" eq "A2 1 2B" ? "d" : "-"; $ra .= "A2 1 2B" =~ /^A@{+}B$/ ? "c" : "-"; print ("1 2" =~ /^@rq$/ ? "a" : "-", "1 2" =~ /^@{rq}$/ ? "b" : "-", "$ra\n"); }   #=> abdc
+{ package QmT; sub qg { $::qmc++; $main::qmd += 2 } package main; QmT::qg(); QmT::qg(); my @qa = (1); my $qn = push @qa; print "$::qmc $main::qmd $qn\n"; }   #=> 2 4 1
