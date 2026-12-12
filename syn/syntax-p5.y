@@ -4194,6 +4194,14 @@ static PN p5_pad_args(Potion *P, PN name, PN items) {
       items = PN_PUSH(PN_TUP(PN_TUPLE_AT(items, 0)), potion_source(P, AST_EXPR, PN_TUP(arr1 ? PN_TUPLE_AT(rest, 0) : p5_flatten_multi(P, 0, PN_NIL, potion_source(P, AST_LIST, rest, PN_NIL, PN_NIL, 0, PN_NIL))), PN_NIL, PN_NIL, 0, PN_NIL));
     }
   }
+  if (((PN_STR_LEN(nm) == 4 && !memcmp(PN_STR_PTR(nm), "stat", 4)) || (PN_STR_LEN(nm) == 5 && !memcmp(PN_STR_PTR(nm), "lstat", 5))) && PN_TUPLE_LEN(items) == 1) {
+    /* stat(FH): a bareword is the file handle *FH (a string "FH" stays a file name) */
+    PN it = PN_TUPLE_AT(items, 0);
+    while (PN_IS_PTR(it) && PN_VTYPE(it) == PN_TSOURCE && PN_PART(it) == AST_EXPR && PN_IS_TUPLE(PN_S(it, 0)) && PN_TUPLE_LEN(PN_S(it, 0)) == 1) it = PN_TUPLE_AT(PN_S(it, 0), 0);
+    if (PN_IS_PTR(it) && PN_VTYPE(it) == PN_TSOURCE && PN_PART(it) == AST_MSG && PN_S(it, 1) == PN_NIL && PN_IS_STR(PN_S(it, 0)) &&
+        PN_STR_LEN(PN_S(it, 0)) > 0 && isupper((unsigned char)PN_STR_PTR(PN_S(it, 0))[0]) && !p5_is_subname(PN_STR_PTR(PN_S(it, 0)), PN_STR_LEN(PN_S(it, 0))))
+      items = PN_TUP(potion_source(P, AST_MSG, PN_STRCAT("*", PN_STR_PTR(PN_S(it, 0))), PN_NIL, PN_NIL, 0, PN_NIL));
+  }
   if (PN_STR_LEN(nm) == 5 && !memcmp(PN_STR_PTR(nm), "bless", 5) && PN_TUPLE_LEN(items) == 1 && !p5_arrayish(P, PN_TUPLE_AT(items, 0)))
     /* bless REF: the package of the code (where it is compiled, not where it runs) */
     items = PN_PUSH(items, potion_source(P, AST_VALUE, potion_str(P, p5_pkg[0] ? p5_pkg : "main"), PN_NIL, PN_NIL, 0, PN_NIL));

@@ -8,6 +8,7 @@
 
   (c) 2026 perl11.com */
 #include <stdio.h>
+#include <ctype.h>
 #include <stdlib.h>
 #include <string.h>
 #include <errno.h>
@@ -1173,6 +1174,13 @@ static PN p5_statlist(Potion *P, PN file, int l) {
   struct stat st;
   int ok;
   PN out;
+  if (!p5_isfh(file) && !l && p5_is_glob(P, file)) { /* stat(*FH): the glob's handle */
+    PN s = p5_tostr(P, file);
+    if (PN_IS_STR(s) && PN_STR_LEN(s) > 1 && PN_STR_PTR(s)[0] == '*') { PN h = p5_strfh(P, s); if (h != PN_NIL) file = h; }
+  } else if (!l && PN_IS_STR(file) && PN_STR_LEN(file) > 0 && isupper((unsigned char)PN_STR_PTR(file)[0])) { /* stat(FH): a bareword handle */
+    PN h = p5_strfh(P, file);
+    if (h != PN_NIL) file = h;
+  }
   if (p5_isfh(file)) ok = fstat(((struct PNFile *)file)->fd, &st) == 0;
   else ok = (l ? lstat(p5_cpath(P, file), &st) : stat(p5_cpath(P, file), &st)) == 0;
   p5_ft_lstat = l;

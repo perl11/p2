@@ -389,3 +389,4 @@ require mro;
 { my ($ai, $ao); pipe $ai, $ao; my $at = 0; my $ar = eval { local $SIG{ALRM} = sub { $at = 1; die "abort\n" }; alarm 1; my $x = readline $ai; alarm 0; 1 }; print "t=$at ", (defined $ar ? "r" : "u"), " $@"; }   #=> t=1 u abort
 { use warnings; my @hw; local $SIG{__WARN__} = sub { push @hw, $_[0] }; my %hh = (1 .. 3); my $hr = { 1, 2, 3 }; my %hk = (a => 1); print scalar(@hw), " ", ($hw[0] =~ /^Odd number of elements in hash assignment at / ? 1 : 0), ($hw[1] =~ /^Odd number of elements in anonymous hash at / ? 1 : 0), "\n"; }   #=> 2 11
 { my %he = (); my %hf = (a => 1); my %hu; print !%he ? "e" : "n", %hf ? "y" : "-", %hu ? "y" : "-", "\n"; }   #=> ey-
+{ open(STFH, "<", $0) or die; my @st = stat(STFH); my ($snl) = (stat(STFH))[3]; my @sg = stat(*STFH); print scalar(@st), " $snl ", scalar(@sg), "\n"; close STFH; }   #=> 13 1 13
