@@ -382,3 +382,4 @@ require mro;
 { my @rq = (1, 2); "abc" =~ /(.)(.)/; my $ra = "A@{+}B" eq "A2 1 2B" ? "d" : "-"; $ra .= "A2 1 2B" =~ /^A@{+}B$/ ? "c" : "-"; print ("1 2" =~ /^@rq$/ ? "a" : "-", "1 2" =~ /^@{rq}$/ ? "b" : "-", "$ra\n"); }   #=> abdc
 { package QmT; sub qg { $::qmc++; $main::qmd += 2 } package main; QmT::qg(); QmT::qg(); my @qa = (1); my $qn = push @qa; print "$::qmc $main::qmd $qn\n"; }   #=> 2 4 1
 { my %uh = (foo => "hi"); undef $uh{foo}; my @ua = (1, 2); undef $ua[0]; my $ur = {a => 1}; undef $ur->{a}; print defined($uh{foo}) ? "d" : "u", exists $uh{foo} ? "e" : "n", defined $ua[0] ? "d" : "u", scalar(@ua), defined $ur->{a} ? "d" : "u", "\n"; }   #=> ueu2u
+{ my $wz = sub { while (0) { } }; my $we = sub { while ("") { } }; print "[", scalar($wz->()), "][", scalar($we->()), "]\n"; }   #=> [0][]

@@ -1092,6 +1092,18 @@ void potion_source_asmb(Potion *P, struct PNProto * volatile f, struct PNLoop *l
         PN_ASM1(OP_JMP, (jmp2 - PN_OP_LEN(f->asmb)) - 1);
         if (PN_S(t,0) == PN_while) {
           PN_OP_AT(f->asmb, jmp1).b = (PN_OP_LEN(f->asmb) - jmp1) - 1;
+#ifdef P2
+          /* p5: the value of `while (CONSTANT) {..}` (the last statement of a sub) is the false constant; the body never
+             ran, so the register held a stale value */
+          if (!((P->flags & MAX_SYNTAX) >= MODE_P6 && (P->flags & MAX_SYNTAX) < MODE_P6 + (1<<EXEC_BITS))) {
+            PN c = PN_S(t,1);
+            if (PN_IS_PTR(c) && PN_VTYPE(c) == PN_TSOURCE && PN_PART(c) == AST_LIST && PN_IS_TUPLE(PN_S(c,0)) && PN_TUPLE_LEN(PN_S(c,0)) == 1)
+              c = PN_TUPLE_AT(PN_S(c,0), 0);
+            while (PN_IS_PTR(c) && PN_VTYPE(c) == PN_TSOURCE && PN_PART(c) == AST_EXPR && PN_IS_TUPLE(PN_S(c,0)) && PN_TUPLE_LEN(PN_S(c,0)) == 1)
+              c = PN_TUPLE_AT(PN_S(c,0), 0);
+            if (PN_IS_PTR(c) && PN_VTYPE(c) == PN_TSOURCE && PN_PART(c) == AST_VALUE) PN_ASM2(OP_MOVE, reg, breg);
+          }
+#endif
         }
         for (i = 0; i < l.bjmpc; i++) {
           PN_OP_AT(f->asmb, l.bjmps[i]).a = (PN_OP_LEN(f->asmb) - l.bjmps[i]) - 1;
