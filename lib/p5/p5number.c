@@ -85,12 +85,29 @@ void p5_hh_enter(Potion *P, PN idx) {
 void p5_hh_leave(Potion *P) { p5_hh_keep = 0; p5_hh_pop(P, PN_NIL, PN_NIL); }
 
 /* operand as a double: undef/false are 0, true 1, strings are parsed like perl */
+/* $! + 0 / $! == ENOENT: $! holds the message, its number is the errno with that text (only for the text $! has now) */
+static Potion *p5_errP;
+static int p5_errstr_num(const char *str, size_t len) {
+  Potion *P = p5_errP;
+  PN cur;
+  int en;
+  if (!P || !isupper((unsigned char)*str) || potion_bind(p5_errP, p5_errP->lobby, PN_STR("$!")) == PN_NIL) return 0;
+  cur = potion_send(p5_errP->lobby, PN_STR("$!"));
+  if (!PN_IS_STR(cur) || PN_STR_LEN(cur) != len || memcmp(PN_STR_PTR(cur), str, len)) return 0;
+  for (en = 1; en < 256; en++) if (!strcmp(strerror(en), str)) return en;
+  return 0;
+}
 static double p5_nv(PN n) {
   if (PN_IS_INT(n)) return (double)PN_INT(n);
   if (n == PN_NIL || n == PN_FALSE) return 0.0;
   if (n == PN_TRUE) return 1.0;
   if (PN_IS_PTR(n)) {
-    if (PN_IS_STR(n)) return strtod(PN_STR_PTR(n), NULL);
+    if (PN_IS_STR(n)) {
+      char *e;
+      double d = strtod(PN_STR_PTR(n), &e);
+      if (e == PN_STR_PTR(n)) { int en = p5_errstr_num(PN_STR_PTR(n), PN_STR_LEN(n)); if (en) return (double)en; }
+      return d;
+    }
     if (PN_IS_NUM(n)) return PN_DBL(n);
   }
   return 0.0;
@@ -283,7 +300,8 @@ static PN p5_numify(Potion *P, PN n) {
       } else if (errno != ERANGE) return potion_big_from_i64(P, (int64_t)v);
       return potion_double(P, strtod(str, NULL));
     }
-    return potion_double(P, strtod(str, NULL));
+    if (e == str) { int en = p5_errstr_num(str, PN_STR_LEN(n)); if (en) return PN_NUM(en); }
+    return potion_double(P, strtod(PN_STR_PTR(n), NULL));
   }
   if (PN_IS_PTR(n) && PN_IS_NUM(n)) return n;
   if (p5_is_sref(P, n)) return PN_NUM((long)((struct PNObject *)potion_fwd(n))->uniq); /* \$x + 0: its address, as in SCALAR(0x..) */
@@ -697,6 +715,7 @@ static PN p5_undef0(Potion *P, PN cl, PN self) { return self == PN_NIL ? PN_ZERO
 void p5_number_init(Potion *P) {
   PN vts[4];
   int i;
+  p5_errP = P;
   vts[0] = PN_VTABLE(PN_TNUMBER);
   vts[1] = PN_VTABLE(PN_TINTEGER);
   vts[2] = PN_VTABLE(PN_TDOUBLE);

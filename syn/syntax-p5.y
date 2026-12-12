@@ -5777,6 +5777,85 @@ static const struct { const char *rel, *src; } p5_builtin_mods[] = {
     "    return $self->catdir($base, $path);\n"
     "}\n"
     "1;\n" },
+  { "Errno.pm",
+    "package Errno;\n"
+    "our @EXPORT_OK = qw(EPERM ENOENT ESRCH EINTR EIO ENXIO E2BIG ENOEXEC EBADF ECHILD EAGAIN ENOMEM EACCES EFAULT EBUSY EEXIST EXDEV ENODEV ENOTDIR EISDIR EINVAL ENFILE EMFILE ENOTTY EFBIG\n"
+    "  ENOSPC ESPIPE EROFS EMLINK EPIPE EDOM ERANGE ENOTEMPTY ENAMETOOLONG ELOOP ENOSYS EWOULDBLOCK EINPROGRESS ECONNREFUSED ETIMEDOUT ENOTSOCK EADDRINUSE ECONNRESET EDEADLK ENOLCK EILSEQ EOVERFLOW ENOTSUP EOPNOTSUPP ETXTBSY);\n"
+    "our %EXPORT_TAGS = (POSIX => [@EXPORT_OK]);\n"
+    "sub EPERM () { p5errnum('EPERM') }\n"
+    "sub ENOENT () { p5errnum('ENOENT') }\n"
+    "sub ESRCH () { p5errnum('ESRCH') }\n"
+    "sub EINTR () { p5errnum('EINTR') }\n"
+    "sub EIO () { p5errnum('EIO') }\n"
+    "sub ENXIO () { p5errnum('ENXIO') }\n"
+    "sub E2BIG () { p5errnum('E2BIG') }\n"
+    "sub ENOEXEC () { p5errnum('ENOEXEC') }\n"
+    "sub EBADF () { p5errnum('EBADF') }\n"
+    "sub ECHILD () { p5errnum('ECHILD') }\n"
+    "sub EAGAIN () { p5errnum('EAGAIN') }\n"
+    "sub ENOMEM () { p5errnum('ENOMEM') }\n"
+    "sub EACCES () { p5errnum('EACCES') }\n"
+    "sub EFAULT () { p5errnum('EFAULT') }\n"
+    "sub EBUSY () { p5errnum('EBUSY') }\n"
+    "sub EEXIST () { p5errnum('EEXIST') }\n"
+    "sub EXDEV () { p5errnum('EXDEV') }\n"
+    "sub ENODEV () { p5errnum('ENODEV') }\n"
+    "sub ENOTDIR () { p5errnum('ENOTDIR') }\n"
+    "sub EISDIR () { p5errnum('EISDIR') }\n"
+    "sub EINVAL () { p5errnum('EINVAL') }\n"
+    "sub ENFILE () { p5errnum('ENFILE') }\n"
+    "sub EMFILE () { p5errnum('EMFILE') }\n"
+    "sub ENOTTY () { p5errnum('ENOTTY') }\n"
+    "sub EFBIG () { p5errnum('EFBIG') }\n"
+    "sub ENOSPC () { p5errnum('ENOSPC') }\n"
+    "sub ESPIPE () { p5errnum('ESPIPE') }\n"
+    "sub EROFS () { p5errnum('EROFS') }\n"
+    "sub EMLINK () { p5errnum('EMLINK') }\n"
+    "sub EPIPE () { p5errnum('EPIPE') }\n"
+    "sub EDOM () { p5errnum('EDOM') }\n"
+    "sub ERANGE () { p5errnum('ERANGE') }\n"
+    "sub ENOTEMPTY () { p5errnum('ENOTEMPTY') }\n"
+    "sub ENAMETOOLONG () { p5errnum('ENAMETOOLONG') }\n"
+    "sub ELOOP () { p5errnum('ELOOP') }\n"
+    "sub ENOSYS () { p5errnum('ENOSYS') }\n"
+    "sub EWOULDBLOCK () { p5errnum('EWOULDBLOCK') }\n"
+    "sub EINPROGRESS () { p5errnum('EINPROGRESS') }\n"
+    "sub ECONNREFUSED () { p5errnum('ECONNREFUSED') }\n"
+    "sub ETIMEDOUT () { p5errnum('ETIMEDOUT') }\n"
+    "sub ENOTSOCK () { p5errnum('ENOTSOCK') }\n"
+    "sub EADDRINUSE () { p5errnum('EADDRINUSE') }\n"
+    "sub ECONNRESET () { p5errnum('ECONNRESET') }\n"
+    "sub EDEADLK () { p5errnum('EDEADLK') }\n"
+    "sub ENOLCK () { p5errnum('ENOLCK') }\n"
+    "sub EILSEQ () { p5errnum('EILSEQ') }\n"
+    "sub EOVERFLOW () { p5errnum('EOVERFLOW') }\n"
+    "sub ENOTSUP () { p5errnum('ENOTSUP') }\n"
+    "sub EOPNOTSUPP () { p5errnum('EOPNOTSUPP') }\n"
+    "sub ETXTBSY () { p5errnum('ETXTBSY') }\n"
+    "1;\n" },
+  { "File/Spec/Functions.pm",
+    "package File::Spec::Functions;\n"
+    "require File::Spec;\n"
+    "our @EXPORT = qw(canonpath catdir catfile curdir rootdir updir no_upwards file_name_is_absolute path);\n"
+    "our @EXPORT_OK = qw(devnull tmpdir splitpath splitdir catpath rel2abs case_tolerant);\n"
+    "our %EXPORT_TAGS = (ALL => [@EXPORT, @EXPORT_OK]);\n"
+    "sub canonpath { return File::Spec->canonpath(@_); }\n"
+    "sub catdir { return File::Spec->catdir(@_); }\n"
+    "sub catfile { return File::Spec->catfile(@_); }\n"
+    "sub curdir { return File::Spec->curdir(@_); }\n"
+    "sub rootdir { return File::Spec->rootdir(@_); }\n"
+    "sub updir { return File::Spec->updir(@_); }\n"
+    "sub no_upwards { return File::Spec->no_upwards(@_); }\n"
+    "sub file_name_is_absolute { return File::Spec->file_name_is_absolute(@_); }\n"
+    "sub path { return File::Spec->path(@_); }\n"
+    "sub devnull { return File::Spec->devnull(@_); }\n"
+    "sub tmpdir { return File::Spec->tmpdir(@_); }\n"
+    "sub splitpath { return File::Spec->splitpath(@_); }\n"
+    "sub splitdir { return File::Spec->splitdir(@_); }\n"
+    "sub catpath { return File::Spec->catpath(@_); }\n"
+    "sub rel2abs { return File::Spec->rel2abs(@_); }\n"
+    "sub case_tolerant { return File::Spec->case_tolerant(@_); }\n"
+    "1;\n" },
   { "Fcntl.pm",
     "package Fcntl;\n"
     "our @EXPORT = qw(FD_CLOEXEC F_DUPFD F_GETFD F_GETFL F_GETLK F_SETFD F_SETFL F_SETLK F_SETLKW F_RDLCK F_UNLCK F_WRLCK\n"
@@ -9672,6 +9751,11 @@ expr = o:fhop - "STDERR" !utfw - l:listexprs
     | ("read" | "sysread") !utfw - list-start - h:fhval - comma - MY? v:scalar - comma - n:eqs - comma - o:eqs - list-end -   # read(FH, my $buf, N)
         { $$ = p5_read_ast(P, G->lineno, P->line, h, v, n, o) }
     | ("read" | "sysread") !utfw - list-start - h:fhval - comma - MY? v:scalar - comma - n:eqs - list-end -
+        { $$ = p5_read_ast(P, G->lineno, P->line, h, v, n, PN_NIL) }
+    # read FH, $buf, LEN [, OFFSET] without parentheses (LEN and OFFSET are terms: `read F, $_, 1 and ..`)
+    | ("read" | "sysread") !utfw - !'(' h:fhval - comma - MY? v:scalar - comma - n:bitshift - comma - o:bitshift -
+        { $$ = p5_read_ast(P, G->lineno, P->line, h, v, n, o) }
+    | ("read" | "sysread") !utfw - !'(' h:fhval - comma - MY? v:scalar - comma - n:bitshift -
         { $$ = p5_read_ast(P, G->lineno, P->line, h, v, n, PN_NIL) }
     | "syswrite" !utfw - !'(' h:fhval - comma - &{ p5_nw_push(G) } ( l:listexprs &{ p5_nw_pop(1) } | &{ p5_nw_pop(0) } )   # syswrite FH, $buf [, LEN [, OFFSET]]
         { $$ = p5_syswrite_ast(P, G->lineno, P->line, h, l) }

@@ -810,15 +810,27 @@ static PN p5_env_init(Potion *P, PN cl, PN self) {
 }
 
 /* $!{ENAME}: true when $! is the message of that errno (the text is what $! holds here) */
-static PN p5_errnoname(Potion *P, PN cl, PN self, PN name) {
-  static const struct { const char *n; int e; } tab[] = {
+static const struct { const char *n; int e; } p5_errno_tab[] = {
     {"EPERM", EPERM}, {"ENOENT", ENOENT}, {"ESRCH", ESRCH}, {"EINTR", EINTR}, {"EIO", EIO}, {"ENXIO", ENXIO}, {"E2BIG", E2BIG},
     {"ENOEXEC", ENOEXEC}, {"EBADF", EBADF}, {"ECHILD", ECHILD}, {"EAGAIN", EAGAIN}, {"ENOMEM", ENOMEM}, {"EACCES", EACCES},
     {"EFAULT", EFAULT}, {"EBUSY", EBUSY}, {"EEXIST", EEXIST}, {"EXDEV", EXDEV}, {"ENODEV", ENODEV}, {"ENOTDIR", ENOTDIR},
     {"EISDIR", EISDIR}, {"EINVAL", EINVAL}, {"ENFILE", ENFILE}, {"EMFILE", EMFILE}, {"ENOTTY", ENOTTY}, {"EFBIG", EFBIG},
     {"ENOSPC", ENOSPC}, {"ESPIPE", ESPIPE}, {"EROFS", EROFS}, {"EMLINK", EMLINK}, {"EPIPE", EPIPE}, {"EDOM", EDOM},
-    {"ERANGE", ERANGE}, {"ENOTEMPTY", ENOTEMPTY}, {"ENAMETOOLONG", ENAMETOOLONG}, {0, 0}
-  };
+    {"ERANGE", ERANGE}, {"ENOTEMPTY", ENOTEMPTY}, {"ENAMETOOLONG", ENAMETOOLONG}, {"ELOOP", ELOOP}, {"ENOSYS", ENOSYS},
+    {"EWOULDBLOCK", EWOULDBLOCK}, {"EINPROGRESS", EINPROGRESS}, {"ECONNREFUSED", ECONNREFUSED}, {"ETIMEDOUT", ETIMEDOUT},
+    {"ENOTSOCK", ENOTSOCK}, {"EADDRINUSE", EADDRINUSE}, {"ECONNRESET", ECONNRESET}, {"EDEADLK", EDEADLK}, {"ENOLCK", ENOLCK},
+    {"EILSEQ", EILSEQ}, {"EOVERFLOW", EOVERFLOW}, {"ENOTSUP", ENOTSUP}, {"EOPNOTSUPP", EOPNOTSUPP}, {"ETXTBSY", ETXTBSY}, {0, 0}
+};
+/* Errno::ENOENT: the number of an errno name, undef for an unknown one (lib Errno.pm of syn/syntax-p5.y) */
+static PN p5_errnum(Potion *P, PN cl, PN self, PN name) {
+  PN nm = p5_tostr(P, name);
+  int i;
+  if (!PN_IS_STR(nm)) return PN_NIL;
+  for (i = 0; p5_errno_tab[i].n; i++) if (!strcmp(p5_errno_tab[i].n, PN_STR_PTR(nm))) return PN_NUM(p5_errno_tab[i].e);
+  return PN_NIL;
+}
+static PN p5_errnoname(Potion *P, PN cl, PN self, PN name) {
+#define tab p5_errno_tab
   PN cur = potion_send(P->lobby, PN_STR("$!")), nm = p5_tostr(P, name);
   int i;
   if (!PN_IS_STR(cur) || !PN_IS_STR(nm)) return PN_STR0;
@@ -828,6 +840,7 @@ static PN p5_errnoname(Potion *P, PN cl, PN self, PN name) {
       return PN_STR_LEN(cur) == strlen(msg) && !memcmp(PN_STR_PTR(cur), msg, PN_STR_LEN(cur)) ? PN_NUM(tab[i].e) : PN_STR0;
     }
   return PN_STR0;
+#undef tab
 }
 
 void p5_eval_init(Potion *P) {
@@ -835,6 +848,7 @@ void p5_eval_init(Potion *P) {
   P->syntax_error_hook = p5_syntax_error_hook;
   potion_method(P->lobby, "p5envinit", p5_env_init, 0);
   potion_method(P->lobby, "p5errnoname", p5_errnoname, "name=o");
+  potion_method(P->lobby, "p5errnum", p5_errnum, "name=o");
   potion_define_global(P, PN_STR("%INC"), potion_send(PN_TUP0(), PN_STR("table")));
   potion_method(P->lobby, "readpipelist", p5_readpipelist, "cmd=o");
   potion_method(P->lobby, "unlink", p5_unlink, "a=o,b=o,c=o,d=o,e=o,f=o");

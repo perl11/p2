@@ -350,6 +350,7 @@ sub is_miniperl { 0 }
 sub skip_if_miniperl { }
 sub skip_all_without_perlio { }
 sub watchdog { }
+sub skip_all_without_errno { } # p2 is never miniperl: Errno is there (a builtin module)
 sub set_up_inc { @INC = (); unshift @INC, @_; }
 
 sub todo_skip { skip(@_) }

@@ -323,12 +323,15 @@ static PN p5_open2(Potion *P, PN cl, PN self, PN spec) {
 
 /* append another chunk to the read buffer of fd; 0 on eof or error */
 static Potion *p5_fileP; /* for p5_fill: a read interrupted by alarm runs $SIG{ALRM} */
+static int p5_fill_err; /* the last read of p5_fill failed (a directory): a slurp is undef, not "" */
 static int p5_fill(struct PNFile *f) {
   char tmp[4096];
   struct p5buf *pb;
   ssize_t r;
   if (f->fd < 0) return 0;
   while ((r = read(f->fd, tmp, sizeof tmp)) == -1 && errno == EINTR) if (p5_fileP) p5_sig_dispatch(p5_fileP);
+  p5_fill_err = r < 0;
+  if (r < 0 && p5_fileP) { Potion *P = p5_fileP; potion_define_global(P, PN_STR("$!"), PN_STR(strerror(errno))); } /* <DIR>: EISDIR */
   if (r <= 0) return 0;
   pb = p5_buf(f->fd, 0);
   if (pb->pos == pb->len) pb->pos = pb->len = 0;
@@ -515,7 +518,7 @@ static PN p5_readline1(Potion *P, PN cl, PN self) {
         pb->pos = pb->len;
         return s;
       }
-      if (slurp && p5_buf(f->fd, 0)->lines == 0) return PN_STR(""); /* perl: the first slurp of a handle at its end is "", then undef */
+      if (slurp && p5_buf(f->fd, 0)->lines == 0 && !p5_fill_err) return PN_STR(""); /* perl: the first slurp of a handle at its end is "", then undef */
       return PN_NIL;
     }
   }
@@ -559,11 +562,17 @@ static PN p5_strfh(Potion *P, PN name) {
 static PN p5_str_readline(Potion *P, PN cl, PN self) { PN h = p5_strfh(P, self); return h == PN_NIL ? PN_NIL : potion_send(h, PN_STR("p5readline")); }
 static PN p5_str_eof(Potion *P, PN cl, PN self) { PN h = p5_strfh(P, self); return h == PN_NIL ? PN_TRUE : potion_send(h, PN_STR("p5eof")); }
 static PN p5_str_close(Potion *P, PN cl, PN self) { PN h = p5_strfh(P, self); return h == PN_NIL ? PN_FALSE : potion_send(h, PN_STR("p5close")); }
-static PN p5_str_print(Potion *P, PN cl, PN self, PN str) { PN h = p5_strfh(P, self); return h == PN_NIL ? PN_FALSE : potion_send(h, PN_STR("p5print"), str); }
-static PN p5_str_say(Potion *P, PN cl, PN self, PN str) { PN h = p5_strfh(P, self); return h == PN_NIL ? PN_FALSE : potion_send(h, PN_STR("p5say"), str); }
+static PN p5_ebadf(Potion *P);
+static PN p5_str_print(Potion *P, PN cl, PN self, PN str) { PN h = p5_strfh(P, self); return h == PN_NIL ? p5_ebadf(P) : potion_send(h, PN_STR("p5print"), str); }
+static PN p5_str_say(Potion *P, PN cl, PN self, PN str) { PN h = p5_strfh(P, self); return h == PN_NIL ? p5_ebadf(P) : potion_send(h, PN_STR("p5say"), str); }
 static PN p5_str_seek(Potion *P, PN cl, PN self, PN pos, PN wh) { PN h = p5_strfh(P, self); return h == PN_NIL ? PN_FALSE : potion_send(h, PN_STR("p5seek"), pos, wh); }
 static PN p5_str_tell(Potion *P, PN cl, PN self) { PN h = p5_strfh(P, self); return h == PN_NIL ? PN_NUM(-1) : potion_send(h, PN_STR("p5tell")); }
 static PN p5_tell_nil(Potion *P, PN cl, PN self) { return PN_NUM(-1); }
+/* print / say / binmode / read on an unopened handle: false, $! is EBADF */
+static PN p5_ebadf(Potion *P) { potion_define_global(P, PN_STR("$!"), PN_STR(strerror(EBADF))); return PN_FALSE; }
+static PN p5_print_nil(Potion *P, PN cl, PN self, PN str) { return p5_ebadf(P); }
+static PN p5_binmode_nil(Potion *P, PN cl, PN self, PN layer) { return p5_ebadf(P); }
+static PN p5_readbuf_nil(Potion *P, PN cl, PN self, PN buf, PN len, PN off) { p5_read_n = -1; p5_ebadf(P); return buf; }
 static PN p5_symkeep(Potion *P, PN cl, PN self, PN old, PN h) {
   return PN_IS_STR(old) && PN_STR_LEN(old) > 0 ? old : h;
 }
@@ -1086,15 +1095,16 @@ static PN p5_mkdir(Potion *P, PN cl, PN self, PN path, PN mode) {
 static PN p5_rmdir(Potion *P, PN cl, PN self, PN path) { return rmdir(p5_cpath(P, path)) == 0 ? PN_NUM(1) : p5_oserr(P); }
 static PN p5_chdir(Potion *P, PN cl, PN self, PN path) {
   if (PN_IS_PTR(path) && PN_VTYPE(path) == PN_TFILE) return potion_send(P->lobby, PN_STR("die"), PN_STR("The fchdir function is unimplemented"));
+  if (path == PN_P5NOARG) { errno = EINVAL; return p5_oserr(P); } /* chdir() without $ENV{HOME} and $ENV{LOGDIR} */
   return chdir(p5_cpath(P, path)) == 0 ? PN_NUM(1) : p5_oserr(P);
 }
-/* the directory of chdir(): $ENV{HOME}, else $ENV{LOGDIR}; "" (chdir fails) without both */
+/* the directory of chdir(): $ENV{HOME}, else $ENV{LOGDIR}; without both PN_P5NOARG (chdir fails with EINVAL) */
 static PN p5_homedir(Potion *P, PN cl, PN self) {
   const char *h;
   p5_env_sync(P);
   h = getenv("HOME");
   if (!h || !*h) h = getenv("LOGDIR");
-  return PN_STR(h && *h ? h : "");
+  return h && *h ? PN_STR(h) : PN_P5NOARG;
 }
 static PN p5_rename(Potion *P, PN cl, PN self, PN a, PN b) {
   char from[1024];
@@ -1453,6 +1463,10 @@ void p5_file_init(Potion *P) {
   potion_method(P->lobby, "p5globall", p5_globall, "pat=o");   /* list context: all the matches */
   potion_method(PN_VTABLE(PN_TNIL), "p5eof", p5_eof_nil, 0);
   potion_method(PN_VTABLE(PN_TNIL), "p5tell", p5_tell_nil, 0); /* tell(UNOPENED): -1 */
+  potion_method(PN_VTABLE(PN_TNIL), "p5print", p5_print_nil, "str=o");
+  potion_method(PN_VTABLE(PN_TNIL), "p5say", p5_print_nil, "str=o");
+  potion_method(PN_VTABLE(PN_TNIL), "p5binmode", p5_binmode_nil, "layer=o");
+  potion_method(PN_VTABLE(PN_TNIL), "p5readbuf", p5_readbuf_nil, "buf=o,len=o,off=o");
   potion_method(P->lobby, "fileno", p5_fileno, "h=o");
   potion_method(P->lobby, "getc", p5_getc, "h=o");
   potion_method(P->lobby, "flock", p5_flock, "h=o,op=o");

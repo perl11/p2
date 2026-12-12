@@ -396,3 +396,7 @@ require mro;
 { my $cdo = `pwd`; chomp $cdo; local $ENV{HOME} = "/"; my $cda = chdir() ? 1 : 0; my $cdp = `pwd`; chomp $cdp; chdir $cdo; chdir; my $cdq = `pwd`; chomp $cdq; chdir $cdo; print "$cda $cdp $cdq\n"; }   #=> 1 / /
 { my @rda = (7, 8); my @rdb = (11 .. 13); my @rdx = sub { do { return do { 1; @rda }, do { 2; @rdb } }; 3 }->(); my @rdy = sub { return do { 1; @rda, @rdb } }->(); print "@rdx|@rdy\n"; }   #=> 7 8 11 12 13|7 8 11 12 13
 { my $rsc = sub { 1 }; my $rs1 = $rsc->(); $rsc = sub { 2 }; print $rs1, $rsc->(), "\n"; }   #=> 12
+{ use Errno qw(ENOENT EISDIR); open(my $ef, "<", "/nonexistent/p2-x") ? 0 : 1; print ENOENT() > 0 ? 1 : 0, " ", ($! == ENOENT ? 1 : 0), " ", ($!+0 == ENOENT() ? 1 : 0), " ", ($! == EISDIR ? 1 : 0), "\n"; }   #=> 1 1 1 0
+{ use File::Spec::Functions qw(catdir splitdir); print catdir("a", "b"), " ", join("|", splitdir("x/y")), "\n"; }   #=> a/b x|y
+{ $! = 0; print NOSUCHFH "x"; my $eb = $!+0; open(my $df, "<", "."); my $dl = <$df>; my $de = $!+0; print $eb > 0 ? 1 : 0, " ", defined $dl ? "d" : "u", " ", $de > 0 ? 1 : 0, "\n"; }   #=> 1 u 1
+{ open(RDFH, "<", $0) or die; my $rdb; my $rdn = read RDFH, $rdb, 3; read RDFH, $rdb, 2, 3; print "$rdn ", length($rdb), "\n"; close RDFH; }   #=> 3 5
