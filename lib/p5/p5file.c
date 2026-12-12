@@ -25,6 +25,7 @@
 #include <sys/time.h>
 #ifdef _WIN32
 # include <utime.h>
+# include <io.h> /* _pipe */
 #endif
 #include "p5.h"
 #ifdef _WIN32 /* no setuid/sticky bits, symlinks, sockets, fifos or uids in the mingw stat */
