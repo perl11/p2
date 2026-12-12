@@ -6465,6 +6465,25 @@ static PN p5_regexp_code(Potion *P, long lineno, char *literal, long len) {
            potion_source(P, AST_LIST, PN_PUSH(PN_TUP(pat), potion_source(P, AST_LIST, regs, PN_NIL, PN_NIL, lineno, P->line)), PN_NIL, PN_NIL, lineno, P->line),
            PN_NIL, lineno, P->line)), PN_NIL, PN_NIL, lineno, P->line);
 }
+static PN p5_listsep(Potion *P);
+/* @name / @Pkg::name / @{name} / @{+} / @{-} at S (n bytes): the length of the array in a pattern, its name in NM; 0 if none
+   (perl does not interpolate @- and @+ in a pattern) */
+static long p5_rx_arr(const char *s, long n, char *nm, long nmmax) {
+  long j = 1, k = 0;
+  int brace = 0;
+  if (n < 2 || s[0] != '@') return 0;
+  if (s[1] == '{') { brace = 1; j = 2; }
+  if (brace && j + 1 < n && (s[j] == '+' || s[j] == '-') && s[j + 1] == '}') { nm[0] = s[j]; nm[1] = 0; return j + 2; }
+  if (j >= n || !(isalpha((unsigned char)s[j]) || s[j] == '_')) return 0;
+  while (j < n && (isalnum((unsigned char)s[j]) || s[j] == '_' || (s[j] == ':' && j + 2 < n && s[j + 1] == ':' && (isalnum((unsigned char)s[j + 2]) || s[j + 2] == '_')))) {
+    if (k < nmmax - 2) nm[k++] = s[j];
+    if (s[j] == ':') { if (k < nmmax - 2) nm[k++] = ':'; j++; }
+    j++;
+  }
+  nm[k] = 0;
+  if (brace) { if (j < n && s[j] == '}') j++; else return 0; }
+  return j;
+}
 static PN p5_regexp1(Potion *P, long lineno, char *literal, long len) {
   long close = len - 1;
   int caseless = 0, multiline = 0, dotall = 0, extended = 0;
@@ -6489,6 +6508,7 @@ modifiers_done:
       if (literal[1 + i] == '$' && i + 1 < n &&
           (isalpha((unsigned char)literal[2 + i]) || literal[2 + i] == '_' || (literal[2 + i] == '{' && i + 2 < n && isalpha((unsigned char)literal[3 + i])) ||
            (literal[2 + i] >= '1' && literal[2 + i] <= '9') || p5_rx_refexpr(literal + 1 + i, n - i) > 0)) { interp = 1; break; }
+      if (literal[1 + i] == '@') { char an[80]; if (p5_rx_arr(literal + 1 + i, n - i, an, sizeof an) > 0) { interp = 1; break; } }
     }
     if (interp) {
       PN acc = PN_NIL;
@@ -6504,7 +6524,17 @@ modifiers_done:
       acc = potion_source(P, AST_VALUE, PN_STRN(pre, np), PN_NIL, PN_NIL, lineno, P->line);
       for (i = 0; i < n; i++) {
         long rl;
+        char an[80];
         if (literal[1 + i] == '\\') { i++; continue; }
+        if (literal[1 + i] == '@' && (rl = p5_rx_arr(literal + 1 + i, n - i, an, sizeof an)) > 0) { /* /@a/: the elements joined with $" */
+          acc = p5_cat2(P, lineno, P->line, acc,
+                  potion_source(P, AST_VALUE, PN_STRN(literal + 1 + start, i - start), PN_NIL, PN_NIL, lineno, P->line));
+          acc = p5_cat2(P, lineno, P->line, acc, potion_source(P, AST_EXPR, PN_PUSH(PN_TUP(potion_source(P, AST_MSG, p5_vn(P, "@", PN_STR(an)), PN_NIL, PN_NIL, lineno, P->line)),
+                  potion_source(P, AST_MSG, PN_STR("p5joins"), potion_source(P, AST_LIST, PN_TUP(p5_listsep(P)), PN_NIL, PN_NIL, lineno, P->line), PN_NIL, lineno, P->line)),
+                  PN_NIL, PN_NIL, lineno, P->line));
+          start = i + rl; i = start - 1;
+          continue;
+        }
         if (literal[1 + i] == '$' && (rl = p5_rx_refexpr(literal + 1 + i, n - i)) > 0) {
           PN code = p2_parse(P, PN_STRCAT(PN_STR_PTR(PN_STRN(literal + 1 + i, rl)), ";"), "<@{[]}>"), first = PN_NIL;
           if (PN_IS_PTR(code) && potion_ptr_type(code) == PN_TSOURCE && PN_IS_TUPLE(PN_S(code, 0)) && PN_TUPLE_LEN(PN_S(code, 0)) > 0)
@@ -10798,7 +10828,7 @@ escc = esc < utf8 > { P->pbuf = potion_asm_write(P, P->pbuf, yytext, yyleng) }
 
 q2 = ["]
 e2 = '\\' ["] { P->pbuf = potion_asm_write(P, P->pbuf, "\"", 1) }
-c2 = < (!q2 !esc !(('$' (IDFIRST | '::' IDFIRST | '$' IDFIRST | '{^' [A-Z_] | '{$' IDFIRST | '{' IDFIRST | '{' [1-9] | '{' [ \t]* '\\' | [ \t]+ '{' ('^' [A-Z_] | IDFIRST) | [1-9] | '0' ![0-9] | '&' | '@' | '!' | '?' | '^' [A-Z] | ',' | ';' | '.' | '/' | '`' | ['] | '$' !'{' | '+' | '-' '[' | '#' (IDFIRST | '$' IDFIRST | '{$' IDFIRST))) | ('@' (IDFIRST | '$' IDFIRST | '{[' | '{$' | [-+] ![\[{]))) utf8)+ > { P->pbuf = potion_asm_write(P, P->pbuf, yytext, yyleng) }
+c2 = < (!q2 !esc !(('$' (IDFIRST | '::' IDFIRST | '$' IDFIRST | '{^' [A-Z_] | '{$' IDFIRST | '{' IDFIRST | '{' [1-9] | '{' [ \t]* '\\' | [ \t]+ '{' ('^' [A-Z_] | IDFIRST) | [1-9] | '0' ![0-9] | '&' | '@' | '!' | '?' | '^' [A-Z] | ',' | ';' | '.' | '/' | '`' | ['] | '$' !'{' | '+' | '-' '[' | '#' (IDFIRST | '$' IDFIRST | '{$' IDFIRST))) | ('@' (IDFIRST | '$' IDFIRST | '{[' | '{$' | '{' [-+] '}' | [-+] ![\[{]))) utf8)+ > { P->pbuf = potion_asm_write(P, P->pbuf, yytext, yyleng) }
 # "$a[1]" / "$a[$i]" / "$h{key}" / "$h{$k}": subscripted interpolation,
 # same AST as the listel/hashel code rules but without their trailing
 # whitespace skipping (which would eat literal spaces in the string).
@@ -10904,7 +10934,7 @@ dqarray = '@' n:dqid {
   P->pbuf = potion_asm_clear(P, P->pbuf);
 }
 # "@-" / "@+": the offsets of the last match
-dqmarr = '@' < [-+] > ![\[{] {
+dqmarr = ( '@' < [-+] > ![\[{] | '@{' < [-+] > '}' ) {
   P->dqpieces = PN_PUSH(P->dqpieces, PN_AST(VALUE, potion_bytes_string(P, PN_NIL, (PN)P->pbuf)));
   P->dqpieces = PN_PUSH(P->dqpieces, PN_AST(EXPR, PN_PUSH(PN_TUP(PN_AST(MSG, PN_STRCAT("@", yytext))),
       PN_AST2(MSG, PN_STR("p5joins"), PN_AST(LIST, PN_TUP(p5_listsep(P)))))));

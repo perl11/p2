@@ -379,3 +379,4 @@ require mro;
 { my @sf = split " ", "\x{3000}a\x{1680}b c"; print scalar(@sf), " ", join(",", @sf), "\n"; }   #=> 3 a,b,c
 { my $wl = ""; my $wt = sub { my $g = wantarray; $wl .= defined $g ? $g : "u"; 1 }; my $wc = sub { sort { $a <=> $b } $wt->() }; $wc->(); my @wg = grep { 1 } $wt->(); print "$wl\n"; }   #=> 11
 { local $_ = "12-345-6789"; /345/p; my $pm = "${^PREMATCH}|${^MATCH}|${^POSTMATCH}"; /(345)/; print "$pm ", (defined ${^MATCH} ? "d" : "u"), "\n"; }   #=> 12-|345|-6789 u
+{ my @rq = (1, 2); "abc" =~ /(.)(.)/; my $ra = "A@{+}B" eq "A2 1 2B" ? "d" : "-"; $ra .= "A2 1 2B" =~ /^A@{+}B$/ ? "c" : "-"; print ("1 2" =~ /^@rq$/ ? "a" : "-", "1 2" =~ /^@{rq}$/ ? "b" : "-", "$ra\n"); }   #=> abdc
