@@ -6621,9 +6621,6 @@ static PN p5_rxad_body(Potion *P, PN d, PN a) {
 }
 /* ${^NAME}: the global $^NAME; ${^PREMATCH} / ${^MATCH} / ${^POSTMATCH} (the /p variables) are $` $& $' */
 static PN p5_caret_var(Potion *P, const char *name) {
-  if (!strcmp(name, "PREMATCH")) return PN_STR("$`");
-  if (!strcmp(name, "MATCH")) return PN_STR("$&");
-  if (!strcmp(name, "POSTMATCH")) return PN_STR("$'");
   return PN_STRCAT("$^", name);
 }
 /* /g and /c of the regex literal parsed last: not part of the pattern, the callers choose the match */
@@ -6638,9 +6635,12 @@ static PN p5_regexp(Potion *P, long lineno, char *literal, long len) {
     memcpy(ebuf, "/(?#empty)", 10); memcpy(ebuf + 10, literal + 1, len - 1);
     literal = ebuf; len += 9; close = 10;
   }
-  char buf[len + 1];
+  char buf[len + 8];
   memcpy(buf, literal, close + 1); n = close + 1;
   p5_re_g = p5_re_c = 0;
+  if (memchr(literal + close + 1, 'p', len - close - 1) && close > 0) { /* /p: a marker the match publishes as ${^MATCH} being set */
+    memmove(buf + 6, buf + 1, close); memcpy(buf + 1, "(?#p)", 5); n += 5;
+  }
   for (i = close + 1; i < len; i++) {
     if (literal[i] == 'g') p5_re_g = 1;
     else if (literal[i] == 'c') p5_re_c = 1;
@@ -7201,7 +7201,7 @@ static PN p5_subst(Potion *P, long lineno, PN subject, PN pat, PN repl, int glob
   int rflag = memchr(PN_STR_PTR(flags), 'r', PN_STR_LEN(flags)) != NULL;
   for (i = 0; i < PN_STR_LEN(flags) && n < 8; i++) {
     char c = PN_STR_PTR(flags)[i];
-    if (c == 'i' || c == 'm' || c == 's' || c == 'x') fl[n++] = c;
+    if (c == 'i' || c == 'm' || c == 's' || c == 'x' || c == 'p') fl[n++] = c;
   }
   regex = p5_re_lit(P, lineno, pat, PN_STRN(fl, n));
   /* a replacement with variables, escapes or code (/e) is evaluated for every match: a closure */

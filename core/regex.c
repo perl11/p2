@@ -407,6 +407,24 @@ static void potion_regex_publish(Potion *P, PN subject, pcre2_code *code, pcre2_
     potion_define_global(P, potion_str(P, "$'"),
                          potion_str2(P, PN_STR_PTR(subject) + ovector[1], len - ovector[1]));
   }
+#ifdef P2
+  { /* ${^PREMATCH} ${^MATCH} ${^POSTMATCH}: only after a /p (marked "(?#p)" by the p5 parser) or (?p) match, else undef */
+    static int rx_p_set;
+    int pm = 0;
+    if (rx_cur_pat && PN_IS_STR(rx_cur_pat)) {
+      const char *pp = PN_STR_PTR(rx_cur_pat);
+      size_t pl = PN_STR_LEN(rx_cur_pat), k;
+      for (k = 0; k + 3 < pl && !pm; k++)
+        if (pp[k] == '(' && pp[k + 1] == '?' && (pp[k + 2] == 'p' || (pp[k + 2] == '#' && pp[k + 3] == 'p'))) pm = 1;
+    }
+    if (pm || rx_p_set) {
+      potion_define_global(P, potion_str(P, "$^PREMATCH"), pm ? potion_str2(P, PN_STR_PTR(subject), ovector[0]) : PN_NIL);
+      potion_define_global(P, potion_str(P, "$^MATCH"), pm ? PN_TUPLE_AT(groups, 0) : PN_NIL);
+      potion_define_global(P, potion_str(P, "$^POSTMATCH"), pm ? potion_str2(P, PN_STR_PTR(subject) + ovector[1], len - ovector[1]) : PN_NIL);
+      rx_p_set = pm;
+    }
+  }
+#endif
 }
 
 static PN potion_regex_run_match(Potion *P, pcre2_code *regex, PN subject) {

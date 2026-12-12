@@ -378,3 +378,4 @@ require mro;
 { package PqProg; sub pw { "w" } package main; push @PqFoo::list, 1, 2; push @PqCed::ISA, "PqProg"; print "@PqFoo::list ", PqCed->pw, " ", (PqCed->isa("PqProg") ? 1 : 0), "\n"; }   #=> 1 2 w 1
 { my @sf = split " ", "\x{3000}a\x{1680}b c"; print scalar(@sf), " ", join(",", @sf), "\n"; }   #=> 3 a,b,c
 { my $wl = ""; my $wt = sub { my $g = wantarray; $wl .= defined $g ? $g : "u"; 1 }; my $wc = sub { sort { $a <=> $b } $wt->() }; $wc->(); my @wg = grep { 1 } $wt->(); print "$wl\n"; }   #=> 11
+{ local $_ = "12-345-6789"; /345/p; my $pm = "${^PREMATCH}|${^MATCH}|${^POSTMATCH}"; /(345)/; print "$pm ", (defined ${^MATCH} ? "d" : "u"), "\n"; }   #=> 12-|345|-6789 u
