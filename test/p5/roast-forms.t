@@ -402,3 +402,4 @@ require mro;
 { open(RDFH, "<", $0) or die; my $rdb; my $rdn = read RDFH, $rdb, 3; read RDFH, $rdb, 2, 3; print "$rdn ", length($rdb), "\n"; close RDFH; }   #=> 3 5
 { sub dsn { 1 } eval q{do dsn("arg")}; my $dse = $@ =~ /\Asyntax error/ ? 1 : 0; $@ = "x"; $! = 0; my $dsr = do "/nonexistent/p2-do-file"; print "$dse [$@] ", defined $dsr ? "d" : "u", " ", ($!+0 > 0 ? 1 : 0), "\n"; }   #=> 1 [] u 1
 { my @lrb = (21, 22); my @lrx = ((do { @lrb }) x 2); my @lry = (5, (do { my $z; @lrb }) x 0); print "@lrx|@lry\n"; }   #=> 21 22 21 22|5
+{ my @tpa = (11, 12); my $tps = sub { return do { 1; (wantarray ? reverse(@tpa) : '99') }; }; my @tpl = $tps->(); my $tpv = $tps->(); my $tpu = sub { return do { (0 ? @tpa : "98") } }->(); print "@tpl $tpv $tpu\n"; }   #=> 12 11 99 98

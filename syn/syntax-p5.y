@@ -5093,7 +5093,23 @@ static PN p5_return_items(Potion *P, long lineno, PN line, PN items) {
 /* the last statement of a sub body is its value: a list valued one is a list result */
 static PN p5_listret_last(Potion *P, long lineno, PN line, PN body);
 /* if (..) { .. @a } elsif .. else ..  /  C ? do { .. } : do { .. }: the value of each branch block (E is changed in place) */
+static int p5_listret_branches0(Potion *P, long lineno, PN line, PN e);
+/* (C ? A : B): a parenthesized ternary is the ternary itself (its one element list would be the value) */
 static int p5_listret_branches(Potion *P, long lineno, PN line, PN e) {
+  PN u = e, lists[8];
+  int nl = 0, r;
+  while (PN_IS_PTR(u) && PN_VTYPE(u) == PN_TSOURCE && (PN_PART(u) == AST_EXPR || PN_PART(u) == AST_LIST) && PN_IS_TUPLE(PN_S(u, 0)) &&
+         PN_TUPLE_LEN(PN_S(u, 0)) == 1 && PN_IS_PTR(PN_TUPLE_AT(PN_S(u, 0), 0)) && PN_VTYPE(PN_TUPLE_AT(PN_S(u, 0), 0)) == PN_TSOURCE &&
+         (PN_PART(PN_TUPLE_AT(PN_S(u, 0), 0)) == AST_LIST || (PN_PART(u) == AST_LIST && PN_PART(PN_TUPLE_AT(PN_S(u, 0), 0)) == AST_EXPR)) && nl < 8) {
+    if (PN_PART(u) == AST_LIST) lists[nl++] = u;
+    u = PN_TUPLE_AT(PN_S(u, 0), 0);
+  }
+  if (!nl) return p5_listret_branches0(P, lineno, line, e);
+  r = p5_listret_branches0(P, lineno, line, u);
+  if (r) while (nl > 0) ((struct PNSource *)lists[--nl])->part = AST_EXPR;
+  return r;
+}
+static int p5_listret_branches0(Potion *P, long lineno, PN line, PN e) {
   PN u = e;
   PN_SIZE i;
   int any = 0;
