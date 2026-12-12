@@ -4062,17 +4062,19 @@ static PN p5_proto_ctx(Potion *P, long lineno, PN line, PN m, PN items) {
 }
 /* the comma lists that end a block ({ ..; a, b }): a sub body's value (p5_listret_last) */
 static PN p5_commas;
-static PN p5_comma_note(Potion *P, PN e) {
+/* pairs (EXPR, its items): the items give the last item for the scalar value (p5_listret_k) */
+static PN p5_comma_note2(Potion *P, PN e, PN items) {
   if (!p5_commas) { p5_commas = PN_TUP0(); potion_gc_root(P, &p5_commas); }
-  p5_commas = PN_PUSH(p5_commas, e);
+  p5_commas = PN_PUSH(PN_PUSH(p5_commas, e), items);
   return e;
 }
-static int p5_is_comma(PN e) {
+static PN p5_comma_items(PN e) {
   PN_SIZE i;
-  if (!p5_commas) return 0;
-  for (i = PN_TUPLE_LEN(p5_commas); i > 0; i--) if (PN_TUPLE_AT(p5_commas, i - 1) == e) return 1;
-  return 0;
+  if (!p5_commas) return PN_NIL;
+  for (i = PN_TUPLE_LEN(p5_commas); i >= 2; i -= 2) if (PN_TUPLE_AT(p5_commas, i - 2) == e) return PN_TUPLE_AT(p5_commas, i - 1);
+  return PN_NIL;
 }
+static int p5_is_comma(PN e) { return p5_comma_items(e) != PN_NIL; }
 /* &f(..) ignores the prototype: the MSG nodes of those calls */
 static PN p5_ampcalls;
 static PN p5_amp_note(Potion *P, PN m) {
@@ -5059,6 +5061,26 @@ static PN p5_listret_wrap(Potion *P, long lineno, PN line, PN e, int comma) {
            potion_source(P, AST_LIST, PN_PUSH(PN_TUP(e), potion_source(P, AST_VALUE, comma ? PN_TRUE : PN_FALSE, PN_NIL, PN_NIL, lineno, line)),
              PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
 }
+static int p5_do_arrayish(Potion *P, PN e);
+/* ITEMS ending in an array (a, @b / a, do { .. @b }): p5listretk(HEAD, LAST), whose scalar is the count of LAST (the
+   comma operator gives the scalar of its last item); NIL when the last item is no array */
+static PN p5_listret_k(Potion *P, long lineno, PN line, PN items) {
+  PN last, head = PN_TUP0();
+  PN_SIZE i, n;
+  if (!PN_IS_TUPLE(items) || (n = PN_TUPLE_LEN(items)) < 2) return PN_NIL;
+  last = p5_unparen(P, PN_TUPLE_AT(items, n - 1));
+  if (!((p5_arrayish(P, last) || p5_do_arrayish(P, last)) && !p5_is_listlit(P, last))) return PN_NIL;
+  {
+    PN w = last;
+    while (PN_IS_PTR(w) && PN_VTYPE(w) == PN_TSOURCE && PN_PART(w) == AST_EXPR && PN_IS_TUPLE(PN_S(w, 0)) && PN_TUPLE_LEN(PN_S(w, 0)) == 1) w = PN_TUPLE_AT(PN_S(w, 0), 0);
+    if (!(PN_IS_PTR(w) && PN_VTYPE(w) == PN_TSOURCE && PN_PART(w) == AST_MSG && PN_IS_STR(PN_S(w, 0)) &&
+          (PN_STR_PTR(PN_S(w, 0))[0] == '@' || !strcmp(PN_STR_PTR(PN_S(w, 0)), "p5do")))) return PN_NIL; /* @b or do { .. @b } only */
+  }
+  for (i = 0; i + 1 < n; i++) head = PN_PUSH(head, PN_TUPLE_AT(items, i));
+  return potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5listretk"),
+           potion_source(P, AST_LIST, PN_PUSH(PN_TUP(p5_list_items(P, lineno, line, head)), last), PN_NIL, PN_NIL, lineno, line),
+           PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
+}
 /* do { ..; @a }: a do block whose last statement is a list (return do { @a } is a list result) */
 static int p5_do_arrayish(Potion *P, PN e) {
   PN m = e, b;
@@ -5084,8 +5106,10 @@ static PN p5_return_items(Potion *P, long lineno, PN line, PN items) {
     if (p5_listret_branches(P, lineno, line, arg)) return PN_TUP(arg); /* return C ? do { .. } : do { .. } */
     return PN_TUP(p5_arrayish(P, arg) || p5_do_arrayish(P, arg) ? p5_listret_wrap(P, lineno, line, arg, p5_is_listlit(P, arg)) : arg);
   }
-  { PN_SIZE ri; /* return do { .. @a }, do { .. }: each block value is a list result, spliced into the list */
-    for (ri = 0; ri < PN_TUPLE_LEN(items); ri++) p5_listret_branches(P, lineno, line, PN_TUPLE_AT(items, ri)); }
+  { PN k = p5_listret_k(P, lineno, line, items); /* decided before the do blocks below are changed */
+    PN_SIZE ri; /* return do { .. @a }, do { .. }: each block value is a list result, spliced into the list */
+    for (ri = 0; ri < PN_TUPLE_LEN(items); ri++) p5_listret_branches(P, lineno, line, PN_TUPLE_AT(items, ri));
+    if (k != PN_NIL) return PN_TUP(k); }
   lst = p5_flatten_multi(P, lineno, line, potion_source(P, AST_LIST, items, PN_NIL, PN_NIL, lineno, line));
   if (PN_PART(lst) == AST_LIST) lst = potion_source(P, AST_EXPR, PN_TUP(lst), PN_NIL, PN_NIL, lineno, line);
   return PN_TUP(p5_listret_wrap(P, lineno, line, lst, 1));
@@ -5153,9 +5177,9 @@ static PN p5_listret_last(Potion *P, long lineno, PN line, PN body) {
   last = PN_TUPLE_AT(st, PN_TUPLE_LEN(st) - 1);
   if (p5_listret_branches(P, lineno, line, last)) return body;
   if (p5_is_comma(last)) { /* { ..; a, b }: the comma list (flattened) is the value */
-    PN nb = PN_TUP0(); PN_SIZE i;
+    PN nb = PN_TUP0(), k = p5_listret_k(P, lineno, line, p5_comma_items(last)); PN_SIZE i;
     for (i = 0; i + 1 < PN_TUPLE_LEN(st); i++) nb = PN_PUSH(nb, PN_TUPLE_AT(st, i));
-    nb = PN_PUSH(nb, p5_listret_wrap(P, lineno, line, last, 1));
+    nb = PN_PUSH(nb, k != PN_NIL ? k : p5_listret_wrap(P, lineno, line, last, 1));
     return potion_source(P, AST_BLOCK, nb, PN_NIL, PN_NIL, lineno, line);
   }
   if (PN_IS_PTR(last) && PN_VTYPE(last) == PN_TSOURCE && PN_PART(last) == AST_EXPR && (p5_arrayish(P, last) || p5_do_arrayish(P, last))) {
@@ -8974,9 +8998,9 @@ stmt = dataend
     | a:sets UNLESS e:ifnexpr sep?   # STMT unless COND: COND || STMT, the value of a false-returning sub is COND (perl)
       { $$ = PN_OP(AST_OR, e, a) }
     | &{ p5_lb_depth > 0 } k:sets { $$ = k = PN_TUP(k) } ( - (comma | fatcomma) - b:sets { $$ = k = PN_PUSH(k, b) } )+ sep? &(- '}')   # { $_ => 1 } of map/grep/sort: the list is the value
-        { $$ = p5_comma_note(P, PN_AST(EXPR, PN_TUP(p5_list_items(P, G->lineno, P->line, k)))) }
+        { $$ = p5_comma_note2(P, PN_AST(EXPR, PN_TUP(p5_list_items(P, G->lineno, P->line, k))), k) }
     | k:sets { $$ = k = PN_TUP(k) } ( - comma - b:sets { $$ = k = PN_PUSH(k, b) } )+ &(- '}')   # a, b: the comma list as the last statement of a bare block (p5_lb_zero kept the depth at 0)
-        { $$ = p5_comma_note(P, PN_AST(EXPR, PN_TUP(p5_list_items(P, G->lineno, P->line, k)))) }
+        { $$ = p5_comma_note2(P, PN_AST(EXPR, PN_TUP(p5_list_items(P, G->lineno, P->line, k))), k) }
     | s:sets - &lowlist "and" !utfw -- k:sets { $$ = k = PN_TUP(k) } ( - comma - b:sets { $$ = k = PN_PUSH(k, b) } )+ sep?   # X and f(1), return;
         { $$ = PN_OP(AST_AND, p5_unparen(P, s), PN_AST(EXPR, k)) }
     | s:sets - &lowlist "or" !utfw -- k:sets { $$ = k = PN_TUP(k) } ( - comma - b:sets { $$ = k = PN_PUSH(k, b) } )+ sep?

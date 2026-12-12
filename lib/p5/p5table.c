@@ -20,16 +20,24 @@
  * elements, while an array reference ([1, 2], \@a) stays one value. Assigning it to an array unmarks it. */
 #define P5_LISTUNIQ 0xFFFFFFFEu   /* @a, map ..: in scalar context the count */
 #define P5_LISTUNIQ_C 0xFFFFFFFFu /* (a, b): in scalar context the last element (the comma operator) */
+/* (LIST, @b) / (LIST, do { .. @b }): in scalar context the scalar of the last item, the count K of its elements,
+   kept behind the elements (set[len], inside alloc: the collector copies alloc slots); the uniq of any object can be
+   any value (P->uniq starts at random), so the marks are only these three */
+#define P5_LISTUNIQ_K 0xFFFFFFFDu
 int p5_is_listret(PN v) {
   if (!PN_IS_PTR(v)) return 0;
   v = potion_fwd(v);
-  return PN_TYPE(v) == PN_TTUPLE && (((struct PNObject *)v)->uniq | 1) == P5_LISTUNIQ_C;
+  return PN_TYPE(v) == PN_TTUPLE && ((struct PNObject *)v)->uniq >= P5_LISTUNIQ_K;
 }
 /* a list result in scalar context ($n = f(), scalar(f())) */
 PN p5_listret_scalar(PN v) {
   if (!p5_is_listret(v)) return v;
   v = potion_fwd(v);
   if (((struct PNObject *)v)->uniq == P5_LISTUNIQ) return PN_NUM(PN_TUPLE_LEN(v));
+  if (((struct PNObject *)v)->uniq == P5_LISTUNIQ_K) {
+    struct PNTuple *t = (struct PNTuple *)v;
+    if (t->alloc > t->len && PN_IS_INT(t->set[t->len])) return t->set[t->len];
+  }
   return PN_TUPLE_LEN(v) ? PN_TUPLE_AT(v, PN_TUPLE_LEN(v) - 1) : PN_NIL;
 }
 /* T with its list result elements spliced in (T itself when there are none) */
@@ -63,8 +71,32 @@ static PN p5_listret(Potion *P, PN cl, PN self, PN v, PN comma) {
   ((struct PNObject *)potion_fwd(c))->uniq = comma == PN_TRUE ? P5_LISTUNIQ_C : P5_LISTUNIQ;
   return c;
 }
-static void p5_unmark(PN v) {
-  if (p5_is_listret(v)) ((struct PNObject *)potion_fwd(v))->uniq = (PNUniq)potion_rand_int();
+/* return LIST, LAST with an array valued LAST: HEAD and the elements of LAST, in scalar context the count of LAST */
+static PN p5_listretk(Potion *P, PN cl, PN self, PN head, PN last) {
+  PN c = PN_TUP0();
+  PN_SIZE i, k;
+  int count = PN_IS_PTR(last) && PN_TYPE(potion_fwd(last)) == PN_TTUPLE &&
+              (!p5_is_listret(last) || ((struct PNObject *)potion_fwd(last))->uniq == P5_LISTUNIQ);
+  if (PN_IS_TUPLE(head)) { head = p5_flatlist(P, head); for (i = 0; i < PN_TUPLE_LEN(head); i++) c = PN_PUSH(c, PN_TUPLE_AT(head, i)); }
+  else c = PN_PUSH(c, head);
+  if (PN_IS_TUPLE(last)) { PN l = p5_flatlist(P, last); k = PN_TUPLE_LEN(l); for (i = 0; i < k; i++) c = PN_PUSH(c, PN_TUPLE_AT(l, i)); }
+  else { c = PN_PUSH(c, last); k = 1; count = 0; }
+  if (count) { /* the count behind the elements: a copy with one spare slot */
+    PN_SIZE n = PN_TUPLE_LEN(c);
+    PN d = potion_tuple_with_size(P, n + 1);
+    struct PNTuple *t;
+    for (i = 0; i < n; i++) PN_TUPLE_AT(d, i) = PN_TUPLE_AT(c, i);
+    PN_TOUCH(d);
+    t = (struct PNTuple *)potion_fwd(d);
+    t->set[n] = PN_NUM(k); t->len = n;
+    t->uniq = P5_LISTUNIQ_K;
+    return d;
+  }
+  ((struct PNObject *)potion_fwd(c))->uniq = P5_LISTUNIQ_C;
+  return c;
+}
+static void p5_unmark(PN v) { /* a uniq below the marks */
+  if (p5_is_listret(v)) ((struct PNObject *)potion_fwd(v))->uniq = (PNUniq)potion_rand_int() & 0x7FFFFFFF; /* below the marks */
 }
 static PN p5_args(Potion *P, PN cl, PN self, PN a0, PN a1, PN a2, PN a3, PN a4,
                   PN a5, PN a6, PN a7, PN a8, PN a9, PN a10, PN a11) {
@@ -1098,6 +1130,7 @@ void p5_table_init(Potion *P) {
   potion_method(tpl_vt, "p5lrepeat", potion_tuple_repeat, "count=o");
   potion_method(P->lobby, "p5aslist", p5_aslist, "v=o");
   potion_method(P->lobby, "p5listret", p5_listret, "v=o,comma=o");
+  potion_method(P->lobby, "p5listretk", p5_listretk, "head=o,last=o");
   potion_method(P->lobby, "p5listlen", p5listlen, "v=o");
   potion_method(P->lobby, "p5listof", p5_listof, "v=o");
   potion_method(P->lobby, "p5first2", p5_first2, "a=o,b=o");

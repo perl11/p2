@@ -403,3 +403,4 @@ require mro;
 { sub dsn { 1 } eval q{do dsn("arg")}; my $dse = $@ =~ /\Asyntax error/ ? 1 : 0; $@ = "x"; $! = 0; my $dsr = do "/nonexistent/p2-do-file"; print "$dse [$@] ", defined $dsr ? "d" : "u", " ", ($!+0 > 0 ? 1 : 0), "\n"; }   #=> 1 [] u 1
 { my @lrb = (21, 22); my @lrx = ((do { @lrb }) x 2); my @lry = (5, (do { my $z; @lrb }) x 0); print "@lrx|@lry\n"; }   #=> 21 22 21 22|5
 { my @tpa = (11, 12); my $tps = sub { return do { 1; (wantarray ? reverse(@tpa) : '99') }; }; my @tpl = $tps->(); my $tpv = $tps->(); my $tpu = sub { return do { (0 ? @tpa : "98") } }->(); print "@tpl $tpv $tpu\n"; }   #=> 12 11 99 98
+{ my @cla = (7, 8); my @clb = (11 .. 15); my $cl1 = sub { return do { 1; @cla, @clb } }->(); my $cl2 = sub { return do { 1; @cla }, do { 2; @clb } }->(); my $cl3 = sub { 1; @cla, @clb }->(); my @cl4 = sub { @cla, @clb }->(); print "$cl1 $cl2 $cl3 ", scalar(@cl4), "\n"; }   #=> 5 5 5 7
