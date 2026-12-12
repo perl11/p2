@@ -395,3 +395,4 @@ require mro;
 { my $mtn = "/tmp/p2-mt-$$.txt"; $^T -= 1000; open(my $mw, ">", $mtn) or die; close $mw; my $mneg = (-M $mtn) < 0 ? 1 : 0; $^T += 2000; my $mpos = (-M $mtn) > 0 ? 1 : 0; unlink $mtn; print "$mneg $mpos\n"; }   #=> 1 1
 { my $cdo = `pwd`; chomp $cdo; local $ENV{HOME} = "/"; my $cda = chdir() ? 1 : 0; my $cdp = `pwd`; chomp $cdp; chdir $cdo; chdir; my $cdq = `pwd`; chomp $cdq; chdir $cdo; print "$cda $cdp $cdq\n"; }   #=> 1 / /
 { my @rda = (7, 8); my @rdb = (11 .. 13); my @rdx = sub { do { return do { 1; @rda }, do { 2; @rdb } }; 3 }->(); my @rdy = sub { return do { 1; @rda, @rdb } }->(); print "@rdx|@rdy\n"; }   #=> 7 8 11 12 13|7 8 11 12 13
+{ my $rsc = sub { 1 }; my $rs1 = $rsc->(); $rsc = sub { 2 }; print $rs1, $rsc->(), "\n"; }   #=> 12

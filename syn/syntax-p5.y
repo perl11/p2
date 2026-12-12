@@ -3859,7 +3859,9 @@ static int p5_is_subdef(Potion *P, PN st) {
       PN_NIL, PN_NIL, 0, PN_NIL), PN_NIL, 0, PN_NIL);
     potion_gc_root(P, &p5_pat_subdef);
   }
-  return potion_ast_match(P, p5_pat_subdef, st, caps, 0) && p5_assign_name(st) != PN_NIL;
+  if (!potion_ast_match(P, p5_pat_subdef, st, caps, 0)) return 0;
+  { PN nm = p5_assign_name(st); /* `$cb = sub {..}` is a run time assignment, no sub definition to hoist */
+    return nm != PN_NIL && PN_IS_STR(nm) && PN_STR_LEN(nm) > 0 && !strchr("$@%&", PN_STR_PTR(nm)[0]); }
 }
 /* does the AST contain a message NAME (mention) / an assignment to NAME? */
 static void p5_scan(PN n, PN name, int *mention, int *assigned) {
