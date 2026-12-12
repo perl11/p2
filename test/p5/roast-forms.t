@@ -390,3 +390,4 @@ require mro;
 { use warnings; my @hw; local $SIG{__WARN__} = sub { push @hw, $_[0] }; my %hh = (1 .. 3); my $hr = { 1, 2, 3 }; my %hk = (a => 1); print scalar(@hw), " ", ($hw[0] =~ /^Odd number of elements in hash assignment at / ? 1 : 0), ($hw[1] =~ /^Odd number of elements in anonymous hash at / ? 1 : 0), "\n"; }   #=> 2 11
 { my %he = (); my %hf = (a => 1); my %hu; print !%he ? "e" : "n", %hf ? "y" : "-", %hu ? "y" : "-", "\n"; }   #=> ey-
 { open(STFH, "<", $0) or die; my @st = stat(STFH); my ($snl) = (stat(STFH))[3]; my @sg = stat(*STFH); print scalar(@st), " $snl ", scalar(@sg), "\n"; close STFH; }   #=> 13 1 13
+{ my $ftn = "/tmp/p2-ft-$$.txt"; open(my $fw, ">", $ftn) or die; print $fw "text line\n" x 5; close $fw; open(FTFH, "<", $ftn) or die; unlink $ftn; my $ft = (-T FTFH ? "T" : "-") . (-B FTFH ? "B" : "-"); my @fa = <FTFH>; print "$ft", (-T FTFH ? "T" : "-"), (-B FTFH ? "B" : "-"), "\n"; close FTFH; }   #=> T-TB

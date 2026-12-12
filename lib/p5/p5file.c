@@ -979,9 +979,32 @@ static PN p5_ftest(Potion *P, PN cl, PN self, PN op, PN arg) {
       return r;
     }
   }
+  if (PN_IS_STR(arg) && PN_STR_LEN(arg) > 0 && PN_STR_LEN(arg) < 120 && isupper((unsigned char)PN_STR_PTR(arg)[0])) { /* -T FH: a bareword handle */
+    struct stat st2;
+    char nb[128];
+    memcpy(nb, PN_STR_PTR(arg), PN_STR_LEN(arg)); nb[PN_STR_LEN(arg)] = 0;
+    if (stat(nb, &st2) != 0) { PN h = p5_strfh(P, arg); if (h != PN_NIL) arg = h; }
+  }
   if (PN_IS_PTR(arg) && PN_VTYPE(arg) == PN_TFILE) {
     struct PNFile *f = (struct PNFile *)arg;
     if (o == 't') return isatty(f->fd) ? PN_NUM(1) : PN_STR0;
+    if ((o == 'T' || o == 'B') && f->fd >= 0) { /* the data of the handle from its position: buffered, else the next bytes of the fd */
+      unsigned char buf[512];
+      long n = 0, i, odd = 0;
+      if (f->fd < p5nbufs && p5bufs[f->fd].pos < p5bufs[f->fd].len) {
+        n = p5bufs[f->fd].len - p5bufs[f->fd].pos; if (n > (long)sizeof buf) n = sizeof buf;
+        memcpy(buf, p5bufs[f->fd].b + p5bufs[f->fd].pos, n);
+      } else {
+        off_t at = lseek(f->fd, 0, SEEK_CUR);
+        if (at != (off_t)-1) { ssize_t r = read(f->fd, buf, sizeof buf); n = r > 0 ? r : 0; lseek(f->fd, at, SEEK_SET); }
+      }
+      if (n == 0) return PN_NUM(1); /* at EOF both are true (perlfunc) */
+      for (i = 0; i < n; i++) {
+        if (buf[i] == 0) { odd = n; break; }
+        if (buf[i] < 32 && buf[i] != '\n' && buf[i] != '\r' && buf[i] != '\t' && buf[i] != '\b' && buf[i] != '\f' && buf[i] != 27) odd++;
+      }
+      return (o == 'T') == (odd * 3 < n) ? PN_NUM(1) : PN_STR0;
+    }
     ok = fstat(f->fd, &st) == 0;
     if (ok && PN_IS_STR(f->path)) { strncpy(lastpath, PN_STR_PTR(f->path), sizeof lastpath - 1); path = lastpath; }
   } else {

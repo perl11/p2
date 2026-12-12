@@ -9890,6 +9890,9 @@ expr = o:fhop - "STDERR" !utfw - l:listexprs
         { $$ = PN_OP(AST_AND, e, PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5ftest"), PN_AST(LIST, PN_PUSH(PN_TUP(p5_str_value(P, o)), p5_str_value(P, PN_STR("_")))))))) }
     | '-' o:ftletter !utfw - &(["'$(]) e:bitshift
         { $$ = PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5ftest"), PN_AST(LIST, PN_PUSH(PN_TUP(p5_str_value(P, o)), PN_AST(EXPR, PN_TUPIF(e))))))) }
+    # -T FH / -t STDIN: an uppercase bareword is the file handle *FH (p5ftest falls back to a file of that name)
+    | '-' o:ftletter !utfw - h:fhidup !(- ('(' | '->' | '::' | '=>')) -
+        { $$ = PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5ftest"), PN_AST(LIST, PN_PUSH(PN_TUP(p5_str_value(P, o)), p5_str_value(P, h)))))) }
     # bare -f / -e / -d ...: no argument, the file is $_ (the default variable). The negative
     # lookaheads exclude the argument forms above (underscore, stacked, quoted/paren/var), a
     # bareword, a typeglob (*F / *F{IO}) and a glob reference (\*F); anything else (a comma, ;,
