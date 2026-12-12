@@ -1084,7 +1084,18 @@ static PN p5_mkdir(Potion *P, PN cl, PN self, PN path, PN mode) {
   return p5_oserr(P);
 }
 static PN p5_rmdir(Potion *P, PN cl, PN self, PN path) { return rmdir(p5_cpath(P, path)) == 0 ? PN_NUM(1) : p5_oserr(P); }
-static PN p5_chdir(Potion *P, PN cl, PN self, PN path) { return chdir(p5_cpath(P, path)) == 0 ? PN_NUM(1) : p5_oserr(P); }
+static PN p5_chdir(Potion *P, PN cl, PN self, PN path) {
+  if (PN_IS_PTR(path) && PN_VTYPE(path) == PN_TFILE) return potion_send(P->lobby, PN_STR("die"), PN_STR("The fchdir function is unimplemented"));
+  return chdir(p5_cpath(P, path)) == 0 ? PN_NUM(1) : p5_oserr(P);
+}
+/* the directory of chdir(): $ENV{HOME}, else $ENV{LOGDIR}; "" (chdir fails) without both */
+static PN p5_homedir(Potion *P, PN cl, PN self) {
+  const char *h;
+  p5_env_sync(P);
+  h = getenv("HOME");
+  if (!h || !*h) h = getenv("LOGDIR");
+  return PN_STR(h && *h ? h : "");
+}
 static PN p5_rename(Potion *P, PN cl, PN self, PN a, PN b) {
   char from[1024];
   snprintf(from, sizeof from, "%s", p5_cpath(P, a));
@@ -1448,6 +1459,7 @@ void p5_file_init(Potion *P) {
   potion_method(P->lobby, "mkdir", p5_mkdir, "path=o,mode=o");
   potion_method(P->lobby, "rmdir", p5_rmdir, "path=o");
   potion_method(P->lobby, "chdir", p5_chdir, "path=o");
+  potion_method(P->lobby, "p5homedir", p5_homedir, 0);
   potion_method(P->lobby, "rename", p5_rename, "a=o,b=o");
   potion_method(P->lobby, "link", p5_link, "a=o,b=o");
   potion_method(P->lobby, "symlink", p5_symlink, "a=o,b=o");

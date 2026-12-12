@@ -2634,6 +2634,9 @@ static PN p5_bare_call(Potion *P, long lineno, PN line, PN c) {
   if (PN_S(m, 1) == PN_NIL && PN_IS_STR(PN_S(m, 0)) && !strcmp(PN_STR_PTR(PN_S(m, 0)), "unlink")) { /* unlink; works on $_: all nil arguments */
     PN_SRC(m)->a[1] = PN_SRC(potion_source(P, AST_LIST, p5_pad_args(P, m, PN_TUP(potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("$_"), PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line))), PN_NIL, PN_NIL, lineno, line)); PN_TOUCH(m);
   }
+  if (PN_S(m, 1) == PN_NIL && PN_IS_STR(PN_S(m, 0)) && !strcmp(PN_STR_PTR(PN_S(m, 0)), "chdir")) { /* chdir; is chdir() */
+    PN_SRC(m)->a[1] = PN_SRC(potion_source(P, AST_LIST, p5_pad_args(P, m, PN_NIL), PN_NIL, PN_NIL, lineno, line)); PN_TOUCH(m);
+  }
   if (PN_S(m, 1) == PN_NIL && PN_IS_STR(PN_S(m, 0)) && p5_is_subname(PN_STR_PTR(PN_S(m, 0)), PN_STR_LEN(PN_S(m, 0)))) {
     PN_SRC(m)->a[1] = PN_SRC(potion_source(P, AST_LIST, PN_NIL, PN_NIL, PN_NIL, lineno, line)); PN_TOUCH(m);
   }
@@ -4171,6 +4174,8 @@ static PN p5_pad_args(Potion *P, PN name, PN items) {
   };
   int i;
   PN nm = PN_S(name, 0);
+  if (PN_IS_STR(nm) && PN_STR_LEN(nm) == 5 && !memcmp(PN_STR_PTR(nm), "chdir", 5) && (!PN_IS_TUPLE(items) || !PN_TUPLE_LEN(items)))
+    return PN_TUP(potion_source(P, AST_MSG, PN_STR("p5homedir"), PN_NIL, PN_NIL, 0, PN_NIL)); /* chdir(): $ENV{HOME} or $ENV{LOGDIR} */
   if (!PN_IS_STR(nm) || !PN_IS_TUPLE(items)) return items;
   items = p5_unparen_args(P, items);
   if (((PN_STR_LEN(nm) == 3 && !memcmp(PN_STR_PTR(nm), "die", 3)) || (PN_STR_LEN(nm) == 4 && !memcmp(PN_STR_PTR(nm), "warn", 4))) &&
@@ -7514,7 +7519,7 @@ static PN p5_matchval(Potion *P, long lineno, PN line, PN subject,
  * that may call an XSUB (when a module booted XSUBs): a croak there is a die at the caller's line. */
 /* the natives whose die/warn message carries the position: die, warn, substr (outside of string), sprintf (invalid conversion) */
 static const char *const p5_loc_names[] = { "die", "warn", "substr", "p5substrset", "sprintf", "p5sprintf", "p5ftest",
-                                              "p5meth", "p5open3", "p5table", "p5anontable", "lstat", NULL }; /* $o->m: "Can't locate object method .. at FILE line N." */
+                                              "p5meth", "p5open3", "p5table", "p5anontable", "lstat", "chdir", NULL }; /* $o->m: "Can't locate object method .. at FILE line N." */
 static PN p5_pat_loc[sizeof p5_loc_names / sizeof p5_loc_names[0]];
 static void p5_xscall_node(Potion *P, PN node, void *ud) { /* must not allocate */
   const char *n;
@@ -10072,7 +10077,7 @@ calllist = &(("shift" | "pop") !utfw) u:p5unary - list-start - list-end -   # sh
            { p5_qualify_call(P, m); PN_SRC(m)->a[1] = PN_SRC(PN_AST(LIST, PN_NIL)); PN_TOUCH(m); $$ = PN_TUP(m) }
          | m:name - list-start - list-end
            { p5_qualify_call(P, m);
-             if (!p5_macro_call(P, G->lineno, P->line, m, PN_NIL)) { PN_SRC(m)->a[1] = PN_SRC(PN_AST(LIST, PN_NIL)); PN_TOUCH(m); }
+             if (!p5_macro_call(P, G->lineno, P->line, m, PN_NIL)) { PN_SRC(m)->a[1] = PN_SRC(PN_AST(LIST, p5_pad_args(P, m, PN_NIL))); PN_TOUCH(m); }
              $$ = PN_TUP(m) }
          | m:name - l:list -
            { PN sc = (p5_qualify_call(P, m), PN_NIL), tm = p5_toomany(P, G->lineno, P->line, m, PN_S(l, 0));   /* f(1) for sub f (): a die */
