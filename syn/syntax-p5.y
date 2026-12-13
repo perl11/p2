@@ -8502,7 +8502,8 @@ static void p5_viv_store(PN container) {
 static PN p5_slice_op(Potion *P, long lineno, PN line, PN container, PN items, PN values) {
   PN lst = potion_source(P, AST_LIST, items, PN_NIL, PN_NIL, lineno, line);
   if (values != PN_NIL) p5_viv_store(container); /* @a[1, 2] = LIST */
-  PN cont = potion_source(P, AST_EXPR,
+  PN cont = PN_IS_PTR(container) && PN_VTYPE(container) == PN_TSOURCE ? container /* @{EXPR}[..]: the value of the expression */
+            : potion_source(P, AST_EXPR,
               PN_TUP(potion_source(P, AST_MSG, container, PN_NIL, PN_NIL, lineno, line)),
               PN_NIL, PN_NIL, lineno, line);
   PN args = potion_source(P, AST_LIST, PN_TUP(cont), PN_NIL, PN_NIL, lineno, line);
@@ -11182,6 +11183,10 @@ slicepair = '@' i:gid - '[' - l:listexprs - ']' -
             { $$ = PN_PUSH(PN_TUP(p5_vn(P, "$", i)), l) }
         | '@{' - '$' i:gid - '}' - '{' - l:listexprs - '}' -
             { $$ = PN_PUSH(PN_TUP(p5_vn(P, "$", i)), l) }
+        | '@{' - &'$' e:eqs - '}' - '[' - l:listexprs - ']' -   # @{$h->{list}}[1, 2]: the container is an expression (p5_slice_op)
+            { $$ = PN_PUSH(PN_TUP(e), l) }
+        | '@{' - &'$' e:eqs - '}' - '{' - l:listexprs - '}' -
+            { $$ = PN_PUSH(PN_TUP(e), l) }
 # special scalar vars
 specialcaratscalar = < '^' [A-Z] >
 specialscalar = < '$' ( [[@%!"$()0<>&`'+|/,.;?\\\]~=] | ':' !':' | '-' | specialcaratscalar | '^' ) > # " ($: is the format line break set, not $::x)
@@ -11595,7 +11600,7 @@ escc = esc < utf8 > { P->pbuf = potion_asm_write(P, P->pbuf, yytext, yyleng) }
 
 q2 = ["]
 e2 = '\\' ["] { P->pbuf = potion_asm_write(P, P->pbuf, "\"", 1) }
-c2 = < (!q2 !esc !(('$' (IDFIRST | '::' IDFIRST | '$' IDFIRST | '{^' [A-Z_] | '{$' IDFIRST | '{' IDFIRST | '{' [1-9] | '{' [ \t]* '\\' | [ \t]+ '{' ('^' [A-Z_] | IDFIRST) | [1-9] | '0' ![0-9] | '&' | '@' | '!' | '?' | '^' [A-Z] | ',' | ';' | '.' | '/' | '`' | ['] | '$' !'{' | '+' | '-' '[' | '#' (IDFIRST | '$' IDFIRST | '{$' IDFIRST))) | ('@' (IDFIRST | '$' IDFIRST | '{[' | '{$' | '{' [-+] '}' | [-+] ![\[{]))) utf8)+ > { P->pbuf = potion_asm_write(P, P->pbuf, yytext, yyleng) }
+c2 = < (!q2 !esc !(('$' (IDFIRST | '::' IDFIRST | '$' IDFIRST | '{^' [A-Z_] | '{$' IDFIRST | '{' IDFIRST | '{' [1-9] | '{' [ \t]* '\\' | [ \t]+ '{' ('^' [A-Z_] | IDFIRST) | [1-9] | '0' ![0-9] | '&' | '@' | '!' | '?' | '^' [A-Z] | ',' | ';' | '.' | '/' | '`' | ['] | '$' !'{' | '+' | '-' '[' | '#' (IDFIRST | '$' IDFIRST | '{$' IDFIRST))) | ('@' (IDFIRST | '$' IDFIRST | '{[' | '{$' | '{' IDFIRST (!'}' utfw)* '}' | '{' [-+] '}' | [-+] ![\[{]))) utf8)+ > { P->pbuf = potion_asm_write(P, P->pbuf, yytext, yyleng) }
 # "$a[1]" / "$a[$i]" / "$h{key}" / "$h{$k}": subscripted interpolation,
 # same AST as the listel/hashel code rules but without their trailing
 # whitespace skipping (which would eat literal spaces in the string).
@@ -11659,7 +11664,7 @@ dqchain = '$' n:dqid '->' { p5_dq_flush(P); } k:dqkey { $$ = k = PN_PUSH(PN_TUP(
 dqkeyin = k:id { $$ = PN_AST(VALUE, k) } | k:eqs { $$ = k }
 dqidx = i:eqs { $$ = i }
 dqkey2 = '->'? k:dqkey { $$ = k }
-dqvar = dqcaret | dqerr | dqrefchain | dqchain | dqslice | dqexpr2 | dqexpr3 | dqexpr4 | dqel | dqmatch | dqmatchb | dqmvar | dqlastref | dqlastref2 | dqexpr | dqlastidx | dqderef3 | dqderef2 | dqderef | dqspecial | dqbrace | dqscalar | dqarray2 | dqarray | dqmarr
+dqvar = dqcaret | dqerr | dqrefchain | dqchain | dqslice | dqexpr2 | dqexpr3s | dqexpr3 | dqexpr4 | dqel | dqmatch | dqmatchb | dqmvar | dqlastref | dqlastref2 | dqlastexpr | dqexpr | dqlastidx | dqderef3 | dqderef2 | dqderef | dqspecial | dqbrace | dqscalar | dqarray2 | dqarray | dqmarr
 # "$#a": last index; "@a": the elements joined with a space
 dqlastidx = '$#' n:dqid {
   P->dqpieces = PN_PUSH(P->dqpieces, PN_AST(VALUE, potion_bytes_string(P, PN_NIL, (PN)P->pbuf)));
@@ -11694,7 +11699,8 @@ dqslicepair = '@' n:dqid '[' { p5_dq_flush(P); } l:listexprs - ']' { $$ = PN_PUS
             | '@' n:dqid '{' { p5_dq_flush(P); } l:listexprs - '}' { $$ = PN_PUSH(PN_TUP(p5_vn(P, "%", n)), l) }
             | ( '@{$' n:dqid '}' | '@$' n:dqid ) '[' { p5_dq_flush(P); } l:listexprs - ']' { $$ = PN_PUSH(PN_TUP(p5_vn(P, "$", n)), l) }   # "@{$r}[1..2]"
             | ( '@{$' n:dqid '}' | '@$' n:dqid ) '{' { p5_dq_flush(P); } l:listexprs - '}' { $$ = PN_PUSH(PN_TUP(p5_vn(P, "$", n)), l) }
-dqarray = '@' n:dqid {
+# "@{x}" is "@x"
+dqarray = ( '@{' n:dqid '}' | '@' n:dqid ) {
   P->dqpieces = PN_PUSH(P->dqpieces, PN_AST(VALUE, potion_bytes_string(P, PN_NIL, (PN)P->pbuf)));
   P->dqpieces = PN_PUSH(P->dqpieces, PN_AST(EXPR, PN_PUSH(PN_TUP(PN_AST(MSG, p5_vn(P, "@", n))),
       PN_AST2(MSG, PN_STR("p5joins"), PN_AST(LIST, PN_TUP(p5_listsep(P)))))));
@@ -11789,6 +11795,42 @@ dqexpr2 = '@{' &(IDFIRST (!'}' !'(' .)* '(') < ( !'}' . )* > '}' {
   P->pbuf = potion_asm_clear(P, P->pbuf);
 }
 # "@{$r}" / "@{$h{k}}" / "@{$r->{list}}": the array a reference expression yields, joined by a space (nested braces balance)
+# "@{$h->{list}}[1, 2]" / "@{$r}{qw(a b)}": a slice of the array or hash an expression yields, joined with a space
+dqexpr3s = < '@{' &'$' syntax-block-inner '}' ( '[' ( !']' . )* ']' | '{' ( !'}' . )* '}' ) > {
+  PN saved, lit, code, first = PN_NIL;
+  char *buf = (char *)malloc(yyleng + 24);
+  int bn;
+  if (!buf) potion_allocation_error();
+  lit = PN_AST(VALUE, potion_bytes_string(P, PN_NIL, (PN)P->pbuf));
+  bn = snprintf(buf, yyleng + 24, "join(' ', %.*s);", (int)yyleng, yytext);
+  P->dqpieces = PN_PUSH(P->dqpieces, lit);
+  saved = P->dqpieces;
+  code = p2_parse(P, PN_STRN(buf, bn), "<@{[]}>");
+  free(buf);
+  P->dqpieces = saved;
+  if (PN_IS_PTR(code) && potion_ptr_type(code) == PN_TSOURCE && PN_IS_TUPLE(PN_S(code, 0)) && PN_TUPLE_LEN(PN_S(code, 0)) > 0)
+    first = PN_TUPLE_AT(PN_S(code, 0), 0);
+  P->dqpieces = PN_PUSH(P->dqpieces, first != PN_NIL ? first : PN_AST(VALUE, PN_STR("")));
+  P->pbuf = potion_asm_clear(P, P->pbuf);
+}
+# "$#{$h->{list}}": the last index of the array an expression yields
+dqlastexpr = < '$#{' syntax-block-inner '}' > {
+  PN saved, lit, code, first = PN_NIL;
+  char *buf = (char *)malloc(yyleng + 8);
+  int bn;
+  if (!buf) potion_allocation_error();
+  lit = PN_AST(VALUE, potion_bytes_string(P, PN_NIL, (PN)P->pbuf));
+  bn = snprintf(buf, yyleng + 8, "%.*s;", (int)yyleng, yytext);
+  P->dqpieces = PN_PUSH(P->dqpieces, lit);
+  saved = P->dqpieces;
+  code = p2_parse(P, PN_STRN(buf, bn), "<@{[]}>");
+  free(buf);
+  P->dqpieces = saved;
+  if (PN_IS_PTR(code) && potion_ptr_type(code) == PN_TSOURCE && PN_IS_TUPLE(PN_S(code, 0)) && PN_TUPLE_LEN(PN_S(code, 0)) > 0)
+    first = PN_TUPLE_AT(PN_S(code, 0), 0);
+  P->dqpieces = PN_PUSH(P->dqpieces, first != PN_NIL ? first : PN_AST(VALUE, PN_STR("")));
+  P->pbuf = potion_asm_clear(P, P->pbuf);
+}
 dqexpr3 = '@{' &'$' < syntax-block-inner > '}' {
   PN saved = P->dqpieces, lit, code, first = PN_NIL;
   char *buf = (char *)malloc(yyleng + 24);
