@@ -10099,6 +10099,10 @@ expr = o:fhop - "STDERR" !utfw - l:listexprs
     | c:p5splice       { $$ = c }
     | "substr" !utfw - list-start - sv:plainscalar - comma - so:eqs - comma - sl:eqs - comma - sr:eqs - list-end -
         { $$ = p5_substr4(P, G->lineno, P->line, sv, so, p5_unparen(P, sl), sr) }
+    # substr($x = "ab", OFF, LEN, R): the assignment first, then the 4 argument substr of $x
+    | "substr" !utfw - list-start - sv:plainscalar - assign !'=' - av:eqs - comma - so:eqs - comma - sl:eqs - comma - sr:eqs - list-end -
+        { PN asg = PN_AST(EXPR, PN_TUP(PN_AST2(ASSIGN, sv, p5_unparen(P, av))));
+          $$ = PN_AST(EXPR, PN_TUP(PN_AST(BLOCK, PN_PUSH(PN_TUP(asg), p5_substr4(P, G->lineno, P->line, sv, so, p5_unparen(P, sl), sr))))) }
     | c:p5delete       { $$ = PN_AST(EXPR, c) }
     | c:p5tie !(- "->") { $$ = c }   # tied(@a)->m(..) is a method call (methlhs)
     | c:p5coderef       { $$ = PN_AST(EXPR, c) }
