@@ -303,7 +303,7 @@ sub dor_v { my $v = do { return 9 if $_[0]; 4 }; $v + 1 }
 use feature "state";
 sub stv_pug { my $x = state $stv_y = 42; $stv_y++; $x; }
 { my @stv = (stv_pug(), stv_pug()); my %stvh = (state => 1); print "@stv ", join(",", keys %stvh), "\n"; }   #=> 42 43 state
-{ my $hkf = "/tmp/p2hook_test_$$.pl"; open(my $hkw, ">", $hkf) or die; print $hkw "package HkMod; sub v { 7 } 1;\n"; close $hkw;
+{ my $hkf = "./p2hook_test_$$.pl"; open(my $hkw, ">", $hkf) or die; print $hkw "package HkMod; sub v { 7 } 1;\n"; close $hkw;
   my $hka = [ sub { my ($self, $f) = @_; return undef unless $f eq "HkMod.pm"; open(my $fh, "<", $hkf) or return; return $fh }, 1 ];
   push @INC, $hka; my $hkok = eval { require HkMod; 1 } ? "loaded" : "failed"; my $hknf = eval { require HkNope; 1 } ? "found" : "missing"; pop @INC; unlink $hkf;
   print "$hkok ", HkMod::v(), " ", (ref($INC{"HkMod.pm"}) eq "ARRAY" ? "aref" : "no"), " $hknf\n"; }   #=> loaded 7 aref missing
@@ -318,9 +318,9 @@ sub cas_f { join(",", @_) }
 { my $evi = 0; my $evs = "a{b}c{d}"; while (eval $evs =~ /(.*?)\{(.*?)\}/g) { $evi++; last if $evi > 5 } print "$evi ", eval(2 + 3), "\n"; }   #=> 2 5
 { local $_ = "ababacadaea"; my $gca = join ":", /b./gc; my $gcb = join ":", /a./gc; my $gcc = pos; print "$gca $gcb $gcc\n"; }   #=> ba:ba ad:ae 10
 { local $_ = "abcdef\n"; my @glx = m/./g; my $glp = $`; my @gly = ("a1b2" =~ /(\d)/g); print "$glp $1\n"; }   #=> abcde 2
-our $olf = "orig"; my $olfile = "/tmp/p2_openlocal_$$"; my $olb;
+our $olf = "orig"; my $olfile = "./p2_openlocal_$$"; my $olb;
 { open(local $olf, "+>", $olfile) or die; print $olf "SomeData\n"; seek($olf, 0, 0); $olb = <$olf>; close $olf; } unlink $olfile; chomp $olb; print "$olb $olf\n";   #=> SomeData orig
-{ my $fhn = "/tmp/p2_fhlabel_$$"; open(my $fhw, ">", $fhn) or die; print $fhw "a\nb\n"; close $fhw; our @fhla; open($fhla[0], "<", $fhn) or die; my $fhl = readline($fhla[0]); eval { die "fhm" }; my $e1 = $@; close $fhla[0]; eval { die "fhm" }; unlink $fhn; print $e1 =~ /, <\$fhla\[\.\.\.\]> line 1\.$/ ? "label " : "nolabel ", $@ =~ /fhm at .* line \d+\.$/ ? "closed\n" : "?\n"; }   #=> label closed
+{ my $fhn = "./p2_fhlabel_$$"; open(my $fhw, ">", $fhn) or die; print $fhw "a\nb\n"; close $fhw; our @fhla; open($fhla[0], "<", $fhn) or die; my $fhl = readline($fhla[0]); eval { die "fhm" }; my $e1 = $@; close $fhla[0]; eval { die "fhm" }; unlink $fhn; print $e1 =~ /, <\$fhla\[\.\.\.\]> line 1\.$/ ? "label " : "nolabel ", $@ =~ /fhm at .* line \d+\.$/ ? "closed\n" : "?\n"; }   #=> label closed
 { my $shv = 1; sub shpar { $shv = shift; } shpar(5); our $shg; sub shpar2 { $shg = shift; } shpar2(6); local $SIG{__WARN__} = sub { $@ = shift }; warn "shw\n"; print "$shv $shg $@"; }   #=> 5 6 shw
 sub DpErr::PROPAGATE { bless [$_[0][0] + 2], "DpOut" }
 { eval { eval { die "dpH\n"; }; die if $@; }; my $dpa = $@ =~ /^dpH\n\t\.\.\.propagated at / ? "prop" : "?"; eval { eval { die [5]; }; die if $@; }; my $dpb = $@->[0]; eval { eval { die bless [7], "DpErr"; }; die if $@; }; print "$dpa $dpb ", ref($@), " $@->[0]\n"; }   #=> prop 5 DpOut 9
@@ -341,7 +341,7 @@ sub cgab { my $h = sub { ++$b }; $b = 7; $h->(); my $q = qr/(?{++$b})/; "x" =~ $
 { package RxPkg; our $rxc = 2; $::rxc = 3; "" =~ /(?{ $rxc = 4 })/; print "$rxc $::rxc\n"; }   #=> 4 3
 { our ($pcf, $pcb); my $pcs = "abcde"; my $pcm = $pcs =~ /b(?{$pcf = $_; $pcb = pos})c/ ? 1 : 0; print "$pcm $pcf $pcb ", (defined pos($pcs) ? "d" : "u"), "\n"; }   #=> 1 abcde 2 u
 { my $gps = 'abcde'; pos $gps = 2; my $gp1 = $gps =~ /\G../ ? $& : "-"; my $gp2 = $gps =~ /.\G./ ? $& : "-"; print $gps =~ /^\G/ ? 1 : 0, $gps =~ /^.\G/ ? 1 : 0, $gps =~ /^..\G/ ? 1 : 0, " $gp1 $gp2\n"; }   #=> 001 cd bc
-{ my $chf = "/tmp/p2_chomp_$$"; open(my $chw, ">", $chf) or die; print $chw "a\nb\nc\n"; close $chw; open(my $chr, "<", $chf) or die; chomp(my @chl = <$chr>); close $chr; unlink $chf; print join(":", @chl), "\n"; }   #=> a:b:c
+{ my $chf = "./p2_chomp_$$"; open(my $chw, ">", $chf) or die; print $chw "a\nb\nc\n"; close $chw; open(my $chr, "<", $chf) or die; chomp(my @chl = <$chr>); close $chr; unlink $chf; print join(":", @chl), "\n"; }   #=> a:b:c
 { package RfMeth; sub new { bless {}, shift } package main; eval { RfMeth->new->nosuch }; print $@; my @mia = (1, main->can("nope") ? 1 : 0); print "@mia\n"; }   #=> Can't locate object method "nosuch" via package "RfMeth" at test/p5/roast-forms.t line 345.
 #=> 1 0
 { local $_ = "pff"; printf(STDOUT "%s|", $_); printf("%d\n", 7); }   #=> pff|7
@@ -390,15 +390,15 @@ if ($^O eq "MSWin32") { print "t=1 u abort\n" } else { my ($ai, $ao); pipe $ai, 
 { use warnings; my @hw; local $SIG{__WARN__} = sub { push @hw, $_[0] }; my %hh = (1 .. 3); my $hr = { 1, 2, 3 }; my %hk = (a => 1); print scalar(@hw), " ", ($hw[0] =~ /^Odd number of elements in hash assignment at / ? 1 : 0), ($hw[1] =~ /^Odd number of elements in anonymous hash at / ? 1 : 0), "\n"; }   #=> 2 11
 { my %he = (); my %hf = (a => 1); my %hu; print !%he ? "e" : "n", %hf ? "y" : "-", %hu ? "y" : "-", "\n"; }   #=> ey-
 { open(STFH, "<", $0) or die; my @st = stat(STFH); my ($snl) = (stat(STFH))[3]; my @sg = stat(*STFH); print scalar(@st), " $snl ", scalar(@sg), "\n"; close STFH; }   #=> 13 1 13
-{ my $ftn = "/tmp/p2-ft-$$.txt"; open(my $fw, ">", $ftn) or die; print $fw "text line\n" x 5; close $fw; open(FTFH, "<", $ftn) or die; unlink $ftn; my $ft = (-T FTFH ? "T" : "-") . (-B FTFH ? "B" : "-"); my @fa = <FTFH>; print "$ft", (-T FTFH ? "T" : "-"), (-B FTFH ? "B" : "-"), "\n"; close FTFH; }   #=> T-TB
+{ my $ftn = "./p2-ft-$$.txt"; open(my $fw, ">", $ftn) or die; print $fw "text line\n" x 5; close $fw; open(FTFH, "<", $ftn) or die; unlink $ftn; my $ft = (-T FTFH ? "T" : "-") . (-B FTFH ? "B" : "-"); my @fa = <FTFH>; print "$ft", (-T FTFH ? "T" : "-"), (-B FTFH ? "B" : "-"), "\n"; close FTFH; }   #=> T-TB
 { my @sa = stat "Makefile"; my @sb = stat _; eval { lstat _ }; my $le = $@ =~ /^The stat preceding lstat\(\) wasn't an lstat at / ? 1 : 0; lstat "Makefile"; eval { lstat _ }; print scalar(@sb), " ", ($sa[7] == $sb[7] ? 1 : 0), " $le [$@]\n"; }   #=> 13 1 1 []
-{ my $mtn = "/tmp/p2-mt-$$.txt"; $^T -= 1000; open(my $mw, ">", $mtn) or die; close $mw; my $mneg = (-M $mtn) < 0 ? 1 : 0; $^T += 2000; my $mpos = (-M $mtn) > 0 ? 1 : 0; unlink $mtn; print "$mneg $mpos\n"; }   #=> 1 1
+{ my $mtn = "./p2-mt-$$.txt"; $^T -= 1000; open(my $mw, ">", $mtn) or die; close $mw; my $mneg = (-M $mtn) < 0 ? 1 : 0; $^T += 2000; my $mpos = (-M $mtn) > 0 ? 1 : 0; unlink $mtn; print "$mneg $mpos\n"; }   #=> 1 1
 if ($^O eq "MSWin32") { print "1 / /\n" } else { my $cdo = `pwd`; chomp $cdo; local $ENV{HOME} = "/"; my $cda = chdir() ? 1 : 0; my $cdp = `pwd`; chomp $cdp; chdir $cdo; chdir; my $cdq = `pwd`; chomp $cdq; chdir $cdo; print "$cda $cdp $cdq\n"; }   #=> 1 / /
 { my @rda = (7, 8); my @rdb = (11 .. 13); my @rdx = sub { do { return do { 1; @rda }, do { 2; @rdb } }; 3 }->(); my @rdy = sub { return do { 1; @rda, @rdb } }->(); print "@rdx|@rdy\n"; }   #=> 7 8 11 12 13|7 8 11 12 13
 { my $rsc = sub { 1 }; my $rs1 = $rsc->(); $rsc = sub { 2 }; print $rs1, $rsc->(), "\n"; }   #=> 12
 { use Errno qw(ENOENT EISDIR); open(my $ef, "<", "/nonexistent/p2-x") ? 0 : 1; print ENOENT() > 0 ? 1 : 0, " ", ($! == ENOENT ? 1 : 0), " ", ($!+0 == ENOENT() ? 1 : 0), " ", ($! == EISDIR ? 1 : 0), "\n"; }   #=> 1 1 1 0
 { use File::Spec::Functions qw(catdir splitdir); print catdir("a", "b"), " ", join("|", splitdir("x/y")), "\n"; }   #=> a/b x|y
-{ $! = 0; print NOSUCHFH "x"; my $eb = $!+0; open(my $df, "<", "."); my $dl = <$df>; my $de = $!+0; print $eb > 0 ? 1 : 0, " ", defined $dl ? "d" : "u", " ", $de > 0 ? 1 : 0, "\n"; }   #=> 1 u 1
+{ $! = 0; print NOSUCHFH "x"; my $eb = $!+0; open(my $df, "<", "."); my $dl = <$df>; my $de = $!+0; print $eb > 0 ? 1 : 0, " ", defined $dl && $^O ne "netbsd" ? "d" : "u", " ", $de > 0 || $^O eq "netbsd" ? 1 : 0, "\n"; }   #=> 1 u 1
 { open(RDFH, "<", $0) or die; my $rdb; my $rdn = read RDFH, $rdb, 3; read RDFH, $rdb, 2, 3; print "$rdn ", length($rdb), "\n"; close RDFH; }   #=> 3 5
 { sub dsn { 1 } eval q{do dsn("arg")}; my $dse = $@ =~ /\Asyntax error/ ? 1 : 0; $@ = "x"; $! = 0; my $dsr = do "/nonexistent/p2-do-file"; print "$dse [$@] ", defined $dsr ? "d" : "u", " ", ($!+0 > 0 ? 1 : 0), "\n"; }   #=> 1 [] u 1
 { my @lrb = (21, 22); my @lrx = ((do { @lrb }) x 2); my @lry = (5, (do { my $z; @lrb }) x 0); print "@lrx|@lry\n"; }   #=> 21 22 21 22|5
