@@ -2047,7 +2047,9 @@ static PN p5_scalar_ref(Potion *P, long lineno, PN line, PN var);
 /* eval STRING: a site with active compile time hints (%^H, $^H) passes the index of a snapshot, p5evalstrh compiles with it.
    Both pass the visible lexicals: their names ("$a @b") and a reference to each (\$a, the array, the hash), so that the
    string reads and assigns them (p5_evalstr_wrap, lib/p5/p5eval.c) */
+static int p5_evalstr_seen; /* an eval STRING may call any sub of the file: p5_predeclare hoists them all */
 static PN p5_evalstr_ast(Potion *P, long lineno, PN line, PN e) {
+  if (p5_parse_depth <= 1) p5_evalstr_seen = 1;
   PN idx = potion_send(P->lobby, PN_STR("p5hhsnap")), msg, refs = PN_TUP0(), args;
   char names[4096];
   int i, j, nn = 0, cnt = 0;
@@ -4072,11 +4074,51 @@ static PN p5_predeclare(Potion *P, PN stmts) {
   if (p5_parse_depth <= 1 && PN_IS_TUPLE(stmts)) stmts = p5_closure_globals(P, stmts);
   /* not for a required file: its subs are spliced into a BEGIN block, and
    * hoisting there breaks compiled (.tc) programs (not root-caused) */
-  if (p5_parse_depth > 1 || !PN_IS_TUPLE(stmts) || !p5_has_forward_ref(P, stmts)) return stmts;
+  if (p5_parse_depth > 1 || !PN_IS_TUPLE(stmts)) return stmts;
+  int fwd = p5_has_forward_ref(P, stmts), vn = 0;
+  PN vnames[256];
+  if (!fwd && !p5_evalstr_seen) return stmts;
+  if (!fwd) { /* hoisted only for eval STRING: not a sub that uses a variable of the file (a fresh `my $x` later would not be its $x) */
+    for (i = 0; i < (long)PN_TUPLE_LEN(stmts) && vn < 256; i++) { /* the variables the file assigns (its lexicals and package variables) */
+      PN st = PN_TUPLE_AT(stmts, i), nm;
+      if (p5_is_subdef(P, st)) continue;
+      if (PN_IS_PTR(st) && PN_VTYPE(st) == PN_TSOURCE && PN_PART(st) == AST_BLOCK) vn = p5_block_names(st, vnames, vn, 256);
+      else if (PN_IS_PTR(st) && PN_VTYPE(st) == PN_TSOURCE && PN_PART(st) == AST_EXPR && PN_IS_TUPLE(PN_S(st, 0))) {
+        for (k = 0; k < (long)PN_TUPLE_LEN(PN_S(st, 0)) && vn < 256; k++) if ((nm = p5_assign_name(PN_TUPLE_AT(PN_S(st, 0), k))) != PN_NIL) vnames[vn++] = nm;
+      } else if ((nm = p5_assign_name(st)) != PN_NIL) vnames[vn++] = nm;
+    }
+    if (vn >= 256) return stmts;
+    { /* only the subs move to the front: no predeclared names (they would make @a / %h nil). A sub that calls a sub
+         which stays (it uses a variable) stays too: until no more stay */
+      PN front = PN_TUP0(), back = PN_TUP0();
+      char stay[4096];
+      long n = PN_TUPLE_LEN(stmts), changed = 1;
+      if (n > 4096) return stmts;
+      for (i = 0; i < n; i++) {
+        PN st = PN_TUPLE_AT(stmts, i);
+        int uses = 0;
+        if (p5_is_subdef(P, st)) for (k = 0; k < vn && !uses; k++) uses = p5_proto_mentions(st, vnames[k]);
+        stay[i] = !p5_is_subdef(P, st) || uses;
+      }
+      while (changed) {
+        changed = 0;
+        for (i = 0; i < n; i++) {
+          if (stay[i]) continue;
+          for (j = 0; j < n && !stay[i]; j++)
+            if (j != i && stay[j] && p5_is_subdef(P, PN_TUPLE_AT(stmts, j)) && p5_proto_mentions(PN_TUPLE_AT(stmts, i), p5_assign_name(PN_TUPLE_AT(stmts, j))))
+              { stay[i] = 1; changed = 1; }
+        }
+      }
+      for (i = 0; i < n; i++) { PN st = PN_TUPLE_AT(stmts, i); if (!stay[i]) front = PN_PUSH(front, st); else back = PN_PUSH(back, st); }
+      for (i = 0; i < (long)PN_TUPLE_LEN(back); i++) front = PN_PUSH(front, PN_TUPLE_AT(back, i));
+      return front;
+    }
+  }
   for (i = 0; i < (long)PN_TUPLE_LEN(stmts); i++) {
     PN st = PN_TUPLE_AT(stmts, i), names[64];
-    int nn = 0;
-    if (p5_is_subdef(P, st)) { subs = PN_PUSH(subs, st); }
+    int nn = 0, uses = 0;
+    if (!fwd && p5_is_subdef(P, st)) for (k = 0; k < vn && !uses; k++) uses = p5_proto_mentions(st, vnames[k]);
+    if (p5_is_subdef(P, st) && !uses) { subs = PN_PUSH(subs, st); }
     else rest = PN_PUSH(rest, st);
     if (PN_IS_PTR(st) && PN_PART(st) == AST_EXPR && PN_IS_TUPLE(PN_S(st, 0))) { /* my ($a,$b) = ... */
       for (k = 0; k < (long)PN_TUPLE_LEN(PN_S(st, 0)) && nn < 64; k++) {

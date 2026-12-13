@@ -408,3 +408,4 @@ require mro;
 { my $bsr = bsfunc(3); print "$bsr\n"; { package BSPkg; sub main::bsfunc { return $_[0] * 2 . __PACKAGE__ } } }   #=> 6BSPkg
 { package MD; sub d { "MD::d" } package MB; sub d { "MB::d" } package main; @MA::ISA = ("MB", "MD"); my @md = (MA->d); delete $MB::{d}; push @md, MA->d, (exists $MB::{d} ? 1 : 0), (exists $MD::{d} ? 1 : 0); sub MB::e { "e" } undef &MB::e; push @md, (defined(&MB::e) ? 1 : 0), scalar((eval { MB->e }, ($@ =~ /^Undefined subroutine &MB::e called/))); { local *MD::d; push @md, eval { MA->d } || "nope"; } push @md, MA->d; print "@md\n"; }   #=> MB::d MD::d 0 1 0 1 nope MD::d
 { my $sax; my $sar = substr($sax = "ab", 0, 0, "XY"); substr(my $sbx = "ab", 1, 0, "Q") if 0; print "$sax [$sar]\n"; }   #=> XYab []
+{ my $evh = eval q{ evhoisted(2) }; print "$evh\n"; } sub evhoisted { $_[0] * 3 }   #=> 6
