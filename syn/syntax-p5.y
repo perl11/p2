@@ -6518,7 +6518,9 @@ static const struct { const char *rel, *src; } p5_builtin_mods[] = {
     "package POSIX;\n"
     "our @EXPORT_OK = qw(floor ceil fmod pow strtol INT_MAX INT_MIN UINT_MAX LONG_MAX LONG_MIN DBL_MAX DBL_MIN FLT_MAX EXIT_SUCCESS EXIT_FAILURE isatty\n"
     "  setlocale LC_ALL LC_CTYPE LC_NUMERIC LC_COLLATE LC_MONETARY LC_TIME LC_MESSAGES);\n"
-    "our @EXPORT = @EXPORT_OK;\n"
+    "our @EXPORT = qw(floor ceil fmod pow strtol INT_MAX INT_MIN UINT_MAX LONG_MAX LONG_MIN DBL_MAX DBL_MIN FLT_MAX EXIT_SUCCESS EXIT_FAILURE isatty\n"
+    "  setlocale LC_ALL LC_CTYPE LC_NUMERIC LC_COLLATE LC_MONETARY LC_TIME LC_MESSAGES);\n"
+
     "our %EXPORT_TAGS = (locale_h => [qw(setlocale LC_ALL LC_CTYPE LC_NUMERIC LC_COLLATE LC_MONETARY LC_TIME LC_MESSAGES)],\n"
     "  math_h => [qw(floor ceil fmod pow)], limits_h => [qw(INT_MAX INT_MIN UINT_MAX LONG_MAX LONG_MIN)], float_h => [qw(DBL_MAX DBL_MIN FLT_MAX)],\n"
     "  stdlib_h => [qw(EXIT_SUCCESS EXIT_FAILURE strtol)]);\n"
@@ -6682,6 +6684,10 @@ static PN p5_use_module(Potion *P, long lineno, PN line, PN name, const char *lt
       src[sz] = 0;
     }
     p5_note_args(P); /* the module's subs may read @_ and get called from anywhere */
+    if (import && ll == 0) { /* use Module;: the default exports, @EXPORT = qw(..) of its source (p5_note_imports) */
+      const char *ex = strstr(src, "@EXPORT = qw(");
+      if (ex) { const char *b = ex + 13, *e = strchr(b, ')'); if (e) p5_note_imports(b, e - b); }
+    }
     p5_xs_preload(P, src, mod);
     { int outer = p5_soft_parse;
       p5_soft_parse = p5_parse_depth + 1;

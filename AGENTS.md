@@ -595,7 +595,7 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   (`p5_prescan_use_xs`: block subs `first { } LIST` and prototypes), and the words of the import list are noted
   (`p5_note_imports`) so that a call with list arguments (`sum(1..4)`, `max(@a)`) spreads them through p5callv with the
   sub from the registry (p5subref: an imported sub is a lobby method, its bare message would call it without arguments).
-  Open: `use Module;` without a list does not note @EXPORT names (spread calls of those pass one list argument).
+  `use Module;` notes the words of its `@EXPORT = qw(..)` (only that literal form).
 - **p5 natives live in `lib/p5/` (libp5.so), not in core/**: `p5file.c`
   (open/close/eof/binmode/readline/print/say FH on top of PNFile; read buffers in a
   side table by fd), `p5table.c` (@_, a..b, map/grep/sort), `p5string.c`

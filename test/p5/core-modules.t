@@ -25,3 +25,4 @@ print Dumper({ a => 1, b => [1, 'x'] });
 use POSIX qw(locale_h);
 print defined(setlocale(LC_ALL)) ? "locale" : "-", " ", LC_ALL == LC_ALL() ? "c" : "-", "\n"; #=> locale c
 sub zz { "Z" } *{"main::yy"} = \&zz; print yy(1), yy(), "\n"; #=> ZZ
+$Data::Dumper::Indent = 0; my @dl = (1, [2]); print Dumper(@dl), "\n"; #=> $VAR1 = 1;$VAR2 = [2];
