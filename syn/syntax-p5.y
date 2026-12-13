@@ -584,7 +584,7 @@ static PN p5_expand_constants(Potion *P, PN code) {
         }
     }
     if (!in_pod && e - k > 12 && !strncmp(in + k, "use constant", 12) && (in[k + 12] == ' ' || in[k + 12] == '\t' || in[k + 12] == '{')) {
-      long b = k + 12, send, na, nb, vs;
+      long b = k + 12, send, na, nb;
       long nl = 0, q;
       P5Text rep = {0, 0, 0};
       int ok = 1;
@@ -3461,7 +3461,8 @@ static void p5_viv_begin(Potion *P, const char *fn) {
   p5_subnest_save(P);
   p5_pkg_save(); p5_hh_save(P, 1);
   if (!(fn && fn[0] == '<' && strcmp(fn, "<eval>") && strcmp(fn, "<stdin>"))) p5_pkg[0] = 0; /* a file starts in main; the code of
-                                                    (?{ }), "@{[ ]}" and s///e is in the package of its place */ if (p5_viv_depth < 16) { p5_viv_subs[p5_viv_depth] = p5_sub_defs; p5_viv_base[p5_viv_depth++] = p5_viv_n; } }
+                                                    (?{ }), "@{[ ]}" and s///e is in the package of its place */
+  if (p5_viv_depth < 16) { p5_viv_subs[p5_viv_depth] = p5_sub_defs; p5_viv_base[p5_viv_depth++] = p5_viv_n; } }
 /* `%h = {}` / `@a = ()` statements for the containers first mentioned by an element assignment
  * in this parse, in front of the program */
 static int p5_parse_depth;
@@ -8074,7 +8075,7 @@ static PN p5_alias_stmt(Potion *P, long lineno, PN stmt) {
           potion_source(P, AST_EXPR, PN_TUP(inner), PN_NIL, PN_NIL, lineno, line)),
           potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_LIST, targets, PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line)),
           PN_NIL, PN_NIL, lineno, line));
-      PN_SRC(m)->a[2] = PN_NIL;
+      PN_SRC(m)->a[2] = NULL;
       PN_TOUCH(m);
     }
   }

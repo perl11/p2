@@ -69,7 +69,7 @@ PN potion_str(Potion *P, const char *str) {
   return val;
 }
 
-PN potion_str2(Potion *P, char *str, size_t len) {
+PN potion_str2(Potion *P, const char *str, size_t len) {
   PN exist = PN_NIL;
   char *tmp = NULL;
   vPN(String) s;
@@ -94,7 +94,7 @@ PN potion_str2(Potion *P, char *str, size_t len) {
   return exist;
 }
 
-PN potion_strcat(Potion *P, char *str, char *str2) {
+PN potion_strcat(Potion *P, const char *str, const char *str2) {
   PN exist = PN_NIL;
   int len = strlen(str);
   int len2 = strlen(str2);
