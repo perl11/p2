@@ -783,6 +783,30 @@ static PN p5_slicedel(Potion *P, PN cl, PN self, PN cont) {
 static PN p5_lastel(Potion *P, PN cl, PN self) { return PN_IS_TUPLE(self) && PN_TUPLE_LEN(self) ? PN_TUPLE_AT(self, PN_TUPLE_LEN(self) - 1) : PN_NIL; }
 /* ($u) = LIST / my ($u) = f(): the first element of a list result, the value itself otherwise (perl);
  * a lobby function, not a tuple method: the value may be any type */
+/* @_ aliasing for the subs that write $_[N] (perl: the elements of @_ are the caller's variables). A statement of a
+   sub that assigns $_[N] publishes the sub's @_ (p5argpub), a call site of such a sub (the parser knows them from a
+   text pre-scan, p5_alias_scan) saves the publication of its surroundings (p5argsave), calls, and copies the
+   elements of the callee's @_ back into its variable arguments (p5argwb: a \$x reference, or (@_, N) for an argument
+   $_[N] of the caller, which then publishes its own @_ for its caller). */
+static PN p5_lastargs = PN_NIL;
+static PN p5_argpub(Potion *P, PN cl, PN self, PN v, PN args) { p5_lastargs = args; return v; }
+static PN p5_argsave(Potion *P, PN cl, PN self) { PN old = p5_lastargs; p5_lastargs = PN_NIL; return old; }
+static PN p5_argwb(Potion *P, PN cl, PN self, PN saved, PN result, PN targets) {
+  PN args = p5_lastargs, pub = saved;
+  PN_SIZE i;
+  if (PN_IS_TUPLE(args) && PN_IS_TUPLE(targets))
+    for (i = 0; i < PN_TUPLE_LEN(targets) && i < PN_TUPLE_LEN(args); i++) {
+      PN t = PN_TUPLE_AT(targets, i), v = PN_TUPLE_AT(args, i);
+      if (PN_IS_TUPLE(t) && PN_TUPLE_LEN(t) == 2 && PN_IS_TUPLE(PN_TUPLE_AT(t, 0)) && PN_IS_INT(PN_TUPLE_AT(t, 1))) {
+        PN a = PN_TUPLE_AT(t, 0);
+        long k = PN_INT(PN_TUPLE_AT(t, 1));
+        if (k >= 0 && k < (long)PN_TUPLE_LEN(a)) { ((struct PNTuple *)potion_fwd(a))->set[k] = v; PN_TOUCH(a); pub = a; }
+      } else if (PN_IS_PTR(t) && PN_TYPE(t) != PN_TTUPLE && t != PN_NIL)
+        potion_send(t, PN_STR("p5assign"), v);
+    }
+  p5_lastargs = pub;
+  return result;
+}
 static PN p5_firstel(Potion *P, PN cl, PN self, PN v) { return PN_IS_TUPLE(v) && PN_TUPLE_LEN(v) ? PN_TUPLE_AT(v, 0) : v; }
 /* @a = f(): the value of a sub call as a list (a scalar result is a one element list) */
 static PN p5_aslist(Potion *P, PN cl, PN self, PN v) {
@@ -1154,6 +1178,10 @@ void p5_table_init(Potion *P) {
   potion_method(tpl_vt, "p5refid", p5_aref, 0); /* \\@a: the array itself, but not spread as a call argument */
   potion_method(tpl_vt, "p5lastel", p5_lastel, 0);
   potion_method(P->lobby, "p5firstel", p5_firstel, "v=o");
+  potion_gc_root(P, &p5_lastargs);
+  potion_method(P->lobby, "p5argpub", p5_argpub, "v=o,a=o");
+  potion_method(P->lobby, "p5argsave", p5_argsave, 0);
+  potion_method(P->lobby, "p5argwb", p5_argwb, "s=o,r=o,t=o");
   potion_method(tpl_vt, "p5slicedel", p5_slicedel, "cont=o");
   potion_method(tpl_vt, "p5pushall", p5_pushall, "l=o");
   { PN tv[9] = { tpl_vt, PN_VTABLE(PN_TNIL), PN_VTABLE(PN_TNUMBER), PN_VTABLE(PN_TINTEGER), PN_VTABLE(PN_TDOUBLE), PN_VTABLE(PN_TSTRING), PN_VTABLE(PN_TOBJECT),

@@ -695,7 +695,12 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   (`p5_args` in `lib/p5/p5table.c`). More than 12 arguments only
   work through `p5callv` (spread calls, calls with > 12 items): the 12th hidden param then holds the
   tuple `(PN_P5REST, a12, ...)` that `p5args` unpacks; plain JIT call sites still drop them.
-  `&f;` passes the current `@_`. `@_` aliasing (`$_[0] = 1` writing back) is not implemented;
+  `&f;` passes the current `@_`. `@_` is a local of each sub (`p5_decl_mark` on the prologue; `@_` is never vivified at
+  the file level). `@_` aliasing is done only for the subs a text pre-scan finds (`p5_alias_scan`: a body that assigns
+  `$_[N]`, or passes `$_[N]` to such a sub): their `$_[N] = v` statements publish `@_` (`p5argpub`), and their call sites
+  copy the elements back into plain scalar arguments and `$_[N]` arguments (`p5_alias_stmt`, `p5argsave`/`p5argwb` in
+  lib/p5/p5table.c). Open: array elements and arguments after a list argument, `$_` / `$_[N]` modified by `s///` through
+  `for (@_)`, calls through code refs or methods, a sub the pre-scan does not see (eval STRING, another file);
   `sub f(@r)` still binds only one scalar. A plain array operand of `+ - * / % . == < > <=>` and
   the rhs of a scalar assignment is its length (`p5_cond`/`P5N`); `cmp`/`lt..` keep the tuple, a
   `return @a` has no call context (`wantarray` is missing), so `my $n = f()` gets the list. The x86-64 JIT pads every call site with the sentinel up to
@@ -1479,11 +1484,8 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   the parser knows them while the program is parsed: `p5_prescan_subs` boots every `use Uppercase::Module` that calls
   XSLoader (`p5_prescan_use_xs`), notes the `$` prototypes of its XSUBs and of the `sub NAME ($)` of its .pm, also under
   the unqualified exported name (`NFC $x eq $y` is `NFC($x) eq $y`; Unicode::Normalize t/proto.t, test/xs/xstest.t).
-  Open from Unicode::Normalize (tested out of tree, copy ~/Perl/Unicode-Normalize, `p2 -Iblib/lib -Iblib/arch t/X.t`; -Mblib does
-  not set @INC in p2): an XSUB that rewrites its argument in place (`NFC_partial($unproc)` leaves the unprocessed rest in
-  the caller's lexical: partial1.t/partial2.t) does not write a lexical scalar back; `chr(0x3FFFFFFF)` (6 byte extended UTF-8)
-  is a byte string for `length`/`split` (illegal.t 102-111); a trailing `undef` argument is dropped from a call of a
-  `sub ok($;$)` (`ok(prototype \&f, undef)`, proto.t 43).
+  Unicode::Normalize (out of tree, a copy of ~/Perl/Unicode-Normalize built with p2xs, `p2 -Iblib/lib -Iblib/arch t/X.t`;
+  -Mblib does not set @INC in p2) passes all its tests.
   Open: more than 12 arguments only through p5callv (method calls, code refs, qualified calls of XSUBs known at parse time),
   a JIT call site compiled before any XS module was known pads with nil (8 slots, a trailing undef counts as missing);
   arguments are copies (modifying `ST(i)` writes back only for array/hash elements, globals and scalar references; growing
