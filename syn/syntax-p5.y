@@ -9865,7 +9865,7 @@ assigndecl0 =
             PN call = PN_AST(EXPR, PN_PUSH(PN_TUP(fm != r ? fm : p5_flatten1(P, r)), m));
             $$ = p5_hash_store(P, G->lineno, P->line, l, call) }
       | MY? l:hashvar assign e:eqs      # %h = @_ / %h = f(): the list's pairs
-          { $$ = p5_hash_store(P, G->lineno, P->line, l, PN_AST(EXPR, PN_PUSH(PN_TUPIF(e), PN_AST(MSG, PN_STR("p5table"))))) }
+          { $$ = p5_hash_store(P, G->lineno, P->line, l, PN_AST(EXPR, PN_PUSH(PN_TUPIF(p5_listctx(P, e)), PN_AST(MSG, PN_STR("p5table"))))) }   # %h = $s =~ /(\w)=(\d)/g: list context
       | MY t:name l:list assign r:list    # typed lists
           { PN s1 = PN_TUP0(); PN_TUPLE_EACH(PN_S(l,0), i, v, {
             PN_SRC(v)->a[2] = PN_SRC(t); PN_TOUCH(v);
