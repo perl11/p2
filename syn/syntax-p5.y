@@ -2892,6 +2892,9 @@ static PN p5_vn(Potion *P, const char *sigil, PN name) {
           snprintf(p5_lex_alias[k], sizeof p5_lex_alias[0], "%s\002%d", p5_lex_names[k], ++p5_lex_aliasn);
           break;
         }
+      if (!p5_lex_alias[k][0] && sigil[0] == '$' && (nm[0] == 'a' || nm[0] == 'b') && !nm[1]) /* my $a / my $b: a variable of its
+           scope only, after it $a and $b are the sort variables again (a sub local named $a would be captured by a sort block) */
+        snprintf(p5_lex_alias[k], sizeof p5_lex_alias[0], "%s\002%d", p5_lex_names[k], ++p5_lex_aliasn);
       p5_lex_pend[k] = in_my != 3; /* for my $x: visible in the body at once */
       p5_lex_depth[p5_lex_n++] = dep;
     } else k = li;
@@ -7234,7 +7237,7 @@ modifiers_done:
                   potion_source(P, AST_VALUE, PN_STRN(literal + 1 + start, i - start), PN_NIL, PN_NIL, lineno, P->line));
           nm[k] = 0;
           acc = p5_cat2(P, lineno, P->line, acc,
-                  potion_source(P, AST_MSG, PN_STRCAT("$", nm), PN_NIL, PN_NIL, lineno, P->line));
+                  potion_source(P, AST_MSG, p5_vn(P, "$", PN_STR(nm)), PN_NIL, PN_NIL, lineno, P->line)); /* p5_vn: a shadowing `my $x` of a block, our $x */
           start = j; i = j - 1;
         }
       }
