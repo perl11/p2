@@ -1167,9 +1167,9 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   postfix `$s++` keeps the `AST_INC` node and `case AST_INC:` in `core/compile.c`
   calls `p5inc` on the old value for the +1 delta only (gated to non-p6: the mode
   test must NOT look at the exec bits, `MODE_P2` 0x11 aliases `EXEC_JIT`). `+`/`-`
-  are never magic (`"az" + 1` = 1). Test: `test/p5/magic-inc.t`. Still numeric (open):
-  element forms `$h{k}++`/`$a[i]++`/`$#a++` (the old-value capture the AST can't
-  express on the `p5_elem_store` path), the REPL sess-var path (`p5_sess_var`), and
+  are never magic (`"az" + 1` = 1). Test: `test/p5/magic-inc.t`. Element forms `$h{k}++` / `++$a[i]` / `$r->{k}++`
+  use the magic too (`p5_elem_incdec`: the postfix old value lives in a temporary `$__eincN`,
+  undef gives 0). Still numeric (open): `$#a++`, the REPL sess-var path (`p5_sess_var`), and
   the `${EXPR}++`/`dscalar` forms. The numeric fallback inherits p2's separate
   pre-existing `"0x…"…` hex-numify gap (`"0x1F"++` = 32 here, 1 in perl).
 - **String bitwise `&`/`|`/`^`** (`p5_strbit` in `lib/p5/p5number.c`, the

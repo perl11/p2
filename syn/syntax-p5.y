@@ -3272,8 +3272,29 @@ static PN p5_elem_store(Potion *P, long lineno, PN line, PN e, PN value) {
   return potion_source(P, AST_EXPR, PN_PUSH(stmts, p5_elem_store1(P, lineno, line, e, value)), PN_NIL, PN_NIL, lineno, line);
 }
 /* E++ / E-- / ++E / --E on an element: E = E +/- 1 (a postfix yields the old value) */
+static int p5_einc_n;
 static PN p5_elem_incdec(Potion *P, long lineno, PN line, PN e, int delta, int prefix) {
   PN one = potion_source(P, AST_VALUE, PN_NUM(1), PN_NIL, PN_NIL, lineno, line);
+  if (delta > 0) { /* $h{k}++ / ++$a[0]: the p5inc magic ("az" -> "ba"); postfix: the old value (undef is 0) from a temporary */
+    PN inc, st;
+    if (prefix) {
+      inc = potion_source(P, AST_EXPR, PN_PUSH(PN_TUP(e), potion_source(P, AST_MSG, PN_STR("p5inc"), PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
+      st = PN_PART(e) == AST_MSG ? potion_source(P, AST_ASSIGN, e, inc, PN_NIL, lineno, line) : p5_elem_store(P, lineno, line, e, inc);
+      return potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_BLOCK, PN_PUSH(PN_TUP(st), e), PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
+    } else {
+      char nm[32];
+      PN tmp, asg;
+      snprintf(nm, sizeof nm, "$__einc%d", ++p5_einc_n);
+      tmp = potion_source(P, AST_MSG, PN_STRN(nm, strlen(nm)), PN_NIL, PN_NIL, lineno, line);
+      asg = potion_source(P, AST_ASSIGN, tmp, e, PN_NIL, lineno, line);
+      inc = potion_source(P, AST_EXPR, PN_PUSH(PN_TUP(potion_source(P, AST_MSG, PN_STRN(nm, strlen(nm)), PN_NIL, PN_NIL, lineno, line)),
+              potion_source(P, AST_MSG, PN_STR("p5inc"), PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
+      st = PN_PART(e) == AST_MSG ? potion_source(P, AST_ASSIGN, e, inc, PN_NIL, lineno, line) : p5_elem_store(P, lineno, line, e, inc);
+      return potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_BLOCK, PN_PUSH(PN_PUSH(PN_TUP(asg), st),
+               p5_defor(P, lineno, line, potion_source(P, AST_MSG, PN_STRN(nm, strlen(nm)), PN_NIL, PN_NIL, lineno, line),
+                        potion_source(P, AST_VALUE, PN_ZERO, PN_NIL, PN_NIL, lineno, line))), PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
+    }
+  }
   PN val = potion_source(P, delta > 0 ? AST_PLUS : AST_MINUS, e, one, PN_NIL, lineno, line);
   PN st = PN_PART(e) == AST_MSG ? potion_source(P, AST_ASSIGN, e, val, PN_NIL, lineno, line) : p5_elem_store(P, lineno, line, e, val);
   /* the store has no useful value: (st && 0) || value, the value read after the store */
