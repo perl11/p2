@@ -2532,7 +2532,9 @@ static void p5_note_proto(const char *pkg, const char *name, long len, const cha
   strcpy(p5_proto_names[p5_protos_n], q);
   strcpy(p5_protos[p5_protos_n++], o);
 }
-static void p5_prescan_subs(const char *src, long n) {
+static void p5_prescan_use_xs(Potion *P, const char *mod);
+static int p5_prescan_busy;
+static void p5_prescan_subs(Potion *P, const char *src, long n) {
   char pkg[64];
   long i = 0;
   pkg[0] = 0;
@@ -2542,6 +2544,14 @@ static void p5_prescan_subs(const char *src, long n) {
     while (e < n && src[e] != '\n') e++;
     k = i;
     while (k < e && (src[k] == ' ' || src[k] == '\t')) k++;
+    if (e - k > 6 && !p5_prescan_busy && !strncmp(src + k, "use", 3) && (src[k + 3] == ' ' || src[k + 3] == '\t')) { /* use Module: an XS module is booted now, so its prototypes are known while the program is parsed */
+      long b = k + 4, f;
+      char mn[96];
+      while (b < e && (src[b] == ' ' || src[b] == '\t')) b++;
+      f = b;
+      while (f < e && (isalnum((unsigned char)src[f]) || src[f] == '_' || src[f] == ':')) f++;
+      if (f > b && f - b < (long)sizeof mn && isupper((unsigned char)src[b])) { memcpy(mn, src + b, f - b); mn[f - b] = 0; p5_prescan_use_xs(P, mn); }
+    }
     if (e - k > 8 && !strncmp(src + k, "package", 7) && (src[k + 7] == ' ' || src[k + 7] == '\t')) pk = 8;
     else if (e - k > 4 && !strncmp(src + k, "sub", 3) && (src[k + 3] == ' ' || src[k + 3] == '\t')) pk = 4;
     if (pk) {
@@ -5273,6 +5283,15 @@ static PN p5_return_items(Potion *P, long lineno, PN line, PN items) {
     if (PN_IS_PTR(w) && PN_VTYPE(w) == PN_TSOURCE && PN_PART(w) == AST_LIST && PN_IS_TUPLE(PN_S(w, 0)) && PN_TUPLE_LEN(PN_S(w, 0)) >= 2)
       return p5_return_items(P, lineno, line, PN_S(w, 0)); /* return (@a, @b): the items of the list are flattened */
     if (p5_listret_branches(P, lineno, line, arg)) return PN_TUP(arg); /* return C ? do { .. } : do { .. } */
+    { /* return unpack(..): all the values (a list result; in scalar context the last one, which is the only one for a single value template) */
+      PN um = w;
+      if (PN_IS_PTR(um) && PN_VTYPE(um) == PN_TSOURCE && PN_PART(um) == AST_EXPR && PN_IS_TUPLE(PN_S(um, 0)) && PN_TUPLE_LEN(PN_S(um, 0)) >= 1)
+        um = PN_TUPLE_AT(PN_S(um, 0), PN_TUPLE_LEN(PN_S(um, 0)) - 1);
+      if (PN_IS_PTR(um) && PN_VTYPE(um) == PN_TSOURCE && PN_PART(um) == AST_MSG && PN_IS_STR(PN_S(um, 0)) && !strcmp(PN_STR_PTR(PN_S(um, 0)), "p5unpack")) {
+        p5_listctx(P, arg);
+        return PN_TUP(p5_listret_wrap(P, lineno, line, arg, 1));
+      }
+    }
     return PN_TUP(p5_arrayish(P, arg) || p5_do_arrayish(P, arg) ? p5_listret_wrap(P, lineno, line, arg, p5_is_listlit(P, arg)) : arg);
   }
   { PN k = p5_listret_k(P, lineno, line, items); /* decided before the do blocks below are changed */
@@ -5863,12 +5882,22 @@ static int p5_is_xsname(const char *name, long len) {
   for (i = 0; i < p5_xsnames_n; i++) if (!strncmp(p5_xsnames[i], name, len) && p5_xsnames[i][len] == 0) return 1;
   return 0;
 }
-static void p5_xs_note(PN names) {
+static void p5_xs_note(Potion *P, PN names) {
   PN_SIZE i;
   for (i = 0; PN_IS_TUPLE(names) && i < PN_TUPLE_LEN(names); i++) {
     PN nm = PN_TUPLE_AT(names, i);
     long len = PN_STR_LEN(nm);
     p5_note_subc(PN_STR_PTR(nm), len);
+    { /* an XSUB prototype with a $ slot (NFC $x eq $y is NFC($x) eq $y): noted like `sub NAME ($)`, also under the unqualified name the module exports */
+      PN tab = potion_send(P->lobby, PN_STR("%P5::PROTO")), pr = PN_IS_TABLE(tab) ? potion_table_at(P, PN_NIL, tab, nm) : PN_NIL;
+      if (PN_IS_STR(pr)) {
+        const char *q = PN_STR_PTR(nm), *u = strrchr(q, ':');
+        char pb[16];
+        snprintf(pb, sizeof pb, "%s", PN_STR_PTR(pr));
+        p5_note_proto("", q, len, pb, (long)strlen(pb));
+        if (u) { u++; p5_note_proto("", u, (long)strlen(u), pb, (long)strlen(pb)); }
+      }
+    }
     if (len < 96 && p5_xsnames_n < 1024 && !p5_is_xsname(PN_STR_PTR(nm), len)) {
       memcpy(p5_xsnames[p5_xsnames_n], PN_STR_PTR(nm), len);
       p5_xsnames[p5_xsnames_n++][len] = 0;
@@ -5879,7 +5908,7 @@ static void p5_xs_preload(Potion *P, const char *src, const char *mod) {
   const char *p = src;
   if (!strstr(src, "XSLoader") && !strstr(src, "bootstrap")) return;
   p5_note_args(P);
-  p5_xs_note(potion_send(P->lobby, PN_STR("p5xsload"), potion_str(P, mod), PN_TRUE));
+  p5_xs_note(P, potion_send(P->lobby, PN_STR("p5xsload"), potion_str(P, mod), PN_TRUE));
   while ((p = strstr(p, "XSLoader::load"))) { /* XSLoader::load('Other::Module', ...) */
     char other[96];
     size_t n = 0;
@@ -5890,8 +5919,45 @@ static void p5_xs_preload(Potion *P, const char *src, const char *mod) {
     while (n < sizeof other - 1 && (isalnum((unsigned char)*p) || *p == '_' || *p == ':')) other[n++] = *p++;
     other[n] = 0;
     if (!n || !strcmp(other, mod)) continue;
-    p5_xs_note(potion_send(P->lobby, PN_STR("p5xsload"), potion_str(P, other), PN_TRUE));
+    p5_xs_note(P, potion_send(P->lobby, PN_STR("p5xsload"), potion_str(P, other), PN_TRUE));
   }
+}
+/* the prescan of a module's source does not look for its own use lines (pod examples) */
+static void p5_prescan_use_xs(Potion *P, const char *mod) {
+  char rel[128], *path, *src;
+  const char *s;
+  char *d;
+  FILE *fp;
+  long sz;
+  for (s = mod, d = rel; *s && d < rel + sizeof rel - 4; s++) {
+    if (s[0] == ':' && s[1] == ':') { *d++ = '/'; s++; } else *d++ = *s;
+  }
+  strcpy(d, ".pm");
+  path = potion_find_require(P, rel);
+  if (!path) return;
+  fp = fopen(path, "rb");
+  free(path);
+  if (!fp) return;
+  fseek(fp, 0, SEEK_END); sz = ftell(fp); fseek(fp, 0, SEEK_SET);
+  src = malloc(sz + 1);
+  if (src && fread(src, 1, sz, fp) == (size_t)sz) {
+    src[sz] = 0;
+    if (strstr(src, "XSLoader") || strstr(src, "bootstrap")) {
+      int i, n0 = p5_protos_n, ml = (int)strlen(mod);
+      p5_xs_preload(P, src, mod);
+      p5_prescan_busy++;
+      p5_prescan_subs(P, src, sz); /* the prototypes of the module's perl subs (sub FCD ($) {..}), also under the names it exports */
+      p5_prescan_busy--;
+      for (i = n0; i < p5_protos_n; i++)
+        if (!strncmp(p5_proto_names[i], mod, ml) && p5_proto_names[i][ml] == ':' && p5_proto_names[i][ml + 1] == ':' && !strchr(p5_proto_names[i] + ml + 2, ':')) {
+          char pb[16];
+          snprintf(pb, sizeof pb, "%s", p5_protos[i]);
+          p5_note_proto("", p5_proto_names[i] + ml + 2, (long)strlen(p5_proto_names[i] + ml + 2), pb, (long)strlen(pb));
+        }
+    }
+  }
+  fclose(fp);
+  free(src);
 }
 /* \&name: the sub itself, from the registry (p5subref): a sub defined inside another sub (`*X::y = sub {..}`
  * assigns a local of that sub), an XSUB or a sub that is a lobby global (a bare message send would call it)
@@ -12002,7 +12068,7 @@ PN p2_parse(Potion *P, PN code, char *filename) {
   P->input = code;
   P->source = PN_NIL;
   P->pbuf = potion_asm_new(P);
-  p5_prescan_subs(PN_STR_PTR(code), PN_STR_LEN(code));
+  p5_prescan_subs(P, PN_STR_PTR(code), PN_STR_LEN(code));
   /* a required file or eval string parses while the actions of the outer parse run: the flags of the outer source come back after it */
   int old_ofs = p5_ofs_used, old_want = p5_want_used, old_caller = p5_caller_used, old_isadyn = p5_isa_dyn, old_pos = p5_pos_used, old_lsep = p5_lsep_used;
   int old_repl = p5_repl, old_in_my = p5_in_my, old_rdecl_n = p5_rdecl_n, old_goto = p5_goto_used; long old_cursub_line = p5_cursub_line;

@@ -1613,6 +1613,10 @@ typedef size_t MEM_SIZE;
 #define UTF8_IS_CONTINUATION(c) (((U8)(c) & 0xC0) == 0x80)
 #define UTF8_IS_DOWNGRADEABLE_START(c) (((U8)(c) & 0xFE) == 0xC2)
 #define UTF8SKIP(s)    p2xs_utf8skip((const U8 *)(s))
+#define STDCHAR        char
+#define boolSV(b)      ((b) ? &PL_sv_yes : &PL_sv_no)
+/* perl's utf8_hop: move OFF characters (negative: backwards), no bounds check */
+#define utf8_hop(s, off) p2xs_utf8_hop((const U8 *)(s), (SSize_t)(off))
 #define UTF8_SKIP(s)   UTF8SKIP(s)
 #define UVCHR_SKIP(c)  p2xs_uvchr_skip((UV)(c))
 #define OFFUNISKIP(c)  UVCHR_SKIP(c)
@@ -2194,6 +2198,7 @@ Size_t p2xs_strlcat(char *, const char *, Size_t);
 char *p2xs_form(const char *, ...) __attribute__((format(printf, 1, 2)));
 char *p2xs_vform(const char *, va_list *);
 int p2xs_utf8skip(const U8 *);
+U8 *p2xs_utf8_hop(const U8 *, SSize_t);
 int p2xs_uvchr_skip(UV);
 UV p2xs_utf8_to_uvchr_buf(const U8 *, const U8 *, STRLEN *);
 U8 *p2xs_uvchr_to_utf8(U8 *, UV);

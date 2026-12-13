@@ -241,3 +241,28 @@ incr(self, by = 1)
 	RETVAL = (self->count += by);
     OUTPUT:
 	RETVAL
+
+MODULE = XSTest		PACKAGE = XSTest
+
+int
+unary_len(s)
+	SV *s
+    PROTOTYPE: $
+    CODE:
+	RETVAL = (int)sv_len(s);
+    OUTPUT:
+	RETVAL
+
+SV *
+hop_back(s)
+	SV *s
+    PROTOTYPE: $
+    PREINIT:
+	STRLEN len;
+	U8 *p, *e;
+    CODE:
+	p = (U8 *)SvPVutf8(s, len);
+	e = p + len;
+	RETVAL = boolSV(utf8_hop(e, -1) == p + len - UTF8SKIP(utf8_hop(e, -1)));
+    OUTPUT:
+	RETVAL

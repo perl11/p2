@@ -768,8 +768,13 @@ bool p2xs_sv_utf8_decode(SV *sv) {
   return 1;
 }
 void p2xs_sv_utf8_encode(SV *sv) { p2xs_sv_utf8_upgrade(sv); sv->sv_flags &= ~SVf_UTF8; }
+U8 *p2xs_utf8_hop(const U8 *s, SSize_t off) {
+  if (off >= 0) { while (off--) s += p2xs_utf8skip(s); }
+  else { while (off++) { do { s--; } while (((*s) & 0xC0) == 0x80); } }
+  return (U8 *)s;
+}
 int p2xs_utf8skip(const U8 *s) { U8 c = *s; return c < 0xC0 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : c < 0xF8 ? 4 : c < 0xFC ? 5 : c < 0xFE ? 6 : 7; }
-int p2xs_uvchr_skip(UV c) { return c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : c < 0x200000 ? 4 : c < 0x4000000 ? 5 : 6; }
+int p2xs_uvchr_skip(UV c) { return c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : c < 0x200000 ? 4 : c < 0x4000000 ? 5 : c < 0x80000000UL ? 6 : 7; }
 UV p2xs_utf8_to_uvchr_buf(const U8 *s, const U8 *e, STRLEN *lp) {
   int n = p2xs_utf8skip(s), i;
   UV c;
@@ -787,8 +792,11 @@ U8 *p2xs_uvchr_to_utf8(U8 *d, UV c) {
   if (c < 0x80) { *d++ = (U8)c; return d; }
   if (c < 0x800) { *d++ = (U8)(0xC0 | (c >> 6)); *d++ = (U8)(0x80 | (c & 0x3F)); return d; }
   if (c < 0x10000) { *d++ = (U8)(0xE0 | (c >> 12)); *d++ = (U8)(0x80 | ((c >> 6) & 0x3F)); *d++ = (U8)(0x80 | (c & 0x3F)); return d; }
-  *d++ = (U8)(0xF0 | (c >> 18)); *d++ = (U8)(0x80 | ((c >> 12) & 0x3F));
-  *d++ = (U8)(0x80 | ((c >> 6) & 0x3F)); *d++ = (U8)(0x80 | (c & 0x3F));
+  if (c < 0x200000) { *d++ = (U8)(0xF0 | (c >> 18)); *d++ = (U8)(0x80 | ((c >> 12) & 0x3F)); *d++ = (U8)(0x80 | ((c >> 6) & 0x3F)); *d++ = (U8)(0x80 | (c & 0x3F)); return d; }
+  /* perl's extended UTF-8: 5 bytes up to 0x3FFFFFF, 6 up to 0x7FFFFFFF, then 0xFE + 6 continuation bytes */
+  if (c < 0x4000000) { *d++ = (U8)(0xF8 | (c >> 24)); *d++ = (U8)(0x80 | ((c >> 18) & 0x3F)); *d++ = (U8)(0x80 | ((c >> 12) & 0x3F)); *d++ = (U8)(0x80 | ((c >> 6) & 0x3F)); *d++ = (U8)(0x80 | (c & 0x3F)); return d; }
+  if (c < 0x80000000UL) { *d++ = (U8)(0xFC | (c >> 30)); *d++ = (U8)(0x80 | ((c >> 24) & 0x3F)); *d++ = (U8)(0x80 | ((c >> 18) & 0x3F)); *d++ = (U8)(0x80 | ((c >> 12) & 0x3F)); *d++ = (U8)(0x80 | ((c >> 6) & 0x3F)); *d++ = (U8)(0x80 | (c & 0x3F)); return d; }
+  *d++ = 0xFE; *d++ = (U8)(0x80 | ((c >> 30) & 0x3F)); *d++ = (U8)(0x80 | ((c >> 24) & 0x3F)); *d++ = (U8)(0x80 | ((c >> 18) & 0x3F)); *d++ = (U8)(0x80 | ((c >> 12) & 0x3F)); *d++ = (U8)(0x80 | ((c >> 6) & 0x3F)); *d++ = (U8)(0x80 | (c & 0x3F));
   return d;
 }
 STRLEN p2xs_utf8_length(const U8 *s, const U8 *e) {
@@ -1707,7 +1715,8 @@ CV *p2xs_newXS(const char *name, XSUBADDR_t f, const char *file, const char *pro
     clo = reg_get(cv->root);
     ((struct PNClosure *)potion_fwd(clo))->name = nm;
     PN_TOUCH(clo);
-    potion_send(P->lobby, potion_str(P, "p5defsub"), nm, reg_get(cv->root)); /* the registry: methods, \&name, imports */
+    if (proto) potion_send(P->lobby, potion_str(P, "p5defsub"), nm, reg_get(cv->root), potion_str(P, proto)); /* with the prototype: prototype(\&name), unary parsing */
+    else potion_send(P->lobby, potion_str(P, "p5defsub"), nm, reg_get(cv->root)); /* the registry: methods, \&name, imports */
     if (strchr(name, ':')) potion_define_global(P, potion_str(P, name), reg_get(cv->root)); /* Pkg::name(...) */
     if (p2xs_names != PN_NIL) p2xs_names = PN_PUSH(p2xs_names, potion_str(P, name));
   }

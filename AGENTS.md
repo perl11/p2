@@ -1475,6 +1475,15 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   no-op, `p5_soft_parse`), then `p5import(..)` (Exporter semantics, subs only, lib/p5/p5oo.c); a module whose source calls
   XSLoader::load is booted at parse time (`p5_xs_preload`) so its XSUB names are known: calls in the package are qualified,
   `\&Pkg::xsub` and >12 argument calls go through `p5subref` (an XSUB is a lobby global, its bare message would call it).
+  XSUB prototypes (`PROTOTYPE:`/`newXSproto`) are recorded in `%P5::PROTO` by `p2xs_newXS` (so `prototype(\&f)` works) and
+  the parser knows them while the program is parsed: `p5_prescan_subs` boots every `use Uppercase::Module` that calls
+  XSLoader (`p5_prescan_use_xs`), notes the `$` prototypes of its XSUBs and of the `sub NAME ($)` of its .pm, also under
+  the unqualified exported name (`NFC $x eq $y` is `NFC($x) eq $y`; Unicode::Normalize t/proto.t, test/xs/xstest.t).
+  Open from Unicode::Normalize (tested out of tree, copy ~/Perl/Unicode-Normalize, `p2 -Iblib/lib -Iblib/arch t/X.t`; -Mblib does
+  not set @INC in p2): an XSUB that rewrites its argument in place (`NFC_partial($unproc)` leaves the unprocessed rest in
+  the caller's lexical: partial1.t/partial2.t) does not write a lexical scalar back; `chr(0x3FFFFFFF)` (6 byte extended UTF-8)
+  is a byte string for `length`/`split` (illegal.t 102-111); a trailing `undef` argument is dropped from a call of a
+  `sub ok($;$)` (`ok(prototype \&f, undef)`, proto.t 43).
   Open: more than 12 arguments only through p5callv (method calls, code refs, qualified calls of XSUBs known at parse time),
   a JIT call site compiled before any XS module was known pads with nil (8 slots, a trailing undef counts as missing);
   arguments are copies (modifying `ST(i)` writes back only for array/hash elements, globals and scalar references; growing

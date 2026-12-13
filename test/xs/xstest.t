@@ -6,7 +6,7 @@ my $n = 0;
 sub is { my ($got, $want, $name) = @_; $n++;
   if (defined $got && defined $want && $got eq $want || !defined $got && !defined $want) { print "ok $n - $name\n" }
   else { print "not ok $n - $name\n# got '", (defined $got ? $got : 'undef'), "' want '", (defined $want ? $want : 'undef'), "'\n" } }
-print "1..33\n";
+print "1..37\n";
 
 is(sum(1, 2, 3), 6, "imported varargs XSUB");
 is(XSTest::sum(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15), 120, "more than 12 arguments");
@@ -54,3 +54,7 @@ is($c->incr(5), 16, "the C struct of the object is kept");
 my $c2 = XSTest::Counter->new;
 is($c2->incr, 1, "a second object");
 is($c->incr(0), 16, "objects are separate");
+is(prototype(\&XSTest::unary_len), '$', "an XSUB prototype is recorded");
+is((unary_len "abc" eq "abc") ? "t" : "f", "f", "a \$ prototype XSUB is a named unary operator: unary_len(\"abc\") eq \"abc\"");
+is((unary_len "abc" . "de") , 5, "the argument of a unary XSUB takes the operators above the comparison");
+is(hop_back("a\x{263a}") ? "yes" : "no", "yes", "utf8_hop steps back one character; boolSV");
