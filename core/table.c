@@ -942,7 +942,7 @@ PN potion_lobby_list(Potion *P, PN cl, PN self, PN size) {
 
 /// (LIST) x N: the list repeated N times
 PN potion_tuple_repeat(Potion *P, PN cl, PN self, PN count) {
-  long c = PN_IS_NUM(count) ? (long)PN_DBL(count) : PN_IS_STR(count) ? strtol(PN_STR_PTR(count), NULL, 10) : 0, i; /* (1, 2) x "2" */
+  long c = PN_IS_NUM(count) ? (long)PN_DBL(count) : PN_IS_STR(count) ? strtol(PN_STR_PTR(count), NULL, 10) : count == PN_TRUE ? 1 : 0, i; /* (1, 2) x "2", (1) x !!1 */
   PN_SIZE j, n = PN_TUPLE_LEN(self), k = 0;
   PN t;
   if (c <= 0 || n == 0) return PN_TUP0();
