@@ -1917,6 +1917,14 @@ static PN p5_listop(Potion *P, long lineno, PN line, const char *op, PN block, P
     if (PN_IS_PTR(it) && PN_VTYPE(it) == PN_TSOURCE && (PN_PART(it) == AST_VALUE ||
         (PN_PART(it) == AST_MSG && PN_S(it, 1) == PN_NIL && PN_IS_STR(PN_S(it, 0)) && PN_STR_PTR(PN_S(it, 0))[0] == '$')))
       lst = potion_source(P, AST_LIST, items, PN_NIL, PN_NIL, lineno, line);
+    else if (PN_IS_PTR(it) && PN_VTYPE(it) == PN_TSOURCE && PN_PART(it) == AST_MSG && PN_S(it, 1) != PN_NIL && PN_IS_STR(PN_S(it, 0)) &&
+             (PN_STR_PTR(PN_S(it, 0))[0] == '@' || PN_STR_PTR(PN_S(it, 0))[0] == '%') && PN_PART(PN_S(it, 1)) == AST_LIST)
+      lst = potion_source(P, AST_LIST, items, PN_NIL, PN_NIL, lineno, line); /* map {..} $a[0] / $h{k}: the element */
+    else if (PN_IS_PTR(it) && PN_VTYPE(it) == PN_TSOURCE && PN_PART(it) == AST_EXPR && PN_IS_TUPLE(PN_S(it, 0)) && PN_TUPLE_LEN(PN_S(it, 0)) >= 2) {
+      PN lm = PN_TUPLE_AT(PN_S(it, 0), PN_TUPLE_LEN(PN_S(it, 0)) - 1); /* map {..} (LIST)[0] / $a[0] / $h{k}: one element */
+      if (PN_IS_PTR(lm) && PN_VTYPE(lm) == PN_TSOURCE && PN_PART(lm) == AST_MSG && PN_IS_STR(PN_S(lm, 0)) && !strcmp(PN_STR_PTR(PN_S(lm, 0)), "at"))
+        lst = potion_source(P, AST_LIST, items, PN_NIL, PN_NIL, lineno, line);
+    }
   }
   if (p5_want_used && PN_IS_TUPLE(items)) { /* sort f(): the calls of the list are in list context (wantarray is 1) */
     PN_SIZE ci; int callish = 0;
@@ -10789,6 +10797,7 @@ expr = o:fhop - "STDERR" !utfw - l:listexprs
     | "chop" !utfw - '(' - e:elemlike - ')' -   { $$ = p5_chomp_elem(P, G->lineno, P->line, e, 0) }
     | "chop" !utfw - e:elemlike                 { $$ = p5_chomp_elem(P, G->lineno, P->line, e, 0) }
     | "chop" !utfw - '(' - l:listvar - ')' -   { $$ = p5_chop(P, G->lineno, P->line, l) }
+    | "chop" !utfw - l:listvar !'[' !'{' -   { $$ = p5_chop(P, G->lineno, P->line, l) }   # chop @lines
     | "chop" !utfw - '(' - s:plainscalar - comma - l:listexprs - ')' -   { $$ = p5_chop_list(P, G->lineno, P->line, s, l, 0) }   # chop($a, $b): each one
     | "chop" !utfw - '(' - s:plainscalar ')' -   { $$ = p5_chop(P, G->lineno, P->line, s) }
     | "chop" !utfw - s:plainscalar               { $$ = p5_chop(P, G->lineno, P->line, s) }
@@ -10802,6 +10811,7 @@ expr = o:fhop - "STDERR" !utfw - l:listexprs
     | "chomp" !utfw - '(' - e:elemlike - ')' -   { $$ = p5_chomp_elem(P, G->lineno, P->line, e, 1) }
     | "chomp" !utfw - e:elemlike                 { $$ = p5_chomp_elem(P, G->lineno, P->line, e, 1) }
     | "chomp" !utfw - '(' - l:listvar - ')' -   { $$ = p5_chomp(P, G->lineno, P->line, l) }
+    | "chomp" !utfw - l:listvar !'[' !'{' -   { $$ = p5_chomp(P, G->lineno, P->line, l) }   # chomp @lines
     | "chomp" !utfw - '(' - s:plainscalar - comma - l:listexprs - ')' -   { $$ = p5_chop_list(P, G->lineno, P->line, s, l, 1) }
     | "chomp" !utfw - '(' - s:plainscalar ')' -   { $$ = p5_chomp(P, G->lineno, P->line, s) }
     | "chomp" !utfw - s:plainscalar               { $$ = p5_chomp(P, G->lineno, P->line, s) }

@@ -754,8 +754,12 @@ static PN p5_unlink(Potion *P, PN cl, PN self, PN a, PN b, PN c, PN d, PN e, PN 
   PN args[6] = { a, b, c, d, e, f };
   long i, n = 0;
   for (i = 0; i < 6; i++) {
-    PN v = args[i] == PN_NIL ? PN_NIL : p5_tostr(P, args[i]);
-    if (PN_IS_STR(v) && unlink(PN_STR_PTR(v)) == 0) n++;
+    PN_SIZE j, m = PN_IS_TUPLE(args[i]) ? PN_TUPLE_LEN(args[i]) : 1; /* unlink @files / unlink map {..} LIST: a list argument */
+    for (j = 0; j < m; j++) {
+      PN x = PN_IS_TUPLE(args[i]) ? PN_TUPLE_AT(args[i], j) : args[i];
+      PN v = x == PN_NIL || x == PN_P5NOARG ? PN_NIL : p5_tostr(P, x);
+      if (PN_IS_STR(v) && unlink(PN_STR_PTR(v)) == 0) n++;
+    }
   }
   return PN_NUM(n);
 }
