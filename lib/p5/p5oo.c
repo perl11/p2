@@ -1073,9 +1073,11 @@ static PN p5_import(Potion *P, PN cl, PN self, PN module, PN target, PN exp, PN 
   potion_table_set(P, p5_exports, module, PN_PUSH(PN_PUSH(PN_PUSH(PN_TUP0(), exp), ok), tags));
   imp = p5_find(P, module, PN_STR("import"), 0);
   if (imp != PN_NIL && imp != exporter) {
-    PN save = p5_runtime_pkg, r;
+    PN save = p5_runtime_pkg, r, lp;
     p5_runtime_pkg = target;
+    lp = p5_swap_locpkg(P, target); /* caller in import: the package of the use statement */
     r = p5_invoke(P, imp, module, list);
+    p5_swap_locpkg(P, lp);
     p5_runtime_pkg = save;
     return r;
   }

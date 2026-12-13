@@ -54,4 +54,5 @@ int p5_sel_out(Potion *P, const char *s, long len); /* write to the select()ed h
 PN p5_tostr(Potion *P, PN v); /* string value of v: a code reference is CODE(0x...) */
 int p5_is_sref(Potion *P, PN v); /* a scalar reference (\$x, \"str") */
 
+PN p5_swap_locpkg(Potion *P, PN pkg);
 #endif

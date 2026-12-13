@@ -513,6 +513,14 @@ static PN p5_setlocf(Potion *P, PN cl, PN self, PN file, PN line, PN pkg, PN fra
   p5_curframe = PN_IS_TUPLE(frame) ? frame : PN_NIL;
   return PN_NIL;
 }
+/* the package caller() reports for the next sub entry: Module->import called by `use` sees the use site's package */
+PN p5_swap_locpkg(Potion *P, PN pkg) {
+  static int rooted;
+  PN old = p5_locpkg;
+  if (!rooted) { potion_gc_root(P, &p5_locpkg); rooted = 1; }
+  p5_locpkg = pkg;
+  return old;
+}
 static PN p5_callerenter(Potion *P, PN cl, PN self, PN name) {
   PN f = PN_PUSH(PN_PUSH(PN_PUSH(PN_PUSH(PN_PUSH(PN_TUP0(), p5_locpkg == PN_NIL ? PN_STR("main") : p5_locpkg),
            p5_locfile ? p5_locfile : PN_STR("-")), PN_NUM(p5_locline)), name), p5_curframe);
