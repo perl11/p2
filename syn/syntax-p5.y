@@ -3758,6 +3758,12 @@ static PN p5_fix_assign(Potion *P, long lineno, PN line, PN n) {
       r = PN_TUPLE_AT(PN_S(r, 0), 0);
     konst = PN_IS_PTR(r) && PN_VTYPE(r) == PN_TSOURCE && PN_PART(r) == AST_VALUE && PN_S(r, 0) != PN_NIL && !PN_IS_TUPLE(PN_S(r, 0));
     if (PN_IS_PTR(r) && PN_VTYPE(r) == PN_TSOURCE && ((PN_PART(r) >= AST_CMP && PN_PART(r) <= AST_POW) || PN_PART(r) == AST_NOT)) konst = 1; /* @a = 1+2+3: a scalar operator */
+    if (PN_IS_PTR(r) && PN_VTYPE(r) == PN_TSOURCE && (PN_PART(r) == AST_OR || PN_PART(r) == AST_AND)) konst = 1; /* @a = $x || 5: either operand's value, a list stays one (p5aslist) */
+    if (PN_IS_PTR(r) && PN_VTYPE(r) == PN_TSOURCE && PN_PART(r) == AST_MSG && PN_IS_STR(PN_S(r, 0))) { /* @a = 1 == 1: a comparison native */
+      static const char *const cmps[] = { "p5numeq", "p5numne", "p5match", 0 };
+      int ci;
+      for (ci = 0; cmps[ci]; ci++) if (!strcmp(PN_STR_PTR(PN_S(r, 0)), cmps[ci])) konst = 1;
+    }
     if (PN_IS_PTR(r) && PN_VTYPE(r) == PN_TSOURCE && PN_PART(r) == AST_EXPR && PN_IS_TUPLE(PN_S(r, 0)) && PN_TUPLE_LEN(PN_S(r, 0)) >= 2) {
       PN lm = PN_TUPLE_AT(PN_S(r, 0), PN_TUPLE_LEN(PN_S(r, 0)) - 1); /* @a = $r->{k} / (LIST)[0]->{k}: an element is one value */
       if (PN_IS_PTR(lm) && PN_VTYPE(lm) == PN_TSOURCE && PN_PART(lm) == AST_MSG && PN_IS_STR(PN_S(lm, 0)) && !strcmp(PN_STR_PTR(PN_S(lm, 0)), "at")) konst = 1;
@@ -4627,6 +4633,12 @@ static int p5_dor_n;
 static PN p5_defor(Potion *P, long lineno, PN line, PN a, PN b) {
   PN nil, cond, thn, els, mif, mel, tmp = PN_NIL, first = a;
   int simple;
+  { /* (EXPR) // b, (@a) // b, (1, 2) // b: a list literal is in scalar context (a tuple is always defined) */
+    PN l = a;
+    while (PN_IS_PTR(l) && PN_VTYPE(l) == PN_TSOURCE && PN_PART(l) == AST_EXPR && PN_IS_TUPLE(PN_S(l, 0)) && PN_TUPLE_LEN(PN_S(l, 0)) == 1) l = PN_TUPLE_AT(PN_S(l, 0), 0);
+    if (PN_IS_PTR(l) && PN_VTYPE(l) == PN_TSOURCE && PN_PART(l) == AST_LIST && PN_IS_TUPLE(PN_S(l, 0)) && PN_TUPLE_LEN(PN_S(l, 0)) >= 1)
+      a = p5_scalar_of(P, lineno, line, a);
+  }
   if (p5_is_callish(a)) a = p5_want_wrap(P, lineno, line, a); /* f() // 1: scalar context, an empty list result is undef */
   if (PN_IS_PTR(a) && PN_VTYPE(a) == PN_TSOURCE && PN_PART(a) == AST_VALUE) /* `undef // 2`: a bare constant compares wrongly */
     a = potion_source(P, AST_EXPR, PN_TUP(a), PN_NIL, PN_NIL, lineno, line);
@@ -5716,6 +5728,17 @@ static PN p5_flipflop(Potion *P, long lineno, PN line, PN u) {
 static PN p5_ffop(Potion *P, long lineno, PN line, PN e) {
   PN u = p5_unparen(P, e);
   return p5_is_range(u) ? p5_flipflop(P, lineno, line, u) : u;
+}
+/* the left operand of || && //: scalar context, a list literal (1, 2) is the comma operator (its last item), (@a) a count */
+static PN p5_scalar_of(Potion *P, long lineno, PN line, PN e);
+static PN p5_lop_left(Potion *P, long lineno, PN line, PN e) {
+  PN l = p5_ffop(P, lineno, line, e);
+  while (PN_IS_PTR(l) && PN_VTYPE(l) == PN_TSOURCE && PN_PART(l) == AST_EXPR && PN_IS_TUPLE(PN_S(l, 0)) && PN_TUPLE_LEN(PN_S(l, 0)) == 1) l = PN_TUPLE_AT(PN_S(l, 0), 0);
+  if ((PN_IS_PTR(l) && PN_VTYPE(l) == PN_TSOURCE && PN_PART(l) == AST_LIST && PN_IS_TUPLE(PN_S(l, 0)) && PN_TUPLE_LEN(PN_S(l, 0)) >= 1) ||
+      (PN_IS_PTR(l) && PN_VTYPE(l) == PN_TSOURCE && PN_PART(l) == AST_MSG && PN_S(l, 1) == PN_NIL && PN_IS_STR(PN_S(l, 0)) &&
+       PN_STR_LEN(PN_S(l, 0)) > 1 && PN_STR_PTR(PN_S(l, 0))[0] == '@')) /* @a || 0: the count */
+    return p5_scalar_of(P, lineno, line, e);
+  return p5_ffop(P, lineno, line, e);
 }
 /* $x = a..b: the flip-flop for a scalar target */
 static PN p5_scalar_range(Potion *P, long lineno, PN line, PN l, PN e) {
@@ -9787,7 +9810,7 @@ assigndecl0 =
       | p:slicepair assign !'(' e:eqs -           # @a[1,2] = @b / = @a[2,1] / = f(): the list of the value
           { $$ = p5_slice_op(P, G->lineno, P->line, PN_TUPLE_AT(p, 0), PN_TUPLE_AT(p, 1),
                    PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5aslist"), PN_AST(LIST, PN_TUP(p5_listctx(P, e))))))) }
-      | MY? l:listvar d:declattrs assign r:list !(- [\[?])       { PN f, rhs; p5_sub_global(PN_S(l, 0)); p5_list_assigns(P, PN_S(r, 0)); f = p5_flatten_multi(P, G->lineno, P->line, r); rhs = p5_copy_rhs(P, l, f != r ? f : p5_flatten1(P, r)); $$ = p5_isa_assign(P, G->lineno, P->line, l, rhs, PN_AST2(ASSIGN, l, rhs)) }   # not `@a = (COND) ? X : Y`; @a = (1, $x = 5): the item assigns
+      | MY? l:listvar d:declattrs assign r:list !(- [\[?]) !(- ("||" | "&&" | "//"))       { PN f, rhs; p5_sub_global(PN_S(l, 0)); p5_list_assigns(P, PN_S(r, 0)); f = p5_flatten_multi(P, G->lineno, P->line, r); rhs = p5_copy_rhs(P, l, f != r ? f : p5_flatten1(P, r)); $$ = p5_isa_assign(P, G->lineno, P->line, l, rhs, PN_AST2(ASSIGN, l, rhs)) }   # not `@a = (COND) ? X : Y`; @a = (1, $x = 5): the item assigns
       | MY? l:hashvar d:declattrs assign r:list !(- [\[?])
           { PN m = PN_AST(MSG, PN_STR("p5table")), fm;
             p5_list_assigns(P, PN_S(r, 0));
@@ -9829,7 +9852,7 @@ assigndecl0 =
             $$ = PN_AST(EXPR, PN_PUSH(PN_TUP(in), out)) }
       | MY? l:list assign r:listrhs !(- '[') !(- ("=~" | "!~")) &(- (wordor | wordand))   # (($a) = (0)) or ..: the count is the condition
           { $$ = p5_aasign_count(P, G->lineno, P->line, l, r) }
-      | MY? l:list assign r:listrhs !(- '[') !(- ("=~" | "!~"))      # aasign; `() = (EXPR) =~ /re/` is a match, the next alternative
+      | MY? l:list assign r:listrhs !(- '[') !(- ("=~" | "!~" | "||" | "&&" | "//"))      # aasign (`@a = (1, 2) || 3` is an expression: the eqs alternative); `() = (EXPR) =~ /re/` is a match, the next alternative
           { $$ = p5_aasign(P, G->lineno, P->line, l, r) }
       | MY? l:list assign x:rangeonly -   # ($a, @b) = 1..10: the range is the list
           { $$ = p5_aasign(P, G->lineno, P->line, l, PN_AST(LIST, PN_TUP(p5_listctx(P, x)))) }
@@ -10031,8 +10054,8 @@ eqterm = c:cmps
       { $$ = c }
 
 # && binds tighter than || // xor
-andeqs = c:eqterm ( !lowassign !lowlist wordand !'=' x:eqterm { c = p5_wordop(PN_OP(AST_AND, p5_ffop(P, G->lineno, P->line, c), p5_ffop(P, G->lineno, P->line, x))) }
-                   | !lowassign !lowlist and !'=' x:eqterm { c = PN_OP(AST_AND, p5_ffop(P, G->lineno, P->line, c), p5_ffop(P, G->lineno, P->line, x)) } )*
+andeqs = c:eqterm ( !lowassign !lowlist wordand !'=' x:eqterm { c = p5_wordop(PN_OP(AST_AND, p5_lop_left(P, G->lineno, P->line, c), p5_ffop(P, G->lineno, P->line, x))) }
+                   | !lowassign !lowlist and !'=' x:eqterm { c = PN_OP(AST_AND, p5_lop_left(P, G->lineno, P->line, c), p5_ffop(P, G->lineno, P->line, x)) } )*
       { $$ = c }
 # `X or $v = Y` / `X and $v = Y`: the word operators bind looser than =, the statement level `or` takes them
 lowassign = ("or" | "and") !utfw -- MY? (global | balparen) - '=' ![=~>]
@@ -10040,8 +10063,8 @@ lowassign = ("or" | "and") !utfw -- MY? (global | balparen) - '=' ![=~>]
 lowlist = ("or" | "and") !utfw -- eqterm (- ',' - eqterm)+ - (';' | '}')
 eqs = &{ p5_bm_hit(G, 1) } | &{ p5_bm_begin(G, 1) } ( eqsraw &{ p5_bm_done(G, 1) } | &{ p5_bm_done(G, 0) } )
 eqsraw = c:andeqs
-      ( !lowassign !lowlist wordor !'=' x:andeqs   { c = p5_wordop(PN_OP(AST_OR, p5_ffop(P, G->lineno, P->line, c), p5_ffop(P, G->lineno, P->line, x))) }
-      | !lowassign !lowlist or !'=' x:andeqs       { c = PN_OP(AST_OR, p5_ffop(P, G->lineno, P->line, c), p5_ffop(P, G->lineno, P->line, x)) }
+      ( !lowassign !lowlist wordor !'=' x:andeqs   { c = p5_wordop(PN_OP(AST_OR, p5_lop_left(P, G->lineno, P->line, c), p5_ffop(P, G->lineno, P->line, x))) }
+      | !lowassign !lowlist or !'=' x:andeqs       { c = PN_OP(AST_OR, p5_lop_left(P, G->lineno, P->line, c), p5_ffop(P, G->lineno, P->line, x)) }
       | "xor" !utfw &{ p5_nw_word_ok(G) } - x:andeqs { c = p5_bitop(P, G->lineno, P->line, "p5lxor", c, x) }
       | "//" !'=' - x:andeqs   { c = p5_defor(P, G->lineno, P->line, c, x) })*
       ( '?' - t:eqs - ':' - f:eqs -

@@ -949,8 +949,10 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   to). The x86 and arm64 JITs implement it as a plain store; the ppc jit (no upvals at all) maps it to its setlocal.
 - **`(EXPR)` is still parsed as a one-element list literal**; `p5_unparen` (`syn/syntax-p5.y`)
   unwraps it (also nested) as the rhs of a scalar assignment, a ternary or `if` condition, `return`
-  and the operands of `== != <=> lt..`. Still a tuple (always truthy): `&&`/`||` operands, function
-  args. A real fix needs scalar-vs-list context threading.
+  and the operands of `== != <=> lt..`; the left operand of `|| && // or and` is in scalar context (`p5_lop_left`,
+  `p5_defor`: a list literal is its last item, `@a` its count). Still a tuple: function args, and a list literal as the
+  right operand of `||` in list context (`@c = 0 || (7, 8)` gives (8), perl (7, 8)). A real fix needs scalar-vs-list
+  context threading.
 - **The object start map is on in every build** (`P2_GCMAP`, `M->birth_map`/`old_map`, one byte per 8 bytes,
   `pngc_sane_object` in core/gc.c): the conservative stack scan ignores words that are not the start
   of an object. Without it (release builds before) a stale word into a JIT code buffer passed the alignment and
