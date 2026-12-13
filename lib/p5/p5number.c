@@ -190,13 +190,27 @@ static PN p5_rem(Potion *P, PN cl, PN self, PN num) {
   return PN_NUM(r);
 }
 
-/* an integer when both are integers, the exponent is >= 0 and the result fits */
+/* perl's pp_pow: integer ** non-negative integer is an integer when it surely fits (power * bits(|base|) < 64), but a
+   power of two base gives a double (2**53 prints 9.00719925474099e+15, 10**16 prints 10000000000000000) */
 static PN p5_pow(Potion *P, PN cl, PN self, PN sup) {
   double z = pow(p5_nv(self), p5_nv(sup));
-  if (PN_IS_INT(self) && PN_IS_INT(sup) && PN_INT(sup) >= 0 && fabs(z) < 4.0e18) {
+  if (PN_IS_INT(self) && PN_IS_INT(sup) && PN_INT(sup) >= 0) {
     intptr_t base = PN_INT(self), e = PN_INT(sup), r = 1;
-    while (e) { if (e & 1) r *= base; e >>= 1; if (e) base *= base; }
-    return PN_NUM(r);
+    uintptr_t ub = base < 0 ? (uintptr_t)-base : (uintptr_t)base;
+    int bits = 0;
+    if (!(ub & (ub - 1))) return potion_double(P, z); /* 0, 1, 2, 4, ..: a double, exact */
+    while (ub >> bits) bits++;
+    if ((double)e * bits <= 64) { /* fits in a UV; an IV result, a double beyond IV_MAX (perl) */
+      uint64_t ur = 1, b = ub;
+      int neg = base < 0 && (e & 1);
+      intptr_t ee = e;
+      while (ee) { if (ee & 1) ur *= b; ee >>= 1; if (ee) b *= b; }
+      if (ur <= (uint64_t)INT64_MAX) {
+        int64_t v = neg ? -(int64_t)ur : (int64_t)ur;
+        (void)r;
+        return v >= -((int64_t)1 << 62) && v < ((int64_t)1 << 62) ? PN_NUM((intptr_t)v) : potion_big_from_i64(P, v);
+      }
+    }
   }
   return potion_double(P, z);
 }
