@@ -638,17 +638,48 @@ static PN p5_times(Potion *P, PN cl, PN self, PN x) {
 }
 /* localtime(T) / gmtime(T): the 9 element list (sec min hour mday mon year wday yday isdst) in list context
  * (the p5..l names, picked by p5_listctx), else the ctime-like string "Thu Jan  1 00:00:00 1970" */
+/* UTC broken-down time of any 64 bit time (the days-to-civil algorithm of H. Hinnant): the
+   C library's gmtime is limited on some platforms (msvcrt: no times before 1970 or after 3000) */
+static void p5_gmtime64(int64_t t, struct tm *tm) {
+  int64_t days = t / 86400, secs = t % 86400;
+  if (secs < 0) { secs += 86400; days--; }
+  tm->tm_hour = (int)(secs / 3600); tm->tm_min = (int)(secs / 60 % 60); tm->tm_sec = (int)(secs % 60);
+  tm->tm_wday = (int)((days % 7 + 11) % 7); /* 1970-01-01 was a Thursday */
+  {
+    int64_t z = days + 719468, era = (z >= 0 ? z : z - 146096) / 146097;
+    int64_t doe = z - era * 146097;
+    int64_t yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    int64_t y = yoe + era * 400, doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    int64_t mp = (5 * doy + 2) / 153, d = doy - (153 * mp + 2) / 5 + 1, m = mp < 10 ? mp + 3 : mp - 9;
+    int leap;
+    if (m <= 2) y++;
+    leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
+    tm->tm_year = (int)(y - 1900); tm->tm_mon = (int)(m - 1); tm->tm_mday = (int)d;
+    { static const int cum[] = { 0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334 };
+      tm->tm_yday = cum[m - 1] + (int)d - 1 + (leap && m > 2); }
+  }
+  tm->tm_isdst = 0;
+}
 static int p5_tm(PN t, int local, struct tm *tm) {
   time_t tt;
+  int64_t t64;
   if (PN_IS_BIG(t)) return 0; /* beyond 64 bit: no such time */
   if (PN_IS_DBL(t) && !(PN_DBL(t) > -9.2e18 && PN_DBL(t) < 9.2e18)) return 0; /* 2**69, inf, nan: undef like perl */
-  tt = PN_IS_INT(t) ? (time_t)PN_INT(t) : PN_IS_DBL(t) ? (time_t)PN_DBL(t) : time(NULL);
+  t64 = PN_IS_INT(t) ? (int64_t)PN_INT(t) : PN_IS_DBL(t) ? (int64_t)PN_DBL(t) : (int64_t)time(NULL);
+  if (!local) { p5_gmtime64(t64, tm); return 1; }
+  tt = (time_t)t64;
 #ifdef _WIN32
-  struct tm *r = local ? localtime(&tt) : gmtime(&tt);
-  if (r) *tm = *r;
-  return r != NULL;
+  {
+    struct tm *r = (int64_t)tt == t64 ? localtime(&tt) : NULL;
+    long tz = 0;
+    if (r) { *tm = *r; return 1; }
+    _get_timezone(&tz); /* outside msvcrt's range: the standard time offset, no DST */
+    p5_gmtime64(t64 - tz, tm);
+    return 1;
+  }
 #else
-  return (local ? localtime_r(&tt, tm) : gmtime_r(&tt, tm)) != NULL;
+  if ((int64_t)tt != t64) return 0;
+  return localtime_r(&tt, tm) != NULL;
 #endif
 }
 /* gmtime/localtime of a time beyond perl's TIME_UPPER_BOUND / TIME_LOWER_BOUND: the "too large" / "too small"
@@ -678,7 +709,7 @@ static PN p5_tmstr(Potion *P, PN t, int local) {
   struct tm tm;
   char buf[64];
   if (!p5_tmprep(P, t, local) || !p5_tm(t, local, &tm)) return PN_NIL;
-  snprintf(buf, sizeof buf, "%s %s %2d %02d:%02d:%02d %d", wd[tm.tm_wday], mn[tm.tm_mon], tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec, tm.tm_year + 1900);
+  snprintf(buf, sizeof buf, "%s %s %2d %02d:%02d:%02d %lld", wd[tm.tm_wday], mn[tm.tm_mon], tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec, (long long)tm.tm_year + 1900);
   return potion_str(P, buf);
 }
 static PN p5_tmlist(Potion *P, PN t, int local) {

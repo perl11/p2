@@ -1867,10 +1867,10 @@ PN potion_run(Potion *P, PN code, int jit) {
   if (PN_PROTO(code)->cfunc)
     return potion_c_run(P, code, P->lobby, PN_NIL, 0, NULL);
 #ifndef POTION_JIT_TARGET
-  if (jit) {
-    fprintf(stderr, "** potion not compiled with JIT\n");
-    jit = 0;
-  }
+  /* no warning: the callers pass `P->flags & EXEC_JIT`, which is also set by
+     MODE_P2 (0x11), so every p5 eval/BEGIN would print it; an explicit JIT
+     request is reported by front/p2.c */
+  jit = 0;
 #endif
  if (jit) {
     PN cl = potion_closure_new(P, (PN_F)potion_jit_proto(P, code), PN_NIL, 1);

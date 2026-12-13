@@ -329,9 +329,15 @@ static int p5_fill(struct PNFile *f) {
   struct p5buf *pb;
   ssize_t r;
   if (f->fd < 0) return 0;
+  {
+    /* NetBSD read(2) of a directory returns its raw entries; give EISDIR everywhere like Linux */
+    struct stat st;
+    if (fstat(f->fd, &st) == 0 && S_ISDIR(st.st_mode)) { errno = EISDIR; r = -1; goto rd; }
+  }
   while ((r = read(f->fd, tmp, sizeof tmp)) == -1 && errno == EINTR) if (p5_fileP) p5_sig_dispatch(p5_fileP);
+rd:
   p5_fill_err = r < 0;
-  if (r < 0 && p5_fileP) { Potion *P = p5_fileP; potion_define_global(P, PN_STR("$!"), PN_STR(strerror(errno))); } /* <DIR>: EISDIR */
+  if (r < 0 && p5_fileP) { Potion *P = p5_fileP; int e = errno; potion_define_global(P, PN_STR("$!"), PN_STR(strerror(e))); errno = e; } /* <DIR>: EISDIR */
   if (r <= 0) return 0;
   pb = p5_buf(f->fd, 0);
   if (pb->pos == pb->len) pb->pos = pb->len = 0;
