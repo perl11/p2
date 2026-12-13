@@ -2551,8 +2551,34 @@ static int p5_is_alias(const char *nm, long len) {
   for (i = 0; i < p5_alias_n; i++) if ((long)strlen(p5_alias_names[i]) == len && !memcmp(p5_alias_names[i], c, len)) return 1;
   return 0;
 }
-static int p5_alias_store(const char *b, const char *e) { /* $_[N] followed by an assignment operator */
+static int p5_alias_store(const char *b, const char *e) { /* $_[N] followed by an assignment operator, @_[..] = .., a foreach over @_ */
   const char *p;
+  for (p = b; p + 2 <= e; p++) { /* e is the closing brace of the body */
+    if (p[0] == '@' && p[1] == '_' && p[2] == '[') { /* @_[0, 1] = ..: a slice assignment */
+      const char *q = p + 3;
+      while (q < e && *q != ']' && *q != ';') q++;
+      if (q < e && *q == ']') {
+        q++;
+        while (q < e && (*q == ' ' || *q == '\t')) q++;
+        if (q + 1 < e && q[0] == '=' && q[1] != '=' && q[1] != '~' && q[1] != '>') return 1;
+      }
+    }
+    if ((p + 3 <= e && p[0] == '(' && p[1] == '@' && p[2] == '_' && p[3] == ')') || (p[0] == '@' && p[1] == '_' && (p[2] == ';' || p[2] == ' ' || p[2] == '}' || p[2] == ')'))) {
+      const char *q = p - 1; /* for (@_) / foreach my $x (@_) / EXPR for @_; */
+      while (q >= b && (*q == ' ' || *q == '\t')) q--;
+      if (q >= b && p[0] == '(' && (isalnum((unsigned char)*q) || *q == '_')) { /* the loop variable: my $x / $x */
+        const char *w = q;
+        while (w >= b && (isalnum((unsigned char)*w) || *w == '_')) w--;
+        if (w >= b && *w == '$') {
+          q = w - 1;
+          while (q >= b && (*q == ' ' || *q == '\t')) q--;
+          if (q - 1 >= b && q[-1] == 'm' && q[0] == 'y') { q -= 2; while (q >= b && (*q == ' ' || *q == '\t')) q--; }
+        }
+      }
+      if (q - 2 >= b && !memcmp(q - 2, "for", 3) && (q - 3 < b || !(isalnum((unsigned char)q[-3]) || q[-3] == '_'))) return 1;
+      if (q - 6 >= b && !memcmp(q - 6, "foreach", 7)) return 1;
+    }
+  }
   for (p = b; p + 3 < e; p++) {
     const char *q;
     if (p[0] != '$' || p[1] != '_' || p[2] != '[') continue;
@@ -4429,10 +4455,11 @@ static PN p5_unparen_args(Potion *P, PN items) {
 static PN p5_flatten_multi(Potion *P, long lineno, PN line, PN list_ast);
 static int p5_is_xsname(const char *name, long len);
 /* f(@a, 1) for a sub of ours: the array items are spread, so the call is f.p5callv(flat list) */
+static PN p5_alias_wrap(Potion *P, long lineno, PN line, PN items, PN call);
 static PN p5_spread_call(Potion *P, long lineno, PN line, PN m, PN items) {
   PN_SIZE k;
   int any = 0;
-  PN recv;
+  PN recv, orig = items;
   if (!PN_IS_TUPLE(items) || !PN_IS_STR(PN_S(m, 0)) || PN_S(m, 1) != PN_NIL) return PN_NIL;
   if (!p5_is_subname(PN_STR_PTR(PN_S(m, 0)), PN_STR_LEN(PN_S(m, 0))) && !p5_is_presub(PN_STR_PTR(PN_S(m, 0)), PN_STR_LEN(PN_S(m, 0)))) return PN_NIL;
   for (k = 0; k < PN_TUPLE_LEN(items); k++) {
@@ -4448,11 +4475,18 @@ static PN p5_spread_call(Potion *P, long lineno, PN line, PN m, PN items) {
   recv = p5_is_xsname(PN_STR_PTR(PN_S(m, 0)), PN_STR_LEN(PN_S(m, 0))) /* an XSUB is a lobby global: its message would call it */
     ? potion_source(P, AST_MSG, PN_STR("p5subref"), potion_source(P, AST_LIST, PN_PUSH(PN_TUP(p5_str_value(P, PN_STR(""))), p5_str_value(P, PN_S(m, 0))), PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line)
     : potion_source(P, AST_MSG, PN_S(m, 0), PN_NIL, PN_NIL, lineno, line);
-  return PN_PUSH(PN_TUP(recv),
+  {
+    PN call = PN_PUSH(PN_TUP(recv),
            potion_source(P, AST_MSG, PN_STR("p5callv"),
              potion_source(P, AST_LIST, PN_TUP(potion_source(P, AST_EXPR, PN_TUP(PN_TUPLE_LEN(items) == 1 ? PN_TUPLE_AT(items, 0) : p5_flatten_multi(P, lineno, line,
                potion_source(P, AST_LIST, items, PN_NIL, PN_NIL, lineno, line))), PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line),
              PN_NIL, lineno, line));
+    if (p5_alias_n && p5_is_alias(PN_STR_PTR(PN_S(m, 0)), PN_STR_LEN(PN_S(m, 0)))) { /* f($x, @a) of a sub that writes @_: the arguments written back */
+      PN wb = p5_alias_wrap(P, lineno, line, orig, potion_source(P, AST_EXPR, call, PN_NIL, PN_NIL, lineno, line));
+      if (wb != PN_NIL) return PN_TUP(wb);
+    }
+    return call;
+  }
 }
 /* NAME ARG of a sub with the prototype ($), (;$) or (_): a named unary operator, one argument (perl's
  * `is _and "waf", '# '` passes "waf" to _and and three arguments to is) */
@@ -5435,6 +5469,8 @@ static PN p5_return_items(Potion *P, long lineno, PN line, PN items) {
     if (PN_IS_PTR(w) && PN_VTYPE(w) == PN_TSOURCE && PN_PART(w) == AST_LIST && PN_IS_TUPLE(PN_S(w, 0)) && PN_TUPLE_LEN(PN_S(w, 0)) >= 2)
       return p5_return_items(P, lineno, line, PN_S(w, 0)); /* return (@a, @b): the items of the list are flattened */
     if (p5_listret_branches(P, lineno, line, arg)) return PN_TUP(arg); /* return C ? do { .. } : do { .. } */
+    { PN hp = p5_hash_pairs(P, arg); /* return %h: its pairs (a list result; in scalar context the count) */
+      if (hp != PN_NIL) return PN_TUP(p5_listret_wrap(P, lineno, line, hp, 0)); }
     { /* return unpack(..): all the values (a list result; in scalar context the last one, which is the only one for a single value template) */
       PN um = w;
       if (PN_IS_PTR(um) && PN_VTYPE(um) == PN_TSOURCE && PN_PART(um) == AST_EXPR && PN_IS_TUPLE(PN_S(um, 0)) && PN_TUPLE_LEN(PN_S(um, 0)) >= 1)
@@ -8069,6 +8105,17 @@ static void p5_xscall_node(Potion *P, PN node, void *ud) { /* must not allocate 
    a call of an aliasing sub with variable arguments becomes p5argwb(p5argsave(), CALL, (targets)) */
 static void p5_argstore_node(Potion *P, PN node, void *ud) { /* an assignment to $_[N] (also an op= one, whose target is wrapped) */
   PN l;
+  if (PN_PART(node) == AST_MSG && PN_IS_STR(PN_S(node, 0)) && PN_STR_LEN(PN_S(node, 0)) == 10 && !memcmp(PN_STR_PTR(PN_S(node, 0)), "p5sliceset", 10)) {
+    PN a = PN_S(node, 1); /* @_[0, 1] = ..: p5sliceset(@_, VALUES) */
+    if (PN_IS_PTR(a) && PN_VTYPE(a) == PN_TSOURCE && PN_IS_TUPLE(PN_S(a, 0)) && PN_TUPLE_LEN(PN_S(a, 0)) >= 1) {
+      l = PN_TUPLE_AT(PN_S(a, 0), 0);
+      while (PN_IS_PTR(l) && PN_VTYPE(l) == PN_TSOURCE && PN_PART(l) == AST_EXPR && PN_IS_TUPLE(PN_S(l, 0)) && PN_TUPLE_LEN(PN_S(l, 0)) == 1)
+        l = PN_TUPLE_AT(PN_S(l, 0), 0);
+      if (PN_IS_PTR(l) && PN_VTYPE(l) == PN_TSOURCE && PN_PART(l) == AST_MSG && PN_IS_STR(PN_S(l, 0)) && PN_STR_LEN(PN_S(l, 0)) == 2 &&
+          !memcmp(PN_STR_PTR(PN_S(l, 0)), "@_", 2)) *(int *)ud = 1;
+    }
+    return;
+  }
   if (PN_PART(node) != AST_ASSIGN) return;
   l = PN_S(node, 0);
   while (PN_IS_PTR(l) && PN_VTYPE(l) == PN_TSOURCE && PN_PART(l) == AST_EXPR && PN_IS_TUPLE(PN_S(l, 0)) && PN_TUPLE_LEN(PN_S(l, 0)) == 1)
@@ -8078,21 +8125,34 @@ static void p5_argstore_node(Potion *P, PN node, void *ud) { /* an assignment to
     *(int *)ud = 1;
 }
 #define P5_ALIAS_MAX 16
-struct p5_alias_walk { int n, nx; PN calls[P5_ALIAS_MAX], skip[P5_ALIAS_MAX]; };
+struct p5_alias_walk { int n, nx; PN parent, calls[P5_ALIAS_MAX], skip[P5_ALIAS_MAX]; };
 static void p5_alias_node(Potion *P, PN node, void *ud) { /* must not allocate */
   struct p5_alias_walk *w = ud;
   int i;
+  if (PN_PART(node) == AST_EXPR) { w->parent = node; return; } /* pre-order: the EXPR before its kids */
   if (PN_PART(node) != AST_MSG || !PN_IS_STR(PN_S(node, 0))) return;
   if (PN_STR_LEN(PN_S(node, 0)) == 7 && !memcmp(PN_STR_PTR(PN_S(node, 0)), "p5argwb", 7)) { /* already done: its inner call */
     PN l = PN_S(node, 1), x;
     if (PN_IS_PTR(l) && PN_VTYPE(l) == PN_TSOURCE && PN_IS_TUPLE(PN_S(l, 0)) && PN_TUPLE_LEN(PN_S(l, 0)) >= 2) {
       x = PN_TUPLE_AT(PN_S(l, 0), 1);
-      if (PN_IS_PTR(x) && PN_VTYPE(x) == PN_TSOURCE && PN_PART(x) == AST_EXPR && PN_IS_TUPLE(PN_S(x, 0)) && PN_TUPLE_LEN(PN_S(x, 0)) && w->nx < P5_ALIAS_MAX)
-        w->skip[w->nx++] = PN_TUPLE_AT(PN_S(x, 0), 0);
+      if (PN_IS_PTR(x) && PN_VTYPE(x) == PN_TSOURCE && PN_PART(x) == AST_EXPR && PN_IS_TUPLE(PN_S(x, 0)) && PN_TUPLE_LEN(PN_S(x, 0)) && w->nx + 1 < P5_ALIAS_MAX) {
+        w->skip[w->nx++] = PN_TUPLE_AT(PN_S(x, 0), 0); /* f(..) */
+        w->skip[w->nx++] = x; /* EXPR[f, p5callv(..)] */
+      }
     }
     return;
   }
   if (!PN_IS_PTR(PN_S(node, 1)) || PN_VTYPE(PN_S(node, 1)) != PN_TSOURCE || PN_PART(PN_S(node, 1)) != AST_LIST) return;
+  if (PN_STR_LEN(PN_S(node, 0)) == 7 && !memcmp(PN_STR_PTR(PN_S(node, 0)), "p5callv", 7)) { /* f(@a): EXPR[MSG f, MSG p5callv(ARGS)] (p5_spread_call) */
+    if (w->n < P5_ALIAS_MAX && w->parent != PN_NIL && PN_IS_TUPLE(PN_S(w->parent, 0)) && PN_TUPLE_LEN(PN_S(w->parent, 0)) == 2 && PN_TUPLE_AT(PN_S(w->parent, 0), 1) == node) {
+      PN f = PN_TUPLE_AT(PN_S(w->parent, 0), 0);
+      for (i = 0; i < w->nx; i++) if (w->skip[i] == w->parent) return;
+      if (PN_IS_PTR(f) && PN_VTYPE(f) == PN_TSOURCE && PN_PART(f) == AST_MSG && PN_IS_STR(PN_S(f, 0)) && PN_S(f, 1) == PN_NIL &&
+          p5_is_alias(PN_STR_PTR(PN_S(f, 0)), PN_STR_LEN(PN_S(f, 0))))
+        w->calls[w->n++] = w->parent;
+    }
+    return;
+  }
   if (!p5_is_alias(PN_STR_PTR(PN_S(node, 0)), PN_STR_LEN(PN_S(node, 0)))) return;
   for (i = 0; i < w->nx; i++) if (w->skip[i] == node) return;
   if (w->n < P5_ALIAS_MAX) w->calls[w->n++] = node;
@@ -8102,7 +8162,7 @@ static PN p5_alias_target(Potion *P, long lineno, PN line, PN item, int *flat) {
   while (PN_IS_PTR(x) && PN_VTYPE(x) == PN_TSOURCE && PN_PART(x) == AST_EXPR && PN_IS_TUPLE(PN_S(x, 0)) && PN_TUPLE_LEN(PN_S(x, 0)) == 1)
     x = PN_TUPLE_AT(PN_S(x, 0), 0);
   if (*flat) return PN_NIL;
-  if (PN_IS_PTR(x) && PN_VTYPE(x) == PN_TSOURCE && PN_PART(x) == AST_VALUE) return PN_NIL; /* a constant */
+  if (PN_IS_PTR(x) && PN_VTYPE(x) == PN_TSOURCE && PN_PART(x) == AST_VALUE) return PN_IS_TUPLE(PN_S(x, 0)) ? (*flat = 1, potion_source(P, AST_VALUE, PN_FALSE, PN_NIL, PN_NIL, lineno, line)) : PN_NIL; /* a constant (a qw list: several) */
   if (PN_IS_PTR(x) && PN_VTYPE(x) == PN_TSOURCE && PN_PART(x) == AST_MSG && PN_IS_STR(PN_S(x, 0))) {
     const char *nm = PN_STR_PTR(PN_S(x, 0));
     long len = PN_STR_LEN(PN_S(x, 0));
@@ -8115,11 +8175,33 @@ static PN p5_alias_target(Potion *P, long lineno, PN line, PN item, int *flat) {
                PN_PUSH(PN_TUP(potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("@_"), PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line)), ix),
                PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
     }
-    if (nm[0] == '@' || nm[0] == '%' || PN_S(x, 1) != PN_NIL) *flat = 1; /* may be several arguments: the positions after it are unknown */
-    return PN_NIL;
+    if (nm[0] == '@' && len > 1 && PN_S(x, 1) == PN_NIL && PN_S(x, 2) == PN_NIL) /* @a: its elements, in place (p5argwb knows its length) */
+      return potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_LIST,
+               PN_PUSH(PN_TUP(potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_S(x, 0), PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line)),
+                       potion_source(P, AST_VALUE, PN_NUM(-1), PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
+    if (nm[0] == '%' || PN_S(x, 1) != PN_NIL) *flat = 1; /* may be several arguments: the positions after it are unknown */
+    return *flat ? potion_source(P, AST_VALUE, PN_FALSE, PN_NIL, PN_NIL, lineno, line) : PN_NIL;
   }
   *flat = 1;
-  return PN_NIL;
+  return potion_source(P, AST_VALUE, PN_FALSE, PN_NIL, PN_NIL, lineno, line); /* false: the width is unknown, p5argwb stops here */
+}
+static PN p5_argwb_msg(Potion *P, long lineno, PN line, PN call, PN targets) { /* p5argwb(p5argsave(), CALL, (targets)) */
+  return potion_source(P, AST_MSG, PN_STR("p5argwb"), potion_source(P, AST_LIST, PN_PUSH(PN_PUSH(PN_TUP(
+           potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5argsave"), PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line)),
+           call), potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_LIST, targets, PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line)),
+           PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line);
+}
+/* the p5argwb call of CALL with the argument ASTs ITEMS, NIL when no argument is a variable */
+static PN p5_alias_wrap(Potion *P, long lineno, PN line, PN items, PN call) {
+  PN targets = PN_TUP0();
+  PN_SIZE k;
+  int flat = 0, any = 0;
+  for (k = 0; PN_IS_TUPLE(items) && k < PN_TUPLE_LEN(items); k++) {
+    PN t = p5_alias_target(P, lineno, line, PN_TUPLE_AT(items, k), &flat);
+    if (t != PN_NIL && !(PN_PART(t) == AST_VALUE && PN_S(t, 0) == PN_FALSE)) any = 1;
+    targets = PN_PUSH(targets, t != PN_NIL ? t : potion_source(P, AST_VALUE, PN_NIL, PN_NIL, PN_NIL, lineno, line));
+  }
+  return any ? p5_argwb_msg(P, lineno, line, call, targets) : PN_NIL;
 }
 static PN p5_alias_stmt(Potion *P, long lineno, PN stmt) {
   PN line = P->line;
@@ -8127,18 +8209,26 @@ static PN p5_alias_stmt(Potion *P, long lineno, PN stmt) {
   { /* the callers: walk first (no allocation), then rewrite */
     struct p5_alias_walk w;
     int i;
-    w.n = w.nx = 0;
+    w.n = w.nx = 0; w.parent = PN_NIL;
     potion_ast_walk(P, stmt, PN_AST_NOPROTO, p5_alias_node, &w);
     for (i = 0; i < w.n; i++) {
-      PN m = w.calls[i], items = PN_S(PN_S(m, 1), 0), targets = PN_TUP0(), inner;
+      PN m = w.calls[i], items, targets = PN_TUP0(), inner;
+      int spread = PN_PART(m) == AST_EXPR; /* EXPR[MSG f, MSG p5callv(ARGS)] */
+      items = spread ? PN_S(PN_S(PN_TUPLE_AT(PN_S(m, 0), 1), 1), 0) : PN_S(PN_S(m, 1), 0);
       PN_SIZE k;
       int flat = 0, any = 0;
       for (k = 0; PN_IS_TUPLE(items) && k < PN_TUPLE_LEN(items); k++) {
         PN t = p5_alias_target(P, lineno, line, PN_TUPLE_AT(items, k), &flat);
-        if (t != PN_NIL) any = 1;
+        if (t != PN_NIL && !(PN_PART(t) == AST_VALUE && PN_S(t, 0) == PN_FALSE)) any = 1;
         targets = PN_PUSH(targets, t != PN_NIL ? t : potion_source(P, AST_VALUE, PN_NIL, PN_NIL, PN_NIL, lineno, line));
       }
       if (!any) continue;
+      if (spread) {
+        PN wb = p5_argwb_msg(P, lineno, line, potion_source(P, AST_EXPR, PN_S(m, 0), PN_NIL, PN_NIL, lineno, line), targets);
+        PN_SRC(m)->a[0] = PN_SRC(PN_TUP(wb));
+        PN_TOUCH(m);
+        continue;
+      }
       inner = potion_source(P, AST_MSG, PN_S(m, 0), PN_S(m, 1), PN_S(m, 2), lineno, line);
       PN_SRC(m)->a[0] = PN_SRC(PN_STR("p5argwb"));
       PN_SRC(m)->a[1] = PN_SRC(potion_source(P, AST_LIST, PN_PUSH(PN_PUSH(PN_TUP(
@@ -8150,9 +8240,15 @@ static PN p5_alias_stmt(Potion *P, long lineno, PN stmt) {
       PN_TOUCH(m);
     }
   }
-  if (p5_subnest > 0 && (PN_PART(stmt) == AST_EXPR || PN_PART(stmt) == AST_ASSIGN)) { /* the callee: $_[N] = v publishes @_ */
+  if (p5_subnest > 0) { /* the callee: $_[N] = v (also a foreach over @_ writing back, @_[..] = ..) publishes @_ */
     int found = 0;
     potion_ast_walk(P, stmt, PN_AST_NOPROTO, p5_argstore_node, &found);
+    if (found && PN_PART(stmt) != AST_EXPR && PN_PART(stmt) != AST_ASSIGN) /* a loop: run it, then publish */
+      return potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_BLOCK, PN_PUSH(PN_TUP(stmt),
+               potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5argpub"), potion_source(P, AST_LIST, PN_PUSH(PN_TUP(
+                 potion_source(P, AST_VALUE, PN_NIL, PN_NIL, PN_NIL, lineno, line)),
+                 potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("@_"), PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line)),
+                 PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
     if (found)
       return potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5argpub"), potion_source(P, AST_LIST, PN_PUSH(PN_TUP(
                potion_source(P, AST_EXPR, PN_TUP(stmt), PN_NIL, PN_NIL, lineno, line)),

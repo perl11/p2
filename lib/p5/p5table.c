@@ -794,16 +794,27 @@ static PN p5_argsave(Potion *P, PN cl, PN self) { PN old = p5_lastargs; p5_lasta
 static PN p5_argwb(Potion *P, PN cl, PN self, PN saved, PN result, PN targets) {
   PN args = p5_lastargs, pub = saved;
   PN_SIZE i;
-  if (PN_IS_TUPLE(args) && PN_IS_TUPLE(targets))
-    for (i = 0; i < PN_TUPLE_LEN(targets) && i < PN_TUPLE_LEN(args); i++) {
-      PN t = PN_TUPLE_AT(targets, i), v = PN_TUPLE_AT(args, i);
+  if (PN_IS_TUPLE(args) && PN_IS_TUPLE(targets)) {
+    PN_SIZE pos = 0; /* the argument position of target i: an array argument takes its length */
+    for (i = 0; i < PN_TUPLE_LEN(targets) && pos < PN_TUPLE_LEN(args); i++) {
+      PN t = PN_TUPLE_AT(targets, i), v = PN_TUPLE_AT(args, pos);
+      if (t == PN_FALSE) break; /* an argument of unknown width: the positions after it are unknown */
       if (PN_IS_TUPLE(t) && PN_TUPLE_LEN(t) == 2 && PN_IS_TUPLE(PN_TUPLE_AT(t, 0)) && PN_IS_INT(PN_TUPLE_AT(t, 1))) {
         PN a = PN_TUPLE_AT(t, 0);
         long k = PN_INT(PN_TUPLE_AT(t, 1));
+        if (k == -1) { /* @a: its elements */
+          PN_SIZE j, n = PN_TUPLE_LEN(a);
+          for (j = 0; j < n && pos + j < PN_TUPLE_LEN(args); j++) ((struct PNTuple *)potion_fwd(a))->set[j] = PN_TUPLE_AT(args, pos + j);
+          PN_TOUCH(a);
+          pos += n;
+          continue;
+        }
         if (k >= 0 && k < (long)PN_TUPLE_LEN(a)) { ((struct PNTuple *)potion_fwd(a))->set[k] = v; PN_TOUCH(a); pub = a; }
       } else if (PN_IS_PTR(t) && PN_TYPE(t) != PN_TTUPLE && t != PN_NIL)
         potion_send(t, PN_STR("p5assign"), v);
+      pos++;
     }
+  }
   p5_lastargs = pub;
   return result;
 }

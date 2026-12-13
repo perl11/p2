@@ -699,8 +699,10 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   the file level). `@_` aliasing is done only for the subs a text pre-scan finds (`p5_alias_scan`: a body that assigns
   `$_[N]`, or passes `$_[N]` to such a sub): their `$_[N] = v` statements publish `@_` (`p5argpub`), and their call sites
   copy the elements back into plain scalar arguments and `$_[N]` arguments (`p5_alias_stmt`, `p5argsave`/`p5argwb` in
-  lib/p5/p5table.c). Open: array elements and arguments after a list argument, `$_` / `$_[N]` modified by `s///` through
-  `for (@_)`, calls through code refs or methods, a sub the pre-scan does not see (eval STRING, another file);
+  lib/p5/p5table.c); also `@_[..] = ..`, a foreach over `@_` (its writeback assigns `$_[i]`), and array arguments (written
+  back in place, `f($x, @a)` through p5callv: `p5_alias_wrap` in `p5_spread_call`). Open: hash arguments and anything
+  after an argument of unknown width (a call), calls through code refs or methods, a sub the pre-scan does not see
+  (eval STRING, another file);
   `sub f(@r)` still binds only one scalar. A plain array operand of `+ - * / % . == < > <=>` and
   the rhs of a scalar assignment is its length (`p5_cond`/`P5N`); `cmp`/`lt..` keep the tuple, a
   `return @a` has no call context (`wantarray` is missing), so `my $n = f()` gets the list. The x86-64 JIT pads every call site with the sentinel up to
@@ -1144,8 +1146,8 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   foreach and sub call arguments (`p5_spread_call`) splice it; `@a = f()` (`p5aslist`) takes it over and unmarks it.
   In scalar context (`$n = f()`, `scalar(f())`, conditions, `defined(f())`, `f() // x`: `p5wantend`; strings and
   numbers: `p5_tostr`, `p5_numify`) a `(a, b)` list (`P5_LISTUNIQ_C`) is its last element, another list its count;
-  `return;` and an empty sub body return the empty list (undef in scalar context). `map { [..] } LIST` is `p5mapr` (the block value is no list to flatten). Open: the
-  arguments of natives, `[f(), 1]`, `return %h`, other scalar contexts (`f() + 1`, `if (f())`).
+  `return;` and an empty sub body return the empty list (undef in scalar context). `map { [..] } LIST` is `p5mapr` (the block value is no list to flatten). `return %h` returns its pairs. Open: the
+  arguments of natives, `[f(), 1]`, other scalar contexts (`f() + 1`, `if (f())`).
 - **p5 builtins** `lc uc reverse substr index rindex join sprintf` exist
   (`core/string.c`, byte oriented; `sprintf` is `p5_sprintf` in `lib/p5/p5string.c`: `%c %s %d %i %u %o %x %X %b %B %e %f %g`,
   flags, `*` width/precision, `%N$`, `%vd`, any number of arguments (the parser packs more than six into one tuple), no

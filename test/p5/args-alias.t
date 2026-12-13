@@ -22,3 +22,11 @@ sub mapargs { my @r = map { $_[0] + $_ } 1..2; "@r" }
 print mapargs(10), "\n"; #=> 11 12
 sub grepargs { my @r = grep { $_ > $_[0] } 1..5; "@r" }
 print grepargs(3), "\n"; #=> 4 5
+sub swap2 { @_[0, 1] = @_[1, 0] }
+my ($sp, $sq) = (1, 2); swap2($sp, $sq); print "$sp $sq\n"; #=> 2 1
+sub dbl { $_ *= 2 for @_ }
+my @dv = (1, 2); dbl(@dv); print "@dv\n"; #=> 2 4
+sub bang { foreach my $x (@_) { $x .= "!" } }
+my $bs = "a"; my @bt = ("b", "c"); bang($bs, @bt); print "$bs @bt\n"; #=> a! b! c!
+sub rh { my %h = (a => 1, b => 2); return %h }
+my %rg = rh(); print join(",", map {"$_$rg{$_}"} sort keys %rg), "\n"; #=> a1,b2
