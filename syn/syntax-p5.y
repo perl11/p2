@@ -4459,12 +4459,35 @@ static PN p5_flatten_multi(Potion *P, long lineno, PN line, PN list_ast);
 static int p5_is_xsname(const char *name, long len);
 /* f(@a, 1) for a sub of ours: the array items are spread, so the call is f.p5callv(flat list) */
 static PN p5_alias_wrap(Potion *P, long lineno, PN line, PN items, PN call);
+/* the subs a `use Module LIST` imports (the words of LIST): p5import defines them at run time as lobby methods, so a
+   spread call (p5callv) needs the sub itself (p5subref), a bare message send of the name would call it without arguments */
+static char p5_imported[256][48];
+static int p5_imported_n;
+static int p5_is_imported(const char *name, long len) {
+  int i;
+  for (i = 0; i < p5_imported_n; i++) if ((long)strlen(p5_imported[i]) == len && !memcmp(p5_imported[i], name, len)) return 1;
+  return 0;
+}
+static void p5_note_imports(const char *t, long n) {
+  long i = 0;
+  while (i < n) {
+    long b;
+    if (!(isalpha((unsigned char)t[i]) || t[i] == '_') || (i > 0 && (t[i - 1] == ':' || t[i - 1] == '$' || t[i - 1] == '@' || t[i - 1] == '%' || isalnum((unsigned char)t[i - 1])))) { i++; continue; }
+    b = i;
+    while (i < n && (isalnum((unsigned char)t[i]) || t[i] == '_')) i++;
+    if (i - b < 48 && p5_imported_n < 256 && !(i - b == 2 && !memcmp(t + b, "qw", 2)) && !p5_is_imported(t + b, i - b)) {
+      memcpy(p5_imported[p5_imported_n], t + b, i - b);
+      p5_imported[p5_imported_n++][i - b] = 0;
+    }
+  }
+}
 static PN p5_spread_call(Potion *P, long lineno, PN line, PN m, PN items) {
   PN_SIZE k;
   int any = 0;
   PN recv, orig = items;
   if (!PN_IS_TUPLE(items) || !PN_IS_STR(PN_S(m, 0)) || PN_S(m, 1) != PN_NIL) return PN_NIL;
-  if (!p5_is_subname(PN_STR_PTR(PN_S(m, 0)), PN_STR_LEN(PN_S(m, 0))) && !p5_is_presub(PN_STR_PTR(PN_S(m, 0)), PN_STR_LEN(PN_S(m, 0)))) return PN_NIL;
+  if (!p5_is_subname(PN_STR_PTR(PN_S(m, 0)), PN_STR_LEN(PN_S(m, 0))) && !p5_is_presub(PN_STR_PTR(PN_S(m, 0)), PN_STR_LEN(PN_S(m, 0))) &&
+      !p5_is_imported(PN_STR_PTR(PN_S(m, 0)), PN_STR_LEN(PN_S(m, 0)))) return PN_NIL;
   for (k = 0; k < PN_TUPLE_LEN(items); k++) {
     if (p5_arrayish(P, PN_TUPLE_AT(items, k)) && !p5_is_listlit(P, PN_TUPLE_AT(items, k))) any = 1;
     else if (!any && p5_is_callish(PN_TUPLE_AT(items, k))) any = 2; /* g(f()): f's list result is spread too */
@@ -4475,7 +4498,7 @@ static PN p5_spread_call(Potion *P, long lineno, PN line, PN m, PN items) {
               potion_source(P, AST_MSG, PN_STR("p5ext"), potion_source(P, AST_LIST,
                 PN_TUP(potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_LIST, items, PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line)),
               PN_NIL, PN_NIL, lineno, line));
-  recv = p5_is_xsname(PN_STR_PTR(PN_S(m, 0)), PN_STR_LEN(PN_S(m, 0))) /* an XSUB is a lobby global: its message would call it */
+  recv = p5_is_xsname(PN_STR_PTR(PN_S(m, 0)), PN_STR_LEN(PN_S(m, 0))) || p5_is_imported(PN_STR_PTR(PN_S(m, 0)), PN_STR_LEN(PN_S(m, 0))) /* an XSUB, an imported sub: a lobby global, its message would call it */
     ? potion_source(P, AST_MSG, PN_STR("p5subref"), potion_source(P, AST_LIST, PN_PUSH(PN_TUP(p5_str_value(P, PN_STR(""))), p5_str_value(P, PN_S(m, 0))), PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line)
     : potion_source(P, AST_MSG, PN_S(m, 0), PN_NIL, PN_NIL, lineno, line);
   {
@@ -5816,8 +5839,11 @@ static PN p5_ffop(Potion *P, long lineno, PN line, PN e) {
 }
 /* the left operand of || && //: scalar context, a list literal (1, 2) is the comma operator (its last item), (@a) a count */
 static PN p5_scalar_of(Potion *P, long lineno, PN line, PN e);
+static int p5_is_named_call(PN e, const char *name);
 static PN p5_lop_left(Potion *P, long lineno, PN line, PN e) {
   PN l = p5_ffop(P, lineno, line, e);
+  if (p5_is_named_call(l, "caller")) /* caller || 'main': the package (the first element of the list) */
+    return potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5firstel"), potion_source(P, AST_LIST, PN_TUP(l), PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
   while (PN_IS_PTR(l) && PN_VTYPE(l) == PN_TSOURCE && PN_PART(l) == AST_EXPR && PN_IS_TUPLE(PN_S(l, 0)) && PN_TUPLE_LEN(PN_S(l, 0)) == 1) l = PN_TUPLE_AT(PN_S(l, 0), 0);
   if ((PN_IS_PTR(l) && PN_VTYPE(l) == PN_TSOURCE && PN_PART(l) == AST_LIST && PN_IS_TUPLE(PN_S(l, 0)) && PN_TUPLE_LEN(PN_S(l, 0)) >= 1) ||
       (PN_IS_PTR(l) && PN_VTYPE(l) == PN_TSOURCE && PN_PART(l) == AST_MSG && PN_S(l, 1) == PN_NIL && PN_IS_STR(PN_S(l, 0)) &&
@@ -6125,40 +6151,46 @@ static void p5_xs_preload(Potion *P, const char *src, const char *mod) {
   }
 }
 /* the prescan of a module's source does not look for its own use lines (pod examples) */
+static const char *p5_builtin_module(const char *rel);
 static void p5_prescan_use_xs(Potion *P, const char *mod) {
-  char rel[128], *path, *src;
-  const char *s;
+  char rel[128], *path, *src = NULL;
+  const char *s, *bsrc = NULL;
   char *d;
-  FILE *fp;
-  long sz;
+  long sz = 0;
   for (s = mod, d = rel; *s && d < rel + sizeof rel - 4; s++) {
     if (s[0] == ':' && s[1] == ':') { *d++ = '/'; s++; } else *d++ = *s;
   }
   strcpy(d, ".pm");
   path = potion_find_require(P, rel);
-  if (!path) return;
-  fp = fopen(path, "rb");
-  free(path);
-  if (!fp) return;
-  fseek(fp, 0, SEEK_END); sz = ftell(fp); fseek(fp, 0, SEEK_SET);
-  src = malloc(sz + 1);
-  if (src && fread(src, 1, sz, fp) == (size_t)sz) {
-    src[sz] = 0;
-    if (strstr(src, "XSLoader") || strstr(src, "bootstrap")) {
-      int i, n0 = p5_protos_n, ml = (int)strlen(mod);
-      p5_xs_preload(P, src, mod);
-      p5_prescan_busy++;
-      p5_prescan_subs(P, src, sz); /* the prototypes of the module's perl subs (sub FCD ($) {..}), also under the names it exports */
-      p5_prescan_busy--;
-      for (i = n0; i < p5_protos_n; i++)
-        if (!strncmp(p5_proto_names[i], mod, ml) && p5_proto_names[i][ml] == ':' && p5_proto_names[i][ml + 1] == ':' && !strchr(p5_proto_names[i] + ml + 2, ':')) {
-          char pb[16];
-          snprintf(pb, sizeof pb, "%s", p5_protos[i]);
-          p5_note_proto("", p5_proto_names[i] + ml + 2, (long)strlen(p5_proto_names[i] + ml + 2), pb, (long)strlen(pb));
-        }
-    }
+  if (!path) { /* p2's own module of the name (List::Util, ..): its block subs and prototypes too */
+    bsrc = p5_builtin_module(rel);
+    if (!bsrc) return;
+    sz = (long)strlen(bsrc);
+    src = malloc(sz + 1);
+    if (src) memcpy(src, bsrc, sz + 1);
+  } else {
+    FILE *fp = fopen(path, "rb");
+    free(path);
+    if (!fp) return;
+    fseek(fp, 0, SEEK_END); sz = ftell(fp); fseek(fp, 0, SEEK_SET);
+    src = malloc(sz + 1);
+    if (src && fread(src, 1, sz, fp) != (size_t)sz) { free(src); src = NULL; }
+    fclose(fp);
+    if (src) src[sz] = 0;
   }
-  fclose(fp);
+  if (src) {
+    int i, n0 = p5_protos_n, ml = (int)strlen(mod);
+    if (!bsrc && (strstr(src, "XSLoader") || strstr(src, "bootstrap"))) p5_xs_preload(P, src, mod);
+    p5_prescan_busy++;
+    p5_prescan_subs(P, src, sz); /* the prototypes of the module's subs (sub FCD ($) {..}, sub first (&@) {..}), also under the names it exports */
+    p5_prescan_busy--;
+    for (i = n0; i < p5_protos_n; i++)
+      if (!strncmp(p5_proto_names[i], mod, ml) && p5_proto_names[i][ml] == ':' && p5_proto_names[i][ml + 1] == ':' && !strchr(p5_proto_names[i] + ml + 2, ':')) {
+        char pb[16];
+        snprintf(pb, sizeof pb, "%s", p5_protos[i]);
+        p5_note_proto("", p5_proto_names[i] + ml + 2, (long)strlen(p5_proto_names[i] + ml + 2), pb, (long)strlen(pb));
+      }
+  }
   free(src);
 }
 /* \&name: the sub itself, from the registry (p5subref): a sub defined inside another sub (`*X::y = sub {..}`
@@ -6171,7 +6203,8 @@ static PN p5_code_ref(Potion *P, long lineno, PN line, PN name) {
                          PN_NIL, PN_NIL, lineno, line),
            PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
 }
-/* p2's own modules: used when @INC has no file of the name (roast5 sets @INC = '../lib'). Pure perl, parsed like a .pm file */
+/* p2's own modules: used when @INC has no file of the name (roast5 sets @INC = '../lib'). Pure perl, parsed like a .pm file.
+   List::Util, Scalar::Util, Data::Dumper and the POSIX subset stand in for perl's XS modules (p2 cannot load perl's XS .so files) */
 static const struct { const char *rel, *src; } p5_builtin_mods[] = {
   { "File/Spec.pm",
     "package File::Spec;\n"
@@ -6419,6 +6452,191 @@ static const struct { const char *rel, *src; } p5_builtin_mods[] = {
     "sub S_ISCHR { ($_[0] & 61440) == 8192 }\n"
     "sub S_ISFIFO { ($_[0] & 61440) == 4096 }\n"
     "1;\n" },
+  { "List/Util.pm",
+    "package List::Util;\n"
+    "our @EXPORT_OK = qw(first any all none notall sum sum0 product max min maxstr minstr reduce reductions shuffle uniq uniqnum uniqstr pairs unpairs pairkeys pairvalues pairmap pairgrep head tail zip mesh);\n"
+    "sub first(&@) { my $code = shift; for (@_) { return $_ if $code->() } return undef }\n"
+    "sub any(&@) { my $code = shift; for (@_) { return 1 if $code->() } return '' }\n"
+    "sub all(&@) { my $code = shift; for (@_) { return '' unless $code->() } return 1 }\n"
+    "sub none(&@) { my $code = shift; for (@_) { return '' if $code->() } return 1 }\n"
+    "sub notall(&@) { my $code = shift; for (@_) { return 1 unless $code->() } return '' }\n"
+    "sub sum { return undef unless @_; my $s = 0; $s += $_ for @_; $s }\n"
+    "sub sum0 { my $s = 0; $s += $_ for @_; $s }\n"
+    "sub product { my $p = 1; $p *= $_ for @_; $p }\n"
+    "sub max { return undef unless @_; my $m = shift; for (@_) { $m = $_ if $_ > $m } $m }\n"
+    "sub min { return undef unless @_; my $m = shift; for (@_) { $m = $_ if $_ < $m } $m }\n"
+    "sub maxstr { return undef unless @_; my $m = shift; for (@_) { $m = $_ if $_ gt $m } $m }\n"
+    "sub minstr { return undef unless @_; my $m = shift; for (@_) { $m = $_ if $_ lt $m } $m }\n"
+    "sub reduce(&@) {\n"
+    "  my $code = shift;\n"
+    "  return undef unless @_;\n"
+    "  my $acc = shift;\n"
+    "  for my $x (@_) { $a = $acc; $b = $x; $acc = $code->() }\n"
+    "  return $acc;\n"
+    "}\n"
+    "sub reductions(&@) {\n"
+    "  my $code = shift;\n"
+    "  return () unless @_;\n"
+    "  my $acc = shift;\n"
+    "  my @r = ($acc);\n"
+    "  for my $x (@_) { $a = $acc; $b = $x; $acc = $code->(); push @r, $acc }\n"
+    "  return @r;\n"
+    "}\n"
+    "sub shuffle { my @a = @_; for (my $i = @a - 1; $i > 0; $i--) { my $j = int(rand($i + 1)); @a[$i, $j] = @a[$j, $i] } return @a }\n"
+    "sub uniq { my %s; my @r; for (@_) { my $k = defined $_ ? $_ : \"\\0undef\"; push @r, $_ unless $s{$k}++ } return @r }\n"
+    "sub uniqstr { my %s; my @r; for (@_) { push @r, $_ unless $s{$_}++ } return @r }\n"
+    "sub uniqnum { my %s; my @r; for (@_) { push @r, $_ unless $s{0 + $_}++ } return @r }\n"
+    "sub pairs { my @r; for (my $i = 0; $i < @_; $i += 2) { push @r, bless [ $_[$i], $_[$i + 1] ], 'List::Util::_Pair' } return @r }\n"
+    "sub unpairs { map { ($_->[0], $_->[1]) } @_ }\n"
+    "sub pairkeys { my @r; for (my $i = 0; $i < @_; $i += 2) { push @r, $_[$i] } return @r }\n"
+    "sub pairvalues { my @r; for (my $i = 0; $i < @_; $i += 2) { push @r, $_[$i + 1] } return @r }\n"
+    "sub pairmap(&@) { my $code = shift; my @r; for (my $i = 0; $i < @_; $i += 2) { $a = $_[$i]; $b = $_[$i + 1]; push @r, $code->() } return @r }\n"
+    "sub pairgrep(&@) { my $code = shift; my @r; for (my $i = 0; $i < @_; $i += 2) { $a = $_[$i]; $b = $_[$i + 1]; push @r, $a, $b if $code->() } return @r }\n"
+    "sub head { my $n = shift; $n = @_ + $n if $n < 0; $n = @_ if $n > @_; return $n > 0 ? @_[0 .. $n - 1] : () }\n"
+    "sub tail { my $n = shift; $n = @_ + $n if $n < 0; $n = @_ if $n > @_; return $n > 0 ? @_[@_ - $n .. $#_] : () }\n"
+    "sub zip { my $m = 0; for (@_) { $m = @$_ if @$_ > $m } my @r; for my $i (0 .. $m - 1) { push @r, [ map { $_->[$i] } @_ ] } return @r }\n"
+    "sub mesh { my $m = 0; for (@_) { $m = @$_ if @$_ > $m } my @r; for my $i (0 .. $m - 1) { push @r, map { $_->[$i] } @_ } return @r }\n"
+    "package List::Util::_Pair;\n"
+    "sub key { $_[0][0] }\n"
+    "sub value { $_[0][1] }\n"
+    "1;\n" },
+  { "Scalar/Util.pm",
+    "package Scalar::Util;\n"
+    "our @EXPORT_OK = qw(blessed reftype looks_like_number refaddr weaken unweaken isweak dualvar readonly openhandle);\n"
+    "sub blessed { my $r = ref($_[0]); return undef if $r eq '' || $r eq 'ARRAY' || $r eq 'HASH' || $r eq 'CODE' || $r eq 'SCALAR' || $r eq 'REF' || $r eq 'GLOB' || $r eq 'Regexp'; return $r }\n"
+    "sub reftype { my $v = $_[0]; return undef unless ref $v; my $s = \"$v\"; return $1 if $s =~ /=?(ARRAY|HASH|CODE|SCALAR|REF|GLOB)\\(0x/; return ref $v }\n"
+    "sub refaddr { my $v = $_[0]; return undef unless ref $v; my $s = \"$v\"; return $s =~ /\\(0x([0-9a-f]+)\\)/ ? hex($1) : undef }\n"
+    "sub looks_like_number { my $v = $_[0]; return '' unless defined $v; return 1 if ref $v; return $v =~ /^\\s*[-+]?(?:\\d+\\.?\\d*(?:[eE][-+]?\\d+)?|\\.\\d+(?:[eE][-+]?\\d+)?|0[xX][0-9a-fA-F]+|Inf(inity)?|NaN)\\s*$/i ? 1 : '' }\n"
+    "sub weaken { 1 }\n"
+    "sub unweaken { 1 }\n"
+    "sub isweak { '' }\n"
+    "sub dualvar { $_[1] }\n"
+    "sub readonly { '' }\n"
+    "sub openhandle { my $fh = $_[0]; return defined(fileno($fh)) ? $fh : undef }\n"
+    "1;\n" },
+  { "POSIX.pm",
+    "package POSIX;\n"
+    "our @EXPORT_OK = qw(floor ceil fmod pow strtol INT_MAX INT_MIN UINT_MAX LONG_MAX LONG_MIN DBL_MAX DBL_MIN FLT_MAX EXIT_SUCCESS EXIT_FAILURE isatty\n"
+    "  setlocale LC_ALL LC_CTYPE LC_NUMERIC LC_COLLATE LC_MONETARY LC_TIME LC_MESSAGES);\n"
+    "our @EXPORT = @EXPORT_OK;\n"
+    "our %EXPORT_TAGS = (locale_h => [qw(setlocale LC_ALL LC_CTYPE LC_NUMERIC LC_COLLATE LC_MONETARY LC_TIME LC_MESSAGES)],\n"
+    "  math_h => [qw(floor ceil fmod pow)], limits_h => [qw(INT_MAX INT_MIN UINT_MAX LONG_MAX LONG_MIN)], float_h => [qw(DBL_MAX DBL_MIN FLT_MAX)],\n"
+    "  stdlib_h => [qw(EXIT_SUCCESS EXIT_FAILURE strtol)]);\n"
+    "# use POSIX qw(locale_h): a header name is its tag\n"
+    "sub import {\n"
+    "  my $pkg = shift;\n"
+    "  my $caller = caller || 'main';\n"
+    "  my @names = @_ ? @_ : @EXPORT;\n"
+    "  for my $n (@names) {\n"
+    "    my $t = $n; $t =~ s/^://;\n"
+    "    my @subs = exists $EXPORT_TAGS{$t} ? @{ $EXPORT_TAGS{$t} } : ($n);\n"
+    "    for my $s (@subs) { die \"\\\"$s\\\" is not exported by the POSIX module\\n\" unless defined &{\"POSIX::$s\"}; *{\"${caller}::$s\"} = \\&{\"POSIX::$s\"} }\n"
+    "  }\n"
+    "}\n"
+    "sub floor { my $x = $_[0]; my $i = int($x); return $i > $x ? $i - 1 : $i }\n"
+    "sub ceil { my $x = $_[0]; my $i = int($x); return $i < $x ? $i + 1 : $i }\n"
+    "sub fmod { my ($x, $y) = @_; return $x - $y * int($x / $y) }\n"
+    "sub pow { return $_[0] ** $_[1] }\n"
+    "sub strtol { my ($s, $base) = @_; $base ||= 10; return $base == 16 ? hex($s) : $base == 8 ? oct($s) : $base == 2 ? oct(\"0b$s\") : int($s) }\n"
+    "sub INT_MAX () { 2147483647 }\n"
+    "sub INT_MIN () { -2147483648 }\n"
+    "sub UINT_MAX () { 4294967295 }\n"
+    "sub LONG_MAX () { 9223372036854775807 }\n"
+    "sub LONG_MIN () { -9223372036854775807 - 1 }\n"
+    "sub DBL_MAX () { 1.79769313486232e+308 }\n"
+    "sub DBL_MIN () { 2.2250738585072e-308 }\n"
+    "sub FLT_MAX () { 3.40282346638529e+38 }\n"
+    "sub EXIT_SUCCESS () { 0 }\n"
+    "sub EXIT_FAILURE () { 1 }\n"
+    "sub isatty { -t $_[0] }\n"
+    "# p2 has no locales: setlocale reports the C locale and changes nothing\n"
+    "sub setlocale { return 'C' }\n"
+    "sub LC_CTYPE () { 0 }\n"
+    "sub LC_NUMERIC () { 1 }\n"
+    "sub LC_TIME () { 2 }\n"
+    "sub LC_COLLATE () { 3 }\n"
+    "sub LC_MONETARY () { 4 }\n"
+    "sub LC_MESSAGES () { 5 }\n"
+    "sub LC_ALL () { 6 }\n"
+    "1;\n" },
+  { "Data/Dumper.pm",
+    "package Data::Dumper;\n"
+    "our @EXPORT = qw(Dumper);\n"
+    "our $Indent = 2;\n"
+    "our $Sortkeys = 0;\n"
+    "our $Terse = 0;\n"
+    "our $Useqq = 0;\n"
+    "our $Pad = '';\n"
+    "our $Varname = 'VAR';\n"
+    "sub _q {\n"
+    "  my $s = shift;\n"
+    "  return $s if $s =~ /^(?:0|-?[1-9]\\d{0,8})$/;\n"
+    "  if ($Useqq) { $s =~ s/([\\\\\"\\$\\@])/\\\\$1/g; $s =~ s/\\n/\\\\n/g; $s =~ s/\\t/\\\\t/g; return \"\\\"$s\\\"\" }\n"
+    "  $s =~ s/([\\\\'])/\\\\$1/g;\n"
+    "  return \"'$s'\";\n"
+    "}\n"
+    "sub _key {\n"
+    "  my $k = shift;\n"
+    "  return $k if $k =~ /^(?:0|-?[1-9]\\d{0,8})$/;\n"
+    "  return _q($k);\n"
+    "}\n"
+    "sub _dump {\n"
+    "  my ($v, $col, $lvl) = @_;\n"
+    "  return 'undef' unless defined $v;\n"
+    "  my $r = ref $v;\n"
+    "  return _q($v) unless $r;\n"
+    "  my $s = \"$v\";\n"
+    "  my $cls = '';\n"
+    "  if ($s =~ /^(.+)=(ARRAY|HASH|SCALAR|REF|CODE|GLOB)\\(0x/) { $cls = $1; $r = $2 }\n"
+    "  if ($cls ne '') {\n"
+    "    my $inner = _dumpref($v, $r, $col + 7, $lvl);\n"
+    "    return \"bless( $inner, \" . _q($cls) . \" )\";\n"
+    "  }\n"
+    "  return _dumpref($v, $r, $col, $lvl);\n"
+    "}\n"
+    "sub _ind {\n"
+    "  my ($col, $lvl) = @_;\n"
+    "  return \"\" unless $Indent;\n"
+    "  return $Indent >= 2 ? \" \" x $col : \" \" x (2 * $lvl);\n"
+    "}\n"
+    "sub _dumpref {\n"
+    "  my ($v, $r, $col, $lvl) = @_;\n"
+    "  my $nl = $Indent ? \"\\n\" : '';\n"
+    "  if ($r eq 'ARRAY') {\n"
+    "    return '[]' unless @$v;\n"
+    "    my @e;\n"
+    "    for my $x (@$v) { push @e, _ind($col + 2, $lvl + 1) . _dump($x, $col + 2, $lvl + 1) }\n"
+    "    return '[' . $nl . join(',' . $nl, @e) . $nl . _ind($col, $lvl) . ']';\n"
+    "  }\n"
+    "  if ($r eq 'HASH') {\n"
+    "    my @k = keys %$v;\n"
+    "    return '{}' unless @k;\n"
+    "    @k = sort @k if $Sortkeys;\n"
+    "    my @e;\n"
+    "    for my $k (@k) {\n"
+    "      my $kk = _key($k) . ' => ';\n"
+    "      push @e, _ind($col + 2, $lvl + 1) . $kk . _dump($v->{$k}, $col + 2 + length($kk), $lvl + 1);\n"
+    "    }\n"
+    "    return '{' . $nl . join(',' . $nl, @e) . $nl . _ind($col, $lvl) . '}';\n"
+    "  }\n"
+    "  if ($r eq 'SCALAR' || $r eq 'REF') { return '\\\\' . _dump($$v, $col + 1, $lvl) }\n"
+    "  if ($r eq 'CODE') { return 'sub { \"DUMMY\" }' }\n"
+    "  return _q(\"$v\");\n"
+    "}\n"
+    "sub Dumper {\n"
+    "  my $out = '';\n"
+    "  my $n = 0;\n"
+    "  for my $v (@_) {\n"
+    "    $n++;\n"
+    "    if ($Terse) { $out .= _dump($v, 0, 0) . ($Indent ? \"\\n\" : '') }\n"
+    "    else {\n"
+    "      my $pre = '$' . $Varname . $n . ' = ';\n"
+    "      $out .= $Pad . $pre . _dump($v, length($pre), 0) . ';' . ($Indent ? \"\\n\" : '');\n"
+    "    }\n"
+    "  }\n"
+    "  return $out;\n"
+    "}\n"
+    "1;\n" },
   { 0, 0 }
 };
 static const char *p5_builtin_module(const char *rel) {
@@ -6488,6 +6706,7 @@ static PN p5_use_module(Potion *P, long lineno, PN line, PN name, const char *lt
   while (ll > 0 && isspace((unsigned char)*lt)) { lt++; ll--; }
   text = malloc(4 * sizeof mod + ll + 160);
   k = sprintf(text, "p5pkg('%s');", p5_pkg[0] ? p5_pkg : "main");
+  if (import && ll > 0) p5_note_imports(lt, ll);
   if (import && !(ll == 2 && lt[0] == '(' && lt[1] == ')'))
     sprintf(text + k, "p5import('%s', '%s', \\@%s::EXPORT, \\@%s::EXPORT_OK, \\%%%s::EXPORT_TAGS, [%.*s]);",
             mod, p5_pkg[0] ? p5_pkg : "main", mod, mod, mod, (int)ll, lt);
