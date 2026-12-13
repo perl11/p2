@@ -259,7 +259,7 @@ static int valid_utf8(const U8 *s, STRLEN n, int *high) {
     STRLEN k, len;
     if (c < 0x80) { i++; continue; }
     *high = 1;
-    len = c >= 0xF0 ? 4 : c >= 0xE0 ? 3 : c >= 0xC2 ? 2 : 0;
+    len = c == 0xFF ? 0 : c >= 0xC2 ? (STRLEN)p2xs_utf8skip(&c) : 0; /* also perl's extended 5-7 byte forms (chr(N > 0x1FFFFF)) */
     if (!len || i + len > n) return 0;
     for (k = 1; k < len; k++) if ((s[i + k] & 0xC0) != 0x80) return 0;
     i += len;

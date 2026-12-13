@@ -147,6 +147,9 @@ static PN_SIZE potion_utf8_seq(const unsigned char *c, PN_SIZE i, PN_SIZE len) {
   else if ((b & 0xE0) == 0xC0) extra = 1;
   else if ((b & 0xF0) == 0xE0) extra = 2;
   else if ((b & 0xF8) == 0xF0) extra = 3;
+  else if ((b & 0xFC) == 0xF8) extra = 4; /* perl's extended UTF-8 (chr(N) beyond U+1FFFFF): 5, 6 and 7 byte forms */
+  else if ((b & 0xFE) == 0xFC) extra = 5;
+  else if (b == 0xFE) extra = 6;
   else return 0;
   if (i + extra >= len) return 0;
   for (k = 1; k <= extra; k++)

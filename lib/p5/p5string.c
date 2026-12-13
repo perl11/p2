@@ -532,6 +532,22 @@ static PN p5_split(Potion *P, PN cl, PN self, PN pat, PN str, PN limit) {
     pat = PN_STR("\\s+");
   }
   if (len == 0) return out;
+  if (PN_IS_STR(pat) && (PN_STR_LEN(pat) == 0 || (PN_STR_LEN(pat) == 9 && !memcmp(PN_STR_PTR(pat), "(?#empty)", 9)))) { /* split // (the parser's "(?#empty)"), split "": one field per character, without PCRE (it rejects perl's 5-7 byte extended UTF-8 of chr(N > 0x1FFFFF)) */
+    while (pos < len) {
+      long n = 1;
+      if (lim > 0 && nf >= lim - 1) n = len - pos;
+      else {
+        unsigned char b = (unsigned char)PN_STR_PTR(str)[pos];
+        long k, need = b < 0xC0 ? 1 : b < 0xE0 ? 2 : b < 0xF0 ? 3 : b < 0xF8 ? 4 : b < 0xFC ? 5 : b < 0xFE ? 6 : b == 0xFE ? 7 : 1;
+        if (pos + need > len) need = 1;
+        for (k = 1; k < need; k++) if ((((unsigned char)PN_STR_PTR(str)[pos + k]) & 0xC0) != 0x80) { need = 1; break; }
+        n = need;
+      }
+      out = PN_PUSH(out, PN_STRN(PN_STR_PTR(str) + pos, n));
+      nf++; pos += n;
+    }
+    return out;
+  }
   if (PN_IS_STR(pat) && PN_STR_LEN(pat) == 1 && PN_STR_PTR(pat)[0] == '^') pat = PN_STR("(?m)^"); /* split /^/ is /^/m */
   if (pat == PN_TRUE) pat = PN_STR("1"); /* split 'abc' =~ /b/, ...: the match result is the pattern */
   /* at most LIMIT fields: LIMIT-1 separators */
