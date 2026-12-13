@@ -10676,6 +10676,8 @@ opexpr = c:countasg { $$ = c }   # COND ? () = EXPR : 0
     | '\\' '&' '{' - e:eqs - '}' - { $$ = PN_AST(EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5subref"), potion_source(P, AST_LIST, PN_PUSH(PN_TUP(p5_str_value(P, potion_str(P, p5_pkg[0] ? p5_pkg : "main"))), PN_AST(EXPR, PN_TUP(e))), PN_NIL, PN_NIL, G->lineno, P->line), PN_NIL, G->lineno, P->line))) }   # \&{"name"}: the sub a computed name refers tokage)
     | '\\' - MY ( l:listvar | l:hashvar )   # \my @a / \my %h: the new (empty) aggregate, which the assignment returns
         { $$ = p5_my_ref(P, l) }
+    | '\\' - MY s:plainscalar   # \my $x (open(my $fh, '>', \my $buf)): declare $x, then the aliasing reference
+        { $$ = PN_AST(EXPR, PN_TUP(PN_AST(BLOCK, PN_PUSH(PN_TUP(PN_AST2(ASSIGN, s, PN_AST(VALUE, PN_NIL))), p5_scalar_ref(P, G->lineno, P->line, PN_AST(EXPR, PN_TUP(s))))))) }
     | '\\' - '(' - e:eqs - ')' -   # \(EXPR): a reference to the one value (\($x) aliases $x)
         { $$ = p5_paren_ref(P, G->lineno, P->line, e) }
     | '\\' - &'\\' e:expr		{ $$ = PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5mkvref"), PN_AST(LIST, PN_TUP(e))))) }   # \\$x: a reference to the reference
