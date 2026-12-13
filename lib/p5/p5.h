@@ -33,6 +33,7 @@ void p5_sig_dispatch(Potion *P); /* a pending SIGALRM: run $SIG{ALRM} (lib/p5/p5
 PN p5_lastfh_suffix(Potion *P); /* ", <FH> line N" of the last handle read, or nil (lib/p5/p5file.c) */
 PN p5_fh_name_of(Potion *P, PN fh); /* the bareword name a handle was selected/written by, or nil (lib/p5/p5format.c) */
 PN p5_handle_fmt(Potion *P, PN key, int top); /* $~ (top: $^) of the handle KEY (lib/p5/p5file.c) */
+int p5_is_undef_stub(PN c); /* the sub of undef &NAME (lib/p5/p5oo.c) */
 PN p5_sub_get(Potion *P, PN name); /* a named sub of the registry ("Pkg::name"), or nil */
 int p5_in_eval(void); /* inside eval { } or eval STRING (lib/p5/p5eval.c) */
 void p5_sub_set(Potion *P, PN name, PN closure); /* register a named sub */

@@ -125,6 +125,11 @@ static PN p5_defsub(Potion *P, PN cl, PN self, PN name, PN closure, PN proto) {
   if (c && c > n && c[-1] == ':') /* Pkg::name: Pkg is a class */
     potion_table_set(P, p5_pkgs, potion_str2(P, (char *)n, c - 1 - n), PN_TRUE);
   potion_table_set(P, p5_subs, name, closure);
+  { /* a new definition replaces the stub of an earlier undef &NAME under the other spelling (main::f / f) */
+    PN other = strncmp(PN_STR_PTR(name), "main::", 6) ? (strstr(PN_STR_PTR(name), "::") ? PN_NIL : PN_STRCAT("main::", PN_STR_PTR(name)))
+                                                      : potion_str(P, PN_STR_PTR(name) + 6);
+    if (other != PN_NIL && p5_is_undef_stub(potion_table_at(P, PN_NIL, p5_subs, other))) potion_table_set(P, p5_subs, other, closure);
+  }
   return closure;
 }
 
@@ -650,6 +655,28 @@ static PN p5_cursub_top(Potion *P, PN cl, PN self) { return PN_NIL; }
 
 /* the registry of named subs for the typeglobs (p5glob.c) */
 PN p5_sub_get(Potion *P, PN name) { return potion_table_at(P, PN_NIL, p5_subs, name); }
+/* undef &NAME: the sub is a stub that dies "Undefined subroutine &NAME called"; a method lookup still finds it
+   (perl does not go on along @ISA), defined(&NAME) is false (p5_is_undef_stub) */
+static PN p5_undef_stub(Potion *P, PN cl, PN self) {
+  PN nm = PN_CLOSURE(cl)->extra ? PN_CLOSURE(cl)->data[0] : PN_NIL;
+  char buf[300];
+  snprintf(buf, sizeof buf, "Undefined subroutine &%s called", PN_IS_STR(nm) ? PN_STR_PTR(nm) : "main::__ANON__");
+  return potion_send(P->lobby, PN_STR("die"), potion_str(P, buf));
+}
+int p5_is_undef_stub(PN c) { return PN_IS_PTR(c) && PN_TYPE(c) == PN_TCLOSURE && PN_CLOSURE(potion_fwd(c))->method == (PN_F)p5_undef_stub; }
+static PN p5_subundef(Potion *P, PN cl, PN self, PN name) {
+  PN qn = p5_tostr(P, name), c;
+  if (!PN_IS_STR(qn)) return PN_NIL;
+  if (!strstr(PN_STR_PTR(qn), "::")) qn = PN_STRCAT("main::", PN_STR_PTR(qn));
+  c = potion_closure_new(P, (PN_F)p5_undef_stub, PN_NIL, 1);
+  PN_CLOSURE(potion_fwd(c))->data[0] = qn; PN_TOUCH(c);
+  if (!strncmp(PN_STR_PTR(qn), "main::", 6)) { /* main subs are registered by their plain name (p5_defsub) */
+    PN plain = potion_str(P, PN_STR_PTR(qn) + 6);
+    if (potion_table_at(P, PN_NIL, p5_subs, qn) != PN_NIL) potion_table_set(P, p5_subs, qn, c);
+    potion_table_set(P, p5_subs, plain, c);
+  } else potion_table_set(P, p5_subs, qn, c);
+  return PN_NIL;
+}
 void p5_sub_set(Potion *P, PN name, PN closure) { p5_defsub(P, PN_NIL, PN_NIL, name, closure, PN_NIL); }
 void p5_sub_del(Potion *P, PN name) { potion_send(p5_subs, PN_STR("remove"), name); }
 
@@ -1139,6 +1166,7 @@ void p5_oo_init(Potion *P) {
   potion_method(P->lobby, "p5meth", p5_meth, "name=o,args=o"); /* every value inherits the lobby methods */
   p5_exports = potion_table_empty(P); potion_gc_root(P, &p5_exports);
   potion_method(P->lobby, "p5import", p5_import, "module=o,target=o,exp=o,ok=o,tags=o,list=o");
+  potion_method(P->lobby, "p5subundef", p5_subundef, "name=o");
   potion_method(P->lobby, "p5haspkg", p5_haspkg, "name=o");
   potion_method(P->lobby, "p5classof", p5_classof, "v=o");
   /* the missing arguments of a 12 parameter native are the p5 sentinel PN_P5NOARG (as for the XSUBs, lib/p5/p5xs.c) */

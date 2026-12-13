@@ -58,7 +58,7 @@ static PN p5_glob_name(Potion *P, PN cl, PN self) { return ((struct PNObject *)s
 static PN p5_glob_code(Potion *P, PN qn) {
   PN m = p5_sub_get(P, qn);
   if (m == PN_NIL && !strstr(PN_STR_PTR(qn), "::")) m = p5_sub_get(P, PN_STRCAT("main::", PN_STR_PTR(qn)));
-  return m;
+  return p5_is_undef_stub(m) ? PN_NIL : m; /* undef &f: not defined */
 }
 static PN p5_glob_global(Potion *P, const char *sigil, PN qn) {
   char buf[256];
@@ -178,6 +178,20 @@ static PN p5_globundef(Potion *P, PN cl, PN self, PN name, PN pkg) {
   potion_define_global(P, qn, PN_NIL);
   return PN_NIL;
 }
+/* exists $Pkg::{name}: the glob has a sub or one of $ @ % Pkg::name exists (NAME is "Pkg::name") */
+static PN p5_globexists(Potion *P, PN cl, PN self, PN name) {
+  PN qn = p5_tostr(P, name);
+  char buf[512];
+  const char *sig = "$@%*";
+  if (!PN_IS_STR(qn)) return PN_FALSE;
+  if (p5_sub_get(P, qn) != PN_NIL) return PN_TRUE;
+  if (!strncmp(PN_STR_PTR(qn), "main::", 6) && p5_sub_get(P, potion_str(P, PN_STR_PTR(qn) + 6)) != PN_NIL) return PN_TRUE;
+  for (; *sig; sig++) {
+    snprintf(buf, sizeof buf, "%c%s", *sig, PN_STR_PTR(qn));
+    if (potion_bind(P, P->lobby, potion_str(P, buf)) != PN_NIL) return PN_TRUE;
+  }
+  return PN_FALSE;
+}
 /* the end of `local *NAME = ..`'s block: the saved sub is back, or none when there was none */
 static PN p5_globrestore(Potion *P, PN cl, PN self, PN name, PN pkg, PN code) {
   if (PN_IS_PTR(code) && PN_TYPE(code) == PN_TCLOSURE) return p5_globset(P, cl, self, name, pkg, code);
@@ -198,5 +212,6 @@ void p5_glob_init(Potion *P) {
   potion_method(P->lobby, "p5globsetall", p5_globsetall, "names=o,pkg=o,vals=o");
   potion_method(P->lobby, "p5globslot", p5_globslot, "name=o,pkg=o,slot=o");
   potion_method(P->lobby, "p5globundef", p5_globundef, "name=o,pkg=o");
+  potion_method(P->lobby, "p5globexists", p5_globexists, "name=o");
   potion_method(P->lobby, "p5globrestore", p5_globrestore, "name=o,pkg=o,code=o");
 }

@@ -3518,8 +3518,20 @@ static PN p5_scalar_of(Potion *P, long lineno, PN line, PN e) {
   {
     PN l = u;
     while (PN_IS_PTR(l) && PN_VTYPE(l) == PN_TSOURCE && PN_PART(l) == AST_EXPR && PN_IS_TUPLE(PN_S(l, 0)) && PN_TUPLE_LEN(PN_S(l, 0)) == 1) l = PN_TUPLE_AT(PN_S(l, 0), 0);
-    if (PN_IS_PTR(l) && PN_VTYPE(l) == PN_TSOURCE && PN_PART(l) == AST_LIST && PN_IS_TUPLE(PN_S(l, 0)) && PN_TUPLE_LEN(PN_S(l, 0)) >= 1)
-      return p5_scalar_of(P, lineno, line, PN_TUPLE_AT(PN_S(l, 0), PN_TUPLE_LEN(PN_S(l, 0)) - 1)); /* scalar(42, &f): the comma operator, the last item; scalar((not 1)) the item, not a count */
+    if (PN_IS_PTR(l) && PN_VTYPE(l) == PN_TSOURCE && PN_PART(l) == AST_LIST && PN_IS_TUPLE(PN_S(l, 0)) && PN_TUPLE_LEN(PN_S(l, 0)) >= 1) {
+      /* scalar(42, &f): the comma operator, the last item; scalar((not 1)) the item, not a count. The other items
+         are evaluated first (`(eval { .. }, $@ =~ /x/)`): a block of them, its value the last one */
+      PN its = PN_S(l, 0), lastv = p5_scalar_of(P, lineno, line, PN_TUPLE_AT(its, PN_TUPLE_LEN(its) - 1)), sts = PN_TUP0();
+      PN_SIZE ci;
+      for (ci = 0; ci + 1 < PN_TUPLE_LEN(its); ci++) {
+        PN it = PN_TUPLE_AT(its, ci);
+        if (PN_IS_PTR(it) && PN_VTYPE(it) == PN_TSOURCE && PN_PART(it) == AST_VALUE) continue; /* a constant: nothing to run */
+        sts = PN_PUSH(sts, PN_IS_PTR(it) && PN_VTYPE(it) == PN_TSOURCE && PN_PART(it) == AST_EXPR ? it : potion_source(P, AST_EXPR, PN_TUP(it), PN_NIL, PN_NIL, lineno, line));
+      }
+      if (!PN_TUPLE_LEN(sts)) return lastv;
+      sts = PN_PUSH(sts, lastv);
+      return potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_BLOCK, sts, PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
+    }
   }
   {
     PN w = u;
@@ -9014,6 +9026,10 @@ stmt = dataend
         { p5_local_note_of(P, l); $$ = PN_AST2(ASSIGN, l, PN_AST(VALUE, PN_NIL)) }
     | LOCAL '*' < [@!/\\,;._] > - &(semi | '}' | !.) sep?   # local *@ / local *_: the scalar slot of a punctuation glob ($@) is saved and undef
         { PN punct_v = PN_AST(MSG, PN_STRCAT("$", yytext)); p5_local_note_of(P, punct_v); $$ = PN_AST2(ASSIGN, punct_v, PN_AST(VALUE, PN_NIL)) }
+    | LOCAL '*' n:qid - &(semi | '}' | !.) sep?   # local *NAME;: the sub of the glob is saved, gone in the block and back at its end
+        { p5_local_glob(P, n);
+          $$ = PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5globundef"), PN_AST(LIST, PN_PUSH(PN_TUP(p5_str_value(P, p5_qname(P, n))),
+                 p5_str_value(P, potion_str(P, p5_pkg[0] ? p5_pkg : "main"))))))) }
     # local $h{k} = v / local $a[i] = v: the element is saved and restored at the end of the
     # block (a key that did not exist is deleted again)
     | LOCAL l:hashel assign e:sets - sep?
@@ -10125,6 +10141,8 @@ expr = o:fhop - "STDERR" !utfw - l:listexprs
     | "undef" !utfw - l:hashvar &(- (semi | '}' | ')' | !.))
         { $$ = PN_AST(EXPR, PN_TUP(PN_AST2(ASSIGN, l, PN_AST(EXPR, PN_PUSH(PN_TUP(PN_AST(LIST, PN_NIL)), PN_AST(MSG, PN_STR("table"))))))) }
     # undef *NAME / undef *{"NAME"}: the glob's sub is removed (p5globundef)
+    | "undef" !utfw - '&' n:qid -   # undef &NAME: the sub is undefined (calls die "Undefined subroutine")
+        { $$ = PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5subundef"), PN_AST(LIST, PN_TUP(p5_str_value(P, p5_qname(P, n))))))) }
     | "undef" !utfw - '*' qid '::' !'{' -   # undef *Pkg::: the stash, no subs are tracked by it here
         { $$ = PN_AST(EXPR, PN_TUP(PN_AST(VALUE, PN_NIL))) }
     | "undef" !utfw - '*' n:qid !'{' -
@@ -10458,6 +10476,8 @@ p5exists = "exists" !utfw - '&' sn:qid -
          | "exists" !utfw - '$' h:id - '{' - k:id - '}' -
            { $$ = PN_PUSH(PN_TUP(PN_AST(MSG, p5_vn(P, "%", h))),
                           PN_AST2(MSG, PN_STR("exists"), PN_AST(LIST, PN_TUP(PN_AST(VALUE, k))))) }
+         | "exists" !utfw - stn:stashname stk:stashkey   # exists $Foo::{name}: a glob of the name with a sub, or a package variable
+           { $$ = PN_TUP(PN_AST2(MSG, PN_STR("p5globexists"), PN_AST(LIST, PN_TUP(p5_stash_name(P, G->lineno, P->line, stn, stk))))) }
          | "exists" !utfw - '$' h:gid - '::' - '{' - k:value - '}' -   # exists $Foo::{key}
            { $$ = PN_PUSH(PN_TUP(PN_AST(MSG, p5_vn(P, "%", PN_STRCAT(PN_STR_PTR(h), "::")))),
                           PN_AST2(MSG, PN_STR("exists"), PN_AST(LIST, PN_TUP(k)))) }
@@ -10540,6 +10560,8 @@ p5tie = "tie" !utfw - '(' - MY? v:tvar - (comma | fatcomma) - (cls:fatkey - fatc
         { $$ = p5_untie_ast(P, G->lineno, P->line, v) }
 p5delete = "delete" !utfw - LOCAL l:localelem   # delete local $h{k} / $a[i]: saved at the block start, restored at its end
            { p5_local_note(P, l); $$ = p5_delete_local(P, l) }
+         | "delete" !utfw - stn:stashname stk:stashkey   # delete $Pkg::{name}: the glob (its sub) is gone
+           { $$ = PN_TUP(PN_AST2(MSG, PN_STR("p5globundef"), PN_AST(LIST, PN_PUSH(PN_TUP(p5_stash_name(P, G->lineno, P->line, stn, stk)), p5_str_value(P, PN_STR("")))))) }
          | "delete" !utfw - c:elemchain
            { $$ = PN_TUP(p5_elem_op(P, G->lineno, P->line, c, "p5delete", PN_NIL)) }
          | "delete" !utfw - '$' h:gid - '[' - i:eqs - ']' -
