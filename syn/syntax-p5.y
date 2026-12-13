@@ -5494,6 +5494,7 @@ static int p5_do_arrayish(Potion *P, PN e) {
 /* return ITEMS: a list (several items, @a, map ..) is returned as a list result (p5listret, lib/p5/p5table.c),
    which list contexts around the call flatten; a single scalar or [..] stays itself */
 static int p5_listret_branches(Potion *P, long lineno, PN line, PN e);
+static int p5_is_hashref(PN e);
 static PN p5_return_items(Potion *P, long lineno, PN line, PN items) {
   PN lst;
   if (!PN_IS_TUPLE(items) || PN_TUPLE_LEN(items) == 0) return items;
@@ -5503,7 +5504,7 @@ static PN p5_return_items(Potion *P, long lineno, PN line, PN items) {
     if (PN_IS_PTR(w) && PN_VTYPE(w) == PN_TSOURCE && PN_PART(w) == AST_LIST && PN_IS_TUPLE(PN_S(w, 0)) && PN_TUPLE_LEN(PN_S(w, 0)) >= 2)
       return p5_return_items(P, lineno, line, PN_S(w, 0)); /* return (@a, @b): the items of the list are flattened */
     if (p5_listret_branches(P, lineno, line, arg)) return PN_TUP(arg); /* return C ? do { .. } : do { .. } */
-    { PN hp = p5_hash_pairs(P, arg); /* return %h: its pairs (a list result; in scalar context the count) */
+    { PN hp = p5_is_hashref(arg) || p5_is_hashref(PN_TUPLE_AT(items, 0)) ? PN_NIL : p5_hash_pairs(P, arg); /* return %h: its pairs (a list result; in scalar context the count); return \%h is the reference */
       if (hp != PN_NIL) return PN_TUP(p5_listret_wrap(P, lineno, line, hp, 0)); }
     { /* return unpack(..): all the values (a list result; in scalar context the last one, which is the only one for a single value template) */
       PN um = w;
