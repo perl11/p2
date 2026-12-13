@@ -1940,7 +1940,7 @@ static PN p5_listop(Potion *P, long lineno, PN line, const char *op, PN block, P
       if (PN_IS_TUPLE(st) && PN_TUPLE_LEN(st) == 2) {
         PN m = PN_TUPLE_AT(st, 1), l0 = PN_TUPLE_AT(st, 0);
         if (PN_IS_PTR(m) && PN_VTYPE(m) == PN_TSOURCE && PN_PART(m) == AST_MSG && PN_IS_STR(PN_S(m, 0)) && !strcmp(PN_STR_PTR(PN_S(m, 0)), "clone")
-            && PN_IS_PTR(l0) && PN_VTYPE(l0) == PN_TSOURCE && PN_PART(l0) == AST_LIST)
+            && PN_IS_PTR(l0) && PN_VTYPE(l0) == PN_TSOURCE && (PN_PART(l0) == AST_LIST || PN_PART(l0) == AST_EXPR)) /* [..] (also [ map {..} L ], whose items are spread) */
           op = "p5mapr";
       }
     }
