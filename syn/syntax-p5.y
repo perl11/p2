@@ -6728,6 +6728,8 @@ static PN p5_substr4(Potion *P, long lineno, PN line, PN var, PN off, PN len, PN
 static PN p5_flatten_multi(Potion *P, long lineno, PN line, PN list_ast);
 static PN p5_anonhash(Potion *P, long lineno, PN line, PN items) {
   PN lst = potion_source(P, AST_LIST, items, PN_NIL, PN_NIL, lineno, line);
+  if (PN_IS_TUPLE(items) && PN_TUPLE_LEN(items) == 1 && (p5_arrayish(P, PN_TUPLE_AT(items, 0)) || p5_is_call_item(PN_TUPLE_AT(items, 0)))) /* { @l } / { map {..} LIST } / { f() }: the pairs of one list, as %h = LIST */
+    return potion_source(P, AST_EXPR, PN_PUSH(PN_TUPIF(p5_listctx(P, PN_TUPLE_AT(items, 0))), potion_source(P, AST_MSG, PN_STR("p5table"), PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
   { PN f = p5_flatten_multi(P, lineno, line, lst); /* { n => 0, @_ }: array items are spread */
     if (f != lst) return potion_source(P, AST_EXPR, PN_PUSH(PN_TUP(f), potion_source(P, AST_MSG, PN_STR("table"), PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line); }
   int plain = PN_IS_TUPLE(items) && PN_TUPLE_LEN(items) % 2; /* {1, 2, 3}: an odd number of plain items warns (p5anontable) */
@@ -10582,6 +10584,8 @@ expr = o:fhop - "STDERR" !utfw - l:listexprs
     | "defined" !utfw - e:bitshift
         { e = p5_defined_arg(P, G->lineno, P->line, e);
           $$ = PN_OP(AST_NEQ, e, PN_AST(VALUE, PN_NIL)) }
+    | "defined" !utfw - &( '}' | ';' | ')' | ',' | '?' | "&&" | "||" | ("and" | "or" | "if" | "unless") !utfw | !. )   # grep { defined } LIST: defined($_)
+        { $$ = PN_OP(AST_NEQ, PN_AST(EXPR, PN_TUP(PN_AST(MSG, PN_STR("$_")))), PN_AST(VALUE, PN_NIL)) }
     | '*' n:qid '{' - sl:id - '}'      # *name{CODE}, *name{ARRAY}, ...: a slot of the glob
         { $$ = PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5globslot"), PN_AST(LIST, PN_PUSH(PN_PUSH(PN_TUP(p5_str_value(P, p5_qname(P, n))), p5_str_value(P, PN_STR(""))), p5_str_value(P, sl)))))) }
     | '*{' - e:eqs - '}' '{' - sl:id - '}' -   # *{$fh}{IO}, *{"name"}{CODE}: a slot of the glob whose name (or handle) is computed
