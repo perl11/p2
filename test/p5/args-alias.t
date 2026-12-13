@@ -18,3 +18,7 @@ print outer(7), "\n"; #=> 7
 sub ok1 { scalar(@_) }
 sub f {}
 print ok1(prototype \&f, undef), "\n"; #=> 2
+sub mapargs { my @r = map { $_[0] + $_ } 1..2; "@r" }
+print mapargs(10), "\n"; #=> 11 12
+sub grepargs { my @r = grep { $_ > $_[0] } 1..5; "@r" }
+print grepargs(3), "\n"; #=> 4 5

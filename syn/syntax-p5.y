@@ -5139,11 +5139,26 @@ static PN p5_end_append_all(Potion *P, PN stmts) {
  * Calls with more than P5_NARGS arguments lose the rest. */
 #define P5_NARGS 12
 
-/* does the sub body mention @_ (not in a nested sub, which has its own)? */
+/* does the sub body mention @_ (not in a nested sub, which has its own; but in the block of a map or grep, a closure
+   with the parameter $_ that p5_listop makes: `map { $_[0] + $_ } LIST` reads the sub's @_)? */
+extern const int potion_ast_sizes[];
 static int p5_uses_args(Potion *P, PN t) {
-  PN caps[PN_AST_CAPS];
-  PN pat = potion_source(P, AST_MSG, PN_STR("@_"), potion_ast_wild(P, -1), PN_NIL, 0, PN_NIL);
-  return potion_ast_find(P, pat, t, caps, PN_AST_NOPROTO);
+  PN_SIZE i;
+  if (PN_IS_TUPLE(t)) {
+    for (i = 0; i < PN_TUPLE_LEN(t); i++) if (p5_uses_args(P, PN_TUPLE_AT(t, i))) return 1;
+    return 0;
+  }
+  if (!PN_IS_PTR(t) || PN_VTYPE(t) != PN_TSOURCE) return 0;
+  if (PN_PART(t) == AST_PROTO) {
+    PN sig = PN_S(t, 0);
+    if (!(PN_IS_PTR(sig) && PN_VTYPE(sig) == PN_TSOURCE && PN_IS_TUPLE(PN_S(sig, 0)) && PN_TUPLE_LEN(PN_S(sig, 0)) == 1 &&
+          PN_IS_STR(PN_TUPLE_AT(PN_S(sig, 0), 0)) && PN_STR_LEN(PN_TUPLE_AT(PN_S(sig, 0), 0)) == 2 && !memcmp(PN_STR_PTR(PN_TUPLE_AT(PN_S(sig, 0), 0)), "$_", 2)))
+      return 0;
+    return p5_uses_args(P, PN_S(t, 1));
+  }
+  if (PN_PART(t) == AST_MSG && PN_IS_STR(PN_S(t, 0)) && PN_STR_LEN(PN_S(t, 0)) == 2 && !memcmp(PN_STR_PTR(PN_S(t, 0)), "@_", 2)) return 1;
+  for (i = 0; i < (PN_SIZE)potion_ast_sizes[PN_PART(t)]; i++) if (p5_uses_args(P, PN_S(t, i))) return 1;
+  return 0;
 }
 
 /* Outside of any sub a bare shift/pop (the grammar emits them on @_) works on
