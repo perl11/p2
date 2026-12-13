@@ -2047,9 +2047,7 @@ static PN p5_scalar_ref(Potion *P, long lineno, PN line, PN var);
 /* eval STRING: a site with active compile time hints (%^H, $^H) passes the index of a snapshot, p5evalstrh compiles with it.
    Both pass the visible lexicals: their names ("$a @b") and a reference to each (\$a, the array, the hash), so that the
    string reads and assigns them (p5_evalstr_wrap, lib/p5/p5eval.c) */
-static int p5_evalstr_seen; /* an eval STRING may call any sub of the file: p5_predeclare hoists them all */
 static PN p5_evalstr_ast(Potion *P, long lineno, PN line, PN e) {
-  if (p5_parse_depth <= 1) p5_evalstr_seen = 1;
   PN idx = potion_send(P->lobby, PN_STR("p5hhsnap")), msg, refs = PN_TUP0(), args;
   char names[4096];
   int i, j, nn = 0, cnt = 0;
@@ -4077,8 +4075,9 @@ static PN p5_predeclare(Potion *P, PN stmts) {
   if (p5_parse_depth > 1 || !PN_IS_TUPLE(stmts)) return stmts;
   int fwd = p5_has_forward_ref(P, stmts), vn = 0;
   PN vnames[256];
-  if (!fwd && !p5_evalstr_seen) return stmts;
-  if (!fwd) { /* hoisted only for eval STRING: not a sub that uses a variable of the file (a fresh `my $x` later would not be its $x) */
+  /* without a forward mention too: a sub may be called by name (a tie class, a method, an eval STRING) before its definition;
+     then not a sub that uses a variable the file assigns (a fresh `my $x` later would not be its $x) */
+  if (!fwd) {
     for (i = 0; i < (long)PN_TUPLE_LEN(stmts) && vn < 256; i++) { /* the variables the file assigns (its lexicals and package variables) */
       PN st = PN_TUPLE_AT(stmts, i), nm;
       if (p5_is_subdef(P, st)) continue;
