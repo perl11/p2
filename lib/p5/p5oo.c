@@ -39,7 +39,7 @@ static PN p5_key2(Potion *P, const char *a, long alen, const char *b, long blen)
 PN p5_class_of(Potion *P, PN v) {
   if (!PN_IS_PTR(v) || PN_IS_STR(v) || !p5_blessed) return PN_NIL;
   return potion_table_at(P, PN_NIL, p5_blessed,
-                         PN_NUM((long)((struct PNObject *)potion_fwd(v))->uniq));
+                         PN_NUM((intptr_t)((struct PNObject *)potion_fwd(v))->uniq));
 }
 
 /* bless REF, CLASS */
@@ -55,7 +55,7 @@ static PN p5_bless(Potion *P, PN cl, PN self, PN ref, PN cls) {
   if (!PN_IS_PTR(ref) || PN_IS_STR(ref)) return ref;
   o = (struct PNObject *)potion_fwd(ref);
   if (p5_class_of(P, ref) == PN_NIL) o->uniq = (PNUniq)(++p5_bless_n);
-  potion_table_set(P, p5_blessed, PN_NUM((long)o->uniq), name);
+  potion_table_set(P, p5_blessed, PN_NUM((intptr_t)o->uniq), name);
   return ref;
 }
 
@@ -984,7 +984,7 @@ static PN p5_ovl_binop(Potion *P, PN self, PN other, const char *op) {
     m = p5_overload_find(P, self, "0+");
     if (m != PN_NIL) n = p5_invoke(P, m, self, PN_PUSH(PN_PUSH(PN_TUP0(), PN_NIL), PN_STR0));
     else if ((n = p5_overload_str(P, self)) == PN_NIL) /* a plain reference: its address, a sub's list result its scalar */
-      n = p5_is_listret(self) ? p5_listret_scalar(self) : PN_NUM((long)PN_UNIQ(self));
+      n = p5_is_listret(self) ? p5_listret_scalar(self) : PN_NUM((intptr_t)PN_UNIQ(self));
     if (n == self || (PN_IS_PTR(n) && !PN_IS_STR(n) && !PN_IS_NUM(n))) return PN_NIL;
     if (PN_IS_STR(n)) n = potion_send(n, PN_STR("+"), PN_ZERO); /* the string's number */
     return potion_send(n, PN_STR(op), other);

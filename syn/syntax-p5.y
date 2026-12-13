@@ -11981,6 +11981,19 @@ PN p2_parse(Potion *P, PN code, char *filename) {
   if ((PN_IS_STR(code) || (PN_IS_PTR(code) && PN_TYPE(code) == PN_TBYTES)) && PN_STR_LEN(code) >= 3 &&
       !memcmp(PN_STR_PTR(code), "\xEF\xBB\xBF", 3)) /* a UTF-8 byte order mark */
     code = potion_str2(P, PN_STR_PTR(code) + 3, PN_STR_LEN(code) - 3);
+  if ((PN_IS_STR(code) || (PN_IS_PTR(code) && PN_TYPE(code) == PN_TBYTES)) && filename &&
+      filename[0] != '<' && filename[0] != '(' && memchr(PN_STR_PTR(code), '\r', PN_STR_LEN(code))) {
+    /* a source file with CRLF line ends: perl's lexer drops the CR before each LF (no PERL_STRICT_CR),
+       so heredocs and strings spanning lines get "\n" (a Windows checkout with core.autocrlf);
+       eval strings keep their CRs */
+    const char *s = PN_STR_PTR(code);
+    long n = PN_STR_LEN(code), i, j = 0;
+    char *b = malloc(n + 1);
+    if (!b) potion_allocation_error();
+    for (i = 0; i < n; i++) if (!(s[i] == '\r' && i + 1 < n && s[i + 1] == '\n')) b[j++] = s[i];
+    code = potion_str2(P, b, j);
+    free(b);
+  }
   code = p5_expand_formats(P, code);
   code = p5_expand_heredocs(P, code);
   code = p5_expand_constants(P, code);

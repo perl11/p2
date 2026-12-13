@@ -54,7 +54,7 @@ static PN p5_sref_ref(Potion *P, PN cl, PN self) {
 }
 /* \$x OP n: OP on the address */
 #define P5_SREF_OP(fn, op) static PN fn(Potion *P, PN cl, PN self, PN n) { \
-  return potion_send(PN_NUM((long)((struct PNObject *)potion_fwd(self))->uniq), PN_STR(op), n); }
+  return potion_send(PN_NUM((intptr_t)((struct PNObject *)potion_fwd(self))->uniq), PN_STR(op), n); }
 P5_SREF_OP(p5_sref_add, "+")
 P5_SREF_OP(p5_sref_sub, "-")
 P5_SREF_OP(p5_sref_mul, "*")
