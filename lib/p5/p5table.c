@@ -1150,6 +1150,11 @@ static PN p5_hlen(Potion *P, PN cl, PN self) {
   return self == PN_NIL ? PN_ZERO : self;
 }
 static PN p5_tablef(Potion *P, PN cl, PN self) { return p5_tbl_of(P, self, 0); }
+/* %h = %other / %$ref: a copy of the hash (a list of pairs, or undef: as %h = LIST) */
+static PN p5_hcopy(Potion *P, PN cl, PN self) {
+  if (PN_IS_PTR(self) && PN_TYPE(self) == PN_TTABLE) return potion_send(self, PN_STR("clone"));
+  return p5_tbl_of(P, self, 0);
+}
 static PN p5_anontablef(Potion *P, PN cl, PN self) { return p5_tbl_of(P, self, 1); }
 void p5_table_init(Potion *P) {
   p5_tblP = P;
@@ -1198,7 +1203,7 @@ void p5_table_init(Potion *P) {
   { PN tv[9] = { tpl_vt, PN_VTABLE(PN_TNIL), PN_VTABLE(PN_TNUMBER), PN_VTABLE(PN_TINTEGER), PN_VTABLE(PN_TDOUBLE), PN_VTABLE(PN_TSTRING), PN_VTABLE(PN_TOBJECT),
                   PN_VTABLE(PN_TTABLE), PN_VTABLE(PN_TCLOSURE) };
     int ti;
-    for (ti = 0; ti < 9; ti++) { potion_method(tv[ti], "p5table", p5_tablef, 0); potion_method(tv[ti], "p5anontable", p5_anontablef, 0); potion_method(tv[ti], "p5hlen", p5_hlen, 0); } }
+    for (ti = 0; ti < 9; ti++) { potion_method(tv[ti], "p5table", p5_tablef, 0); potion_method(tv[ti], "p5hcopy", p5_hcopy, 0); potion_method(tv[ti], "p5anontable", p5_anontablef, 0); potion_method(tv[ti], "p5hlen", p5_hlen, 0); } }
   potion_method(tpl_vt, "p5asetall", p5_asetall, "l=o");
   potion_method(PN_VTABLE(PN_TTABLE), "p5hassign", p5_hassign, "l=o");
   potion_method(PN_VTABLE(PN_TTABLE), "p5hsetall", p5_hsetall, "t=o");

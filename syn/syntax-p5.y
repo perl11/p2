@@ -10200,6 +10200,8 @@ assigndecl0 =
             fm = p5_flatten_multi(P, G->lineno, P->line, r);
             PN call = PN_AST(EXPR, PN_PUSH(PN_TUP(fm != r ? fm : p5_flatten1(P, r)), m));
             $$ = p5_hash_store(P, G->lineno, P->line, l, call) }
+      | MY? l:hashvar assign &('%' [$A-Za-z_{]) e:eqs !(- (comma | '?' | "||" | "//" | "&&" | "or" | "and"))   # %h = %other / %$ref: a copy of the hash (no "Reference found" warning)
+          { $$ = p5_hash_store(P, G->lineno, P->line, l, PN_AST(EXPR, PN_PUSH(PN_TUPIF(e), PN_AST(MSG, PN_STR("p5hcopy"))))) }
       | MY? l:hashvar assign e:eqs      # %h = @_ / %h = f(): the list's pairs
           { $$ = p5_hash_store(P, G->lineno, P->line, l, PN_AST(EXPR, PN_PUSH(PN_TUPIF(p5_listctx(P, e)), PN_AST(MSG, PN_STR("p5table"))))) }   # %h = $s =~ /(\w)=(\d)/g: list context
       | MY t:name l:list assign r:list    # typed lists
