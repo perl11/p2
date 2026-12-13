@@ -7115,6 +7115,16 @@ static int p5_is_arrvar(PN n) {
 }
 /* lhs = rhs where both are plain array variables: the rhs is cloned */
 static PN p5_copy_rhs(Potion *P, PN lhs, PN rhs) {
+  if (p5_is_arrvar(lhs)) { /* @copy = @$ref / @{$h->{l}}: the deref (p5aref) is the array itself, copy it too */
+    PN r = rhs, last;
+    while (PN_IS_PTR(r) && PN_VTYPE(r) == PN_TSOURCE && PN_PART(r) == AST_EXPR && PN_IS_TUPLE(PN_S(r, 0)) && PN_TUPLE_LEN(PN_S(r, 0)) == 1 &&
+           PN_IS_PTR(PN_TUPLE_AT(PN_S(r, 0), 0)) && PN_VTYPE(PN_TUPLE_AT(PN_S(r, 0), 0)) == PN_TSOURCE && PN_PART(PN_TUPLE_AT(PN_S(r, 0), 0)) == AST_EXPR)
+      r = PN_TUPLE_AT(PN_S(r, 0), 0);
+    last = PN_IS_PTR(r) && PN_VTYPE(r) == PN_TSOURCE && PN_PART(r) == AST_EXPR && PN_IS_TUPLE(PN_S(r, 0)) && PN_TUPLE_LEN(PN_S(r, 0)) >= 2
+           ? PN_TUPLE_AT(PN_S(r, 0), PN_TUPLE_LEN(PN_S(r, 0)) - 1) : PN_NIL;
+    if (PN_IS_PTR(last) && PN_VTYPE(last) == PN_TSOURCE && PN_PART(last) == AST_MSG && PN_IS_STR(PN_S(last, 0)) && !strcmp(PN_STR_PTR(PN_S(last, 0)), "p5aref"))
+      return potion_source(P, AST_EXPR, PN_PUSH(PN_TUP(rhs), potion_source(P, AST_MSG, PN_STR("clone"), PN_NIL, PN_NIL, 0, PN_NIL)), PN_NIL, PN_NIL, 0, PN_NIL);
+  }
   if (p5_is_arrvar(lhs) && p5_is_arrvar(rhs))
     return potion_source(P, AST_EXPR, PN_PUSH(PN_TUP(rhs), potion_source(P, AST_MSG, PN_STR("clone"), PN_NIL, PN_NIL, 0, PN_NIL)), PN_NIL, PN_NIL, 0, PN_NIL);
   return rhs;
