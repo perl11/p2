@@ -2,10 +2,9 @@
 
 ## Language backwards-compatible Extensions
 
-With p2 I plan to parse and execute perl5 asis.
-It is still vaporware, only the compiler and vm and some libraries work so far.
-Not the parser, compile-time type optimizations (*so far everything is dynamic*),
-threaded coroutines, thread-safe GC, not many libraries, no ffi.
+p2 parses and executes perl5 as is, XS modules included (converted, see
+*XS modules* below). Not done yet: compile-time type optimizations (*so far
+everything is dynamic*), threaded coroutines, a thread-safe GC.
 
 XS code needs a conversion, since the VM is different, and not all
 XS API functions can be supported. XS modules are supported by converting them: `lib/p5/ExtUtils-ParseXS`

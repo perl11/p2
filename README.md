@@ -48,7 +48,8 @@ Its exciting points for perl folks are:
 
 - Radically simplified and functional core.
 
-- Should parse most of perl5, just some XS and B tricks not.
+- Parses most of perl5, including XS modules, which are converted for p2
+  (`bin/p2xs`, see below); just some B tricks not.
 
 - Signatures, fast mop, types, native threads, call-replacing
   macros for perl5.
@@ -78,8 +79,9 @@ Its exciting points for perl folks are:
   Tokuhiro Matsuno already wrote a p6 parser, `pvip`.
 
 - Native and fast calling convention, no XS stack args on the heap.
-  XS is replaced by extern (dynamic ffi), and/or shared libraries
-  with normal function calls into the vm.
+  Existing XS modules are converted to it (`bin/p2xs`); new bindings
+  use extern (dynamic ffi), and/or shared libraries with normal function
+  calls into the vm.
 
 - Just-in-time compilation for x86, x86-64, ppc and arm (aarch64) done.
 
