@@ -7,7 +7,7 @@ the "p5/roast5" section below it). TODO items only — for what's already
 been fixed, read `git log`, not this file.
 
 `python3 test/sweep5.py` runs every roast5 file and buckets the failures (pass count, top messages).
-Current state (2026-12-14): 449 of 482 roast5 files exit 0 (a parallel sweep loses about 9 to timeouts: rerun the failures serially), 779 of 1463 roast6 files exit 0 (2026-12-06: 688), 99 files in OK_ROAST, 71 in OK_ROAST6; about 660 roast6 files stop on a p6 parse error, a long tail of constructs, 6 time out under load and S02-literals/pairs.t segfaults (a full roast5 sweep takes ~45s since the
+Pass rates: the README.md table, recalculated with `/usr/bin/perl test/roast-rates.pl -j 4 -t 60 5 6` (not `perl` from a PATH where p2 is installed as perl); about 660 roast6 files stop on a p6 parse error, a long tail of constructs; S02-literals/pairs.t segfaults (a full roast5 sweep takes ~45s since the
 parser memo below). `sub { $a, $b }` comma-body fix was reverted — it broke `eval "{ 'a', 1 }"` (hash ref with comma parsed as block stmt).
 The p5 grammar memoizes the `block` and `eqs` rules (packrat, `p5_bm_*` in `syn/syntax-p5.y`): without it nested blocks and
 brackets were exponential (op/do.t took 18s to parse). GOTCHA: a new parse-time state read by a predicate (`&{ }`) inside
