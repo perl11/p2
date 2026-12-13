@@ -10145,13 +10145,13 @@ sets = v:vecasg { $$ = v }
        | amp assign s:sets   { e = PN_AST2(ASSIGN, e, p5_bitop(P, G->lineno, P->line, "p5band", e, s)) }
        | bitl assign s:sets  { e = PN_AST2(ASSIGN, e, PN_OP(AST_BITL, e, s)) }
        | bitr assign s:sets  { e = PN_AST2(ASSIGN, e, PN_OP(AST_BITR, e, s)) }
-       | plus assign s:sets  { e = PN_AST2(ASSIGN, e, PN_OP(AST_PLUS, e, s)) }
-       | minus assign s:sets { e = PN_AST2(ASSIGN, e, PN_OP(AST_MINUS, e, s)) }
-       | times assign s:sets { e = PN_AST2(ASSIGN, e, PN_OP(AST_TIMES, e, s)) }
-       | div assign s:sets   { e = PN_AST2(ASSIGN, e, PN_OP(AST_DIV, e, s)) }
-       | rem assign s:sets   { e = PN_AST2(ASSIGN, e, PN_OP(AST_REM, e, s)) }
-       | pow assign s:sets   { e = PN_AST2(ASSIGN, e, PN_OP(AST_POW, e, s)) }
-       | dot assign s:rangeset { e = PN_AST2(ASSIGN, e, p5_cat2(P, G->lineno, P->line, e, p5_is_range(s) ? p5_flipflop(P, G->lineno, P->line, s) : s)) }
+       | plus assign s:sets  { e = PN_AST2(ASSIGN, e, PN_OP(AST_PLUS, e, P5N(s))) }
+       | minus assign s:sets { e = PN_AST2(ASSIGN, e, PN_OP(AST_MINUS, e, P5N(s))) }
+       | times assign s:sets { e = PN_AST2(ASSIGN, e, PN_OP(AST_TIMES, e, P5N(s))) }
+       | div assign s:sets   { e = PN_AST2(ASSIGN, e, PN_OP(AST_DIV, e, P5N(s))) }
+       | rem assign s:sets   { e = PN_AST2(ASSIGN, e, PN_OP(AST_REM, e, P5N(s))) }
+       | pow assign s:sets   { e = PN_AST2(ASSIGN, e, PN_OP(AST_POW, e, P5N(s))) }
+       | dot assign s:rangeset { e = PN_AST2(ASSIGN, e, p5_cat2(P, G->lineno, P->line, e, p5_is_range(s) ? p5_flipflop(P, G->lineno, P->line, s) : P5N(s))) }   # $s .= @a: the count
        | repeq s:sets        { e = PN_AST2(ASSIGN, e, PN_AST(EXPR, PN_PUSH(PN_TUP(e), PN_AST2(MSG, PN_STR("repeat"), PN_AST(LIST, PN_TUP(s)))))) }
        | "//" assign s:sets  { e = PN_AST2(ASSIGN, e, p5_defor(P, G->lineno, P->line, e, s)) })?
        { p5_top_scalar(e); $$ = p5_fix_assign(P, G->lineno, P->line, e) }
