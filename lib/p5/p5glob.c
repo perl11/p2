@@ -73,7 +73,9 @@ static void p5_glob_define(Potion *P, const char *sigil, PN qn, PN v) {
 static void p5_glob_setcode(Potion *P, PN qn, PN cl) {
   p5_sub_set(P, qn, cl);
   if (!strstr(PN_STR_PTR(qn), "::")) p5_sub_set(P, PN_STRCAT("main::", PN_STR_PTR(qn)), cl);
-  potion_define_global(P, qn, cl);
+  /* p5_defsub defined the lobby global as a copy with an empty signature: a sub without parameters (nil signature)
+     defined here as is would be called by the message send itself (a getter), so yy(1) applied its value to 1 */
+  if (PN_CLOSURE(potion_fwd(cl))->sig != PN_NIL || potion_bind(P, P->lobby, qn) == PN_NIL) potion_define_global(P, qn, cl);
 }
 /* *NAME = VALUE */
 static PN p5_globset(Potion *P, PN cl, PN self, PN name, PN pkg, PN v) {
