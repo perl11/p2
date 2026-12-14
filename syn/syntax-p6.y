@@ -392,6 +392,7 @@ constant_var = < [$@%]? [A-Za-z_] ( [A-Za-z0-9_] | '-' [A-Za-z_] )* > {
 }
 
 return_stmt = 'return' ws e:expr { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_RETURN, e); }
+    | 'return' ![-a-zA-Z0-9_] - &( ';' | '}' | !. ) { $$ = PVIP_node_new_children(&(G->data), PVIP_NODE_RETURN); } # bare return: Nil
 
 module_stmt = 'module' ws pkg:pkg_name eat_terminator { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_MODULE, pkg); }
     | 'module' ws+ pkg:pkg_name - b:block { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_MODULE, pkg, b); }

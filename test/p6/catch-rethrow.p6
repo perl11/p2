@@ -22,3 +22,5 @@ say deep();                                                   #=> deep
 sub inner { if 1 { my $f = sub { return 5 }; say $f(); CATCH { default { } } }; "inner-end" }
 say inner();                                                  #=> 5
                                                               #=> inner-end
+sub bare { if 1 { return; CATCH { default { } } }; "no" }
+say bare().defined;                                           #=> False

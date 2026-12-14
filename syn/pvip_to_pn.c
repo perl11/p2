@@ -2426,9 +2426,9 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
     return pvip_send(P, node, obj, method, args);
   }
   case PVIP_NODE_RETURN: {
-    PN val = NC > 0 ? CHILD(0) : PN_NIL;
+    PN val = NC > 0 ? CHILD(0) : SRC(VALUE, PN_NIL);
     if (p6_catchd > 0) /* inside a CATCH-wrapped body: leave its closure with the boxed value */
-      return CALL(PN_return, LIST(PN_TUP(CALL(PN_STRN("p6_retbox", 9), LIST(PN_TUP(val ? val : SRC(VALUE, PN_NIL)))))));
+      return CALL(PN_return, LIST(PN_TUP(CALL(PN_STRN("p6_retbox", 9), LIST(PN_TUP(val))))));
     return CALL(PN_return, LIST(PN_TUP(val)));
   }
 
