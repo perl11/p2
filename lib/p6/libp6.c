@@ -936,11 +936,14 @@ PN p6_conditional(Potion *P, PN cl, PN self, PN cond, PN t, PN f) {
 /* ------------------------------------------------------------------ */
 /* 15. Pair / indexing */
 
+/* key => value: a Pair is the tuple (key, value) marked with the uniq P6_PAIRUNIQ (.WHAT, .^name);
+ * below p5's reserved list uniqs (P5_LISTUNIQ_K..), so p5 code sees a plain list */
+#define P6_PAIRUNIQ 0xFFFFFFFCu
 PN p6_pair(Potion *P, PN cl, PN self, PN key, PN val) {
-  /* key => value: create a Pair */
   PN t = PN_TUP0();
-  PN_PUSH(t, key);
-  PN_PUSH(t, val);
+  t = PN_PUSH(t, key);
+  t = PN_PUSH(t, val);
+  ((struct PNObject *)potion_fwd(t))->uniq = P6_PAIRUNIQ;
   return t;
 }
 
@@ -2101,7 +2104,7 @@ PN p6_meta(Potion *P, PN cl, PN self, PN a, PN b) {
   if (PN_IS_DBL(a)) return PN_STR("Num");
   if (a == PN_TRUE || a == PN_FALSE) return PN_STR("Bool");
   if (PN_IS_STR(a)) return PN_STR("Str");
-  if (PN_IS_TUPLE(a)) return PN_STR("List");
+  if (PN_IS_TUPLE(a)) return PN_STR(((struct PNObject *)potion_fwd(a))->uniq == P6_PAIRUNIQ ? "Pair" : "List");
   if (PN_IS_TABLE(a)) return PN_STR("Hash");
   if (PN_IS_CLOSURE(a)) return PN_STR("Sub");
   if (p6_is_iopath(P, a)) return PN_STR("IO::Path");
@@ -2110,6 +2113,28 @@ PN p6_meta(Potion *P, PN cl, PN self, PN a, PN b) {
     if (PN_IS_STR(vt->name)) return vt->name;
   }
   return PN_STR("Mu");
+}
+/* X.WHAT: the type object where the type name is a class (Int, a user class: `1.WHAT === Int`), else
+ * the text say prints for it ("(Pair)"; Nil is "Nil"): Array, Hash, Pair, .. are no values in p2 */
+static PN p6_what(Potion *P, PN cl, PN self, PN a) {
+  char buf[256];
+  PN name, t;
+  if (a == PN_NIL) return PN_STR("Nil");
+  if (PN_IS_PTR(a) && PN_TYPE(a) == PN_TVTABLE) return a;
+  if (PN_IS_PTR(a) && PN_TYPE(a) >= PN_TUSER) return PN_VTABLE(PN_TYPE(a)); /* the class may be a lexical */
+  name = p6_meta(P, cl, self, a, PN_STR("name"));
+  t = potion_send(P->lobby, name);
+  if (PN_IS_PTR(t) && PN_TYPE(t) == PN_TVTABLE) return t;
+  snprintf(buf, sizeof buf, "(%s)", PN_STR_PTR(name));
+  return potion_str(P, buf);
+}
+/* say Int / say 1.WHAT: a type object prints as "(Int)" */
+static PN p6_type_say(Potion *P, PN cl, PN self) {
+  char buf[256];
+  PN n = ((struct PNVtable *)potion_fwd(self))->name;
+  snprintf(buf, sizeof buf, "(%s)\n", PN_IS_STR(n) ? PN_STR_PTR(n) : "Mu");
+  fputs(buf, stdout);
+  return PN_TRUE;
 }
 /* p6_classname(Class, "Name"): a class declaration names its vtable (X.^name) */
 static PN p6_classname(Potion *P, PN cl, PN self, PN cls, PN name) {
@@ -2633,6 +2658,7 @@ void Potion_Init_libp6(Potion *P) {
   potion_method(P->lobby, "p6_safecall", p6_safecall, "obj=o,name=o,args=o");
   potion_method(P->lobby, "p6_named", p6_named, "mode=o,a=o,b=o,c=o");
   potion_method(P->lobby, "p6_isa", p6_isa, "v=o,type=o");
+  potion_method(P->lobby, "p6_what", p6_what, "v=o");
   P6_METHOD(p6_matchstr, "a=o");
   potion_method(P->lobby, "make", p6_make, "x=o");
   potion_method(P->lobby, "slurp", p6_slurp, "path=o");
@@ -2697,6 +2723,7 @@ void Potion_Init_libp6(Potion *P) {
   potion_method(PN_VTABLE(PN_TTUPLE), "value", p6_pair_value, 0);
   potion_method(PN_VTABLE(PN_TTUPLE), "pick", p6_list_pick, "n=o");
   potion_method(PN_VTABLE(PN_TVTABLE), "new", p6_class_new, "|a=o,b=o,c=o,d=o,e=o,f=o,g=o,h=o");
+  potion_method(PN_VTABLE(PN_TVTABLE), "say", p6_type_say, 0);
   potion_method(PN_VTABLE(PN_TTUPLE), "roll", p6_list_roll, "n=o");
   potion_method(PN_VTABLE(PN_TTUPLE), "permutations", p6_list_permutations, 0);
   potion_method(PN_VTABLE(PN_TTUPLE), "append", p6_list_append, "value=o");

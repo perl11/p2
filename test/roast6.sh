@@ -23,7 +23,6 @@ S03-smartmatch/scalar-hash.t
 S04-statements/no-implicit-block.t
 S04-statements/until.t
 S06-signature/closure-over-parameters.t
-S06-signature/scalar-type.t
 S14-roles/bool.t
 S15-nfg/cgj.t
 S15-nfg/grapheme-break.t

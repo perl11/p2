@@ -393,7 +393,7 @@ to this metric — it undercounts remaining semantic bugs. Prefer `prove`
   and p6 code can load and run the p5 syntax dynamically.
 - `make test.roast6` runs `OK_ROAST6` (in test/roast6.sh) with `prove` via `test/roast6.sh`; `python3 test/newok6.py [--write]` lists/adds the
   roast6 files that really pass (plan met, no failure). The Test functions (plan ok is isnt is-deeply like cmp-ok skip todo lives-ok
-  dies-ok ...) are natives in `lib/p6/p6test.c` (`use Test` itself is a no-op). 71 of 1463 files pass (`OK_ROAST6`).
+  dies-ok ...) are natives in `lib/p6/p6test.c` (`use Test` itself is a no-op). 70 of 1463 files pass (`OK_ROAST6`; S06-signature/scalar-type.t passed only as `undef is undef` before `.WHAT`: p2 has no Array/Hash type objects).
   `S24-testing/line-numbers.t` passed only because the old regex translation matched undef: p6 has no `run`
   (a Proc with `:out`/`:err` capture) and no `$*EXECUTABLE`, so its child's stderr is always undef. Open.
   Gotcha: `OK_ROAST6` must only list files that pass on **every** CI platform

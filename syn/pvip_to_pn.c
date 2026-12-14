@@ -2215,6 +2215,8 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
   }
   case PVIP_NODE_METHODCALL: {
     PVIPNode *mn = node->children.nodes[1];
+    if (p6_name_is(mn, "WHAT") && (NC < 3 || node->children.nodes[2]->type == PVIP_NODE_NOP || node->children.nodes[2]->children.size == 0))
+      return CALL(PN_STRN("p6_what", 7), LIST(PN_TUP(CHILD(0)))); /* X.WHAT: the type object, printed "(Int)" */
     if (p6_nativecall && p6_name_is(mn, "new") && node->children.nodes[0]->type == PVIP_NODE_ATPOS
         && p6_name_is(node->children.nodes[0]->children.nodes[0], "CArray")) {
       /* CArray[int32].new(1, 2, 3): the values as one list (a native method cannot count its optional arguments) */
