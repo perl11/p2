@@ -64,12 +64,21 @@ static PN strip_sigil(Potion *P, PVIPNode *node) {
 
 /* how many loops (while/until/loop/for) enclose the statement being translated, within the current block */
 static int p6_loopd;
+/* how many CATCH-wrapped bodies (p6_catch_wrap closures) enclose it, within the current routine: a `return`
+ * there returns a box (p6_retbox) from the closure, which the code after p6_catch returns from the routine */
+static int p6_catchd;
+static int p6_has_catch(PVIPNode *node) {
+  int i;
+  for (i = 0; i < (int)node->children.size; i++)
+    if (node->children.nodes[i]->type == PVIP_NODE_CATCH) return 1;
+  return 0;
+}
 
 /* CATCH { HANDLER } in a block: the other statements of the block run as a closure under an eval frame,
  * and when they die the handler runs with $! and $_ set to the exception (p6_catch). The handler is a
  * once-loop so the `next` of `default { }` / `when X { }` leaves it; a handler that falls through
  * its end (no `when` matched) sets the unhandled flag it returns, and p6_catch rethrows. Limit:
- * `return` in the body leaves only the closure. */
+ * `return` in the handler leaves only the handler. A `return` in the body returns a box (p6_catchd). */
 static PN p6_catch_wrap(Potion *P, PN stmts, PVIPNode *node) { /* node: the CATCH node (the macros want this name) */
   static int ctr = 0;
   char nm[40];
@@ -95,7 +104,15 @@ static PN p6_catch_wrap(Potion *P, PN stmts, PVIPNode *node) { /* node: the CATC
   PN_PUSH(hst, EXPR(MSG(unhn, PN_NIL)));
   PN handler = SRC2(PROTO, LIST(PN_NIL), SRC(BLOCK, hst));
   PN body = SRC2(PROTO, LIST(PN_NIL), SRC(BLOCK, stmts));
-  return PN_TUP(CALL(PN_STRN("p6_catch", 8), LIST(PN_PUSH(PN_TUP(body), handler))));
+  /* r = p6_catch(body, handler); a `return` in the body boxed its value: return it from the routine (still
+   * boxed when this body is itself inside a wrapped one); else r is the value of the block */
+  PN rv = PN_STRCAT(nm, "_r");
+  PN res = PN_TUP(SRC2(ASSIGN, EXPR(MSG(rv, PN_NIL)), CALL(PN_STRN("p6_catch", 8), LIST(PN_PUSH(PN_TUP(body), handler)))));
+  PN retv = p6_catchd > 0 ? EXPR(MSG(rv, PN_NIL)) : CALL(PN_STRN("p6_retval", 9), LIST(PN_TUP(EXPR(MSG(rv, PN_NIL)))));
+  PN_PUSH(res, SRC3(MSG, PN_if, LIST(PN_TUP(CALL(PN_STRN("p6_isret", 8), LIST(PN_TUP(EXPR(MSG(rv, PN_NIL))))))),
+                    SRC(BLOCK, PN_TUP(CALL(PN_return, LIST(PN_TUP(retv)))))));
+  PN_PUSH(res, EXPR(MSG(rv, PN_NIL)));
+  return res;
 }
 
 /* emit a p6 runtime call: p6_name(children...) */
@@ -1714,6 +1731,15 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
     return r;
   }
   if (!node) return PN_NIL;
+  if (p6_catchd && (node->type == PVIP_NODE_FUNC || node->type == PVIP_NODE_LAMBDA || node->type == PVIP_NODE_METHOD
+                    || node->type == PVIP_NODE_SUBMETHOD || node->type == PVIP_NODE_CLASS)) {
+    int saved = p6_catchd; /* a routine's own `return` leaves the routine: not boxed for an enclosing CATCH body */
+    PN r;
+    p6_catchd = 0;
+    r = pvip_to_pn(P, node);
+    p6_catchd = saved;
+    return r;
+  }
 
   switch (node->type) {
 
@@ -1748,6 +1774,8 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
         PN_PUSH(stmts, SRC2(ASSIGN, EXPR(MSG(PN_STRN(f->children.nodes[0]->pv->buf, f->children.nodes[0]->pv->len), PN_NIL)),
                             SRC(VALUE, PN_NIL)));
     }
+    int has_catch = p6_has_catch(node);
+    p6_catchd += has_catch;
     for (i = 0; i < NC; i++) {
       PVIPNode *st = node->children.nodes[i];
       if (st->type == PVIP_NODE_CATCH) { catchn = st; continue; }
@@ -1780,17 +1808,20 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
       } else
         PN_PUSH(stmts, pvip_to_pn(P, st));
     }
+    p6_catchd -= has_catch;
     if (catchn) stmts = p6_catch_wrap(P, stmts, catchn);
     return SRC(CODE, stmts);
   }
   case PVIP_NODE_BLOCK: {
     PN stmts = PN_TUP0();
     PVIPNode *catchn = NULL;
-    int i;
+    int i, has_catch = p6_has_catch(node);
+    p6_catchd += has_catch;
     for (i = 0; i < NC; i++) {
       if (node->children.nodes[i]->type == PVIP_NODE_CATCH) { catchn = node->children.nodes[i]; continue; }
       PN_PUSH(stmts, CHILD(i));
     }
+    p6_catchd -= has_catch;
     if (catchn) stmts = p6_catch_wrap(P, stmts, catchn);
     return SRC(BLOCK, stmts);
   }
@@ -2396,6 +2427,8 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
   }
   case PVIP_NODE_RETURN: {
     PN val = NC > 0 ? CHILD(0) : PN_NIL;
+    if (p6_catchd > 0) /* inside a CATCH-wrapped body: leave its closure with the boxed value */
+      return CALL(PN_return, LIST(PN_TUP(CALL(PN_STRN("p6_retbox", 9), LIST(PN_TUP(val ? val : SRC(VALUE, PN_NIL)))))));
     return CALL(PN_return, LIST(PN_TUP(val)));
   }
 

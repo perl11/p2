@@ -2091,6 +2091,21 @@ PN p6_catch(Potion *P, PN cl, PN self, PN a, PN b) {
   return r;
 }
 
+/* `return X` inside a CATCH-wrapped body (syn/pvip_to_pn.c p6_catchd): the closure returns the box (X),
+ * the code after p6_catch returns X from the routine */
+#define P6_RETUNIQ 0xFFFFFFFBu
+static PN p6_retbox(Potion *P, PN cl, PN self, PN v) {
+  PN t = PN_PUSH(PN_TUP0(), v);
+  ((struct PNObject *)potion_fwd(t))->uniq = P6_RETUNIQ;
+  return t;
+}
+static PN p6_isret(Potion *P, PN cl, PN self, PN v) {
+  return PN_BOOL(PN_IS_TUPLE(v) && ((struct PNObject *)potion_fwd(v))->uniq == P6_RETUNIQ);
+}
+static PN p6_retval(Potion *P, PN cl, PN self, PN v) {
+  return PN_IS_TUPLE(v) && PN_TUPLE_LEN(v) > 0 ? PN_TUPLE_AT(v, 0) : PN_NIL;
+}
+
 /* $!.message: an exception is its die string */
 static PN p6_str_message(Potion *P, PN cl, PN self) { return self; }
 
@@ -2673,6 +2688,9 @@ void Potion_Init_libp6(Potion *P) {
   potion_method(P->lobby, "p6_named", p6_named, "mode=o,a=o,b=o,c=o");
   potion_method(P->lobby, "p6_isa", p6_isa, "v=o,type=o");
   potion_method(P->lobby, "p6_what", p6_what, "v=o");
+  potion_method(P->lobby, "p6_retbox", p6_retbox, "v=o");
+  potion_method(P->lobby, "p6_isret", p6_isret, "v=o");
+  potion_method(P->lobby, "p6_retval", p6_retval, "v=o");
   P6_METHOD(p6_matchstr, "a=o");
   potion_method(P->lobby, "make", p6_make, "x=o");
   potion_method(P->lobby, "slurp", p6_slurp, "path=o");

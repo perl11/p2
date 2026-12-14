@@ -383,7 +383,8 @@ to this metric — it undercounts remaining semantic bugs. Prefer `prove`
 - **`CATCH { default {..} }`** (`p6_catch_wrap` in `syn/pvip_to_pn.c`, `p6_catch` in `lib/p6/libp6.c`): the other statements of
   the block run as a closure under an eval frame, the handler (a once-loop, so `when`/`default` `next` works) gets `$!`/`$_`.
   A handler that no `when`/`default` leaves rethrows (its unhandled flag, `p6_catch`); `$!` is the message without the
-  newline p6's die appends, `.message` of a string is itself. Open: `return` in the body, typed `when X::Foo`, exception
+  newline p6's die appends, `.message` of a string is itself. A `return` in a wrapped body returns a box (`p6_retbox`, translator depth `p6_catchd`) that the code after the
+  `p6_catch` call returns from the routine. Open: `return` in the handler itself, typed `when X::Foo`, exception
   objects. An uncaught exception exits 1 like raku (`p5_die`, the p6 mode test).
 - **`PVIP_NODE_PERL`** node type is entirely unhandled (falls to
   `default:`, returns bare `PN_NIL`). `perl:5<...>`-style embedding, rare.
