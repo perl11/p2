@@ -384,7 +384,7 @@ to this metric — it undercounts remaining semantic bugs. Prefer `prove`
   the block run as a closure under an eval frame, the handler (a once-loop, so `when`/`default` `next` works) gets `$!`/`$_`.
   A handler that no `when`/`default` leaves rethrows (its unhandled flag, `p6_catch`); `$!` is the message without the
   newline p6's die appends, `.message` of a string is itself. Open: `return` in the body, typed `when X::Foo`, exception
-  objects, the uncaught exit code (255, raku 1).
+  objects. An uncaught exception exits 1 like raku (`p5_die`, the p6 mode test).
 - **`PVIP_NODE_PERL`** node type is entirely unhandled (falls to
   `default:`, returns bare `PN_NIL`). `perl:5<...>`-style embedding, rare.
 - GOTCHA (C linking only): libp6.so has no link-time dependency on libp5.so, and libp5 is dlopen'ed without
