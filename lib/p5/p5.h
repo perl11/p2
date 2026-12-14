@@ -29,6 +29,7 @@ void p5_xs_init(Potion *P); /* XSLoader::load, DynaLoader::bootstrap (lib/p5/p5x
 void p5_format_init(Potion *P); /* format, write, formline (lib/p5/p5format.c) */
 PN p5_format_slot(Potion *P, PN qn); /* *NAME{FORMAT} (lib/p5/p5format.c) */
 int p5_format_assign(Potion *P, PN qn, PN v); /* *NAME = *OTHER{FORMAT}: 1 if V is a format */
+long p5_ival(Potion *P, PN v); /* V in numeric context as an integer (lib/p5/p5number.c) */
 void p5_sig_dispatch(Potion *P); /* a pending SIGALRM: run $SIG{ALRM} (lib/p5/p5eval.c) */
 PN p5_lastfh_suffix(Potion *P); /* ", <FH> line N" of the last handle read, or nil (lib/p5/p5file.c) */
 PN p5_fh_name_of(Potion *P, PN fh); /* the bareword name a handle was selected/written by, or nil (lib/p5/p5format.c) */

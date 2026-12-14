@@ -631,8 +631,11 @@ static PN p5_die(Potion *P, PN cl, PN self, PN msg) {
   { PN str = p5_tostr(P, text), bat = potion_send(P->lobby, PN_STR("$P5::BEGIN_AT"));
     if (PN_IS_STR(str)) fputs(PN_STR_PTR(str), stderr);
     if (PN_IS_STR(bat)) fprintf(stderr, "BEGIN failed--compilation aborted at %s.\n", PN_STR_PTR(bat)); }
-  potion_destroy(P);
-  exit(255);
+  { /* perl's exit code of an uncaught die: $! (errno), else $? >> 8, else 255 */
+    long bang = p5_ival(P, potion_send(P->lobby, PN_STR("$!"))) & 255;
+    long query = (p5_ival(P, potion_send(P->lobby, PN_STR("$?"))) >> 8) & 255;
+    potion_destroy(P);
+    exit(bang ? (int)bang : query ? (int)query : 255); }
 }
 
 static PN p5_dieref(Potion *P, PN self, PN msg);

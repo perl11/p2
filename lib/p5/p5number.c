@@ -323,6 +323,15 @@ static PN p5_numify(Potion *P, PN n) {
     return PN_NUM((intptr_t)PN_UNIQ(n)); /* [] + 0, {} == $h, \&f: the address of ARRAY(0x..), HASH(0x..), CODE(0x..) */
   return PN_NUM(n == PN_TRUE ? 1 : 0);
 }
+
+/* the integer value of V in numeric context (the exit code of an uncaught die: $! and $?) */
+long p5_ival(Potion *P, PN v) {
+  if (v == PN_NIL) return 0;
+  v = p5_numify(P, v);
+  if (PN_IS_INT(v)) return (long)PN_INT(v);
+  if (PN_IS_DBL(v)) return (long)PN_DBL(v);
+  return 0;
+}
 /* -X (perl's pp_negate): a number negated; a string that starts like an identifier gets a "-" in front, a
    leading "+" or (if it is no number) "-" is swapped; any other string is negated as a number */
 static int p5_looks_num(const char *s) { /* perl's looks_like_number, roughly */
