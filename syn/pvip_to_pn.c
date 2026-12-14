@@ -67,21 +67,32 @@ static int p6_loopd;
 
 /* CATCH { HANDLER } in a block: the other statements of the block run as a closure under an eval frame,
  * and when they die the handler runs with $! and $_ set to the exception (p6_catch). The handler is a
- * once-loop so the `next` of `default { }` / `when X { }` leaves it. Limits: the exception is always
- * swallowed (a handler without a matching `when` should rethrow), `return` in the body leaves only
- * the closure. */
+ * once-loop so the `next` of `default { }` / `when X { }` leaves it; a handler that falls through
+ * its end (no `when` matched) sets the unhandled flag it returns, and p6_catch rethrows. Limit:
+ * `return` in the body leaves only the closure. */
 static PN p6_catch_wrap(Potion *P, PN stmts, PVIPNode *node) { /* node: the CATCH node (the macros want this name) */
   static int ctr = 0;
   char nm[40];
   int n = snprintf(nm, sizeof nm, "__p6_catch_once_%d", ctr++);
   PN once = PN_STRN(nm, n);
+  PN unhn = PN_STRCAT(nm, "_u"); /* the unhandled flag */
   PN topic = SRC2(ASSIGN, EXPR(MSG(PN_STRN("$_", 2), PN_NIL)), EXPR(MSG(PN_STRN("$!", 2), PN_NIL)));
   PN hb = PN_TUP(topic);
-  PN hst = PN_TUP(SRC2(ASSIGN, EXPR(MSG(once, PN_NIL)), SRC(VALUE, PN_NUM(1))));
-  PN inner = PN_TUP(SRC2(ASSIGN, EXPR(MSG(once, PN_NIL)), SRC(VALUE, PN_NUM(0))));
-  PN_PUSH(hb, pvip_to_pn(P, node->children.nodes[0]));
+  PN hst, inner;
+  hst = PN_TUP(SRC2(ASSIGN, EXPR(MSG(once, PN_NIL)), SRC(VALUE, PN_NUM(1))));
+  PN_PUSH(hst, SRC2(ASSIGN, EXPR(MSG(unhn, PN_NIL)), SRC(VALUE, PN_NUM(0))));
+  inner = PN_TUP(SRC2(ASSIGN, EXPR(MSG(once, PN_NIL)), SRC(VALUE, PN_NUM(0))));
+  { /* the handler is its own closure: `next` of when/default returns from it (Nil: handled), also
+     * inside a loop body, where it would compile to a `continue` */
+    int saved_loopd = p6_loopd;
+    p6_loopd = 0;
+    PN_PUSH(hb, pvip_to_pn(P, node->children.nodes[0]));
+    p6_loopd = saved_loopd;
+  }
+  PN_PUSH(hb, SRC2(ASSIGN, EXPR(MSG(unhn, PN_NIL)), SRC(VALUE, PN_NUM(1))));
   PN_PUSH(inner, SRC(BLOCK, hb));
   PN_PUSH(hst, SRC3(MSG, PN_while, LIST(PN_TUP(EXPR(MSG(once, PN_NIL)))), SRC(BLOCK, inner)));
+  PN_PUSH(hst, EXPR(MSG(unhn, PN_NIL)));
   PN handler = SRC2(PROTO, LIST(PN_NIL), SRC(BLOCK, hst));
   PN body = SRC2(PROTO, LIST(PN_NIL), SRC(BLOCK, stmts));
   return PN_TUP(CALL(PN_STRN("p6_catch", 8), LIST(PN_PUSH(PN_TUP(body), handler))));

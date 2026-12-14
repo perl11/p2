@@ -2052,6 +2052,14 @@ PN p6_enum(Potion *P, PN cl, PN self, PN a, PN b) {
 /* ------------------------------------------------------------------ */
 /* 21. Control flow / binding */
 
+/* the exception of a die as $!: its message without the newline p6's die appends (that newline keeps
+ * p5_die from adding " at FILE line N.") */
+static PN p6_exc_msg(Potion *P, PN err) {
+  size_t len = PN_STR_LEN(err);
+  if (len && PN_STR_PTR(err)[len - 1] == '\n') return potion_str2(P, PN_STR_PTR(err), len - 1);
+  return err;
+}
+
 PN p6_try(Potion *P, PN cl, PN self, PN a, PN b) {
   /* try BLOCK: the value of the block, or undef with $! set when it died */
   PN r, err;
@@ -2059,7 +2067,7 @@ PN p6_try(Potion *P, PN cl, PN self, PN a, PN b) {
   potion_define_global(P, PN_STR("$@"), PN_STR(""));
   r = potion_send(P->lobby, potion_str(P, "p5eval"), a);
   err = potion_send(P->lobby, potion_str(P, "$@"));
-  if (PN_IS_STR(err) && PN_STR_LEN(err)) { potion_define_global(P, PN_STR("$!"), err); return PN_NIL; }
+  if (PN_IS_STR(err) && PN_STR_LEN(err)) { potion_define_global(P, PN_STR("$!"), p6_exc_msg(P, err)); return PN_NIL; }
   potion_define_global(P, PN_STR("$!"), PN_NIL);
   return r;
 }
@@ -2072,13 +2080,19 @@ PN p6_catch(Potion *P, PN cl, PN self, PN a, PN b) {
   r = potion_send(P->lobby, potion_str(P, "p5eval"), a);
   err = potion_send(P->lobby, potion_str(P, "$@"));
   if (PN_IS_STR(err) && PN_STR_LEN(err)) {
-    potion_define_global(P, PN_STR("$!"), err);
+    potion_define_global(P, PN_STR("$!"), p6_exc_msg(P, err));
     potion_define_global(P, PN_STR("$@"), PN_STR(""));
-    if (PN_IS_CLOSURE(b)) potion_send(P->lobby, potion_str(P, "p5eval"), b);
+    /* the handler returns its unhandled flag: no `when`/`default` took the exception, it propagates
+     * (err still ends with the newline: no p5 location suffix) */
+    if (PN_IS_CLOSURE(b) && PN_TEST(potion_send(P->lobby, potion_str(P, "p5eval"), b)))
+      potion_send(P->lobby, potion_str(P, "die"), err);
     return PN_NIL;
   }
   return r;
 }
+
+/* $!.message: an exception is its die string */
+static PN p6_str_message(Potion *P, PN cl, PN self) { return self; }
 
 PN p6_ref(Potion *P, PN cl, PN self, PN a) {
   return a;
@@ -2667,6 +2681,7 @@ void Potion_Init_libp6(Potion *P) {
   p6_iopath_vt = potion_class(P, 0, 0, PN_TUP(PN_STR("path")));
   potion_gc_root(P, &p6_iopath_vt); /* right after its creation: the next allocation may move it */
   potion_method(PN_VTABLE(PN_TSTRING), "IO", p6_str_io, 0);
+  potion_method(PN_VTABLE(PN_TSTRING), "message", p6_str_message, 0);
   potion_method(P->lobby, "open", p6_open, "path=o|m1=o,m2=o,m3=o");
   potion_method(P->lobby, "p6_program", p6_program, 0);
   { static struct { const char *n; PN_F f; char *sig; } io[] = {
