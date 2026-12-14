@@ -114,6 +114,15 @@ static int node_all_children_are(PVIPNode * node, PVIP_node_type_t type) {
     return 1;
 }
 
+/* A routine body is always a block: `sub f { a => 1 }` returns a Pair, never a hash (the block rule
+ * guesses a hash for `{ pairs }`, right for a bare term only). A routine compiled from a HASH node
+ * crashed the compiler (S02-literals/pairs.t). */
+static PVIPNode *p6_body(PVIPParserContext *c, PVIPNode *b) {
+    if (b->type != PVIP_NODE_HASH) return b;
+    PVIP_node_change_type(b, PVIP_NODE_STATEMENTS);
+    return PVIP_node_new_children1(c, PVIP_NODE_BLOCK, b);
+}
+
 /* "a{ f(",") }b": the actions of a string inside an interpolated closure replace the literal being
  * built (G->data.literal_str); the closure saves and restores it */
 static PVIPNode *p6_lit_stack[64];
@@ -367,8 +376,8 @@ multi_method_stmt =
     | method_stmt
 
 method_stmt =
-    { p=NULL; } 'method' ws - ( i:ident | i:privname ) ( - '(' - p:params? - ')' )? - b:block { $$ = PVIP_node_new_children3(&(G->data), PVIP_NODE_METHOD, i, MAYBE(p), p6_invocant(&(G->data), p, b)); }
-    | { p=NULL; } 'submethod' ws - i:ident ( - '(' - p:params? - ')' )? - b:block { $$ = PVIP_node_new_children3(&(G->data), PVIP_NODE_SUBMETHOD, i, MAYBE(p), b); }
+    { p=NULL; } 'method' ws - ( i:ident | i:privname ) ( - '(' - p:params? - ')' )? - b:body { $$ = PVIP_node_new_children3(&(G->data), PVIP_NODE_METHOD, i, MAYBE(p), p6_invocant(&(G->data), p, b)); }
+    | { p=NULL; } 'submethod' ws - i:ident ( - '(' - p:params? - ')' )? - b:body { $$ = PVIP_node_new_children3(&(G->data), PVIP_NODE_SUBMETHOD, i, MAYBE(p), b); }
 
 normal_stmt = return_stmt | last_stmt | next_stmt | expr
 
@@ -1260,7 +1269,7 @@ qw_item = < [^ >\n]+ > { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_STRING,
 funcdef =
     'my' ws - f:funcdef { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_MY, NOP(), f); }
     | 'our' ws - f:funcdef { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_OUR, f); }
-    | 'sub' { p=NULL; rt=NULL; } ws+ i:subname - '(' - p:params? - ( rt:rettype - )? ')' - ( rt:returns_type - )? tr:sub_traits - b:block {
+    | 'sub' { p=NULL; rt=NULL; } ws+ i:subname - '(' - p:params? - ( rt:rettype - )? ')' - ( rt:returns_type - )? tr:sub_traits - b:body {
         $$ = p6_func(&(G->data), i, p, rt, tr, b);
     }
     | 'macro' { p=NULL; } ws+ i:ident - '(' - p:params? - ')' - b:block {
@@ -1269,7 +1278,7 @@ funcdef =
     | 'macro' ws+ i:ident - b:block {
         $$ = PVIP_node_new_children3(&(G->data), PVIP_NODE_MACRO, i, PVIP_node_new_children(&(G->data), PVIP_NODE_PARAMS), b);
     }
-    | 'sub' { rt=NULL; } ws+ i:ident - ( rt:returns_type - )? tr:sub_traits - b:block {
+    | 'sub' { rt=NULL; } ws+ i:ident - ( rt:returns_type - )? tr:sub_traits - b:body {
         PVIPNode* pp = PVIP_node_new_children(&(G->data), PVIP_NODE_PARAMS);
         $$ = PVIP_node_new_children4(&(G->data), PVIP_NODE_FUNC, i, pp, p6_trait_export(&(G->data), tr), b);
         PVIP_node_push_child($$, MAYBE(rt));
@@ -1284,7 +1293,7 @@ funcdef =
 
 # `proto foo(|) {*}` / `multi foo($x) { }`: the sub without `sub` (only after proto and multi)
 funcdef_nosub = !( ( 'sub' | 'method' | 'submethod' | 'token' | 'rule' | 'regex' ) ![-a-zA-Z0-9_] ) { p=NULL; rt=NULL; }
-    i:subname - '(' - p:params? - ( rt:rettype - )? ')' - ( rt:returns_type - )? tr:sub_traits - b:block {
+    i:subname - '(' - p:params? - ( rt:rettype - )? ')' - ( rt:returns_type - )? tr:sub_traits - b:body {
         $$ = p6_func(&(G->data), i, p, rt, tr, b);
     }
 
@@ -1308,14 +1317,14 @@ sub_trait = 'is' ws+ n:trait_name { a=NULL; } ( '(' - a:expr? - ')' )? {
 trait_name = < [a-zA-Z_] [-a-zA-Z0-9_:.]* > { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, yytext, yyleng); }
 
 lambda =
-    {p=NULL; } '->' - ( !'{' p:params )? - rettype? b:block {
+    {p=NULL; } '->' - ( !'{' p:params )? - rettype? b:body {
         if (!p) {
             p = PVIP_node_new_children(&(G->data), PVIP_NODE_PARAMS);
         }
         $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_LAMBDA, p, b);
     }
     | b:block { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_LAMBDA, b); }
-    | {p=NULL; } 'sub' ![-a-zA-Z0-9] - ( '(' - p:params? - ( rettype - )? ')' | !'{' p:params )? - b:block {
+    | {p=NULL; } 'sub' ![-a-zA-Z0-9] - ( '(' - p:params? - ( rettype - )? ')' | !'{' p:params )? - b:body {
         if (!p) {
             p = PVIP_node_new_children(&(G->data), PVIP_NODE_PARAMS);
         }
@@ -1391,6 +1400,8 @@ is_rw = 'rw' ![-a-zA-Z0-9_] { $$ = PVIP_node_new_children(&(G->data), PVIP_NODE_
 is_ref = 'ref' ![-a-zA-Z0-9_] { $$ = PVIP_node_new_children(&(G->data), PVIP_NODE_IS_REF); }
 # is encoded('utf8'), is raw, is readonly, ..: accepted and ignored
 param_trait = [a-z] [-a-zA-Z0-9_]* ( '(' ( !')' . )* ')' )?
+
+body = b:block { $$ = p6_body(&(G->data), b); }
 
 param_defaults =
     '=' - e:expr { $$=e; }
