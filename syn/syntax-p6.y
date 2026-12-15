@@ -1567,7 +1567,7 @@ dq_string_inner =
         | esc 'r' { APPEND_S("\r", 1); }
         | esc 'n' { APPEND_S("\n", 1); }
         | esc '"' { APPEND_S("\"", 1); }
-        | esc '$' { APPEND_S("\"", 1); }
+        | esc '$' { APPEND_S("$", 1); }
         | esc '0' { APPEND_S("\0", 1); }
         | esc '{' { APPEND_S("{", 1); /* } */ }
         | esc 'c[' < [^\]]+ > ']' { APPEND_N(PVIP_node_new_string(&(G->data), PVIP_NODE_UNICODE_CHAR, yytext, yyleng)); }
