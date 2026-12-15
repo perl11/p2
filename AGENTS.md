@@ -1005,7 +1005,7 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   `p5_uni_warn`, `pn_uni_warn` (potion), `p6_uni_warn`. No NFC normalization of identifiers yet.
   Method `AUTOLOAD` (sets `$Pkg::AUTOLOAD`), `@Pkg::ISA` as a global array (also `@{"Pkg::ISA"}`, `push`),
   symbolic `@{"name"}`/`%{"name"}`/`&{"name"}(..)`/`&$name(..)` (through `p5callv`) and
-  operator overloading of `+ - * / % ** ==` (left operand an object;
+  operator overloading of `+ - * / % ** ==` (an object on either side: NUM op OBJ calls the code swapped, `p5_ovl_swap` in p5number.c;
   `==` only for plain variable operands, `<=>`/`cmp`/`neg`/`bool`/`.`/`x` are not dispatched) are done.
   Missing: DESTROY (the gc has no refcounts), function (not method) AUTOLOAD, `local *glob`.
 - **AST node mutation needs a write barrier**: grammar actions that assign

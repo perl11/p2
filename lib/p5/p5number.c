@@ -140,7 +140,18 @@ static PN p5_die(Potion *P, const char *msg) {
   return PN_NIL;
 }
 
+/* NUM op OBJ: the overloaded operator of the right operand's class, called swapped (obj, num, 1) */
+static int p5_ovl_swap(Potion *P, PN self, PN num, const char *op, PN *r) {
+  PN m;
+  if (!PN_IS_PTR(num) || PN_IS_STR(num) || PN_IS_NUM(num)) return 0;
+  m = p5_overload_find(P, num, op);
+  if (m == PN_NIL) return 0;
+  *r = potion_send(m, PN_STR("p5callv"), PN_PUSH(PN_PUSH(PN_TUP(num), self), PN_NUM(1)));
+  return 1;
+}
 static PN p5_div(Potion *P, PN cl, PN self, PN num) {
+  PN sw;
+  if (p5_ovl_swap(P, self, num, "/", &sw)) return sw;
   if (p5_use_integer) {
     intptr_t a = p5_iv(self), b = p5_iv(num);
     if (b == 0) return p5_die(P, "Illegal division by zero");
@@ -164,6 +175,8 @@ static PN p5_div(Potion *P, PN cl, PN self, PN num) {
 /* operands are truncated to integers, the result has the sign of the right operand */
 static PN p5_rem(Potion *P, PN cl, PN self, PN num) {
   intptr_t a, b, r;
+  PN sw;
+  if (p5_ovl_swap(P, self, num, "%", &sw)) return sw;
   if (!p5_use_integer && (PN_IS_BIG(self) || PN_IS_BIG(num)) && (PN_IS_INT(self) || PN_IS_BIG(self)) && (PN_IS_INT(num) || PN_IS_BIG(num))) {
     PN m = potion_big_mod(P, self, num); /* the sign of the right operand */
     if (m == PN_NIL) return p5_die(P, "Illegal modulus zero");
@@ -193,6 +206,8 @@ static PN p5_rem(Potion *P, PN cl, PN self, PN num) {
 /* perl's pp_pow: integer ** non-negative integer is an integer when it surely fits (power * bits(|base|) < 64), but a
    power of two base gives a double (2**53 prints 9.00719925474099e+15, 10**16 prints 10000000000000000) */
 static PN p5_pow(Potion *P, PN cl, PN self, PN sup) {
+  PN sw;
+  if (p5_ovl_swap(P, self, sup, "**", &sw)) return sw;
   double z = pow(p5_nv(self), p5_nv(sup));
   if (PN_IS_INT(self) && PN_IS_INT(sup) && PN_INT(sup) >= 0) {
     intptr_t base = PN_INT(self), e = PN_INT(sup), r = 1;
@@ -238,6 +253,8 @@ static PN p5_objnum(Potion *P, PN v) {
 }
 #define P5_ARITH(name, op, builtin, bigfn) \
 static PN name(Potion *P, PN cl, PN self, PN num) { \
+  PN sw; \
+  if (p5_ovl_swap(P, self, num, #op, &sw)) return sw; \
   if (PN_IS_PTR(self) && !PN_IS_STR(self) && !PN_IS_NUM(self)) self = p5_objnum(P, self); \
   if (PN_IS_PTR(num) && !PN_IS_STR(num) && !PN_IS_NUM(num)) num = p5_objnum(P, num); \
   if (PN_IS_INT(self) && PN_IS_INT(num)) { \
