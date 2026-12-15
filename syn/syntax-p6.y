@@ -760,11 +760,15 @@ concatenation_expr =
     replication_expr
 
 #  L  Replication       x xx
-# TODO: xx
 replication_expr =
     l:additive_expr (
         - (
-            'x'  ![a-zA-Z0-9_] - r:additive_expr {
+            'xx' ![a-zA-Z0-9_] - r:additive_expr { /* LIST xx N: the list of N copies (p6_xx) */
+                $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_FUNCALL, PVIP_node_new_string(&(G->data), PVIP_NODE_IDENT, "p6_xx", 5),
+                                             PVIP_node_new_children2(&(G->data), PVIP_NODE_ARGS, l, r));
+                l=$$;
+            }
+            | 'x'  ![a-zA-Z0-9_] - r:additive_expr {
                 $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_REPEAT_S, l, r);
                 l=$$;
             }

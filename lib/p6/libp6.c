@@ -2322,6 +2322,26 @@ static PN p6_raku(Potion *P, PN v, int arr) {
   return p6_strval(P, v);
 }
 static PN p6_raku_m(Potion *P, PN cl, PN self) { return p6_raku(P, self, 0); }
+
+/* LIST xx N: N copies of the value (a list stays one item each: (1, 2) xx 2 is ((1 2) (1 2))) */
+static PN p6_xx(Potion *P, PN cl, PN self, PN v, PN n) {
+  PN r = PN_TUP0();
+  long i, cnt = PN_IS_NUM(n) ? (long)PN_DBL(n) : 0;
+  for (i = 0; i < cnt; i++) r = PN_PUSH(r, v);
+  return r;
+}
+/* INT.base(B): the digits in base 2..36, upper case, a leading '-' */
+static PN p6_base(Potion *P, PN cl, PN self, PN b) {
+  char buf[80], *p = buf + sizeof buf - 1;
+  long base = PN_IS_NUM(b) ? (long)PN_DBL(b) : 10;
+  long long v = PN_IS_INT(self) ? (long long)PN_INT(self) : (long long)PN_DBL(self);
+  unsigned long long u = v < 0 ? -(unsigned long long)v : (unsigned long long)v;
+  if (base < 2 || base > 36) return PN_NIL;
+  *p = 0;
+  do { int d = (int)(u % base); *--p = d < 10 ? '0' + d : 'A' + d - 10; u /= base; } while (u);
+  if (v < 0) *--p = '-';
+  return potion_str(P, p);
+}
 /* @a.raku: the translator knows it is an array */
 static PN p6_raku_arr(Potion *P, PN cl, PN self, PN v) { return p6_raku(P, v, PN_IS_TUPLE(v)); }
 static PN p6_gist_say(Potion *P, PN cl, PN self) {
@@ -2951,6 +2971,9 @@ void Potion_Init_libp6(Potion *P) {
   potion_method(PN_VTABLE(PN_TNIL), "gist", p6_gist_m, 0);
   potion_method(P->lobby, "p6_say_arr", p6_say_arr, "v=o");
   potion_method(P->lobby, "p6_raku_arr", p6_raku_arr, "v=o");
+  potion_method(P->lobby, "p6_xx", p6_xx, "v=o,n=o");
+  potion_method(PN_VTABLE(PN_TNUMBER), "base", p6_base, "b=o");
+  potion_method(PN_VTABLE(PN_TDOUBLE), "base", p6_base, "b=o");
   { static const PN_SIZE rt[] = { PN_TNIL, PN_TNUMBER, PN_TBOOLEAN, PN_TDOUBLE, PN_TSTRING, PN_TTUPLE, PN_TTABLE, PN_TBIGINT,
                                   PN_TVTABLE };
     int i;
