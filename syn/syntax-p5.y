@@ -2909,14 +2909,19 @@ static PN p5_vn(Potion *P, const char *sigil, PN name) {
     if (in_my != 3 && p5_declp_n < 16) snprintf(p5_declp[p5_declp_n++], sizeof p5_declp[0], "%s", p5_lex_name(k));
     if (p5_lex_alias[k][0]) { if (p5_subnest > 0) p5_sublex_add("", p5_lex_alias[k]); return potion_str(P, p5_lex_alias[k]); } /* the declared variable itself */
   }
-  if (p5_evlex && !p5_repl && (sigil[0] == '$' || sigil[0] == '@' || sigil[0] == '%') && !strstr(nm, "::") && strlen(nm) < 60) {
+  if (p5_evlex && !p5_repl && (sigil[0] == '$' || sigil[0] == '@' || sigil[0] == '%') && strlen(nm) < 60 &&
+      !strstr(nm + (!strncmp(nm, "main::", 6) && nm[6] ? 6 : nm[0] == ':' && nm[1] == ':' && nm[2] ? 2 : 0), "::")) {
     char key[64];
-    int i, decl = 0, kl = snprintf(key, sizeof key, "%s%s", sigil, nm);
+    const char *en = nm;
+    int i, decl = 0, kl;
+    if (!strncmp(en, "main::", 6) && en[6]) en += 6; /* $main::x / $::x: the main program's $x */
+    else if (en[0] == ':' && en[1] == ':' && en[2]) en += 2;
+    kl = snprintf(key, sizeof key, "%s%s", sigil, en);
     if (in_my) { if (p5_rdecl_n < 4096) strcpy(p5_rdecl[p5_rdecl_n++], key); decl = 1; } /* the string's own lexical */
     for (i = 0; i < p5_rdecl_n && !decl; i++) if (!strcmp(p5_rdecl[i], key)) decl = 1;
     if (!decl && p5_word_set(p5_evlex, key, kl)) {
       char full[170];
-      int fl = snprintf(full, sizeof full, "%sREPL::%s", sigil, nm);
+      int fl = snprintf(full, sizeof full, "%sREPL::%s", sigil, en);
       if (sigil[0] != '$') p5_see(full, fl);
       return potion_str2(P, full, fl); /* nm is not used after this allocation */
     }

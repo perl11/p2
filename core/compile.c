@@ -641,6 +641,11 @@ void potion_source_asmb(Potion *P, struct PNProto * volatile f, struct PNLoop *l
 	     /* $Pkg::VERSION: read by Pkg->VERSION (lib/p5/p5oo.c) */
 	     (PN_STR_LEN(PN_S(lhs,0)) > 10 && PN_STR_PTR(PN_S(lhs,0))[0] == '$' &&
 	      !strcmp(PN_STR_PTR(PN_S(lhs,0)) + PN_STR_LEN(PN_S(lhs,0)) - 9, "::VERSION")) ||
+	     /* $Pkg::x: a package variable is a global (an eval STRING or a sub assigns the same variable), unless a
+	        local of that name exists already */
+	     (PN_STR_LEN(PN_S(lhs,0)) > 3 && PN_STR_PTR(PN_S(lhs,0))[0] == '$' && strstr(PN_STR_PTR(PN_S(lhs,0)), "::") &&
+	      lhs->a[1] == PN_NIL && !potion_name_bound(P, f, PN_S(lhs,0)) &&
+	      !((P->flags & MAX_SYNTAX) >= MODE_P6 && (P->flags & MAX_SYNTAX) < MODE_P6 + (1<<EXEC_BITS))) ||
 	     /* *FH: the bareword file handle of open(FH, ..) inside a sub is the global handle, not a local of the sub */
 	     (PN_STR_LEN(PN_S(lhs,0)) > 1 && PN_STR_PTR(PN_S(lhs,0))[0] == '*' && lhs->a[1] == PN_NIL) ||
 	     /* @INC = (..): the module search path (and its code hooks) is the global */
@@ -747,9 +752,12 @@ void potion_source_asmb(Potion *P, struct PNProto * volatile f, struct PNLoop *l
       vPN(Source) lhs = t->a[0];
 #ifdef P2
       /* $_++ of the lobby global $_ (no map/grep block binds it): read, compute, store the global */
-      if (PN_IS_STR(PN_S(lhs,0)) && PN_STR_LEN(PN_S(lhs,0)) == 2 && (!strcmp(PN_STR_PTR(PN_S(lhs,0)), "$_") ||
+      if (PN_IS_STR(PN_S(lhs,0)) && ((PN_STR_LEN(PN_S(lhs,0)) == 2 && (!strcmp(PN_STR_PTR(PN_S(lhs,0)), "$_") ||
           /* $a++ / $b--: the sort globals of p5 (see AST_ASSIGN) */
           ((!strcmp(PN_STR_PTR(PN_S(lhs,0)), "$a") || !strcmp(PN_STR_PTR(PN_S(lhs,0)), "$b")) &&
+           !((P->flags & MAX_SYNTAX) >= MODE_P6 && (P->flags & MAX_SYNTAX) < MODE_P6 + (1<<EXEC_BITS))))) ||
+          /* $Pkg::x++: the package variable (see AST_ASSIGN) */
+          (PN_STR_LEN(PN_S(lhs,0)) > 3 && PN_STR_PTR(PN_S(lhs,0))[0] == '$' && strstr(PN_STR_PTR(PN_S(lhs,0)), "::") &&
            !((P->flags & MAX_SYNTAX) >= MODE_P6 && (P->flags & MAX_SYNTAX) < MODE_P6 + (1<<EXEC_BITS)))) &&
           !potion_name_bound(P, f, PN_S(lhs,0))) {
         PN_SIZE nk = PN_PUTF(f, values, PN_S(lhs,0));

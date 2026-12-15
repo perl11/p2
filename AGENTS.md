@@ -1243,8 +1243,11 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   like the `p2 -d` variables; scalars are stored back after the eval, also after a die). The file level variables of
   a main program with an eval STRING (no `my`, outside subs: `p5_mainvars`, recorded by `p5_vn`) exist from its start
   and are registered with references (`p5evglobals`): the string binds them after the site lexicals; a nested eval
-  stores the running ones' copies back first (`p5_evlex_flush`). Open: `our` variables at the top level and the
-  variables of required files are not registered; a `my $x` in the string shadows the site's
+  stores the running ones' copies back first (`p5_evlex_flush`). `$main::x` / `$::x` in the string is the program's
+  `$x`; a package variable `$Pkg::x` is a lobby global everywhere (an assignment or `++` of a scalar named with `::`
+  that is no local compiles to `OP_GLOBAL`, core/compile.c AST_ASSIGN/AST_INC). Open: `our` variables at the top level and the
+  variables of required files are not registered; a closure the string returns writes `$REPL::x` after the eval
+  ended, not the program's `$x` (`eval q{sub { $::w = 5 }}`, also `$main::x` in Benchmark code strings); a `my $x` in the string shadows the site's
   `$x` for the whole string, not only its block. BEGIN blocks see the file's lexicals the same way
   (`p5_begin_lexicals`: `$REPL::__bg_x` globals, copied back by `p5begcopy` unless the run time declaration gave a
   value).
