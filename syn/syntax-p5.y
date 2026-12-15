@@ -10818,7 +10818,7 @@ expr = o:fhop - "STDERR" !utfw - l:listexprs
     | "chomp" !utfw - s:plainscalar               { $$ = p5_chomp(P, G->lineno, P->line, s) }
     | e:blockeval              { $$ = e }
     | e:stringeval             { $$ = e }
-    | c:elemchain !(- '->' - '(') !'(' !(- (pplus | mminus))    { $$ = p5_elem_chain(P, G->lineno, P->line, c, PN_NIL) }
+    | c:elemchain !(- '->' - ('(' | [A-Za-z_$] | '@*' | '%*' | '@[' | '@{')) !'(' !(- (pplus | mminus))    { $$ = p5_elem_chain(P, G->lineno, P->line, c, PN_NIL) }
     | c:p5exists       { $$ = PN_AST(EXPR, c) }
     | c:p5push         { $$ = c }
     | d:p5delslice     { $$ = PN_AST(EXPR, d) }
@@ -11464,6 +11464,8 @@ balparen = '(' ( !'(' !')' . | balparen )* ')'   # a cheap scan, no semantics
 methlhs = &(listref - "->") b:listref   { $$ = b }   # [1,2]->clone: the anonymous list is the receiver
         | &("tied" !utfw) b:p5tie - &"->" { $$ = b }   # tied(@a)->method(..): the tie object is the receiver
         | &(anonhash - "->") b:anonhash  { $$ = b }   # {a=>1}->clone
+        | &(elemchain - "->" - ([A-Za-z_$] | '@*' | '%*' | '@[' | '@{')) c:elemchain   # $r->{a}->m / $r->[0]->m: the element is the receiver
+          { $$ = p5_elem_chain(P, G->lineno, P->line, c, PN_NIL) }
         | global
         | &(("shift" | "pop") !utfw - "->") u:p5unary { $$ = PN_AST(EXPR, PN_PUSH(PN_TUP(PN_AST(MSG, PN_STR("@_"))), u)) }   # shift->method
         | &(balparen - "->") l:list { $$ = p5_unparen(P, PN_AST(EXPR, PN_TUP(l))) }   # (shift)->method
