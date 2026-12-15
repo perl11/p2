@@ -10101,12 +10101,12 @@ p5-siglist = list-start args2* list-end { $$ = PN_AST(LIST, P->source); P->sourc
 p5proto = '(' < [$@%&*;\\ \t_+\[\]]* > ')' - { $$ = PN_STRN(yytext, yyleng) }   # the prototype text: prototype(\&f)
         | '(' [^)$@%\n]* ')' - { $$ = PN_NIL }   # an illegal prototype (`sub (x)`): perl warns and ignores it; no sigils, so no signature
 # sub attributes (:lvalue, :method, :Name(args)) are parsed and ignored
-subattrs = ( ':' - !':' [A-Za-z_] [A-Za-z0-9_]* ( '(' [^)]* ')' )? - )*
+subattrs = ( ':' - !':' IDFIRST utfw* ( '(' [^)]* ')' )? - )*
 # declaration attributes (my/our/state): `my $x :attr(args) ...`, the optional trailing
 # bare ':' is the empty list of `my $x : = 0;` / `my $x : ;` (a `:=` without the space is
 # the defassign token, so it stays a parse error, like perl's "Use of := for an empty
 # attribute list is not allowed"). The names are dropped: MODIFY_VARIABLE is not run.
-declattrs = ( ':' - !':' [A-Za-z0-9_] [A-Za-z0-9_]* ( '(' [^)]* ')' )? - )*
+declattrs = ( ':' - !':' ( [0-9] | IDFIRST ) utfw* ( '(' [^)]* ')' )? - )*
             ( ':' - !':' )?
 # a forward declaration: sub name; / sub name($$);
 subdecl = SUB qid - ( p5proto )? subattrs ';' - { $$ = PN_TUP0() }
@@ -11538,9 +11538,9 @@ fhop = "print" !utfw { $$ = PN_STR("eprint") } | "say" !utfw { $$ = PN_STR("epri
 # file handles: a bareword FH is the lobby global "*FH", a lexical one is a scalar
 splitpat = x:regexp - { p5_re_g = 0; $$ = x }
          | e:eqs - { $$ = p5_split_awk(P, G->lineno, P->line, e) }
-fhid = < [A-Za-z_] [A-Za-z0-9_]* ('::' [A-Za-z_] [A-Za-z0-9_]*)* > !utfw !'::' { $$ = PN_STRN(yytext, yyleng) }   # FH, foo::bar
+fhid = < IDFIRST utfw* ('::' IDFIRST utfw*)* > !utfw !'::' { $$ = PN_STRN(yytext, yyleng) }   # FH, foo::bar
 fhname = i:fhid - { $$ = PN_AST(MSG, PN_STRCAT("*", PN_STR_PTR(i))) }
-selfh = !("undef" !utfw) < [A-Za-z_] [A-Za-z0-9_]* ('::' [A-Za-z_] [A-Za-z0-9_]*)* > !utfw !(- ('(' | '->' | '::'))
+selfh = !("undef" !utfw) < IDFIRST utfw* ('::' IDFIRST utfw*)* > !utfw !(- ('(' | '->' | '::'))
         { PN nm = PN_STRN(yytext, yyleng); $$ = PN_AST(MSG, PN_STRCAT("*", PN_STR_PTR(nm))) }
 fhval = fhname | scalar
 fhfn = "fileno" { $$ = PN_STR("fileno") } | "getc" { $$ = PN_STR("getc") }
@@ -11548,7 +11548,7 @@ dirop = "readdir" { $$ = PN_STR("p5readdir") } | "closedir" { $$ = PN_STR("p5clo
 fhtarget = i:listel &(- (comma | fatcomma)) { $$ = i } | i:hashel &(- (comma | fatcomma)) { $$ = i }   # open($fh[0], ..) / open($h{k}, ..)
          | MY i:scalar { $$ = i } | OUR { p5_in_our = 1; } i:scalar { p5_in_our = 0; $$ = i } | i:scalar { $$ = p5_symfh_note(P, i) }
          | LOCAL i:scalar { p5_local_note_of(P, i); $$ = i }   # open(local $f, ..): the global, restored at the block end
-         | &( < [A-Za-z_] [A-Za-z0-9_]* ('::' [A-Za-z_] [A-Za-z0-9_]*)* > &{ p5_fh_note(yytext) } ) fhname
+         | &( < IDFIRST utfw* ('::' IDFIRST utfw*)* > &{ p5_fh_note(yytext) } ) fhname
          | ['"] < [A-Za-z0-9_]+ ('::' [A-Za-z0-9_]+)* > ['"] - &comma   # open "12", ..: a string names the handle
            { $$ = PN_AST(MSG, PN_STRCAT("*", PN_STR_PTR(PN_STRN(yytext, yyleng)))) }
 # the handle of 'print FH LIST': a bareword, {$fh}, or a scalar followed by the list
