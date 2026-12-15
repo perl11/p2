@@ -2201,7 +2201,10 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
         return SRC(EXPR, t);
       }
       if (argc == 1 && is_say) {
-        PN t = PN_TUP(pvip_to_pn(P, argn->children.nodes[0]));
+        PVIPNode *a0 = argn->children.nodes[0];
+        if (a0->type == PVIP_NODE_ARRAY || (a0->type == PVIP_NODE_VARIABLE && a0->pv && a0->pv->len > 1 && a0->pv->buf[0] == '@'))
+          return CALL(PN_STRN("p6_say_arr", 10), LIST(PN_TUP(pvip_to_pn(P, a0)))); /* say @a / say [1, 2]: "[1 2]" */
+        PN t = PN_TUP(pvip_to_pn(P, a0));
         PN_PUSH(t, MSG(fname, PN_NIL));
         return SRC(EXPR, t);
       }

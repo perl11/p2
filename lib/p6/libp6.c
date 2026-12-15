@@ -2157,6 +2157,74 @@ static PN p6_what(Potion *P, PN cl, PN self, PN a) {
   snprintf(buf, sizeof buf, "(%s)", PN_STR_PTR(name));
   return potion_str(P, buf);
 }
+/* .gist, what say prints: a list "(1 2)" (ARR: an array, "[1 2]"), a Pair "a => 1", a hash "{a => 1, b => 2}"
+ * (keys sorted, as raku), a match "｢text｣", the undefined value "(Any)", else the Str */
+static int p6_gist_cmp(const void *a, const void *b) {
+  return strcmp(PN_STR_PTR(*(const PN *)a), PN_STR_PTR(*(const PN *)b));
+}
+static PN p6_gist(Potion *P, PN v, int arr) {
+  if (v == PN_NIL) return PN_STR("(Any)");
+  if (PN_IS_TUPLE(v)) {
+    PN r;
+    PN_SIZE i;
+    if (((struct PNObject *)potion_fwd(v))->uniq == P6_PAIRUNIQ && PN_TUPLE_LEN(v) == 2) {
+      PN k = p6_gist(P, PN_TUPLE_AT(v, 0), 0), val = p6_gist(P, PN_TUPLE_AT(v, 1), 0);
+      r = potion_strcat(P, PN_STR_PTR(k), " => ");
+      return potion_strcat(P, PN_STR_PTR(r), PN_STR_PTR(val));
+    }
+    r = PN_STR(arr ? "[" : "(");
+    for (i = 0; i < PN_TUPLE_LEN(v); i++) {
+      PN g = p6_gist(P, PN_TUPLE_AT(v, i), 0);
+      if (i) r = potion_strcat(P, PN_STR_PTR(r), " ");
+      r = potion_strcat(P, PN_STR_PTR(r), PN_STR_PTR(g));
+    }
+    return potion_strcat(P, PN_STR_PTR(r), arr ? "]" : ")");
+  }
+  if (PN_IS_TABLE(v)) {
+    PN t = potion_table_at(P, PN_NIL, v, potion_str(P, "$text")), keys, ks, r;
+    PN *a;
+    PN_SIZE i, n;
+    if (PN_IS_STR(t)) { /* a match */
+      r = potion_strcat(P, "｢", PN_STR_PTR(t));
+      return potion_strcat(P, PN_STR_PTR(r), "｣");
+    }
+    keys = potion_send(v, potion_str(P, "keys"));
+    n = PN_IS_TUPLE(keys) ? PN_TUPLE_LEN(keys) : 0;
+    ks = PN_TUP0(); /* (Str of the key, key): sorted by the Str; the tuple keeps them alive */
+    for (i = 0; i < n; i++) { ks = PN_PUSH(ks, p6_strval(P, PN_TUPLE_AT(keys, i))); ks = PN_PUSH(ks, PN_TUPLE_AT(keys, i)); }
+    a = malloc((n ? n : 1) * 2 * sizeof(PN));
+    for (i = 0; i < 2 * n; i++) a[i] = PN_TUPLE_AT(ks, i);
+    qsort(a, n, 2 * sizeof(PN), p6_gist_cmp); /* no allocation while the raw pointers are in use */
+    for (i = 0; i < 2 * n; i++) PN_TUPLE_AT(ks, i) = a[i];
+    PN_TOUCH(ks);
+    free(a);
+    r = PN_STR("{");
+    for (i = 0; i < n; i++) {
+      PN g = p6_gist(P, potion_table_at(P, PN_NIL, v, PN_TUPLE_AT(ks, 2 * i + 1)), 0);
+      if (i) r = potion_strcat(P, PN_STR_PTR(r), ", ");
+      r = potion_strcat(P, PN_STR_PTR(r), PN_STR_PTR(PN_TUPLE_AT(ks, 2 * i)));
+      r = potion_strcat(P, PN_STR_PTR(r), " => ");
+      r = potion_strcat(P, PN_STR_PTR(r), PN_STR_PTR(g));
+    }
+    return potion_strcat(P, PN_STR_PTR(r), "}");
+  }
+  return p6_strval(P, v);
+}
+static PN p6_gist_m(Potion *P, PN cl, PN self) { return p6_gist(P, self, 0); }
+static PN p6_gist_say(Potion *P, PN cl, PN self) {
+  PN g = p6_gist(P, self, 0);
+  fwrite(PN_STR_PTR(g), 1, PN_STR_LEN(g), stdout);
+  fputc('\n', stdout);
+  return PN_TRUE;
+}
+/* say @a / say [..]: the translator knows it is an array */
+static PN p6_say_arr(Potion *P, PN cl, PN self, PN v) {
+  PN g = p6_gist(P, v, PN_IS_TUPLE(v));
+  fwrite(PN_STR_PTR(g), 1, PN_STR_LEN(g), stdout);
+  fputc('\n', stdout);
+  return PN_TRUE;
+}
+
 /* the undefined value (p2 has one for Nil and Any): its Str is "" (raku warns), say prints "(Any)", the
  * text of an unset variable or element (`say Nil` prints "Nil" in raku: no separate value here) */
 static PN p6_nil_string(Potion *P, PN cl, PN self) { return PN_STR(""); }
@@ -2763,6 +2831,12 @@ void Potion_Init_libp6(Potion *P) {
   potion_method(PN_VTABLE(PN_TVTABLE), "say", p6_type_say, 0);
   potion_method(PN_VTABLE(PN_TNIL), "string", p6_nil_string, 0);
   potion_method(PN_VTABLE(PN_TNIL), "say", p6_nil_say, 0);
+  potion_method(PN_VTABLE(PN_TTUPLE), "say", p6_gist_say, 0);
+  potion_method(PN_VTABLE(PN_TTABLE), "say", p6_gist_say, 0);
+  potion_method(PN_VTABLE(PN_TTUPLE), "gist", p6_gist_m, 0);
+  potion_method(PN_VTABLE(PN_TTABLE), "gist", p6_gist_m, 0);
+  potion_method(PN_VTABLE(PN_TNIL), "gist", p6_gist_m, 0);
+  potion_method(P->lobby, "p6_say_arr", p6_say_arr, "v=o");
   potion_method(PN_VTABLE(PN_TTUPLE), "roll", p6_list_roll, "n=o");
   potion_method(PN_VTABLE(PN_TTUPLE), "permutations", p6_list_permutations, 0);
   potion_method(PN_VTABLE(PN_TTUPLE), "append", p6_list_append, "value=o");
