@@ -305,8 +305,33 @@ PN p6_matchstr(Potion *P, PN cl, PN self, PN a) {
 }
 
 /* the string value: a grammar match (a table with "$text") is the matched text */
+#define P6_PAIRUNIQ 0xFFFFFFFCu /* the uniq of a Pair tuple (p6_pair) */
+static PN p6_strval(Potion *P, PN a);
+static int p6_keys_cmp(const void *a, const void *b) {
+  return strcmp(PN_STR_PTR(*(const PN *)a), PN_STR_PTR(*(const PN *)b));
+}
+/* the keys of a hash, sorted by their Str (gist and Str print them in this order): (Str, key, Str, key, ..) */
+static PN p6_sorted_keys(Potion *P, PN h) {
+  PN keys = potion_send(h, potion_str(P, "keys")), ks = PN_TUP0();
+  PN_SIZE i, n = PN_IS_TUPLE(keys) ? PN_TUPLE_LEN(keys) : 0;
+  PN *a;
+  for (i = 0; i < n; i++) { ks = PN_PUSH(ks, p6_strval(P, PN_TUPLE_AT(keys, i))); ks = PN_PUSH(ks, PN_TUPLE_AT(keys, i)); }
+  a = malloc((n ? n : 1) * 2 * sizeof(PN));
+  for (i = 0; i < 2 * n; i++) a[i] = PN_TUPLE_AT(ks, i);
+  qsort(a, n, 2 * sizeof(PN), p6_keys_cmp); /* no allocation while the raw pointers are in use */
+  for (i = 0; i < 2 * n; i++) PN_TUPLE_AT(ks, i) = a[i];
+  PN_TOUCH(ks);
+  free(a);
+  return ks;
+}
+
 static PN p6_strval(Potion *P, PN a) {
   if (PN_IS_STR(a)) return a;
+  if (PN_IS_TUPLE(a) && ((struct PNObject *)potion_fwd(a))->uniq == P6_PAIRUNIQ && PN_TUPLE_LEN(a) == 2) { /* a Pair: "key\tvalue" */
+    PN k = p6_strval(P, PN_TUPLE_AT(a, 0)), v = p6_strval(P, PN_TUPLE_AT(a, 1));
+    PN r = potion_strcat(P, PN_STR_PTR(k), "\t");
+    return potion_strcat(P, PN_STR_PTR(r), PN_STR_PTR(v));
+  }
   if (PN_IS_TUPLE(a)) { /* Str of a List: the items joined by a space */
     PN r = PN_STR(""), sp = PN_STR(" ");
     PN_SIZE i;
@@ -318,8 +343,18 @@ static PN p6_strval(Potion *P, PN a) {
     return r;
   }
   if (PN_IS_TABLE(a)) {
-    PN t = potion_table_at(P, PN_NIL, a, potion_str(P, "$text"));
+    PN t = potion_table_at(P, PN_NIL, a, potion_str(P, "$text")), ks, r = PN_STR("");
+    PN_SIZE i;
     if (PN_IS_STR(t)) return t;
+    ks = p6_sorted_keys(P, a); /* a hash: "key\tvalue" lines */
+    for (i = 0; i < PN_TUPLE_LEN(ks); i += 2) {
+      PN vs = p6_strval(P, potion_table_at(P, PN_NIL, a, PN_TUPLE_AT(ks, i + 1)));
+      if (i) r = potion_strcat(P, PN_STR_PTR(r), "\n");
+      r = potion_strcat(P, PN_STR_PTR(r), PN_STR_PTR(PN_TUPLE_AT(ks, i)));
+      r = potion_strcat(P, PN_STR_PTR(r), "\t");
+      r = potion_strcat(P, PN_STR_PTR(r), PN_STR_PTR(vs));
+    }
+    return r;
   }
   return potion_send(a, PN_string);
 }
@@ -938,7 +973,6 @@ PN p6_conditional(Potion *P, PN cl, PN self, PN cond, PN t, PN f) {
 
 /* key => value: a Pair is the tuple (key, value) marked with the uniq P6_PAIRUNIQ (.WHAT, .^name);
  * below p5's reserved list uniqs (P5_LISTUNIQ_K..), so p5 code sees a plain list */
-#define P6_PAIRUNIQ 0xFFFFFFFCu
 PN p6_pair(Potion *P, PN cl, PN self, PN key, PN val) {
   PN t = PN_TUP0();
   t = PN_PUSH(t, key);
@@ -2159,9 +2193,6 @@ static PN p6_what(Potion *P, PN cl, PN self, PN a) {
 }
 /* .gist, what say prints: a list "(1 2)" (ARR: an array, "[1 2]"), a Pair "a => 1", a hash "{a => 1, b => 2}"
  * (keys sorted, as raku), a match "｢text｣", the undefined value "(Any)", else the Str */
-static int p6_gist_cmp(const void *a, const void *b) {
-  return strcmp(PN_STR_PTR(*(const PN *)a), PN_STR_PTR(*(const PN *)b));
-}
 static PN p6_gist(Potion *P, PN v, int arr) {
   if (v == PN_NIL) return PN_STR("(Any)");
   if (PN_IS_TUPLE(v)) {
@@ -2181,23 +2212,14 @@ static PN p6_gist(Potion *P, PN v, int arr) {
     return potion_strcat(P, PN_STR_PTR(r), arr ? "]" : ")");
   }
   if (PN_IS_TABLE(v)) {
-    PN t = potion_table_at(P, PN_NIL, v, potion_str(P, "$text")), keys, ks, r;
-    PN *a;
+    PN t = potion_table_at(P, PN_NIL, v, potion_str(P, "$text")), ks, r;
     PN_SIZE i, n;
     if (PN_IS_STR(t)) { /* a match */
       r = potion_strcat(P, "｢", PN_STR_PTR(t));
       return potion_strcat(P, PN_STR_PTR(r), "｣");
     }
-    keys = potion_send(v, potion_str(P, "keys"));
-    n = PN_IS_TUPLE(keys) ? PN_TUPLE_LEN(keys) : 0;
-    ks = PN_TUP0(); /* (Str of the key, key): sorted by the Str; the tuple keeps them alive */
-    for (i = 0; i < n; i++) { ks = PN_PUSH(ks, p6_strval(P, PN_TUPLE_AT(keys, i))); ks = PN_PUSH(ks, PN_TUPLE_AT(keys, i)); }
-    a = malloc((n ? n : 1) * 2 * sizeof(PN));
-    for (i = 0; i < 2 * n; i++) a[i] = PN_TUPLE_AT(ks, i);
-    qsort(a, n, 2 * sizeof(PN), p6_gist_cmp); /* no allocation while the raw pointers are in use */
-    for (i = 0; i < 2 * n; i++) PN_TUPLE_AT(ks, i) = a[i];
-    PN_TOUCH(ks);
-    free(a);
+    ks = p6_sorted_keys(P, v);
+    n = PN_TUPLE_LEN(ks) / 2;
     r = PN_STR("{");
     for (i = 0; i < n; i++) {
       PN g = p6_gist(P, potion_table_at(P, PN_NIL, v, PN_TUPLE_AT(ks, 2 * i + 1)), 0);

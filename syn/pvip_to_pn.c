@@ -2191,9 +2191,25 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
     }
     /* IO builtins are messages on the value, as in the p5 grammar:
      * say "x"  =>  expr ("x", msg("say")) */
-    if ((fn->pv->len == 3 && !memcmp(fn->pv->buf, "say", 3)) ||
+    if ((fn->pv->len == 3 && !memcmp(fn->pv->buf, "put", 3)) ||
         (fn->pv->len == 5 && !memcmp(fn->pv->buf, "print", 5))) {
-      int is_say = (fn->pv->len == 3);
+      /* print / put ARGS: the Str of each argument (a list: the items joined by a space), put adds a newline */
+      PN stmts = PN_TUP0();
+      for (i = 0; i < argc; i++) {
+        PN t = PN_TUP(CALL(PN_STRN("p6_stringify", 12), LIST(PN_TUP(pvip_to_pn(P, argn->children.nodes[i])))));
+        PN_PUSH(t, MSG(PN_STRN("print", 5), PN_NIL));
+        PN_PUSH(stmts, SRC(EXPR, t));
+      }
+      if (fn->pv->len == 3) {
+        PN t = PN_TUP(SRC(VALUE, PN_STRN("\n", 1)));
+        PN_PUSH(t, MSG(PN_STRN("print", 5), PN_NIL));
+        PN_PUSH(stmts, SRC(EXPR, t));
+      }
+      if (argc == 0 && fn->pv->len == 5) return PN_NIL; /* print() with no args: nop */
+      return SRC(CODE, stmts);
+    }
+    if (fn->pv->len == 3 && !memcmp(fn->pv->buf, "say", 3)) {
+      int is_say = 1;
       if (argc == 0) {
         if (!is_say) return PN_NIL;     /* print() with no args: nop */
         PN t = PN_TUP(SRC(VALUE, PN_STRN("", 0)));
