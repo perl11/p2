@@ -328,8 +328,8 @@ to this metric — it undercounts remaining semantic bugs. Prefer `prove`
     context Nil is falsey and numifies to 0. The Nil drop is p6-only:
     `potion_tuple_push_skipnil` (core/table.c) is the OP_SETTUPLE (list
     collection) push in every backend (VM/JIT/C) and checks the p6 syntax mode,
-    so perl/p2 keep undef in a list. Nil (PN_NIL) stringifies as "undef"
-    (raku: "()") — only matters if a test stringifies the Nil value.
+    so perl/p2 keep undef in a list. In p6 mode the undefined value stringifies as "" and `say`
+    prints "(Any)" (`p6_nil_string`/`p6_nil_say`; p2 has one value for Nil and Any, so `say Nil` gives "(Any)", raku "Nil").
     Test: `test/p6/if-expr.p6`.
   - heredocs now work: `q:to|DELIM|` / `q:to<DELIM>` (no interpolation) and
     `qq:to|DELIM|` / `qq:to<DELIM>` (interpolation); the body runs from the line

@@ -2157,6 +2157,10 @@ static PN p6_what(Potion *P, PN cl, PN self, PN a) {
   snprintf(buf, sizeof buf, "(%s)", PN_STR_PTR(name));
   return potion_str(P, buf);
 }
+/* the undefined value (p2 has one for Nil and Any): its Str is "" (raku warns), say prints "(Any)", the
+ * text of an unset variable or element (`say Nil` prints "Nil" in raku: no separate value here) */
+static PN p6_nil_string(Potion *P, PN cl, PN self) { return PN_STR(""); }
+static PN p6_nil_say(Potion *P, PN cl, PN self) { fputs("(Any)\n", stdout); return PN_TRUE; }
 /* say Int / say 1.WHAT: a type object prints as "(Int)" */
 static PN p6_type_say(Potion *P, PN cl, PN self) {
   char buf[256];
@@ -2757,6 +2761,8 @@ void Potion_Init_libp6(Potion *P) {
   potion_method(PN_VTABLE(PN_TTUPLE), "pick", p6_list_pick, "n=o");
   potion_method(PN_VTABLE(PN_TVTABLE), "new", p6_class_new, "|a=o,b=o,c=o,d=o,e=o,f=o,g=o,h=o");
   potion_method(PN_VTABLE(PN_TVTABLE), "say", p6_type_say, 0);
+  potion_method(PN_VTABLE(PN_TNIL), "string", p6_nil_string, 0);
+  potion_method(PN_VTABLE(PN_TNIL), "say", p6_nil_say, 0);
   potion_method(PN_VTABLE(PN_TTUPLE), "roll", p6_list_roll, "n=o");
   potion_method(PN_VTABLE(PN_TTUPLE), "permutations", p6_list_permutations, 0);
   potion_method(PN_VTABLE(PN_TTUPLE), "append", p6_list_append, "value=o");
