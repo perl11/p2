@@ -2233,6 +2233,97 @@ static PN p6_gist(Potion *P, PN v, int arr) {
   return p6_strval(P, v);
 }
 static PN p6_gist_m(Potion *P, PN cl, PN self) { return p6_gist(P, self, 0); }
+
+/* .raku (.perl): the value as raku source. ARR: the list is an array ("[1, 2]"). A Str key that is an
+ * identifier makes a Pair ":k(v)" (":k" / ":!k" for True / False), a hash "{:a(1), :b(2)}" (keys sorted) */
+static PN p6_raku(Potion *P, PN v, int arr);
+static PN p6_raku_str(Potion *P, PN s) {
+  const char *p = PN_STR_PTR(s);
+  size_t len = PN_STR_LEN(s), i, o = 0;
+  char *buf = malloc(len * 6 + 3); /* worst case \x[NN] per byte */
+  PN r;
+  buf[o++] = '"';
+  for (i = 0; i < len; i++) {
+    unsigned char c = (unsigned char)p[i];
+    if (c == '"' || c == '\\' || c == '$' || c == '@' || c == '{') { buf[o++] = '\\'; buf[o++] = c; }
+    else if (c == '\n') { buf[o++] = '\\'; buf[o++] = 'n'; }
+    else if (c == '\t') { buf[o++] = '\\'; buf[o++] = 't'; }
+    else if (c == '\r') { buf[o++] = '\\'; buf[o++] = 'r'; }
+    else if (c < 0x20 || c == 0x7f) o += sprintf(buf + o, "\\x[%X]", c);
+    else buf[o++] = c;
+  }
+  buf[o++] = '"';
+  r = potion_str2(P, buf, o);
+  free(buf);
+  return r;
+}
+static int p6_is_ident(PN k) {
+  const char *p;
+  size_t i, n;
+  if (!PN_IS_STR(k) || !(n = PN_STR_LEN(k))) return 0;
+  p = PN_STR_PTR(k);
+  if (!(isalpha((unsigned char)p[0]) || p[0] == '_')) return 0;
+  for (i = 1; i < n; i++)
+    if (!(isalnum((unsigned char)p[i]) || p[i] == '_' || (p[i] == '-' && i + 1 < n && isalpha((unsigned char)p[i + 1])))) return 0;
+  return 1;
+}
+static PN p6_raku_pair(Potion *P, PN k, PN v) {
+  PN r, vs;
+  if (p6_is_ident(k)) {
+    if (v == PN_TRUE) return potion_strcat(P, ":", PN_STR_PTR(k));
+    if (v == PN_FALSE) return potion_strcat(P, ":!", PN_STR_PTR(k));
+    vs = p6_raku(P, v, 0);
+    r = potion_strcat(P, ":", PN_STR_PTR(k));
+    r = potion_strcat(P, PN_STR_PTR(r), "(");
+    r = potion_strcat(P, PN_STR_PTR(r), PN_STR_PTR(vs));
+    return potion_strcat(P, PN_STR_PTR(r), ")");
+  }
+  r = p6_raku(P, k, 0);
+  vs = p6_raku(P, v, 0);
+  r = potion_strcat(P, PN_STR_PTR(r), " => ");
+  return potion_strcat(P, PN_STR_PTR(r), PN_STR_PTR(vs));
+}
+static PN p6_raku(Potion *P, PN v, int arr) {
+  if (v == PN_NIL) return PN_STR("Any");
+  if (v == PN_TRUE) return PN_STR("Bool::True");
+  if (v == PN_FALSE) return PN_STR("Bool::False");
+  if (PN_IS_STR(v)) return p6_raku_str(P, v);
+  if (PN_IS_TUPLE(v)) {
+    PN r;
+    PN_SIZE i, n = PN_TUPLE_LEN(v);
+    if (((struct PNObject *)potion_fwd(v))->uniq == P6_PAIRUNIQ && n == 2)
+      return p6_raku_pair(P, PN_TUPLE_AT(v, 0), PN_TUPLE_AT(v, 1));
+    r = PN_STR(arr ? "[" : "(");
+    for (i = 0; i < n; i++) {
+      PN g = p6_raku(P, PN_TUPLE_AT(v, i), 0);
+      if (i) r = potion_strcat(P, PN_STR_PTR(r), ", ");
+      r = potion_strcat(P, PN_STR_PTR(r), PN_STR_PTR(g));
+    }
+    if (n == 1 && !arr) r = potion_strcat(P, PN_STR_PTR(r), ","); /* (1,): a one-element list */
+    return potion_strcat(P, PN_STR_PTR(r), arr ? "]" : ")");
+  }
+  if (PN_IS_TABLE(v)) {
+    PN t = potion_table_at(P, PN_NIL, v, potion_str(P, "$text")), ks, r;
+    PN_SIZE i;
+    if (PN_IS_STR(t)) return p6_raku_str(P, t); /* a match: its text */
+    ks = p6_sorted_keys(P, v);
+    r = PN_STR("{");
+    for (i = 0; i < PN_TUPLE_LEN(ks); i += 2) {
+      PN g = p6_raku_pair(P, PN_TUPLE_AT(ks, i + 1), potion_table_at(P, PN_NIL, v, PN_TUPLE_AT(ks, i + 1)));
+      if (i) r = potion_strcat(P, PN_STR_PTR(r), ", ");
+      r = potion_strcat(P, PN_STR_PTR(r), PN_STR_PTR(g));
+    }
+    return potion_strcat(P, PN_STR_PTR(r), "}");
+  }
+  if (PN_IS_PTR(v) && PN_TYPE(v) == PN_TVTABLE) {
+    PN n = ((struct PNVtable *)potion_fwd(v))->name;
+    return PN_IS_STR(n) ? n : PN_STR("Mu");
+  }
+  return p6_strval(P, v);
+}
+static PN p6_raku_m(Potion *P, PN cl, PN self) { return p6_raku(P, self, 0); }
+/* @a.raku: the translator knows it is an array */
+static PN p6_raku_arr(Potion *P, PN cl, PN self, PN v) { return p6_raku(P, v, PN_IS_TUPLE(v)); }
 static PN p6_gist_say(Potion *P, PN cl, PN self) {
   PN g = p6_gist(P, self, 0);
   fwrite(PN_STR_PTR(g), 1, PN_STR_LEN(g), stdout);
@@ -2859,6 +2950,14 @@ void Potion_Init_libp6(Potion *P) {
   potion_method(PN_VTABLE(PN_TTABLE), "gist", p6_gist_m, 0);
   potion_method(PN_VTABLE(PN_TNIL), "gist", p6_gist_m, 0);
   potion_method(P->lobby, "p6_say_arr", p6_say_arr, "v=o");
+  potion_method(P->lobby, "p6_raku_arr", p6_raku_arr, "v=o");
+  { static const PN_SIZE rt[] = { PN_TNIL, PN_TNUMBER, PN_TBOOLEAN, PN_TDOUBLE, PN_TSTRING, PN_TTUPLE, PN_TTABLE, PN_TBIGINT,
+                                  PN_TVTABLE };
+    int i;
+    for (i = 0; i < (int)(sizeof rt / sizeof rt[0]); i++) {
+      potion_method(PN_VTABLE(rt[i]), "raku", p6_raku_m, 0);
+      potion_method(PN_VTABLE(rt[i]), "perl", p6_raku_m, 0);
+    } }
   potion_method(PN_VTABLE(PN_TTUPLE), "roll", p6_list_roll, "n=o");
   potion_method(PN_VTABLE(PN_TTUPLE), "permutations", p6_list_permutations, 0);
   potion_method(PN_VTABLE(PN_TTUPLE), "append", p6_list_append, "value=o");
