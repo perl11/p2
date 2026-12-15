@@ -2330,6 +2330,28 @@ static PN p6_xx(Potion *P, PN cl, PN self, PN v, PN n) {
   for (i = 0; i < cnt; i++) r = PN_PUSH(r, v);
   return r;
 }
+/* X.fmt(FORMAT): sprintf(FORMAT, X); a list formats each item, joined by SEP (default " ") */
+static PN p6_fmt(Potion *P, PN cl, PN self, PN fmt, PN sep) {
+  PN f = PN_IS_STR(fmt) ? fmt : PN_STR("%s");
+  if (PN_IS_TUPLE(self)) {
+    PN r = PN_STR(""), sp = PN_IS_STR(sep) ? sep : PN_STR(" ");
+    PN_SIZE i;
+    for (i = 0; i < PN_TUPLE_LEN(self); i++) {
+      PN g = potion_send(P->lobby, potion_str(P, "sprintf"), f, PN_TUPLE_AT(self, i));
+      if (i) r = potion_strcat(P, PN_STR_PTR(r), PN_STR_PTR(sp));
+      r = potion_strcat(P, PN_STR_PTR(r), PN_STR_PTR(p6_strval(P, g)));
+    }
+    return r;
+  }
+  return potion_send(P->lobby, potion_str(P, "sprintf"), f, self);
+}
+/* X.Bool: the truth of a scalar (a list and a hash have their own) */
+static PN p6_bool_m(Potion *P, PN cl, PN self) {
+  if (self == PN_NIL || self == PN_FALSE) return PN_FALSE;
+  if (PN_IS_NUM(self)) return PN_BOOL(PN_DBL(self) != 0); /* 0 and 0.0 are false */
+  if (PN_IS_STR(self)) return PN_BOOL(PN_STR_LEN(self) > 0); /* "0" is true in raku */
+  return PN_TRUE;
+}
 /* INT.base(B): the digits in base 2..36, upper case, a leading '-' */
 static PN p6_base(Potion *P, PN cl, PN self, PN b) {
   char buf[80], *p = buf + sizeof buf - 1;
@@ -2974,6 +2996,12 @@ void Potion_Init_libp6(Potion *P) {
   potion_method(P->lobby, "p6_xx", p6_xx, "v=o,n=o");
   potion_method(PN_VTABLE(PN_TNUMBER), "base", p6_base, "b=o");
   potion_method(PN_VTABLE(PN_TDOUBLE), "base", p6_base, "b=o");
+  { static const PN_SIZE ft[] = { PN_TNUMBER, PN_TDOUBLE, PN_TSTRING, PN_TTUPLE, PN_TBIGINT, PN_TBOOLEAN };
+    int i;
+    for (i = 0; i < (int)(sizeof ft / sizeof ft[0]); i++) potion_method(PN_VTABLE(ft[i]), "fmt", p6_fmt, "|fmt=o,sep=o");
+    for (i = 0; i < (int)(sizeof ft / sizeof ft[0]); i++)
+      if (ft[i] != PN_TTUPLE) potion_method(PN_VTABLE(ft[i]), "Bool", p6_bool_m, 0);
+    potion_method(PN_VTABLE(PN_TNIL), "Bool", p6_bool_m, 0); }
   { static const PN_SIZE rt[] = { PN_TNIL, PN_TNUMBER, PN_TBOOLEAN, PN_TDOUBLE, PN_TSTRING, PN_TTUPLE, PN_TTABLE, PN_TBIGINT,
                                   PN_TVTABLE };
     int i;

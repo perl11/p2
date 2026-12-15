@@ -2108,6 +2108,9 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
      * a nested list(list(...)) */
     PVIPNode *argn = NC > 1 ? node->children.nodes[1] : NULL;
     int argc = argn ? argn->children.size : 0;
+    if (argc == 1 && (p6_name_is(fn, "Int") || p6_name_is(fn, "Num") || p6_name_is(fn, "Str") || p6_name_is(fn, "Bool"))
+        && !p6_class_find(fn->pv->buf, fn->pv->len)) /* Int(x): the coercion method x.Int */
+      return pvip_send(P, node, pvip_to_pn(P, argn->children.nodes[0]), PN_STRN(fn->pv->buf, fn->pv->len), PN_NIL);
     PN fname = PN_STRN(fn->pv->buf, fn->pv->len);
     int i;
     {

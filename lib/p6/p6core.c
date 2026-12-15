@@ -107,13 +107,32 @@ static PN p6c_tbl_kv(Potion *P, PN cl, PN self) {
   }
   return out;
 }
+#define P6_PAIRUNIQ 0xFFFFFFFCu /* the uniq of a Pair tuple, as p6_pair (lib/p6/libp6.c) marks it */
+static PN p6c_pair(Potion *P, PN k, PN v) {
+  PN t = PN_PUSH(PN_PUSH(PN_TUP0(), k), v);
+  ((struct PNObject *)potion_fwd(t))->uniq = P6_PAIRUNIQ;
+  return t;
+}
 static PN p6c_tbl_pairs(Potion *P, PN cl, PN self) {
   PN keys = potion_send(self, potion_str(P, "keys")), out = PN_TUP0();
   PN_SIZE i;
   for (i = 0; PN_IS_TUPLE(keys) && i < PN_TUPLE_LEN(keys); i++) {
     PN k = PN_TUPLE_AT(keys, i);
-    out = PN_PUSH(out, PN_PUSH(PN_PUSH(PN_TUP0(), k), potion_table_at(P, PN_NIL, self, k)));
+    out = PN_PUSH(out, p6c_pair(P, k, potion_table_at(P, PN_NIL, self, k)));
   }
+  return out;
+}
+/* LIST.pairs: index => value; LIST.kv: index, value, .. */
+static PN p6c_list_pairs(Potion *P, PN cl, PN self) {
+  PN out = PN_TUP0();
+  PN_SIZE i;
+  for (i = 0; i < PN_TUPLE_LEN(self); i++) out = PN_PUSH(out, p6c_pair(P, PN_NUM(i), PN_TUPLE_AT(self, i)));
+  return out;
+}
+static PN p6c_list_kv(Potion *P, PN cl, PN self) {
+  PN out = PN_TUP0();
+  PN_SIZE i;
+  for (i = 0; i < PN_TUPLE_LEN(self); i++) { out = PN_PUSH(out, PN_NUM(i)); out = PN_PUSH(out, PN_TUPLE_AT(self, i)); }
   return out;
 }
 static PN p6c_f_atan2(Potion *P, PN cl, PN self, PN a, PN b) { return p6c_num(P, atan2(p6c_dbl(a), p6c_dbl(b))); }
@@ -208,9 +227,9 @@ static PN p6c_ord_(Potion *P, PN cl, PN self) {
   if (s[0] < 0xF0) return PN_NUM(((s[0] & 0x0F) << 12) | ((s[1] & 0x3F) << 6) | (s[2] & 0x3F));
   return PN_NUM(((s[0] & 0x07) << 18) | ((s[1] & 0x3F) << 12) | ((s[2] & 0x3F) << 6) | (s[3] & 0x3F));
 }
-static PN p6c_split(Potion *P, PN cl, PN self, PN sep) {
+static PN p6c_split(Potion *P, PN cl, PN self, PN sep, PN limit) {
   PN out = PN_TUP0();
-  long i = 0, n = (long)PN_STR_LEN(self);
+  long i = 0, n = (long)PN_STR_LEN(self), lim = PN_IS_NUM(limit) ? (long)p6c_dbl(limit) : -1, cnt = 0; /* at most LIMIT parts */
   sep = p6c_str(P, sep);
   if (!PN_STR_LEN(sep)) { /* every character */
     while (i < n) { long e = i + 1; while (e < n && (((unsigned char)PN_STR_PTR(self)[e]) & 0xC0) == 0x80) e++; out = PN_PUSH(out, potion_str2(P, PN_STR_PTR(self) + i, e - i)); i = e; }
@@ -218,7 +237,7 @@ static PN p6c_split(Potion *P, PN cl, PN self, PN sep) {
   }
   for (;;) {
     long r = p6c_find(self, sep, i);
-    if (r < 0) { out = PN_PUSH(out, potion_str2(P, PN_STR_PTR(self) + i, n - i)); break; }
+    if (r < 0 || (lim > 0 && ++cnt >= lim)) { out = PN_PUSH(out, potion_str2(P, PN_STR_PTR(self) + i, n - i)); break; }
     out = PN_PUSH(out, potion_str2(P, PN_STR_PTR(self) + i, r - i));
     i = r + (long)PN_STR_LEN(sep);
   }
@@ -244,7 +263,7 @@ static PN p6c_lines(Potion *P, PN cl, PN self, PN limit) {
   return out;
 }
 static PN p6c_f_lines(Potion *P, PN cl, PN self, PN s, PN limit) { return p6c_lines(P, cl, p6c_str(P, s), limit); }
-static PN p6c_comb(Potion *P, PN cl, PN self) { return p6c_split(P, cl, self, PN_STR0); }
+static PN p6c_comb(Potion *P, PN cl, PN self) { return p6c_split(P, cl, self, PN_STR0, PN_NIL); }
 static PN p6c_chop(Potion *P, PN cl, PN self) { long n = p6c_nchars(self); return n ? p6c_substr(P, cl, self, PN_NUM(0), PN_NUM(n - 1)) : self; }
 static PN p6c_chomp(Potion *P, PN cl, PN self) { long n = (long)PN_STR_LEN(self); return n && PN_STR_PTR(self)[n - 1] == '\n' ? potion_str2(P, PN_STR_PTR(self), n - 1) : self; }
 static PN p6c_repeat(Potion *P, PN cl, PN self, PN count) {
@@ -658,7 +677,7 @@ static void p6c_init(Potion *P) {
     potion_method(sv, "trim-leading", p6c_trim_leading, 0);
     potion_method(sv, "trim-trailing", p6c_trim_trailing, 0);
     potion_method(sv, "ord", p6c_ord_, 0);
-    potion_method(sv, "split", p6c_split, "sep=o");
+    potion_method(sv, "split", p6c_split, "sep=o|limit=o");
     potion_method(sv, "comb", p6c_comb, 0);
     potion_method(sv, "lines", p6c_lines, "n=o");
     potion_method(sv, "chop", p6c_chop, 0);
@@ -677,6 +696,8 @@ static void p6c_init(Potion *P) {
     potion_method(tv, "item", p6c_list_item, 0);
     potion_method(tv, "list", p6c_list_item, 0);
     potion_method(tv, "Bool", p6c_list_bool, 0);
+    potion_method(tv, "pairs", p6c_list_pairs, 0);
+    potion_method(tv, "kv", p6c_list_kv, 0);
   }
   potion_method(PN_VTABLE(PN_TTABLE), "elems", p6c_tbl_elems, 0);
   potion_method(PN_VTABLE(PN_TTABLE), "kv", p6c_tbl_kv, 0);
