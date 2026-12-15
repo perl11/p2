@@ -8,6 +8,7 @@
 #include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 #include "p5.h"
 
 /* uc / lc / ucfirst / lcfirst / fc. ASCII letters always change; the other characters only in a string with a
@@ -412,6 +413,13 @@ static PN p5_sprintf(Potion *P, PN cl, PN self, PN fmt, PN a, PN b, PN c, PN d, 
     }
     case 'd': case 'i': case 'u': case 'o': case 'x': case 'X': case 'b': case 'B': case 'D': case 'U': case 'O': {
       int conv = *p == 'D' ? 'd' : *p == 'U' ? 'u' : *p == 'O' ? 'o' : *p; /* %D %U %O: %ld %lu %lo */
+      if (!vec && (conv == 'd' || conv == 'i') && (PN_IS_DBL(v) || PN_IS_STR(v))) {
+        double d = p5_fmt_dbl(P, v);
+        if (isinf(d) || isnan(d)) { /* perl prints Inf / -Inf / NaN (a 0 flag pads with zeros too: 000Inf) */
+          { const char *t = isnan(d) ? "NaN" : d < 0 ? "-Inf" : plus ? "+Inf" : "Inf"; p5_fmt_pad(&out, "", t, strlen(t), width, left, zero && !left); } /* the zeros go before the sign: 00-Inf */
+          break;
+        }
+      }
       PN_SIZE ni = 1, ki;
       PN vs = PN_NIL;
       const char *vp = NULL; size_t vlen = 0, vi = 0;
@@ -461,7 +469,12 @@ static PN p5_sprintf(Potion *P, PN cl, PN self, PN fmt, PN a, PN b, PN c, PN d, 
       sn += snprintf(spec + sn, sizeof spec - (size_t)sn, "%ld", width);
       if (hasprec) sn += snprintf(spec + sn, sizeof spec - (size_t)sn, ".%ld", prec);
       spec[sn++] = *p; spec[sn] = 0;
-      p5_fmt_c(&out, spec, p5_fmt_dbl(P, v));
+      {
+        double d = p5_fmt_dbl(P, v);
+        if (isinf(d) || isnan(d)) /* perl prints Inf / -Inf / NaN, not printf's inf/nan */
+          { const char *t = isnan(d) ? "NaN" : d < 0 ? "-Inf" : plus ? "+Inf" : "Inf"; p5_fmt_pad(&out, "", t, strlen(t), width, left, zero && !left); } /* the zeros go before the sign: 00-Inf */
+        else p5_fmt_c(&out, spec, d);
+      }
       break;
     }
     default: invalid: /* an unknown conversion is kept as written */

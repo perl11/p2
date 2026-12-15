@@ -590,6 +590,8 @@ static PN name(Potion *P, PN cl, PN self) { double x = PN_DBL(p5_rnum(P, self));
 P5_MATH1(p5_sqrt, sqrt(x))
 P5_MATH1(p5_sin, sin(x))
 P5_MATH1(p5_cos, cos(x))
+/* atan2(Y, X) */
+static PN p5_atan2(Potion *P, PN cl, PN self, PN y, PN x) { return potion_double(P, atan2(p5_nv(y), p5_nv(x))); }
 P5_MATH1(p5_exp, exp(x))
 
 static PN p5_log(Potion *P, PN cl, PN self) {
@@ -760,6 +762,8 @@ static PN p5_num_string(Potion *P, PN cl, PN self) {
   if (PN_IS_INT(self)) sprintf(buf, "%lld", (long long)PN_INT(self));
   else if (PN_IS_BIG(self)) return potion_big_string(P, self, 10);
   else if (((struct PNDouble *)self)->value == 0) strcpy(buf, "0"); /* -0.0 prints 0 */
+  else if (isnan(((struct PNDouble *)self)->value)) strcpy(buf, "NaN"); /* perl's names, not printf's inf/nan */
+  else if (isinf(((struct PNDouble *)self)->value)) strcpy(buf, ((struct PNDouble *)self)->value < 0 ? "-Inf" : "Inf");
   else sprintf(buf, "%.15g", ((struct PNDouble *)self)->value);
   return potion_str(P, buf);
 }
@@ -798,6 +802,7 @@ void p5_number_init(Potion *P) {
   potion_method(P->lobby, "p5localtimel", p5_localtimel, "t=o");
   potion_method(P->lobby, "p5gmtimel", p5_gmtimel, "t=o");
   potion_method(P->lobby, "p5numeq", p5_numeq, "a=o,b=o");
+  potion_method(P->lobby, "atan2", p5_atan2, "y=o,x=o");
   {
     PN rv[7] = { PN_VTABLE(PN_TNUMBER), PN_VTABLE(PN_TINTEGER), PN_VTABLE(PN_TDOUBLE),
                  PN_VTABLE(PN_TSTRING), PN_VTABLE(PN_TNIL), PN_VTABLE(PN_TBOOLEAN), PN_VTABLE(PN_TBIGINT) };
