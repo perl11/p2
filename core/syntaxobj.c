@@ -47,6 +47,7 @@ static PNSyntaxSpec syntax_potion = { "potion", "static", "potion_parse", potion
 static PNSyntaxSpec syntax_p5 = { "p5", "libsyntax-p5", "p2_parse", NULL, NULL, NULL };
 #endif
 static PNSyntaxSpec syntax_p6 = { "p6", "libsyntax-p6", "syntax_parse", NULL, NULL, NULL };
+static PNSyntaxSpec syntax_sql = { "sql", "libsyntax-sql", "sql_parse", NULL, NULL, NULL };
 
 static PN potion_syntax_error1(Potion *P, const char *format, const char *arg) {
   return potion_error(P, potion_str_format(P, format, arg), 0, 0, PN_NIL);
@@ -63,6 +64,7 @@ static PNSyntaxSpec *potion_syntax_spec(const char *name) {
   if (!strcmp(name, "potion")) return &syntax_potion;
   if (!strcmp(name, "p5")) return &syntax_p5;
   if (!strcmp(name, "p6")) return &syntax_p6;
+  if (!strcmp(name, "sql")) return &syntax_sql;
   return NULL;
 }
 
@@ -296,6 +298,7 @@ static PN potion_syntax_compile_method(Potion *P, PN cl, PN self, PN name, PN so
 static PN potion_syntax_potion(Potion *P, PN cl, PN self) { return potion_syntax_from_spec(P, &syntax_potion); }
 static PN potion_syntax_p5(Potion *P, PN cl, PN self) { return potion_syntax_from_spec(P, &syntax_p5); }
 static PN potion_syntax_p6(Potion *P, PN cl, PN self) { return potion_syntax_from_spec(P, &syntax_p6); }
+static PN potion_syntax_sql(Potion *P, PN cl, PN self) { return potion_syntax_from_spec(P, &syntax_sql); }
 static PN potion_syntax_name(Potion *P, PN cl, PN self) { return ((vPN(Syntax))self)->name; }
 static PN potion_syntax_source(Potion *P, PN cl, PN self) { return ((vPN(Syntax))self)->source; }
 static PN potion_syntax_path(Potion *P, PN cl, PN self) { return ((vPN(Syntax))self)->path; }
@@ -419,6 +422,7 @@ void potion_syntax_init(Potion *P) {
   potion_class_method(syntax_vt, "potion", potion_syntax_potion, 0);
   potion_class_method(syntax_vt, "p5", potion_syntax_p5, 0);
   potion_class_method(syntax_vt, "p6", potion_syntax_p6, 0);
+  potion_class_method(syntax_vt, "sql", potion_syntax_sql, 0);
   potion_method(syntax_vt, "name", potion_syntax_name, 0);
   potion_method(syntax_vt, "source", potion_syntax_source, 0);
   potion_method(syntax_vt, "path", potion_syntax_path, 0);

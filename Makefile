@@ -153,7 +153,12 @@ LIBUV_OBJ = ${LIBUV_SRC:.c=.p2.${OBJEXT}}
 LIBUV_HEADERS = $(wildcard 3rd/libuv/include/*.h 3rd/libuv/src/*.h 3rd/libuv/src/unix/*.h)
 endif
 EXTLIBDEPS = ${LIBUV}
-DYNLIBS = $(foreach m,${PLIBS},lib/potion/$m${LOADEXT}) lib/p2/aio${LOADEXT} lib/p2/libsyntax-p6${LOADEXT} lib/p2/libp6${LOADEXT} lib/p2/libp5${LOADEXT}
+# the sql syntax (MODE_SQL) runs its statements with sqlite3: built when the library is found
+ifeq ($(shell tools/config.sh "${CC}" lib -lsqlite3 sqlite3.h),1)
+SQLITE_LIBS = -lsqlite3
+SQL_SYNTAX = lib/p2/libsyntax-sql${LOADEXT}
+endif
+DYNLIBS = $(foreach m,${PLIBS},lib/potion/$m${LOADEXT}) lib/p2/aio${LOADEXT} lib/p2/libsyntax-p6${LOADEXT} lib/p2/libp6${LOADEXT} lib/p2/libp5${LOADEXT} ${SQL_SYNTAX}
 PLIBS_OBJ = ${PLIBS_SRC:.c=.${OPIC}}
 PLIBS_OBJS = ${PLIBS_SRC:.c=.${OBJEXT}}
 PLIBS_OBJS2 = ${PLIBS_SRC:.c=.${OBJEXT}2}
@@ -402,7 +407,7 @@ ifneq (${OPIC},${OBJEXT})
 endif
 
 # keep the generated grammar sources; make would delete them as intermediates
-.PRECIOUS: syn/syntax-p5.c syn/syntax-p6.c
+.PRECIOUS: syn/syntax-p5.c syn/syntax-p6.c syn/syntax-sql.c
 
 doc/p2.1: front/p2.c
 	$(MAKE) bin/p2
@@ -503,6 +508,11 @@ lib/p2/libsyntax-p6${LOADEXT}: syn/syntax-p6.${OPIC}2 $(wildcard syn/pvip*.c syn
 	@${ECHO} LD $@
 	${CC} ${DEBUGFLAGS} -o $@ $(INCS) $(subst libpotion,potion/libsyntax-p6,${LDDLLFLAGS}) \
 	  ${RPATH} $< syn/pvip*.c ${LIBPTH} -lp2 $(LIBS)
+
+lib/p2/libsyntax-sql${LOADEXT}: syn/syntax-sql.${OPIC}2 lib/libp2${DLL}
+	@${ECHO} LD $@
+	@${CC} ${DEBUGFLAGS} -o $@ $(INCS) $(subst libpotion,potion/libsyntax-sql,${LDDLLFLAGS}) \
+	  ${RPATH} $< ${LIBPTH} -lp2 ${SQLITE_LIBS} $(LIBS)
 
 
 # p5 runtime: natives for the p5 syntax, kept out of the core
@@ -697,7 +707,7 @@ bench: bin/gc-bench${EXE} bin/potion${EXE}
 	for e in example/*.p2; do echo $$e; time bin/p2 $$e; done
 
 check: test
-test:  test.pn test.p2 test.p6 test.p5 test.roast6 test.compile-c test.repl test.xs
+test:  test.pn test.p2 test.p6 test.p5 test.roast6 test.compile-c test.repl test.xs test.sql
 
 # perl XS modules converted by lib/p5/ExtUtils-ParseXS (needs perl to run the converter)
 test.xs: bin/p2${EXE} libs
@@ -769,6 +779,10 @@ test.compile-c: bin/potion${EXE} bin/p2${EXE} lib/libpotion.a lib/p2/libp6${LOAD
 .PHONY: test.repl
 test.repl: bin/p2${EXE}
 	test/repl.sh
+
+.PHONY: test.sql
+test.sql: bin/p2${EXE} ${SQL_SYNTAX}
+	@test/sql.sh "${SQL_SYNTAX}"
 
 spectest_checkout : test/spec
 test/spec :

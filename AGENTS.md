@@ -1513,6 +1513,20 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   method arguments is not flattened (`->add(split //, $s)`), a top-level `open(FILE, ..)` handle is a local, so `*FILE{IO}`
   is empty (Digest-MD5 t/files.t).
 
+## sql syntax (MODE_SQL)
+
+- `p2 --sql`, `potion --sql` or a `.sql` script: `syn/syntax-sql.y` (the same file is `lib/syntax-sql.y` in potion),
+  built as `libsyntax-sql` when sqlite3 is found (`tools/config.sh`), `Syntax->sql` / `potion_syntax(P, "sql")`. The
+  grammar only splits the script like the sqlite3 shell (quotes, comments, `CREATE TRIGGER .. END` with nested
+  `CASE .. END`, the `.open FILE` command); each statement becomes `sqlexec(TEXT, LINE)`, a lobby native of the
+  library, which runs it on one process-wide database (`:memory:` until `.open`) and prints the rows in the shell's
+  list mode, errors as the shell does, `sqlfinish()` exits 1 after an error. `make test.sql` (`test/sql.sh`) compares
+  each `test/sql/*.sql` with the expectations recorded from `sqlite3 < FILE` and with the shell itself when installed.
+  GOTCHA (greg): a literal `'""'` is emitted as the C string `""""` (empty), which matches without consuming: an
+  infinite loop; write `'"' '"'`. Open: other shell commands (`.headers`, `.mode`, `.read`, `.import`), host
+  variables (p2 values as statement parameters), calling SQL from p5/potion code, Windows (sqlite3 is not in the CI
+  image: skipped there).
+
 ## Process notes for whoever continues this
 
 - Foreach new class or method, ensure test coverage for potion, p5 or p6 tests.

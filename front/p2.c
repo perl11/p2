@@ -124,6 +124,7 @@ static void p2_cmd_usage(Potion *P) {
       "  -0[oct|xHEX]       input record separator ($/): -00 paragraphs, -0777 slurp\n"
       "  -x[dir]            start the script at the first #!..perl line\n"
       "  -6                 use perl6 mode, using syntax-p6\n"
+      "  --sql              run SQL statements with sqlite3 (also a .sql script), using syntax-sql\n"
       "  -V, --verbose      print bytecode and ast info\n"
       "  -h, --help         print this usage info and exit\n"
       "  -v, --version      print version, patchlevel, features and exit\n"
@@ -198,6 +199,14 @@ static PN p2_cmd_exec(Potion *P, PN buf, char *filename, char *compile) {
     PN_SET_SYNTAX(P, MODE_P6);
   PN code = p2_source_load(P, PN_NIL, buf);
   if (PN_IS_PROTO(code)) {
+  } else if (PN_SYNTAX(P) == MODE_SQL && (PN_IS_STR(buf) || PN_TYPE(buf) == PN_TBYTES)) {
+    code = potion_syntax_parse(P, "sql", buf, filename);
+    if (!code || PN_TYPE(code) == PN_TERROR) {
+      p2_cmd_failed = 1;
+      potion_p(P, code);
+      return code;
+    }
+    code = potion_send(code, PN_compile, potion_str(P, filename), PN_NIL);
   } else if (PN_SYNTAX(P) == MODE_P6 && (PN_IS_STR(buf) || PN_TYPE(buf) == PN_TBYTES)) {
     /* p6 mode: parse with Syntax.p6 (no use p6 {} wrapping) */
     /* load libp6 (once) */
@@ -307,6 +316,8 @@ static int p2_cmd_compile(Potion *P, char *filename, char *compile) {
     if (ext && (strcmp(ext, ".p6") == 0 || strcmp(ext, ".raku") == 0)) {
       PN_SET_SYNTAX(P, MODE_P6); /* keeps the exec mode: forcing the JIT fails on a build without one */
     }
+    else if (ext && strcmp(ext, ".sql") == 0)
+      PN_SET_SYNTAX(P, MODE_SQL);
 
     code = p2_cmd_exec(P, buf, filename, compile);
     if (p2_cmd_failed || (code ? PN_TYPE(code) == PN_TERROR : exec >= EXEC_COMPILE)) {
@@ -633,6 +644,8 @@ int main(int argc, char *argv[]) {
       continue;
     }
 #endif
+    if (!strcmp(argv[i], "--sql")) {
+      PN_SET_SYNTAX(P, MODE_SQL); continue; }
     if (!strcmp(argv[i], "-v") || !strcmp(argv[i], "--version")) {
       p2_cmd_version(P); goto END; }
     if (!strcmp(argv[i], "-h") || !strcmp(argv[i], "--help")) {
@@ -692,7 +705,7 @@ int main(int argc, char *argv[]) {
 
   potion_define_global(P, potion_str(P, "$P2::mode"), PN_NUM(PN_SYNTAX(P))); // MODE_P2 (p5) or MODE_P6
   potion_define_global(P, potion_str(P, "$P2::execmode"), PN_NUM(exec)); // exec_jit, exec_vm
-  potion_define_global(P, potion_str(P, "$P2::verbose"),  PN_NUM((P->flags & ~0xff) >> 8)); // second flags word
+  potion_define_global(P, potion_str(P, "$P2::verbose"),  PN_NUM(P->flags >> (EXEC_BITS+SYNTAX_BITS))); // the debug flags
   {
     char *exe = argv[0];
 #if !defined(_WIN32) && !defined(WIN32)

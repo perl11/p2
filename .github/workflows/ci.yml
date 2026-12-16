@@ -33,7 +33,7 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         run: |
           sudo apt-get update
-          sudo apt-get install -y gcc clang build-essential libc6-dev cppcheck
+          sudo apt-get install -y gcc clang build-essential libc6-dev cppcheck libsqlite3-dev sqlite3
 
       - name: Install dependencies (macOS)
         if: matrix.os == 'macos-latest'
