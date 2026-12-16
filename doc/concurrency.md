@@ -1,5 +1,21 @@
 # Concurrency ideas
 
+## What exists
+
+- No threads. The interpreter `Potion *P` is a singleton, the parsers and libraries
+  keep global state. perl's `threads` and `threads::shared` die with "This Perl not
+  built to support threads", as a perl without ithreads.
+- First-class continuations in potion: `here` returns a continuation, calling it
+  (`yield`) jumps back (`core/callcc.c`, x86, x86-64 and AArch64), see
+  `test/flow/callcc.pn`.
+- Event-driven non-blocking IO in the `aio` module (`lib/aio.c`, libuv): loops,
+  timers, idle/prepare/check handles, TCP, UDP, pipes, TTYs, processes, signals,
+  filesystem events and requests, a work queue, mutexes and other locks.
+  `load "aio"` in potion, see `test/misc/aio.pn`.
+
+None of the ideas below is implemented: there are no automatic threads,
+no `parallel`, `atomic`, `spawn`/`sync` or `async`/`await` keywords.
+
 ## threads should be created and scheduled automatically
 
 The compiler and scheduler needs to decide if a block warrants a new thread or not.
@@ -67,7 +83,7 @@ cilk: [spawn,sync](http://supertech.csail.mit.edu/cilk/)
 
 c#: [async,await](http://msdn.microsoft.com/en-us/library/vstudio/hh191443.aspx)
 
-potion: here,yield,coro
+potion: here, yield (continuations; no coroutine type)
 
 [DPC++](http://gppd.inf.ufrgs.br/projects/mcluster/dpc++/)
 

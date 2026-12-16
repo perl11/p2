@@ -1,8 +1,16 @@
 types representation
 --------------------
 
+This is a design for the compiler's type representation. It is not
+implemented: the compiler does no type inference and has no type hints.
+Typed declarations (`my int $i`, `my str $s`) are parsed, but the type is
+neither checked (`my int $i = "abc"` keeps `"abc"`) nor used; types in p5
+signatures (`sub f(int $x)`) are a parse error. In p6, typed parameters
+select `multi` candidates (`multi f(Int $x)`, `multi f(Str $x)`), a plain
+sub does not check them.
+
 builtin types: 1 bit
-user types: short as offset (25000+n).
+user types: short as offset (0x250000+n, `PN_TUSER` and up).
 
 we also need a size, for all current types (x or y or ...)
 maxsize=15 (we collect only a certain number of types until we
@@ -28,7 +36,7 @@ vs compile-time type hints (the most likely types)
 vs run-time observed types (traced-based, see luajit.
   after some >hits we want to add an optimization on this type.)
 
-bits reflect 25000 offsets in potion.h
+bits reflect the 0x250000 offsets in potion.h (`PN_TNIL` + n)
 0 nil
 1 num
 2 bool
@@ -41,8 +49,9 @@ bits reflect 25000 offsets in potion.h
 17 table of key=>value (str=>any)
 18 lick  of {str,any,any}
 ...
-23 any
+23 bigint
 24 user++
+(any has no type id)
 
 type *unify_types(exp *eo, type *a, type *b, int a_is_upper_limit=TRUE);
 type *exact_unify(exp *eo, type *a, type *b);

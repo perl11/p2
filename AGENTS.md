@@ -1546,6 +1546,22 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
 - GOTCHA (greg): a literal `'""'` is emitted as the C string `""""` (empty), which matches without consuming: an
   infinite loop; write `'"' '"'`.
 
+- **OPEN: the B-tree engine slows down superlinearly with the table size**: inserting 20000 rows took 4.3s, 40000
+  14.3s, 60000 31s (wall, loaded machine; `--sql-backend=btree`, one `.open`ed file, the insert script of the size
+  benchmark: `create table t(id integer primary key, name text, v real, g integer); create index tn on t(name);` then
+  N inserts with a random `name`). Not I/O: strace shows 2.7 syscalls per row (write + lseek), linear. Profile the
+  in-memory insert path (page split, index insert with duplicate keys, the row copy) in `syn/sqlbt.c`.
+
+- **OPEN p5 bugs found by the doc audit** (each verified with `./bin/p2 -e`, the docs now say "not working"):
+  slurpy signature parameters (`sub f($a, @r) { scalar @r }; f(1,2,3)` prints nothing, `%o` the same); `elsif`/`else`
+  as a value (`my $t = if (0) {1} elsif (1) {2} else {3}` and `if (0) {"x"} else {"y"}` give the lobby object
+  "P2"; a true condition works); a paren-less `if $c { .. }` prints nothing and does not fail; `my const str $s =
+  "string"` / `my const int @a = (0..9)` leave the variable empty; a user `:infix` word macro next to a builtin
+  operator (`1 + 2 comet 3`) returns "P2"; types in p5 signatures (`sub f(Int $a)`, `int`) give "Invalid
+  signature type" (`potion_class_find` compares name pointers, core/objmodel.c); p6 junctions (`1|2`, `any`,
+  `all`) and `minmax` (only the minimum); `use p6; .. no p6;` segfaults (rc=139); after `fork` + `waitpid` the
+  parent's `print` never appeared (not investigated).
+
 ## Process notes for whoever continues this
 
 - Foreach new class or method, ensure test coverage for potion, p5 or p6 tests.
