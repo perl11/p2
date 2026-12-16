@@ -124,7 +124,8 @@ static void p2_cmd_usage(Potion *P) {
       "  -0[oct|xHEX]       input record separator ($/): -00 paragraphs, -0777 slurp\n"
       "  -x[dir]            start the script at the first #!..perl line\n"
       "  -6                 use perl6 mode, using syntax-p6\n"
-      "  --sql              run SQL statements with sqlite3 (also a .sql script), using syntax-sql\n"
+      "  --sql              run SQL statements (also a .sql script), using syntax-sql\n"
+      "  --sql-backend=NAME the SQL engine: sqlite (when built with it) or btree (p2's own)\n"
       "  -V, --verbose      print bytecode and ast info\n"
       "  -h, --help         print this usage info and exit\n"
       "  -v, --version      print version, patchlevel, features and exit\n"
@@ -646,6 +647,8 @@ int main(int argc, char *argv[]) {
 #endif
     if (!strcmp(argv[i], "--sql")) {
       PN_SET_SYNTAX(P, MODE_SQL); continue; }
+    if (!strncmp(argv[i], "--sql-backend=", 14)) {   /* read by syn/syntax-sql.y when it opens a database */
+      potion_define_global(P, PN_STR("sqlbackend"), PN_STR(argv[i] + 14)); continue; }
     if (!strcmp(argv[i], "-v") || !strcmp(argv[i], "--version")) {
       p2_cmd_version(P); goto END; }
     if (!strcmp(argv[i], "-h") || !strcmp(argv[i], "--help")) {

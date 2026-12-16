@@ -1,0 +1,28 @@
+# use sql { .. } in p5: parameters from locals, upvalues and globals; iterators and change counts
+use sql { CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT, n REAL); };
+my @names = ("ann", "bob", "cy");
+my $i = 0;
+for my $nm (@names) {
+  $i++;
+  my $n = $i * 1.5;
+  use sql { INSERT INTO t (name, n) VALUES ($nm, $n); };
+}
+my $min = 2;
+my $q = use sql { SELECT id, name, n FROM t WHERE id >= $min ORDER BY id };
+my $it = $q->();
+while (my $r = $it->next) { print join("|", @$r), "\n" }
+sub cnt { my $lim = shift; my $c = use sql { SELECT count(*) FROM t WHERE n > :lim }; my $it = $c->(); my $col = $it->col; return $col->[0]; }
+print cnt(1), " ", cnt(3), "\n";
+my $up = use sql { UPDATE t SET n = n * 2 WHERE name <> 'ann' };
+print "changed ", $up->(), "\n";
+my $it2 = $q->();
+my @all = $it2->all;
+print scalar(@all), " ", $all[1][2], "\n";
+our $g = "cy";
+my $gq = use sql { SELECT name FROM t WHERE name = $g };
+my $git = $gq->(); my $gc = $git->col;
+print join(",", @$gc), "\n";
+my $none = use sql { SELECT :nosuch IS NULL };
+my $nit = $none->(); my $nr = $nit->next;
+print $nr->[0], "\n";
+eval { my $bad = use sql { SELECT * FROM nosuch }; $bad->() }; print "err: $@" if $@;

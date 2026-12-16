@@ -9796,6 +9796,9 @@ stmt = dataend
     | subrout
     | macrodecl
     | classdecl
+    # use sql { STMTS }: run the SQL statements here (sqlite3; parameters :x / $x are the variables)
+    | USE "sql" !utfw - b:syntax-block --
+        { $$ = PN_AST2(MSG, PN_STR("__sqlrun"), PN_AST(VALUE, b)) }
     | USE "p6" - b:syntax-block --
         { $$ = PN_AST2(MSG, PN_p6, b) }
     | USE "v6" !utfw - b:syntax-block --
@@ -10133,6 +10136,10 @@ quasi = "quasi" !utfw - (':' "COMPILING" !utfw -)? &{ p5_qd(1) } b:block &{ p5_q
         { $$ = p5_quasi(P, G->lineno, P->line, b) }
 unquote = '`' s:statements '`' -
         { $$ = PN_AST(EXPR, PN_TUP(PN_AST3(MSG, PN_STR("p5unquote"), PN_NIL, PN_AST(BLOCK, s)))) }
+# `use sql { STMTS }` as a value: a closure that runs the statements, its value is the last one's
+# (an iterator of the rows of a query, else the number of changed rows); see syn/syntax-sql.y
+sqlblock = USE "sql" !utfw - b:syntax-block
+        { $$ = PN_AST2(MSG, PN_STR("__sql"), PN_AST(VALUE, b)) }
 # no optional 'l:p5-siglist?' here: when the siglist is absent greg leaves
 # the previous anonsub's stale 'l' in the slot (segfault in sig_compile).
 anonsub = SUB { p5_subnest_in(); } p5proto subattrs b:lbblock
@@ -10678,7 +10685,8 @@ power = op:mprefix - e:power
         { $$ = e }
 
 # always a list
-expr = o:fhop - "STDERR" !utfw - l:listexprs
+expr = e:sqlblock                { $$ = PN_AST(EXPR, PN_TUP(e)) }   # use sql { .. }: before the bareword call `use`
+     | o:fhop - "STDERR" !utfw - l:listexprs
         { PN acc = p5_cat(P, G->lineno, P->line, l);
           $$ = PN_AST(EXPR, PN_PUSH(PN_TUPIF(acc), PN_AST(MSG, o))) }
     | < ("say" | "print") > !utfw - &( (semi | '}' | FOR | FOREACH | IF | UNLESS | WHILE | UNTIL | !.))

@@ -299,6 +299,29 @@ static int potion_name_bound(Potion *P, struct PNProto *f, PN name) {
   return 0;
 }
 #endif
+#ifdef P2
+/* `use sql { .. }` (p5): MSG __sql (a closure of the statements) or __sqlrun (run them here) with the
+ * SQL text in a VALUE. The sql syntax library turns the text into a block of sqlquery calls (sql_embed)
+ * whose parameters are __sqlvar(NAME) nodes, compiled in this scope; 0 for any other message */
+static int potion_sql_kind(PN name) {
+  if (!PN_IS_STR(name)) return 0;
+  if (PN_STR_LEN(name) == 5 && !memcmp(PN_STR_PTR(name), "__sql", 5)) return 1;
+  if (PN_STR_LEN(name) == 8 && !memcmp(PN_STR_PTR(name), "__sqlrun", 8)) return 2;
+  return 0;
+}
+static PN potion_sql_block(Potion *P, struct PNSource *t) {
+  static PN (*embed)(Potion *, PN, char *);
+  PN b;
+  if (!embed) {
+    void *h = potion_dlopen_find(P, "libsyntax-sql");
+    if (h) embed = (PN (*)(Potion *, PN, char *))dlsym(h, "sql_embed");
+    if (!embed) potion_syntax_error(P, t, "%s", "use sql needs the sql syntax (libsyntax-sql, built with sqlite3)");
+  }
+  b = embed(P, PN_S(PN_S(t, 1), 0), "<use sql>");
+  if (b == PN_NIL) potion_syntax_error(P, t, "%s", "syntax error in the use sql block");
+  return b;
+}
+#endif
 #define PN_UPVAL(name) ({ \
   PN_SIZE numl = PN_GET(f->locals, name); \
   DBG_c("locals %s <= %d\n", AS_STR(name), (int)numl); \
@@ -910,6 +933,11 @@ void potion_source_asmb(Potion *P, struct PNProto * volatile f, struct PNLoop *l
         if (subtree != PN_NIL)
           potion_source_asmb(P, f, loop, 0, (vPN(Source))subtree, reg);
       }
+      else if (t->part == AST_MSG && potion_sql_kind(PN_S(t,0))) {
+        PN b = potion_sql_block(P, t);
+        if (potion_sql_kind(PN_S(t,0)) == 2) potion_source_asmb(P, f, loop, 0, PN_SRC(b), reg);
+        else PN_BLOCK(reg, b, PN_NIL);
+      }
       else if (t->part == AST_MSG && PN_S(t,0) == PN_use) {
 #  if 0
         PN use = PN_TUPLE_AT(PN_S(t,1), 0);
@@ -1204,6 +1232,24 @@ void potion_source_asmb(Potion *P, struct PNProto * volatile f, struct PNLoop *l
                  !memcmp(PN_STR_PTR(PN_S(t,0)), "__redo", 6)) {
         if (loop != NULL) loop->redo_at = PN_OP_LEN(f->asmb) + 1; /* the p5 foreach redo target: after the marker */
         PN_ASM2(OP_LOADPN, reg, PN_NIL); /* the redo target marker of a loop body: no code */
+#ifdef P2
+      } else if (t->part == AST_MSG && PN_IS_STR(PN_S(t,0)) && PN_STR_LEN(PN_S(t,0)) == 8 &&
+                 !memcmp(PN_STR_PTR(PN_S(t,0)), "__sqlvar", 8)) {
+        /* a parameter of a use sql statement: the local or upvalue NAME (for :x also the p5 scalar $x),
+           else the global (sqlglobal) */
+        PN v = PN_S(PN_S(t,1), 0);
+        PN_SIZE num = PN_UPVAL(v);
+        if (num == PN_NONE && PN_GET(f->locals, v) == PN_NONE && PN_STR_PTR(v)[0] != '$') {
+          PN sv = potion_strcat(P, "$", PN_STR_PTR(v));
+          if (PN_UPVAL(sv) != PN_NONE || PN_GET(f->locals, sv) != PN_NONE) v = sv, num = PN_UPVAL(v);
+        }
+        if (num != PN_NONE) PN_ASM2(OP_GETUPVAL, reg, num);
+        else if ((num = PN_GET(f->locals, v)) != PN_NONE) PN_ASM2(OP_GETLOCAL, reg, num);
+        else potion_source_asmb(P, f, loop, 0,
+               (struct PNSource *)potion_source(P, AST_MSG, PN_STR("sqlglobal"),
+                 potion_source(P, AST_LIST, PN_TUP(PN_S(t,1)), PN_NIL, PN_NIL, t->loc.lineno, t->line),
+                 PN_NIL, t->loc.lineno, t->line), reg);
+#endif
       } else if (t->part == AST_MSG && PN_IS_STR(PN_S(t,0)) && PN_STR_LEN(PN_S(t,0)) > 8 &&
                  !memcmp(PN_STR_PTR(PN_S(t,0)), "__label_", 8)) {
         PN_ASM2(OP_LOADPN, reg, PN_NIL); /* the label marker of a loop body: no code */

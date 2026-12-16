@@ -1,0 +1,8 @@
+2|bob|3
+3|cy|4.5
+3 1
+changed 2
+2 9
+cy
+1
+err: SQL error: no such table: nosuch at embed.p5 line 26.

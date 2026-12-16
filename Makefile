@@ -153,10 +153,12 @@ LIBUV_OBJ = ${LIBUV_SRC:.c=.p2.${OBJEXT}}
 LIBUV_HEADERS = $(wildcard 3rd/libuv/include/*.h 3rd/libuv/src/*.h 3rd/libuv/src/unix/*.h)
 endif
 EXTLIBDEPS = ${LIBUV}
-# the sql syntax (MODE_SQL) runs its statements with sqlite3: built when the library is found
+# the sql syntax (MODE_SQL) runs its statements with sqlite3 when the library is found, else (and with
+# .backend btree / --sql-backend=btree) with its own B-tree engine, syn/sqlbt.c
+SQL_SYNTAX = lib/p2/libsyntax-sql${LOADEXT}
 ifeq ($(shell tools/config.sh "${CC}" lib -lsqlite3 sqlite3.h),1)
 SQLITE_LIBS = -lsqlite3
-SQL_SYNTAX = lib/p2/libsyntax-sql${LOADEXT}
+SQLITE_DEFS = -DHAVE_SQLITE
 endif
 DYNLIBS = $(foreach m,${PLIBS},lib/potion/$m${LOADEXT}) lib/p2/aio${LOADEXT} lib/p2/libsyntax-p6${LOADEXT} lib/p2/libp6${LOADEXT} lib/p2/libp5${LOADEXT} ${SQL_SYNTAX}
 PLIBS_OBJ = ${PLIBS_SRC:.c=.${OPIC}}
@@ -509,10 +511,16 @@ lib/p2/libsyntax-p6${LOADEXT}: syn/syntax-p6.${OPIC}2 $(wildcard syn/pvip*.c syn
 	${CC} ${DEBUGFLAGS} -o $@ $(INCS) $(subst libpotion,potion/libsyntax-p6,${LDDLLFLAGS}) \
 	  ${RPATH} $< syn/pvip*.c ${LIBPTH} -lp2 $(LIBS)
 
-lib/p2/libsyntax-sql${LOADEXT}: syn/syntax-sql.${OPIC}2 lib/libp2${DLL}
+syn/syntax-sql.${OPIC}2: syn/syntax-sql.c syn/sqlbt.h core/config.h
+	@${ECHO} CC $@
+	@${CC} -c -DP2 ${FPIC} ${CFLAGS} ${SQLITE_DEFS} ${INCS} -o $@ $<
+syn/sqlbt.${OPIC}2: syn/sqlbt.c syn/sqlbt.h
+	@${ECHO} CC $@
+	@${CC} -c ${FPIC} ${CFLAGS} ${INCS} -o $@ $<
+lib/p2/libsyntax-sql${LOADEXT}: syn/syntax-sql.${OPIC}2 syn/sqlbt.${OPIC}2 lib/libp2${DLL}
 	@${ECHO} LD $@
 	@${CC} ${DEBUGFLAGS} -o $@ $(INCS) $(subst libpotion,potion/libsyntax-sql,${LDDLLFLAGS}) \
-	  ${RPATH} $< ${LIBPTH} -lp2 ${SQLITE_LIBS} $(LIBS)
+	  ${RPATH} syn/syntax-sql.${OPIC}2 syn/sqlbt.${OPIC}2 ${LIBPTH} -lp2 ${SQLITE_LIBS} $(LIBS)
 
 
 # p5 runtime: natives for the p5 syntax, kept out of the core
@@ -782,7 +790,7 @@ test.repl: bin/p2${EXE}
 
 .PHONY: test.sql
 test.sql: bin/p2${EXE} ${SQL_SYNTAX}
-	@test/sql.sh "${SQL_SYNTAX}"
+	@test/sql.sh "${SQLITE_LIBS}"
 
 spectest_checkout : test/spec
 test/spec :

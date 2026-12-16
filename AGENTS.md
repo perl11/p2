@@ -1515,17 +1515,36 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
 
 ## sql syntax (MODE_SQL)
 
-- `p2 --sql`, `potion --sql` or a `.sql` script: `syn/syntax-sql.y` (the same file is `lib/syntax-sql.y` in potion),
-  built as `libsyntax-sql` when sqlite3 is found (`tools/config.sh`), `Syntax->sql` / `potion_syntax(P, "sql")`. The
+- `p2 --sql`, `potion --sql` or a `.sql` script: `syn/syntax-sql.y` (the same file is `lib/syntax-sql.y` in potion; the
+  `use sql` parts are `#ifdef P2`), built as `libsyntax-sql` always, `Syntax->sql` / `potion_syntax(P, "sql")`. The
   grammar only splits the script like the sqlite3 shell (quotes, comments, `CREATE TRIGGER .. END` with nested
-  `CASE .. END`, the `.open FILE` command); each statement becomes `sqlexec(TEXT, LINE)`, a lobby native of the
-  library, which runs it on one process-wide database (`:memory:` until `.open`) and prints the rows in the shell's
-  list mode, errors as the shell does, `sqlfinish()` exits 1 after an error. `make test.sql` (`test/sql.sh`) compares
-  each `test/sql/*.sql` with the expectations recorded from `sqlite3 < FILE` and with the shell itself when installed.
-  GOTCHA (greg): a literal `'""'` is emitted as the C string `""""` (empty), which matches without consuming: an
-  infinite loop; write `'"' '"'`. Open: other shell commands (`.headers`, `.mode`, `.read`, `.import`), host
-  variables (p2 values as statement parameters), calling SQL from p5/potion code, Windows (sqlite3 is not in the CI
-  image: skipped there).
+  `CASE .. END`, the commands `.open FILE` and `.backend btree|sqlite`); each statement becomes `sqlexec(TEXT, LINE)`,
+  a lobby native of the library, which runs it on one process-wide database (`:memory:` until `.open`) and prints the
+  rows in the shell's list mode, errors as the shell does, `sqlfinish()` exits 1 after an error.
+- Two backends behind the `db_*` calls of the grammar: sqlite3 (`-DHAVE_SQLITE` when `tools/config.sh` finds it) and
+  p2's own engine `syn/sqlbt.c` (`lib/sqlbt.c` in potion, the same API as the part of sqlite3 used, `sqlbt.h`): the
+  default without sqlite3, else on request (`.backend btree`, `--sql-backend=btree`, the lobby global `sqlbackend`). Its
+  files: `NAME.db` is an append-only log (catalog records, a row record per insert/update, a delete record), `NAME.idx`
+  the B+trees (4 KiB pages; a table tree by rowid -> log offset, an index tree by (value, rowid); page 0: the .db size
+  it reflects and the roots); a stale or missing `.idx` is rebuilt from the log. The SQL subset is in the file comment;
+  output, number formatting (15 digits if they round-trip, else 17), KBN sums, affinity and the error messages follow
+  sqlite 3.54, so `test/sql/query.sql` and `index.sql` have one expectation for both. Not done: joins, subqueries,
+  multi-column indexes, DEFAULT, triggers, views, transactions, `sqlite_master`; sqlite's own 17-digit rounding can
+  differ in the last digit. GOTCHA: the lobby method of `.backend` is `sqlsetbackend`, not `sqlbackend`: a native of
+  the same name as the global shadows it (`potion_send(P->lobby, "sqlbackend")` called the native: segfault).
+- `use sql { STMTS }` in p5 (`sqlblock`, the first alternative of `expr`: otherwise `use` is a bareword call and a `*`
+  in the text breaks the parse) is `MSG __sql`, a closure; as a statement `MSG __sqlrun`, run in place. core/compile.c
+  (`potion_sql_block`) asks the library (`sql_embed`) for a block of `sqlquery(TEXT, LINE, NAMES, (VALUES))` calls;
+  a parameter `$x`/`$Pkg::x` is the p5 variable, `:x`/`@x` the variable `x` (or `$x`), compiled as a `__sqlvar(NAME)`
+  node: local or upvalue, else `sqlglobal(NAME)` (nil when unbound). A query returns an `SQLIterator` (`next`: the
+  row as a list or undef, `all`, `col`, `finish`; the sqlite3_stmt is freed by a GC finalizer), other statements the
+  number of changed rows; errors die (`SQL error: ..`). `make test.sql` (`test/sql.sh`) runs `test/sql/*.sql` and
+  `*.p5` (not `.pl`: test.p2 runs those) with each backend (a first line `-- backend: NAME` restricts a file) and
+  the shell itself when installed.
+  Open: other shell commands (`.headers`, `.mode`, `.read`, `.import`), SQL in potion code, `$c->()->col` and
+  `$it->m->[0]` chains do not parse in p5 (a temporary is needed).
+- GOTCHA (greg): a literal `'""'` is emitted as the C string `""""` (empty), which matches without consuming: an
+  infinite loop; write `'"' '"'`.
 
 ## Process notes for whoever continues this
 
