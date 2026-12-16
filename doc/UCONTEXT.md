@@ -1,11 +1,15 @@
-ucontext on x86_64 in inline assembly as in potion, 
+# ucontext notes
+
+ucontext on x86_64 in inline assembly as in potion,
 on 32 bit with calls to getcontext.
 nicer coro API than ours, esp. yield (long)
 
-https://github.com/lpereira/lwan.git
+<https://github.com/lpereira/lwan.git>
 
 More tricks from lwan.h
 -----------------------
+
+```c
 static ALWAYS_INLINE unsigned long
 _has_zero_byte(unsigned long n)
 {
@@ -47,3 +51,4 @@ HTTP_HDR_CONNECTION        = MULTICHAR_CONSTANT_L('C','o','n','n'),
 #define ATOMIC_INC(V)           ATOMIC_AAF(&(V), 1)
 #define ATOMIC_DEC(V)           ATOMIC_AAF(&(V), -1)
 #define ATOMIC_BITWISE(P, O, V) (__sync_##O##_and_fetch((P), (V)))
+```
