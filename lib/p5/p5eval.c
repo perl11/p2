@@ -11,6 +11,9 @@
 #include <unistd.h>
 #include <sys/stat.h>
 #include <signal.h>
+#ifndef _WIN32
+# include <sys/wait.h>
+#endif
 #include "p5.h"
 
 /* p5 die/eval: eval { BLOCK } runs the block under a setjmp frame; die sets
@@ -733,6 +736,39 @@ static PN p5_system(Potion *P, PN cl, PN self, PN cmd) {
   p5_sig_dispatch(P); /* an alarm during the command */
   return p5_set_status(P, st);
 }
+/* fork: the child's pid in the parent, 0 in the child, undef and $! on failure (Windows has no fork). Every stdio
+   buffer is flushed first, as perl does, else the child writes out the parent's pending output a second time. */
+static PN p5_fork(Potion *P, PN cl, PN self) {
+#ifdef _WIN32
+  potion_define_global(P, PN_STR("$!"), PN_STR(strerror(ENOSYS)));
+  return PN_NIL;
+#else
+  pid_t pid;
+  fflush(NULL);
+  pid = fork();
+  if (pid < 0) { potion_define_global(P, PN_STR("$!"), PN_STR(strerror(errno))); return PN_NIL; }
+  if (pid == 0) potion_define_global(P, PN_STR("$$"), PN_NUM((long)getpid()));
+  return PN_NUM((long)pid);
+#endif
+}
+/* waitpid(PID, FLAGS) / wait: the pid of the reaped child (0 for WNOHANG and none ready), -1 without children;
+   $? is the wait status */
+static PN p5_waitpid(Potion *P, PN cl, PN self, PN pid, PN flags) {
+#ifdef _WIN32
+  potion_define_global(P, PN_STR("$!"), PN_STR(strerror(ECHILD)));
+  return PN_NUM(-1);
+#else
+  int st = 0;
+  pid_t r = waitpid((pid_t)p5_ival(P, pid), &st,
+                    flags == PN_NIL || flags == PN_P5NOARG ? 0 : (int)p5_ival(P, flags));
+  if (r < 0) { potion_define_global(P, PN_STR("$!"), PN_STR(strerror(errno))); p5_set_status(P, -1); }
+  else if (r > 0) p5_set_status(P, st);
+  return PN_NUM((long)r);
+#endif
+}
+static PN p5_wait(Potion *P, PN cl, PN self) {
+  return p5_waitpid(P, cl, self, PN_NUM(-1), PN_NIL);
+}
 /* readpipe(CMD), `CMD`: the output of the command */
 static PN p5_readpipe(Potion *P, PN cl, PN self, PN cmd) {
   FILE *fp;
@@ -892,6 +928,9 @@ void p5_eval_init(Potion *P) {
   potion_method(P->lobby, "umask", p5_umask, "a=o");
   potion_method(P->lobby, "system", p5_system, "cmd=o");
   potion_method(P->lobby, "readpipe", p5_readpipe, "cmd=o");
+  potion_method(P->lobby, "fork", p5_fork, 0);
+  potion_method(P->lobby, "wait", p5_wait, 0);
+  potion_method(P->lobby, "waitpid", p5_waitpid, "pid=o,flags=o");
   potion_define_global(P, PN_STR("$?"), PN_NUM(0));
   potion_define_global(P, PN_STR("$$"), PN_NUM((long)getpid()));
   potion_method(P->lobby, "p5eval", p5_eval, "block=&");
