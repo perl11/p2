@@ -47,6 +47,12 @@ start the script at the first #!..perl line
 \fB\-6\fR
 use perl6 mode, using syntax\-p6
 .TP
+\fB\-\-sql\fR
+run SQL statements (also a .sql script), using syntax\-sql
+.TP
+\fB\-\-sql\-backend\fR=\fI\,NAME\/\fR
+the SQL engine: sqlite (when built with it) or btree (p2's own)
+.TP
 \fB\-V\fR, \fB\-\-verbose\fR
 print bytecode and ast info
 .TP

@@ -1529,7 +1529,7 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   it reflects and the roots); a stale or missing `.idx` is rebuilt from the log. The SQL subset is in the file comment;
   output, number formatting (15 digits if they round-trip, else 17), KBN sums, affinity and the error messages follow
   sqlite 3.54, so `test/sql/query.sql` and `index.sql` have one expectation for both. Not done: joins, subqueries,
-  multi-column indexes, DEFAULT, triggers, views, transactions, `sqlite_master`; sqlite's own 17-digit rounding can
+  multi-column indexes, triggers, views, transactions, `sqlite_master`; sqlite's own 17-digit rounding can
   differ in the last digit. GOTCHA: the lobby method of `.backend` is `sqlsetbackend`, not `sqlbackend`: a native of
   the same name as the global shadows it (`potion_send(P->lobby, "sqlbackend")` called the native: segfault).
 - `use sql { STMTS }` in p5 (`sqlblock`, the first alternative of `expr`: otherwise `use` is a bareword call and a `*`

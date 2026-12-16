@@ -297,3 +297,63 @@ Not supported: DESTROY, tie magic get/set, OP/pad/regexp internals,
 OUTLIST/INTERFACE/OVERLOAD/CASE in .xs files, Windows; more than 12
 arguments only through method calls, code references or qualified
 calls; byte strings with bytes >= 0x80 come back as latin-1 characters.
+
+### SQL
+
+`p2 --sql` (or any `.sql` script) runs SQL statements the way the sqlite3
+shell does: statements end with `;`, rows print in list mode (columns
+joined by `|`, NULL as empty), errors are reported like the shell's
+(`Parse error near line N: ..`) and the script goes on; the exit code is
+1 after an error. The shell commands `.open FILE` and
+`.backend btree|sqlite` work; the database is `:memory:` until an `.open`.
+
+    $ p2 --sql
+    CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT);
+    INSERT INTO t (name) VALUES ('ann'), ('bob');
+    SELECT * FROM t;
+    1|ann
+    2|bob
+
+Perl code embeds SQL with `use sql { .. }`. As a statement it runs at
+once; as a value it is a closure that runs the statements when called.
+A parameter is a perl variable where the block is: a `my` variable, an
+upvalue of a closure, or a global. `$x` and `$Pkg::x` are the scalar of
+that name, `:x` and `@x` the variable `x`; an unbound one is NULL. The
+values are bound as SQL parameters, so they need no quoting.
+
+    use sql { CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT, n REAL); };
+    for my $nm ("ann", "bob", "cy") {
+      my $n = length($nm) * 1.5;
+      use sql { INSERT INTO t (name, n) VALUES ($nm, $n); };
+    }
+    my $min = 2;
+    my $q = use sql { SELECT id, name FROM t WHERE id >= $min ORDER BY id };
+    my $it = $q->();
+    while (my $r = $it->next) { print join("|", @$r), "\n" }
+
+A query returns an iterator: `next` gives the next row as an array
+reference (undef at the end), `all` the list of all rows, `col` the
+first column of all rows as an array reference, `finish` drops it. Any
+other statement returns the number of changed rows. An error dies with
+`SQL error: ..`, so `eval` catches it.
+
+    my $up = use sql { UPDATE t SET n = n * 2 WHERE name <> 'ann' };
+    print "changed ", $up->(), "\n";
+    eval { my $bad = use sql { SELECT * FROM nosuch }; $bad->() };
+    print "err: $@" if $@;
+
+There are two engines. With sqlite3 (found at build time) it is the
+default. The other one is p2's own B-tree engine: `NAME.db` is an
+append-only log of the tables and rows, `NAME.idx` holds the B-trees
+(the rowids and every index) in 4 KiB pages; a missing or stale `.idx`
+is rebuilt from the log. It is the default without sqlite3, otherwise
+selected with `--sql-backend=btree` or `.backend btree`. It covers
+CREATE/DROP TABLE and INDEX (also UNIQUE), INSERT, UPDATE, DELETE,
+SELECT with WHERE, GROUP BY, HAVING, DISTINCT, ORDER BY, LIMIT/OFFSET,
+DEFAULT values, the usual operators, functions and aggregates, and
+prints the same as sqlite for that subset. Not done: joins, subqueries,
+multi-column indexes, triggers, views, transactions.
+
+Not supported in `use sql`: chaining the call (`$q->()->all` does not
+parse; use a temporary); `:x` falls back to `$x` when there is no
+variable `x`. potion has the same `--sql` syntax, without `use sql`.
