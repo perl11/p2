@@ -144,7 +144,7 @@ lines of a recursive call to the same function. A breakpoint inside a skipped ca
   plain names for potion. A p5 sub signature may show `$y:=710564442`: that number is the
   internal marker for an argument that was not passed.
 - **Evaluation at the prompt.** The expression is compiled as a separate program. It does
-  not see the lexical variables of the stopped function yet; use `/l` and `/u`.
+  not see the lexical variables of the stopped function; use `/l` and `/u`.
 - **Compiled programs.** Programs compiled with `--compile=c` or `--compile=exe` run without
   the VM debugger. Debug the source.
 

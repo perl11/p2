@@ -9,93 +9,88 @@ title: "Perl5 on p2"
 ## Language backwards-compatible Extensions
 
 p2 parses and executes perl5 as is, XS modules included (converted, see
-*XS modules* below). Not done yet: compile-time type optimizations (*so far
+*XS modules* below). Not done: compile-time type optimizations (*so far
 everything is dynamic*), threaded coroutines, a thread-safe GC.
 
 XS code needs a conversion, since the VM is different, and not all
 XS API functions can be supported. XS modules are supported by converting them: `lib/p5/ExtUtils-ParseXS`
 (our ExtUtils::ParseXS, `bin/p2xs`) turns a `.xs` file into C for an
 emulation of the perl API (`p2xs/p2xs.h`), and `XSLoader::load` /
-`DynaLoader::bootstrap` load the result. See *XS modules* in
-`doc/p2-extensions.md`. New
-bindings are easier with the FFI or with extension libraries with
-native calls, see `lib/readline`.
+`DynaLoader::bootstrap` load the result. See *XS modules* below. New
+bindings are easier with the FFI (see *ffi* below) or with extension
+libraries with native calls, see `lib/readline`.
 
-`use p2;` or `-E` will enable the following extended features:
+`use p2;` and `-E` select the p2 syntax mode, which is also the default
+for perl5 code: the extensions below need no pragma. `no p2` has nothing
+to turn off.
 
-### All data are objects, all declarations can be optionally typed
+### All data are objects, declarations can be typed
 
-I.e. all core types are implictly blessed into the int, str, num
-classes and mixins thereof.
-See [pddtypes.pod](https://github.com/rurban/perl/blob/d1c07ab82fd3acf17803a9f7dbd8e3ab3c5d3903/pddtypes.pod) and [perltypes.pod](https://github.com/rurban/perl/blob/05514649c35a695734bc8e02911e7efef6ee4dde/pod/perltypes.pod) for more.
+All values are potion objects with a class (vtable), so core values
+answer methods: `my $x = -5; print $x->abs` prints `5`.
+See [pddtypes.pod](https://github.com/rurban/perl/blob/d1c07ab82fd3acf17803a9f7dbd8e3ab3c5d3903/pddtypes.pod) and [perltypes.pod](https://github.com/rurban/perl/blob/05514649c35a695734bc8e02911e7efef6ee4dde/pod/perltypes.pod) for the plan.
 
-    my int $i;
-    my const str $s = "string";
-    my const int $h = {foo => 1, bla => 0};
-    my const int @a = (0..9);
+    my int $i = 5;
+    my int @a = (1, 2);
 
-### const declarations for data, @ISA, classes and functions/methods
+A single type name in `my TYPE $x` / `my TYPE @a` is parsed and kept in
+the tree, but it is neither checked nor used for optimization: `my int $i;
+$i = "abc"` stores `"abc"`. The core classes are not named `int`, `str`
+and `num`.
 
-class and method will be keywords.
+### const declarations
 
-method calls should be inlinable and compile-time optimizable.
+Not done. `my const str $s = "string"` (a second type word) does not
+work: the variable stays empty. Data, `@ISA`, classes and methods cannot
+be declared constant, and method calls are not inlined.
 
-a class is final, methods cannot be changed or added later, the @ISA is readonly.
-todo: use oo =\> options;
+### classes
+
+`class` and `method` are keywords: p2 implements the perl 5.38 `class`
+feature (`use feature 'class'` is accepted but not needed):
+
+    class P { field $x :param :reader = 1; method add($n = 1) { $x + $n } }
+    my $p = P->new(x => 4);
+    print $p->add(2), " ", $p->x, "\n";    # 6 4
+
+`class B :isa(A)`, `field` with `:param`/`:reader` and initializers,
+`ADJUST` blocks and method signatures work. Missing: `SUPER::`,
+`__CLASS__`, lexical methods, `DOES`, `$class->new` with a dynamic class.
+A class is not final, there is no `use oo` options pragma.
 
 ### function and method signatures
 
-parameters can be declared differently to p5 and p6:
+perl5 signatures work for subs, anonymous subs and methods: positional
+parameters, default values (`$b = 2`) and optional parameters (`$b?`).
+A slurpy `@rest` / `%opts` parameter stays empty.
 
-declare constness with a ‘-’ prefix
-declare alias (by ref) with a ‘\\’ prefix
-declare default values with ‘=’ \[done\]
+    sub f($a, $b = 2) { $a + $b }    # f(1) is 3
 
-\- param is ro =\> -param
-- param is alias =\> \param
-
-    int method adder (int \$self, int -$a=1) { $self += $a; }
-    # or untyped
-    method adder (\$self, -$a=1) { $self += $a; }
+A `\` prefix takes a reference and binds the parameter to the referenced
+array or hash: `sub f(\@a) { push @a, 9 }` called as `f(\@x)` appends to
+`@x`; `\$s` does not alias a scalar. A `-` prefix (read-only) is accepted
+but not enforced. Types in signatures (`sub f(int $a)`, also class names)
+fail with `Invalid signature type`.
 
 ### sized arrays
 
-    my $a[10];
-    my int $a[10];
-
-Sized arrays are are non-autovivifying and initialized with undef,
-resp. if typed 0, 0.0, or “”. This speeds up array access by factor 2-4.
+Not done. `my $a[10];` / `my int $a[10];` do not declare a sized array:
+`@a` stays an ordinary autovivifying array.
 See [optimizing compiler benchmarks part 3](http://blogs.perl.org/users/rurban/2012/10/optimizing-compiler-benchmarks-part-3.html)
+for the idea: non-autovivifying arrays initialized with undef (resp. 0,
+0.0 or "" if typed), with 2-4 times faster access.
 
 ### no magic
 
-A new pragma “no magic” applies to all visible objects in scope.
-
-    {
-      no magic;
-      use Config;
-      print $Config{'ccflags'};
-    }
-
-`=> compile-time error: Invalid use of tie with no magic`
-
-use
-
-    {
-      no magic;
-      use Config ();
-      print $Config::Config{'ccflags'};
-    }
-
-instead.
-
+Not done. `no magic;` is accepted and ignored; it does not reject tied
+variables such as `%Config`.
 See [optimizing compiler benchmarks part 3](http://blogs.perl.org/users/rurban/2012/10/optimizing-compiler-benchmarks-part-3.html)
 
 ### match operator
 
-The simple smartmatch is already taken and will just work, because all
-data is dynamically typed. smartmatch will use a user-defined `MATCH` method
-for objects. given/when is too limited and a bit broken.
+Smartmatch `~~` and `given`/`when`/`default` work with perl's common
+rules (undef, code, arrays, hashes, numbers, strings, qr//). A
+user-defined `MATCH` method is not called for objects.
 
 But we want to match structures to find structures in lists or trees
 (nested structures), not only strings. regex and parsers are string matchers,
@@ -108,67 +103,56 @@ See [magpie patterns](http://magpie.stuffwithstuff.com/patterns.html)
       else: say "no match";
     }
 
-`is Int` is a new Type Pattern, which matches a type or subtype.
-It calls the typeof() function.
-`is` is a new keyword to match types in patterns.
-`$_` in patterns is always true and returns the given scalar value.
-Use @\_ to match multiple expressions, the “rest”.
+This `match`/`case` statement with `is TYPE` type patterns is not done
+(a syntax error). Structural matching exists for macros only: the asts a
+macro gets have `match`, `find`, `pattern` and `alt` methods (see
+*macros*, `test/p5/macro-match.p2`).
 
 ### extensible parser
 
-The current [leg](http://piumarta.com/software/peg/) based p2 parser can handle complicated expressions and operator
-precedence much better than the recursive descent LLAR `yacc`
-parser in `perly.y`. No lexer needed, problematic syntax can be avoided,
-like previously mandatory parenthesis. E.g. `if` or `while` boolean expressions
-don’t need parens.
+The p2 parser is generated by `greg` (a [leg](http://piumarta.com/software/peg/) derivative)
+from `syn/syntax-p5.y`. It can handle complicated expressions and operator
+precedence much better than the recursive descent LALR `yacc`
+parser in `perly.y`, and needs no separate lexer.
 
-    if $cmp {
-      if $s say "$s";
-      else say "else";
-    }
+`if` statements are expressions, they can be used on the right-hand side:
 
-if statements are expressions, they can be used on the right-hand side.
+    $s = if ($a < 1) { "less" } else { "more" };
 
-    $s = if ($a < 1) { "less" } else { "more" }; # [done]
-    # or simplier
-    $s = if $a < 1 "less" else "more";
+Not done: an `elsif` chain as a value (returns garbage), and the
+paren-less forms `if $a < 1 "less" else "more"`, `if $cmp {..}` and
+`while $x {..}`: conditions need their parentheses as in perl5 (the
+paren-less `if` is silently misparsed, `while` is a syntax error). The
+pre-5.18 `for my $i qw(a b c) {..}` and `for my $i get_list() {..}`
+without parens around the list do not work either (the loop body does
+not run).
 
-`for` lists should not need parens, the expressions are evaluated in list
-context.
+The language is extendable with macros (see below): user-defined
+prefix, postfix and infix operators, with a symbol or a word as the
+operator. Since a macro is only defined by a parser action, the parser
+learns the operator names from a text scan of the source before the
+parse, and matches them like built-in operators. An operator cannot
+declare its precedence or associativity, and a new word operator mixed
+with built-in operators in one expression is unreliable (`1 + 2 comet 3`
+returns garbage).
 
-      for $_ qw(a b c) {
-      }
-
-      const int[] sub get_list {(0..9)}
-
-      for my $i get_list() {
-        say $i;
-      }
-
-The language should be extendable. Left or right assiocative keywords
-should be easily added to the parser description, with statically
-deterministic proper precedence rules. run-time extendable
-associativity only with Pratt or marpa-like parsers.
-with peg top-down parsers the problem is which rule to extend, and how.
-Anyway, I need to add a little state-machine interpreter (such as spencer regexs),
-or jit the state machine as in maru, or precompile grammars and macros to shared libs.
-
-The current packrat parser based on `leg` is not quite as highly efficient and
-dynamically extendable as a [Pratt top-down parser](http://journal.stuffwithstuff.com/2011/02/13/extending-syntax-from-within-a-language/)
+The packrat parser is not as dynamically extendable as a [Pratt top-down parser](http://journal.stuffwithstuff.com/2011/02/13/extending-syntax-from-within-a-language/)
 with special operator precedence rules in the parser table
 declaration, but it does not backtrack as much as `yacc` in
 expressions due to memoizing, and precedence is statically defined in
 the rules.
 
-But in the end I’ll need a dynamic parser to support macros. The
-problem is that such a parser cannot be stolen yet, nobody has written
-so far one in C, only in LISP, C#, java or javascript. The idea to base
-macros on the parser probably didn’t come to anyone yet outside the
-functional language community. Rob Pike recently presented a nice and easy-enough
-ad-hoc parser for [Go templates](https://www.youtube.com/watch?v=HxaD_trXwRE)
-So far [marpa](http://jeffreykegler.github.com/Marpa-web-site/) seems to be the best dynamic parser library, there is a C library.
-Extending it at run-time should be achievable easily, and the parser
-algorithm is pretty robust. [magpie](http://journal.stuffwithstuff.com/2011/02/13/extending-syntax-from-within-a-language/), [maru](http://piumarta.com/software/maru/) and [idst](http://piumarta.com/software/cola/) provide similar dynamic
+Grammars can be compiled at run time: a perl6 `grammar` is translated to
+a greg grammar, compiled to a shared library and bound to a `Syntax`
+object, which p5 code reaches with `Syntax->get(NAME)`
+(`test/p5/syntax-obj.p2`). New p5 syntax rules cannot be added at run
+time.
+
+Background: dynamic parsers with run-time extendable associativity are
+Pratt or marpa-like parsers. Rob Pike presented a nice and easy-enough
+ad-hoc parser for [Go templates](https://www.youtube.com/watch?v=HxaD_trXwRE).
+[marpa](http://jeffreykegler.github.com/Marpa-web-site/) is a dynamic parser library with a C library,
+[magpie](http://journal.stuffwithstuff.com/2011/02/13/extending-syntax-from-within-a-language/), [maru](http://piumarta.com/software/maru/) and [idst](http://piumarta.com/software/cola/) provide similar dynamic
 extensible parsing frameworks in non-weird vm’s, Haskell, JVM, .NET.
 
 ### macros
@@ -176,110 +160,70 @@ extensible parsing frameworks in non-weird vm’s, Haskell, JVM, .NET.
 macros expose the power of the parser to the language, as in LISP.
 They allow extending and simplifying the language.
 
-macros are compile-time parser extensions, rules added after startup,
-which do not construct parse trees directy, but indirectly. macro
-argument declarations have the same syntax as the internal grammer,
-and may use the same rules (i.e. non-terminal symbols) from the
-grammer, i.e. the left hand side of the grammar rules, but the body is
-written in native perl5, with a mix of compile-time and run-time
-expressions.
+p2 implements the cperl macros (`pod/perlcperl.pod` "Macros"):
+`macro NAME [:attr] [(signature)] { BODY }`. The body is perl5 code that
+runs at parse time, when a call of the macro is parsed. The arguments
+arrive as their parse trees (asts), and the call site is replaced by the
+ast the body returns. `quasi { .. }` is a code template; a backtick
+`` `$x` `` in it is a hole that the expansion fills with the ast in `$x`.
+Every expansion works on its own copy of the template.
 
-e.g.
+    macro sq($x) { quasi { `$x` * `$x` } }
+    my $i = 3;
+    print sq($i + 1), "\n";     # 16: $x is the tree of $i + 1, not text
+    print sq 7;                  # 49: calls without parens work
 
-    syntax-p5.y:
-        block = '{' s:statements* '}' { $$ = PN_AST(BLOCK, s); }
+Since the body runs at compile time, a macro can decide what is compiled
+in. A statement that is not returned is not compiled:
 
-    $DEBUG = $Config{ccflags} =~ /-DDEBUGGING/;
-    macro ifdebug block "ifdebug" {
-        if ($DEBUG) `block`;
-    }
-    { call() } ifdebug;
+    macro ifdebug($b) { $ENV{P2DEBUG} ? $b : quasi { 0 } }
+    ifdebug(print "dbg\n");     # only compiled with P2DEBUG set
 
-    macro ifdebug statements "ifdebug" {
-        if ($DEBUG) { `statements` };
-    }
-    call() ifdebug;
+Operators are macros too: `macro '!!' :prefix ($o) {..}`, `macro '??'
+:postfix ($o) {..}`, `macro comet :infix ($l, $r) {..}` define new
+operators, and an infix macro for `+ - * / . == < > <= >=` overrides the
+built-in operator:
 
-A macro can use valid parser expressions, i.e. strings
-(i.e. terminals) or any valid parser rule (i.e. non-terminals) as argument,
-here the rule `block`, and even `b:block` to assign the variable `b`
-for the matched block, esp. when matching two rules, i.e. `b1:block
-b2:block`.
-See the documentation of the parser for valid parser expressions.
-`leg` supports peg expressions like `* + ?`, backtracking lookahead assertions
-`! &`, and grouping via `()`.
-`marpa` only supports sequences with a defined number of `min` and `max` sequences,
-`min=0` i.e. `*`, `min=1` i.e. `+`, optional `?` would be `min=0, max=1`.
-Syntax: `rule{min,max}` min defaults to 0, max to infinite,
-Later hopefully `rule+`, `rule*` and `rule?`. The PEG backtracking lookahead
-assertions `! &` are not needed in marpa, because it embraces a bottom-up BNF
-grammar.
+    macro comet :infix ($l, $r) { quasi { `$l` . "<>" . `$r` } }
+    print "x" comet "y", "\n";   # x<>y
 
-Most keywords should be defined as macros. E.g. `for`, `while` and
-`match` can be more easily defined as macros. Short circuiting and
-partial evaluation should be possible in macros.
-Currently most keywords are defined as special compiler rules, and not in the parser,
-to keep the parser clean and you are able to override the compiler.
+The asts have methods to match code structurally: `pattern('$__0 =
+shift')` parses a pattern, where `$__` is a wildcard and `$__0`..`$__9`
+capture; `match`, `find` and `alt` test an ast against patterns. Tests:
+`test/p5/macro-*.p2`; perl6 has the same macros with `{{{ }}}` holes
+(`test/p6/macro.p6`).
 
-Normal functions or methods do not need to be defined in the language,
-they are library calls. 90% of the ops previously defined in perl5 are
-moved to the standard library. Most syntax extending declarations are
-macros defined in the standard library.
-
-With macros you can define your own compile-time optimizations.
-Every statement in a macro, which is not evaluated, is not compiled in,
-it is ignored. E.g. you can simplify all your `if $DEBUG` statements,
-and extend the expressibility of your code.
-
-`()` groups list in parse expressions, and does not match perl elements in lists.
-
-    macro dbgprint "dbgprint" ( s:stmt )* {
-      if ($DEBUG) {
-        print @`s`;
-      }
-    }
-
-    macro while "while" - '(' e:expr ')' - '{' b:block '}' {
-      my $label = gensym('WHILE');
-      $label: if (`e`) {
-        @`b`;
-        goto $label;
-      }
-    }
-
-‘(’ is to disambiguate a parse-time ‘(’ from a grouping `(`.
-Two backticks (\`\`) are taken to evaluate (=expand) expressions within macros.
-@@@\`\` splices expanded code in list context.
-Similar to perl6 `quasi` or `{{{ }}}` blocks, just simplier.
-
-Note that the return value of this while is always `undef`, and
-the while construct needs the `()` and `{}`, contrary to the current keyword.
-But you can declare a while macro for the single block case without `{}`.
-
-**marketing blurbs**: *p2 will be the first implementation of any mainstream
-non-LISP language with proper macro support.*
+Not done: macro parameters declared with grammar rules (`macro ifdebug
+block "ifdebug" {..}`, rules with `* + ?`), `:circumfix` /
+`:postcircumfix` operators, hygiene (a quasi sees the caller's lexicals,
+not the macro's), `gensym`, `COMPILING::`, and keywords such as `for`
+or `while` defined as macros: keywords are grammar rules and compiler
+code. The perl5 builtins are native methods of the runtime library
+(`lib/p5/*.c`), not VM ops.
 
 ### ffi
 
-you should be able to define C functions and structs easily,
-either by parsing a header file or by inling C syntax.
-p2 will support `load` and calling a `dlsym`,
-but hopefully also parsing a full C grammar.
+A C function of a shared library is called through the builtin FFI
+(`core/ffi.c`, no libffi): `ffi(LIB, NAME, SIG)` returns a code
+reference, or undef when the library or the symbol is missing. `LIB`
+undef means the program and its loaded libraries. `SIG` is the return
+type followed by the argument types, one character each: `v` void, `c C
+s S i I l L` 8 to 64 bit integers (upper case unsigned), `b` bool, `f`
+float, `d` double, `p` pointer, `z` a C string.
 
-e.g.
+    my $sqrt = ffi("libm.so.6", "sqrt", "dd");
+    print $sqrt->(2), "\n";                    # 1.4142135623731
+    my $getenv = ffi(undef, "getenv", "zz");
+    print $getenv->("HOME"), "\n";
 
-    p2::load "libm";
-    use syntax C {
-      #pragma perl $i => double;
-      #pragma perl $num <= double num;
+`ffi_callback(CODE, SIG)` returns the address of a C function that calls
+CODE, to pass as a `p` argument. The FFI runs on x86-64 (System V and
+Win64) and AArch64. Not supported: struct values, variadic functions (except
+integer-only ones on x86-64 System V and Win64).
 
-      #include <math.h>
-      double num = sqrt(2.0 + $i);
-    }
-    print $num;
-
-This will work because loading a new syntax can be done at
-run-time and a block has scoped types and mixins.
+Not done: declaring C functions and structs by parsing a header file or
+inline C syntax (`use syntax C {..}`), and `p2::load`. perl6 code has
+`NativeCall` on the same FFI (doc/p6.md).
 
 ### XS modules
 
@@ -359,6 +303,27 @@ SELECT with WHERE, GROUP BY, HAVING, DISTINCT, ORDER BY, LIMIT/OFFSET,
 DEFAULT values, the usual operators, functions and aggregates, and
 prints the same as sqlite for that subset. Not done: joins, subqueries,
 multi-column indexes, triggers, views, transactions.
+
+The B-tree engine is faster than sqlite on small databases and on many
+small statements, and slower on range queries and scans of bigger
+tables, because it copies every row out of its log. CPU seconds, best
+of 3, sqlite 3.54 with `synchronous=OFF` and `journal_mode=OFF` so
+neither engine syncs to disk; the queries are 5000 point lookups by
+rowid, 5000 index lookups, 500 ranges, 20 scans with GROUP BY and 5000
+updates:
+
+| phase        | 1000 rows: sqlite | btree | 20000 rows: sqlite | btree |
+|--------------|------------------:|------:|-------------------:|------:|
+| insert       | 0.079 | 0.032 | 1.766 | 0.929 |
+| point lookup | 0.228 | 0.090 | 0.226 | 0.123 |
+| index lookup | 0.229 | 0.096 | 0.232 | 0.133 |
+| range        | 0.031 | 0.024 | 0.065 | 0.127 |
+| scan         | 0.013 | 0.018 | 0.083 | 0.144 |
+| update       | 0.333 | 0.175 | 0.370 | 0.263 |
+
+Its files are bigger: for 20000 rows 1.2 MB log plus 3.0 MB index,
+sqlite needs 0.9 MB. It does not scale linearly yet: inserting 60000
+rows took 31s, 20000 rows 4.3s (wall time on a loaded machine).
 
 Not supported in `use sql`: chaining the call (`$q->()->all` does not
 parse; use a temporary); `:x` falls back to `$x` when there is no

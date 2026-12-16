@@ -55,5 +55,7 @@ And 4 native (and jitted) VM ops: `SELF`, `CLASS`, `BIND` and `MSG`.
 <!-- -->
 
 <a name="flex">flex</a>  
-the mixin type. A mixin is created with `potion_type_new()` referencing a parent type, and are handled with `PN_FLEX` macros.
+a growable array object with a length and a size (`PN_FLEX` macros, type `PN_TFLEX`),
+e.g. the table of all vtables `P->vts`. A new type (vtable) referencing a parent type
+is created with `potion_type_new()`.
 {% endraw %}
