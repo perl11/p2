@@ -930,12 +930,12 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   `system(CMD)` / `readpipe(CMD)` (one string, via `sh -c`) set `$?`; backticks and `qx` are not parsed yet. `unlink LIST` (up
   to 6 names), `$$`. `front/p2.c` takes perl style switch bundles: `-n`, `-p` (wrap the -e code or the script file in
   `while (<>) {..}` [`continue { print; }`]), `-i[ext]`, `-e code`/`-E code` (the code is not an @ARGV
-  element; `-E` = MODE_P2 and takes the code as the rest of the bundle or the next argv, perl
-  semantics: `p2 -E -e CODE` makes `-e` the code). Flag gotcha: the exec mode must be ORed into
-  the low bits of `P->flags`, never added -- MODE_P2 (0x11) has bit 0 (EXEC_JIT) set, so the old
-  `P->flags += exec` turned `-E` under the default JIT into 0x12 = MODE_P6 and every `-E` program
-  was silently re-parsed as p6 (no output, `while (<>)` hung, wrong-grammar parse errors);
-  `-B` (exec 0) masked it. front/p2.c.
+  element; `-E` takes the code as the rest of the bundle or the next argv, perl
+  semantics: `p2 -E -e CODE` makes `-e` the code). `P->flags` holds the exec mode (low 4 bits,
+  `PN_EXEC_MODE`) and the syntax mode as a value in the next 2 bits (`PN_SYNTAX`, set with
+  `PN_SET_SYNTAX`): `MODE_P2` = p5 (libp2's default, `potion_create`; also `-E` and `use p2`),
+  `MODE_P6`, `MODE_STD`. Test the syntax with `PN_SYNTAX(P) == MODE_..`, never with a bit
+  test or a range (core/potion.h).
   Also `-l[oct]` (chomp + `$\`), `-a`, `-F pat` (`@F`), `-0[oct|xHEX]` (`$/`), `-x[dir]`, backticks and `qx{}` (`readpipe`, list
   context in `@a = ..` through `readpipelist`), `my @a = <FH>` / `<>` / `` `cmd` `` (`p5_readline_all`). The switches of a script's `#!..perl -nal` line are applied
   (`p2_switches` in `front/p2.c`), a program is read from stdin (`p2 < file`, `p2 -`), `BEGIN` blocks of a -n/-p script are hoisted in front of
@@ -1133,14 +1133,12 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   A C-style `for` runs its step at the loop test (first-iteration flag), so `next` does not skip it.
   A `last`/`next` whose target is not statically resolvable: perl resolves labels at run time against
   the dynamic loop stack (`sub f { last }` called from inside the loop leaves it, and `perl -c`
-  accepts both), which a static compiler cannot follow the call graph for, so in MODE_P2
-  (core/compile.c, `#ifdef P2`-guarded: the .opic precompile builds compile.c without `-DP2`) it is:
+  accepts both), which a static compiler cannot follow the call graph for, so in p5 (`PN_SYNTAX(P) == MODE_P2`;
+  core/compile.c, `#ifdef P2`-guarded: the .opic precompile builds compile.c without `-DP2`) it is:
   at the top level (`c_compile_depth == 1` in `potion_source_compile`, no caller and hence no dynamic
   loop possible) a bare one compiles to a run-time `die Can't "last" outside a loop block` (perl's
   message, rc=255); anywhere nested (sub/closure/eval) or named (`last TEST`) it compiles to a
   no-op — the flow continues where the loop would have been left (loopctl.t TEST40/41, [perl #113684]).
-  `P->flags & MODE_P2` tests bit 0 which aliases the EXEC_JIT bit (the flag packing is entangled,
-  see the -E note below): p5 under the JIT gets this, p5 under `-B` keeps the old compile error.
 - **`use constant`** is a pre-parse text rewrite (`p5_expand_constants` in `syn/syntax-p5.y`, run after the heredoc expansion because
   the names must be known as subs with an empty prototype while the file is parsed): `use constant NAME => EXPR;`, the `{ A => 1, .. }`
   hash form (multi line, comments) and list values become `my $__cN = (EXPR); sub NAME() { $__cN }` (`my @__cN` / `@__cN` for a list)
@@ -1180,8 +1178,7 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   the new. `$s++` as a statement and as an expression work; `++$s` and `++($x = E)`
   desugar to `e = e.p5inc()` (`p5_pinc`/`p5_pinc_send` in `syn/syntax-p5.y`), the
   postfix `$s++` keeps the `AST_INC` node and `case AST_INC:` in `core/compile.c`
-  calls `p5inc` on the old value for the +1 delta only (gated to non-p6: the mode
-  test must NOT look at the exec bits, `MODE_P2` 0x11 aliases `EXEC_JIT`). `+`/`-`
+  calls `p5inc` on the old value for the +1 delta only (not in p6). `+`/`-`
   are never magic (`"az" + 1` = 1). Test: `test/p5/magic-inc.t`. Element forms `$h{k}++` / `++$a[i]` / `$r->{k}++`
   use the magic too (`p5_elem_incdec`: the postfix old value lives in a temporary `$__eincN`,
   undef gives 0). Still numeric (open): `$#a++`, the REPL sess-var path (`p5_sess_var`), and

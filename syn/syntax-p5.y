@@ -10150,8 +10150,8 @@ anonsub = SUB { p5_subnest_in(); } p5proto subattrs b:lbblock
 # TODO: parse-time sideeffs: require + import, in the compiler its too late
 use = (u:USE|u:NO) v:version
         { p2_eval(P, PN_AST(BLOCK, PN_TUP(PN_AST2(MSG, PN_use, PN_AST(LIST, PN_PUSH(PN_TUP(u), v)))))) }
-    | u:USE n:id - "p2"          { P->flags |= MODE_P2 }
-    | u:NO n:id - "p2"           { P->flags &= ~MODE_P2 }
+    | u:USE n:id - "p2"          { PN_SET_SYNTAX(P, MODE_P2) }
+    | u:NO n:id - "p2"           { } # p5 is MODE_P2: no p2 has nothing to turn off
     | (u:USE|u:NO) n:id
         { p2_eval(P, PN_AST(BLOCK, PN_TUP(PN_AST2(MSG, PN_use, PN_AST(LIST, PN_PUSH(PN_TUP(u), n)))))) }
     | (u:USE|u:NO) n:id fatcomma l:atom

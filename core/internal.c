@@ -156,7 +156,9 @@ Potion *potion_create(void *sp) {
   PN_FLEX_SIZE(P->vts) = PN_TYPE_ID(PN_TUSER) + 1;
   P->prec = PN_PREC;
   P->fileno = -1;
-  //P->flags = (Potion_Flags)EXEC_VM;
+#ifdef P2
+  PN_SET_SYNTAX(P, MODE_P2); /* libp2: the p5 syntax, also for embedding hosts and compiled modules */
+#endif
   potion_init(P);
   return P;
 }

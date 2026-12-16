@@ -631,7 +631,7 @@ static PN p5_die(Potion *P, PN cl, PN self, PN msg) {
   { PN str = p5_tostr(P, text), bat = potion_send(P->lobby, PN_STR("$P5::BEGIN_AT"));
     if (PN_IS_STR(str)) fputs(PN_STR_PTR(str), stderr);
     if (PN_IS_STR(bat)) fprintf(stderr, "BEGIN failed--compilation aborted at %s.\n", PN_STR_PTR(bat)); }
-  if ((P->flags & MAX_SYNTAX) >= MODE_STD + 2 && (P->flags & MAX_SYNTAX) < MODE_STD + 2 + (1<<EXEC_BITS)) { /* MODE_P6 (needs -DP2) */
+  if (PN_SYNTAX(P) == MODE_P6) {
     potion_destroy(P); /* p6's die shares this path: an uncaught exception exits 1, like raku */
     exit(1);
   }

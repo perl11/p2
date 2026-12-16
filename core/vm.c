@@ -773,7 +773,7 @@ PN potion_debug(Potion *P, struct PNProto *f, PN self, PN_OP op, PN* reg, PN* st
     // get AST from debug op
     DBG_t("\nEntering debug loop\n");
     DBG_vt("calling debug loop(src, proto)\n");
-    PN flags = (PN)P->flags; P->flags = EXEC_VM; //turn off tracing,debugging,...
+    PN flags = (PN)P->flags; P->flags = (Potion_Flags)(P->flags & PN_SYNTAX_BITS); //turn off tracing,debugging,... (EXEC_VM)
 # ifdef DEBUG_PROTO_DEBUG_LOOP // This is the planned way to go.
     // debug.pn loaded, debug object in upvals, call the init and loop method on it
     PN debug = potion_message(P, self, PN_STR("debug")); // find debug object =>0
@@ -852,7 +852,7 @@ PN potion_debug(Potion *P, struct PNProto *f, PN self, PN_OP op, PN* reg, PN* st
 	  dbg_frame_cmd(P, f, reg, PN_STR_PTR(str)[1]);
 	}
 	else if (str && str != PN_STR("")) {
-	  PN flags = (PN)P->flags; P->flags = (Potion_Flags)EXEC_VM;
+	  PN flags = (PN)P->flags; P->flags = (Potion_Flags)(P->flags & PN_SYNTAX_BITS); /* EXEC_VM, the syntax kept */
 #if 0
           vPN(Closure) cl;
           vPN(Tuple) sig;

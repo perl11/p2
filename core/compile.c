@@ -645,7 +645,7 @@ void potion_source_asmb(Potion *P, struct PNProto * volatile f, struct PNLoop *l
 	        local of that name exists already */
 	     (PN_STR_LEN(PN_S(lhs,0)) > 3 && PN_STR_PTR(PN_S(lhs,0))[0] == '$' && strstr(PN_STR_PTR(PN_S(lhs,0)), "::") &&
 	      lhs->a[1] == PN_NIL && !potion_name_bound(P, f, PN_S(lhs,0)) &&
-	      !((P->flags & MAX_SYNTAX) >= MODE_P6 && (P->flags & MAX_SYNTAX) < MODE_P6 + (1<<EXEC_BITS))) ||
+	      PN_SYNTAX(P) != MODE_P6) ||
 	     /* *FH: the bareword file handle of open(FH, ..) inside a sub is the global handle, not a local of the sub */
 	     (PN_STR_LEN(PN_S(lhs,0)) > 1 && PN_STR_PTR(PN_S(lhs,0))[0] == '*' && lhs->a[1] == PN_NIL) ||
 	     /* @INC = (..): the module search path (and its code hooks) is the global */
@@ -653,7 +653,7 @@ void potion_source_asmb(Potion *P, struct PNProto * volatile f, struct PNLoop *l
 	     /* $a / $b without a `my`: the sort variables are lobby globals, also when a sub or closure assigns them */
 	     (PN_STR_LEN(PN_S(lhs,0)) == 2 && PN_STR_PTR(PN_S(lhs,0))[0] == '$' && (PN_STR_PTR(PN_S(lhs,0))[1] == 'a' || PN_STR_PTR(PN_S(lhs,0))[1] == 'b') &&
 	      lhs->a[1] == PN_NIL && t->a[2] != (vPN(Source))PN_NUM(2) && !potion_name_bound(P, f, PN_S(lhs,0)) &&
-	      !((P->flags & MAX_SYNTAX) >= MODE_P6 && (P->flags & MAX_SYNTAX) < MODE_P6 + (1<<EXEC_BITS))))) {
+	      PN_SYNTAX(P) != MODE_P6))) {
           num = PN_PUTF(f, values, PN_S(lhs,0));
           PN_ASM2(OP_LOADK, breg, num);
           opcode = OP_GLOBAL;
@@ -755,10 +755,10 @@ void potion_source_asmb(Potion *P, struct PNProto * volatile f, struct PNLoop *l
       if (PN_IS_STR(PN_S(lhs,0)) && ((PN_STR_LEN(PN_S(lhs,0)) == 2 && (!strcmp(PN_STR_PTR(PN_S(lhs,0)), "$_") ||
           /* $a++ / $b--: the sort globals of p5 (see AST_ASSIGN) */
           ((!strcmp(PN_STR_PTR(PN_S(lhs,0)), "$a") || !strcmp(PN_STR_PTR(PN_S(lhs,0)), "$b")) &&
-           !((P->flags & MAX_SYNTAX) >= MODE_P6 && (P->flags & MAX_SYNTAX) < MODE_P6 + (1<<EXEC_BITS))))) ||
+           PN_SYNTAX(P) != MODE_P6))) ||
           /* $Pkg::x++: the package variable (see AST_ASSIGN) */
           (PN_STR_LEN(PN_S(lhs,0)) > 3 && PN_STR_PTR(PN_S(lhs,0))[0] == '$' && strstr(PN_STR_PTR(PN_S(lhs,0)), "::") &&
-           !((P->flags & MAX_SYNTAX) >= MODE_P6 && (P->flags & MAX_SYNTAX) < MODE_P6 + (1<<EXEC_BITS)))) &&
+           PN_SYNTAX(P) != MODE_P6)) &&
           !potion_name_bound(P, f, PN_S(lhs,0))) {
         PN_SIZE nk = PN_PUTF(f, values, PN_S(lhs,0));
         int post = PN_IS_INT(PN_S(t,1));
@@ -767,7 +767,7 @@ void potion_source_asmb(Potion *P, struct PNProto * volatile f, struct PNLoop *l
         PN_ASM2(OP_BIND, reg, reg + 1); /* the global's getter */
         PN_ASM2(OP_LOADPN, reg + 2, PN_NIL);
         PN_ASM2(OP_CALL, reg, reg + 2);  /* the old value */
-        if (!( (P->flags & MAX_SYNTAX) >= MODE_P6 && (P->flags & MAX_SYNTAX) < MODE_P6 + (1<<EXEC_BITS))
+        if (PN_SYNTAX(P) != MODE_P6
             && (PN_S(t,1) | PN_FINTEGER) == PN_NUM(1)) { /* perl's magic string increment */
           PN_ASM2(OP_MOVE, reg + 2, reg);
           PN_ASM2(OP_LOADK, reg + 1, PN_PUTF(f, values, PN_STR("p5inc")));
@@ -810,10 +810,8 @@ void potion_source_asmb(Potion *P, struct PNProto * volatile f, struct PNLoop *l
 #ifdef P2
       /* p5 $s++ (not p6: p6 keeps the plain +1): perl's string magic (sv_inc) — call
        * the p5inc method on the old value; the expression keeps the old value in
-       * r[reg] (r[reg+1] is the new value stored back below). The mode test must not
-       * look at the exec bits: MODE_P2 (0x11) aliases EXEC_JIT (bit 0), which made the
-       * p5 default mode (flags 0x00/-B, 0x01/JIT) branch on the exec mode. */
-      if (!( (P->flags & MAX_SYNTAX) >= MODE_P6 && (P->flags & MAX_SYNTAX) < MODE_P6 + (1<<EXEC_BITS))
+       * r[reg] (r[reg+1] is the new value stored back below). */
+      if (PN_SYNTAX(P) != MODE_P6
             && PN_IS_INT(PN_S(t,1)) && PN_INT(PN_S(t,1)) == 1) {
         PN name = PN_STR("p5inc");
         PN_ASM2(OP_MOVE, reg + 2, reg); /* the receiver */
@@ -930,7 +928,7 @@ void potion_source_asmb(Potion *P, struct PNProto * volatile f, struct PNLoop *l
 #ifdef P2
 	if (!t->a[2]) { // rhs ifexpr: missing block
           DBG_c("expr (msg if, (cond)), block => expr (msg if, (cond), block)\n");
-          if (P->flags & MODE_P2) {
+          if (PN_SYNTAX(P) == MODE_P2) {
             //TODO
             breg++;
             break;
@@ -965,7 +963,7 @@ void potion_source_asmb(Potion *P, struct PNProto * volatile f, struct PNLoop *l
 #ifdef P2
 	if (!t->a[2]) { // rhs ifexpr: missing block
           DBG_c("expr (msg elsif, (cond)), block => expr (msg elsif, (cond), block)\n");
-          if (P->flags & MODE_P2) {
+          if (PN_SYNTAX(P) == MODE_P2) {
             //TODO
             breg++;
             break;
@@ -1001,7 +999,7 @@ void potion_source_asmb(Potion *P, struct PNProto * volatile f, struct PNLoop *l
 #ifdef P2
 	if (!t->a[2]) { // rhs ifexpr: missing block
           DBG_c("expr (msg else), block => expr (msg else, block)\n");
-          if (P->flags & MODE_P2) {
+          if (PN_SYNTAX(P) == MODE_P2) {
             //TODO
             break;
           } else {
@@ -1103,7 +1101,7 @@ void potion_source_asmb(Potion *P, struct PNProto * volatile f, struct PNLoop *l
 #ifdef P2
           /* p5: the value of `while (CONSTANT) {..}` (the last statement of a sub) is the false constant; the body never
              ran, so the register held a stale value */
-          if (!((P->flags & MAX_SYNTAX) >= MODE_P6 && (P->flags & MAX_SYNTAX) < MODE_P6 + (1<<EXEC_BITS))) {
+          if (PN_SYNTAX(P) != MODE_P6) {
             PN c = PN_S(t,1);
             if (PN_IS_PTR(c) && PN_VTYPE(c) == PN_TSOURCE && PN_PART(c) == AST_LIST && PN_IS_TUPLE(PN_S(c,0)) && PN_TUPLE_LEN(PN_S(c,0)) == 1)
               c = PN_TUPLE_AT(PN_S(c,0), 0);
@@ -1134,7 +1132,7 @@ void potion_source_asmb(Potion *P, struct PNProto * volatile f, struct PNLoop *l
           PN_ASM1(OP_JMP, 0);
         }
 #ifdef P2
-        else if (P->flags & MODE_P2) {
+        else if (PN_SYNTAX(P) == MODE_P2) {
           /* perl resolves the label at run time against the dynamic loop stack: a
              `sub f { last TEST }` called from inside the TEST loop leaves it, and a
              bare `last` called from outside any loop dies. We cannot follow the call
@@ -1163,7 +1161,7 @@ void potion_source_asmb(Potion *P, struct PNProto * volatile f, struct PNLoop *l
           PN_ASM1(OP_JMP, 0);
         }
 #ifdef P2
-        else if (P->flags & MODE_P2) {
+        else if (PN_SYNTAX(P) == MODE_P2) {
           if (c_compile_depth == 1 && PN_IS_NIL(PN_S(t, 1))) {
             PN die = PN_AST2(MSG, PN_STR("die"),
                              PN_AST(LIST, PN_TUP(PN_AST_(VALUE, PN_STR("Can't \"next\" outside a loop block"))),
@@ -1185,7 +1183,7 @@ void potion_source_asmb(Potion *P, struct PNProto * volatile f, struct PNLoop *l
           PN_ASM1(OP_JMP, 0);
         }
 #ifdef P2
-        else if (P->flags & MODE_P2) {
+        else if (PN_SYNTAX(P) == MODE_P2) {
           /* a bare `redo` outside a loop: perl resolves it against the dynamic loop stack at run
              time, see the break case; at the top level it dies, anywhere else it is a no-op */
           if (c_compile_depth == 1 && PN_IS_NIL(PN_S(t, 1))) {
@@ -1875,9 +1873,7 @@ PN potion_run(Potion *P, PN code, int jit) {
   if (PN_PROTO(code)->cfunc)
     return potion_c_run(P, code, P->lobby, PN_NIL, 0, NULL);
 #ifndef POTION_JIT_TARGET
-  /* no warning: the callers pass `P->flags & EXEC_JIT`, which is also set by
-     MODE_P2 (0x11), so every p5 eval/BEGIN would print it; an explicit JIT
-     request is reported by front/p2.c */
+  /* no warning: an explicit JIT request is reported by front/p2.c, every p5 eval/BEGIN would print it */
   jit = 0;
 #endif
  if (jit) {
@@ -1899,7 +1895,7 @@ PN potion_eval(Potion *P, PN bytes) {
 #endif
   if (PN_TYPE(code) != PN_TSOURCE) return code;
   code = potion_send(code, PN_compile, PN_NIL, PN_NIL);
-  return potion_run(P, code, P->flags & EXEC_JIT);
+  return potion_run(P, code, PN_EXEC_MODE(P) == EXEC_JIT);
 }
 
 /* ---- AST tree matching, for pattern based optimizations of the parsed tree ----

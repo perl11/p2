@@ -697,28 +697,22 @@ typedef enum {
   MAX_EXEC = 5      ///< sanity-check (possible stack overwrites by callcc)
 } exec_mode_t;
 
-// we combine the exclusive enum 0-4 for exec, then the exclusive syntax modes 16-18,
-// and finally the inclusive debugging modes
+// P->flags: the exclusive exec enum 0-4 in the low EXEC_BITS bits, then the exclusive syntax
+// mode in the next 2 bits (a value, not bit flags), then the inclusive debugging flags.
+// Read them with PN_EXEC_MODE / PN_SYNTAX, set the syntax with PN_SET_SYNTAX.
 #define EXEC_BITS 4 ///< 0-4
 
 typedef enum {
-  MODE_STD    = 1<<EXEC_BITS,   ///< 0x10 16 plain potion syntax
-#ifdef P2
-  MODE_P2     = MODE_STD+1,     ///< 0x11 17 use p2 extensions
-  MODE_P6     = MODE_STD+2,     ///< 0x12 18 syntax p6. other via use syntax ""
-#endif
-  // room for registered syntax modules 18-63 (45 modules: p5, p6, sql, c, ...)
-  MAX_SYNTAX  = (1<<(EXEC_BITS+2))-1     ///< sanity-check
+  MODE_STD    = 1<<EXEC_BITS,   ///< 0x10 plain potion syntax (bin/potion leaves it 0)
+  MODE_P2     = 2<<EXEC_BITS,   ///< 0x20 p5 syntax with the p2 extensions (bin/p2, -E)
+  MODE_P6     = 3<<EXEC_BITS,   ///< 0x30 p6 syntax (-6, .p6/.raku, use v6)
+  MAX_SYNTAX  = (1<<(EXEC_BITS+2))-1     ///< 0x3f: the syntax and exec bits together
 } syntax_mode_t;
 
-/// the exec mode of P->flags. In p6 mode it is the offset from MODE_P6, whose value 0x12
-/// has the EXEC_DEBUG bit set: `P->flags & EXEC_DEBUG` is no test for -d.
-#ifdef P2
-#define PN_EXEC_MODE(P) ((((P)->flags & MAX_SYNTAX) >= MODE_P6 && ((P)->flags & MAX_SYNTAX) < MODE_P6 + (1<<EXEC_BITS)) \
-                         ? (int)(((P)->flags & MAX_SYNTAX) - MODE_P6) : (int)((P)->flags & ((1<<EXEC_BITS)-1)))
-#else
+#define PN_SYNTAX_BITS  (3<<EXEC_BITS)
+#define PN_SYNTAX(P)    ((int)((P)->flags & PN_SYNTAX_BITS))
+#define PN_SET_SYNTAX(P, m) ((P)->flags = (Potion_Flags)(((P)->flags & ~PN_SYNTAX_BITS) | (m)))
 #define PN_EXEC_MODE(P) ((int)((P)->flags & ((1<<EXEC_BITS)-1)))
-#endif
 #define PN_DEBUGGING(P) (PN_EXEC_MODE(P) == EXEC_DEBUG)
 
 typedef enum {

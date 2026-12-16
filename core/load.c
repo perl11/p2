@@ -236,7 +236,7 @@ static PN p6_load(Potion *P, const char *filename) {
   PN_STR_PTR(buf)[stats.st_size] = '\0';
 
   /* set p6 mode */
-  P->flags = (P->flags & ~0xff) | MODE_P6;
+  PN_SET_SYNTAX(P, MODE_P6);
 
 
   /* load p6 runtime library (once) */
@@ -254,7 +254,7 @@ static PN p6_load(Potion *P, const char *filename) {
   PN code = potion_syntax_parse(P, "p6", buf, filename);
   if (code && PN_TYPE(code) != PN_TERROR) {
     code = potion_send(code, PN_compile, potion_str(P, filename), PN_NIL);
-    return potion_run(P, code, P->flags & EXEC_JIT);
+    return potion_run(P, code, PN_EXEC_MODE(P) == EXEC_JIT);
   }
   return PN_NIL;
 }

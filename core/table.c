@@ -331,8 +331,7 @@ PN potion_tuple_append(Potion *P, PN cl, PN self, PN value) {
 PN potion_tuple_push_skipnil(Potion *P, PN tuple, PN value) {
 #ifdef P2
   if ((PN)value == PN_NIL
-      && (P->flags & MAX_SYNTAX) >= MODE_P6
-      && (P->flags & MAX_SYNTAX) < MODE_P6 + (1<<EXEC_BITS)) return tuple;
+      && PN_SYNTAX(P) == MODE_P6) return tuple;
 #endif
   return potion_tuple_push(P, tuple, value);
 }

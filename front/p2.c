@@ -194,23 +194,11 @@ static int pn_buf_is_bare_use_p6(PN buf) {
 static int p2_cmd_failed;
 
 static PN p2_cmd_exec(Potion *P, PN buf, char *filename, char *compile) {
-  /* NOTE: the low byte of P->flags packs BOTH the mode+exec value
-   * (0x00-0x3f, see MAX_SYNTAX) AND, in its upper bits, DEBUG_INSPECT
-   * (0x40) / DEBUG_VERBOSE (0x80) -- using an 0xff mask here (as this
-   * used to) reads/clobbers those debug bits too: '-6 --inspect'
-   * silently lost --inspect's effect because this 'replace mode+exec'
-   * line cleared the WHOLE byte including DEBUG_INSPECT. Use 0x3f
-   * (MAX_SYNTAX), not 0xff, for all mode+exec read/clear masks below. */
-  if (!((P->flags & MAX_SYNTAX) >= MODE_P6 && (P->flags & MAX_SYNTAX) < MODE_P6 + (1<<EXEC_BITS))
-      && pn_buf_is_bare_use_p6(buf)) {
-    P->flags = (P->flags & ~MAX_SYNTAX) | (MODE_P6 + (P->flags & ((1<<EXEC_BITS)-1)));
-  }
+  if (PN_SYNTAX(P) != MODE_P6 && pn_buf_is_bare_use_p6(buf))
+    PN_SET_SYNTAX(P, MODE_P6);
   PN code = p2_source_load(P, PN_NIL, buf);
   if (PN_IS_PROTO(code)) {
-  } else if ((P->flags & 0x30) == (MODE_P6 & 0x30) &&
-             (P->flags & MAX_SYNTAX) >= MODE_P6 &&
-             (P->flags & MAX_SYNTAX) < MODE_P6 + (1<<EXEC_BITS) &&
-             (PN_IS_STR(buf) || PN_TYPE(buf) == PN_TBYTES)) {
+  } else if (PN_SYNTAX(P) == MODE_P6 && (PN_IS_STR(buf) || PN_TYPE(buf) == PN_TBYTES)) {
     /* p6 mode: parse with Syntax.p6 (no use p6 {} wrapping) */
     /* load libp6 (once) */
     { static int libp6_loaded = 0;
@@ -256,10 +244,7 @@ static PN p2_cmd_exec(Potion *P, PN buf, char *filename, char *compile) {
    * anything: DBG_Pvi() was defined but never called (see front/
    * potion.c for the reference implementation this was supposed to
    * mirror). */
-  int in_p6_mode = (P->flags & MAX_SYNTAX) >= MODE_P6 && (P->flags & MAX_SYNTAX) < MODE_P6 + (1<<EXEC_BITS);
-  exec_mode_t exec = in_p6_mode
-    ? (exec_mode_t)((P->flags & MAX_SYNTAX) - MODE_P6)
-    : (exec_mode_t)(P->flags & ((1<<EXEC_BITS)-1));
+  exec_mode_t exec = (exec_mode_t)PN_EXEC_MODE(P);
   if (exec == EXEC_VM || exec == EXEC_DEBUG) {
     code = potion_vm(P, code, P->lobby, PN_NIL, 0, NULL);
     DBG_Pvi(code);
@@ -275,7 +260,7 @@ static PN p2_cmd_exec(Potion *P, PN buf, char *filename, char *compile) {
     fprintf(stderr, "** p2 built without JIT support\n");
 #endif
   }
-  else if (exec == EXEC_CHECK && !in_p6_mode) { /* perl -c: the program is its CHECK blocks only (syn/syntax-p5.y p5_end_append_all) */
+  else if (exec == EXEC_CHECK && PN_SYNTAX(P) != MODE_P6) { /* perl -c: the program is its CHECK blocks only (syn/syntax-p5.y p5_end_append_all) */
     potion_vm(P, code, P->lobby, PN_NIL, 0, NULL);
     fflush(stdout);
     fprintf(stderr, "%s syntax OK\n", filename ? filename : "-");
@@ -320,10 +305,7 @@ static int p2_cmd_compile(Potion *P, char *filename, char *compile) {
      * to the p6/pvip parser regardless of content). */
     const char *ext = strrchr(filename, '.');
     if (ext && (strcmp(ext, ".p6") == 0 || strcmp(ext, ".raku") == 0)) {
-      /* keep the exec mode: forcing the JIT fails on a build without one */
-      int in_p6 = (P->flags & MAX_SYNTAX) >= MODE_P6 && (P->flags & MAX_SYNTAX) < MODE_P6 + (1<<EXEC_BITS);
-      int ex = in_p6 ? (int)((P->flags & MAX_SYNTAX) - MODE_P6) : (int)(P->flags & ((1<<EXEC_BITS)-1));
-      P->flags = (P->flags & ~MAX_SYNTAX) | (MODE_P6 + ex);
+      PN_SET_SYNTAX(P, MODE_P6); /* keeps the exec mode: forcing the JIT fails on a build without one */
     }
 
     code = p2_cmd_exec(P, buf, filename, compile);
@@ -397,8 +379,7 @@ static int p2_cmd_compile(Potion *P, char *filename, char *compile) {
       if (!strcmp(backend, "bc"))
         printf("** run it with: p2 %s\n", plcpath);
       else if (!strcmp(backend, "c")) {
-        int in_p6 = (P->flags & MAX_SYNTAX) >= MODE_P6
-                 && (P->flags & MAX_SYNTAX) < MODE_P6 + (1<<EXEC_BITS);
+        int in_p6 = PN_SYNTAX(P) == MODE_P6;
         char libs[600];
 #ifdef _WIN32 /* a -lp2 finds the static libp2.a before the dll: link the dlls by path, PATH finds them */
         snprintf(libs, sizeof libs, "lib/p2/libp5.dll %s lib/libp2.dll -lm", in_p6 ? "lib/p2/libp6.dll" : "");
@@ -674,7 +655,7 @@ int main(int argc, char *argv[]) {
       if (argv[i][1] == '6') { // extend later to -6:something?
         if (strlen(argv[i]) == 2) {
           potion_define_global(P, potion_str(P, "$0"), potion_str(P, "-6"));
-          P->flags = (P->flags & ~MAX_SYNTAX) + MODE_P6;
+          PN_SET_SYNTAX(P, MODE_P6);
           continue;
         }
       }
@@ -697,7 +678,7 @@ int main(int argc, char *argv[]) {
               free(j);
             } else buf = potion_str(P, arg);
           }
-          if (big) P->flags = (P->flags & ~MAX_SYNTAX) + MODE_P2;
+          if (big) PN_SET_SYNTAX(P, MODE_P2);
         }
         if (!bad) continue;
         fprintf(stderr, "** Unrecognized option: %s\n", argv[i]);
@@ -707,18 +688,9 @@ int main(int argc, char *argv[]) {
       break;
     }
   }
-  /* OR the exec mode into the low bits, never ADD: MODE_P2 (0x11) has bit 0
-   * (EXEC_JIT) set, so `+= exec` with the default JIT carried into the mode
-   * bits (0x11+1 = 0x12 = MODE_P6) and every `p2 -E CODE` program was
-   * silently re-parsed as p6 (no output, `while (<>)` hung, parse errors
-   * from the wrong grammar). p6 keeps its MODE_P6+exec
-   * range encoding (checked as >= MODE_P6 && < MODE_P6+16), so it is added. */
-  if ((P->flags & MAX_SYNTAX) >= MODE_P6 && (P->flags & MAX_SYNTAX) < MODE_P6 + (1<<EXEC_BITS))
-    P->flags = (P->flags & ~MAX_SYNTAX) | (MODE_P6 + (exec & 0x7)); /* MODE_P6 (0x12) has bit 1 set: masking it away turned -6 into MODE_P2 */
-  else
-    P->flags = (P->flags & ~0x7) | (exec & 0x7);
+  P->flags = (Potion_Flags)((P->flags & ~((1<<EXEC_BITS)-1)) | exec);
 
-  potion_define_global(P, potion_str(P, "$P2::mode"), PN_NUM((P->flags & 0xff))); // first flags word: p5,p2,p6
+  potion_define_global(P, potion_str(P, "$P2::mode"), PN_NUM(PN_SYNTAX(P))); // MODE_P2 (p5) or MODE_P6
   potion_define_global(P, potion_str(P, "$P2::execmode"), PN_NUM(exec)); // exec_jit, exec_vm
   potion_define_global(P, potion_str(P, "$P2::verbose"),  PN_NUM((P->flags & ~0xff) >> 8)); // second flags word
   {

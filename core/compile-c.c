@@ -362,7 +362,7 @@ PN potion_source_emitc(Potion *P, PN cl, PN self, PN options) {
   OUT("\n#ifndef POTION_MODULE_NAME\n#define POTION_MODULE_NAME %s%s\n#endif\n#define PN_C_CAT_(a,b) a##b\n#define PN_C_CAT(a,b) PN_C_CAT_(a,b)\n",!len || isdigit((unsigned char)module[0])?"_":"",module);
   free(module);
 #ifdef P2
-  int p6 = (P->flags & MAX_SYNTAX) >= MODE_P6 && (P->flags & MAX_SYNTAX) < MODE_P6 + (1<<EXEC_BITS);
+  int p6 = PN_SYNTAX(P) == MODE_P6;
   OUT("static void init_runtime(Potion *P) {\n  PN p5 = potion_bind(P, P->lobby, PN_STR(\"p5args\"));\n  if (!PN_IS_CLOSURE(p5)) PN_C_INIT_RT(P, \"libp5\", Potion_Init_libp5);\n");
   if (p6)
     OUT("  PN p6 = potion_bind(P, P->lobby, PN_STR(\"p6_pi\"));\n  if (!PN_IS_CLOSURE(p6)) PN_C_INIT_RT(P, \"libp6\", Potion_Init_libp6);\n");
@@ -380,7 +380,7 @@ PN potion_source_emitc(Potion *P, PN cl, PN self, PN options) {
   OUT("  Potion *P = potion_create(sp);\n");
 #ifdef P2
   OUT("  init_runtime(P);\n");
-  if (p6) OUT("  P->flags = (Potion_Flags)MODE_P6;\n");
+  if (p6) OUT("  PN_SET_SYNTAX(P, MODE_P6);\n");
 #endif
   OUT("  PN av = PN_TUP0();\n  for (int i = %d; i < argc; i++) { PN s = potion_str(P, argv[i]); av = PN_PUSH(av, s); }\n", 
 #ifdef P2
@@ -426,7 +426,7 @@ PN potion_source_emitexe(Potion *P, PN cl, PN self, PN options) {
   CEmitter e0 = { P, potion_bytes(P, 0), 0, 0 }, *e = &e0;
   const char *rt = "potion";
 #ifdef P2
-  int p6 = (P->flags & MAX_SYNTAX) >= MODE_P6 && (P->flags & MAX_SYNTAX) < MODE_P6 + (1<<EXEC_BITS);
+  int p6 = PN_SYNTAX(P) == MODE_P6;
   rt = p6 ? "p6" : "p5";
 #endif
   OUT("/*runtime:%s*/\n", rt);
@@ -448,7 +448,7 @@ PN potion_source_emitexe(Potion *P, PN cl, PN self, PN options) {
   OUT("  Potion *P = potion_create(sp);\n");
 #ifdef P2
   OUT("  init_runtime(P);\n");
-  if (p6) OUT("  P->flags = (Potion_Flags)MODE_P6;\n");
+  if (p6) OUT("  PN_SET_SYNTAX(P, MODE_P6);\n");
 #endif
   OUT("  PN av = PN_TUP0();\n  for (int i = %d; i < argc; i++) { PN s = potion_str(P, argv[i]); av = PN_PUSH(av, s); }\n  potion_define_global(P, potion_str(P, \"%s\"), av);\n",
 #ifdef P2

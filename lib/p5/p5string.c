@@ -1236,7 +1236,7 @@ static void p5_rx_error(Potion *P, const char *msg, PN pattern, size_t off) {
   char pat[1024], pm[256];
   const char *pmsg = msg;
   size_t n, i;
-  if ((P->flags & MAX_SYNTAX) >= (MODE_STD + 2) && (P->flags & MAX_SYNTAX) < (MODE_STD + 2) + (1<<EXEC_BITS)) return; /* p6: the error object */
+  if (PN_SYNTAX(P) == MODE_P6) return; /* p6: the error object */
   if (P->parse_roots) return; /* a constant pattern checked by the parser: the match at run time dies */
   if (!p5_in_eval()) return; /* outside of an eval a translation gap of p2 must not end the program: the error object */
   n = PN_IS_STR(pattern) ? PN_STR_LEN(pattern) : 0;
