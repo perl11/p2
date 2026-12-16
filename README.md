@@ -54,6 +54,24 @@ Its exciting points for perl folks are:
 - Signatures, fast mop, types, native threads, call-replacing
   macros for perl5.
 
+- SQL is a syntax of its own: `p2 --sql` (or a `.sql` script) runs it like
+  the sqlite3 shell, and perl code embeds it with `use sql { .. }`. The
+  compiler binds perl variables (lexicals, closure upvalues, globals) as
+  SQL parameters, so there is no quoting and no injection; a query returns
+  an iterator, anything else the number of changed rows.
+
+  ```perl
+  my $min = 2;
+  my $q = use sql { SELECT id, name FROM t WHERE id >= $min ORDER BY id };
+  my $it = $q->();
+  while (my $r = $it->next) { print join("|", @$r), "\n" }
+  ```
+
+  It runs on sqlite3, or on p2's own B-tree engine (an append-only `.db`
+  log plus a `.idx` file of B-tree pages) when sqlite3 is not there; for
+  many small statements that one beats sqlite (20000 inserts: 0.96s vs
+  1.67s, neither syncing to disk). See `doc/p2-extensions.md`.
+
 - No worries about pseudo-scientific discussions, project management,
   performance bugs and feature deadlocks. Leaving the slack behind.
 
