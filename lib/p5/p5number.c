@@ -302,7 +302,51 @@ static PN p5_join_items(Potion *P, PN cl, PN self) {
   free(buf);
   return r;
 }
+/* is X an object whose class overloads OP */
+static PN p5_ovl_of(Potion *P, PN x, const char *op) {
+  if (!PN_IS_PTR(x) || PN_IS_STR(x) || PN_IS_NUM(x)) return PN_NIL;
+  return p5_overload_find(P, x, op);
+}
+/* a . b . c: (a, b, c).p5concat is p5join, unless an item overloads '.': then pairwise from the left,
+   a code of the left operand (acc, x, 0), else of the right one (x, acc, 1) */
+static PN p5_concat(Potion *P, PN cl, PN self) {
+  PN_SIZE i, n;
+  PN acc;
+  if (!PN_IS_TUPLE(self)) return p5_join_items(P, cl, self);
+  n = PN_TUPLE_LEN(self);
+  for (i = 0; i < n && p5_ovl_of(P, PN_TUPLE_AT(self, i), ".") == PN_NIL; i++) ;
+  if (i == n) return p5_join_items(P, cl, self);
+  acc = PN_TUPLE_AT(self, 0);
+  for (i = 1; i < n; i++) {
+    PN x = PN_TUPLE_AT(self, i), m;
+    if ((m = p5_ovl_of(P, acc, ".")) != PN_NIL)
+      acc = potion_send(m, PN_STR("p5callv"), PN_PUSH(PN_PUSH(PN_TUP(acc), x), PN_STR0));
+    else if ((m = p5_ovl_of(P, x, ".")) != PN_NIL)
+      acc = potion_send(m, PN_STR("p5callv"), PN_PUSH(PN_PUSH(PN_TUP(x), acc), PN_NUM(1)));
+    else
+      acc = p5_join_items(P, cl, PN_PUSH(PN_TUP(acc), x));
+  }
+  return n == 1 ? p5_join_items(P, cl, self) : acc;
+}
 
+/* A <=> B: an overloaded <=> of the left object, else of the right one (swapped); else the numbers: -1, 0, 1,
+   undef when one is NaN */
+static PN p5_numify(Potion *P, PN n);
+static PN p5_ncmp(Potion *P, PN cl, PN self, PN a, PN b) {
+  PN m;
+  double x, y;
+  if ((m = p5_ovl_of(P, a, "<=>")) != PN_NIL) return potion_send(m, PN_STR("p5callv"), PN_PUSH(PN_PUSH(PN_TUP(a), b), PN_STR0));
+  if ((m = p5_ovl_of(P, b, "<=>")) != PN_NIL) return potion_send(m, PN_STR("p5callv"), PN_PUSH(PN_PUSH(PN_TUP(b), a), PN_NUM(1)));
+  if (PN_IS_INT(a) && PN_IS_INT(b)) return PN_NUM(PN_INT(a) < PN_INT(b) ? -1 : PN_INT(a) > PN_INT(b));
+  a = p5_numify(P, p5_objnum(P, a)); b = p5_numify(P, p5_objnum(P, b));
+  if ((PN_IS_INT(a) || PN_IS_BIG(a)) && (PN_IS_INT(b) || PN_IS_BIG(b))) {
+    if (PN_IS_INT(a) && PN_IS_INT(b)) return PN_NUM(PN_INT(a) < PN_INT(b) ? -1 : PN_INT(a) > PN_INT(b));
+    return PN_NUM(potion_big_cmp(a, b));
+  }
+  x = p5_nv(a); y = p5_nv(b);
+  if (isnan(x) || isnan(y)) return PN_NIL;
+  return PN_NUM(x < y ? -1 : x > y);
+}
 /* a string/undef/bool receiver in numeric context: parse its numeric prefix */
 static PN p5_numify(Potion *P, PN n) {
   if (PN_IS_INT(n)) return n;
@@ -359,6 +403,8 @@ static int p5_looks_num(const char *s) { /* perl's looks_like_number, roughly */
   return *e == 0;
 }
 static PN p5_neg(Potion *P, PN cl, PN self, PN v) {
+  PN m = p5_ovl_of(P, v, "neg"); /* -$obj: its overloaded neg, else 0 - $obj (a '-' overload swapped) */
+  if (m != PN_NIL) return potion_send(m, PN_STR("p5callv"), PN_PUSH(PN_PUSH(PN_TUP(v), PN_NIL), PN_STR0));
   if (PN_IS_STR(v) && PN_STR_LEN(v) > 0) {
     const char *s = PN_STR_PTR(v);
     long n = PN_STR_LEN(v);
@@ -597,7 +643,10 @@ static PN p5_int(Potion *P, PN cl, PN self) {
 }
 /* abs: -2**62 and bigints may need a bigint result */
 static PN p5_abs(Potion *P, PN cl, PN self) {
-  PN n = p5_rnum(P, self);
+  PN n, m = p5_ovl_of(P, self, "abs"); /* abs($obj): its overloaded abs, else the abs of its number */
+  if (m != PN_NIL) return potion_send(m, PN_STR("p5callv"), PN_PUSH(PN_PUSH(PN_TUP(self), PN_NIL), PN_STR0));
+  if (p5_ovl_of(P, self, "0+") != PN_NIL || p5_ovl_of(P, self, "\"\"") != PN_NIL) self = p5_objnum(P, self);
+  n = p5_rnum(P, self);
   if (PN_IS_INT(n)) return PN_INT(n) < 0 ? potion_big_neg(P, n) : n;
   if (PN_IS_BIG(n)) return PN_DBL(n) < 0 ? potion_big_neg(P, n) : n;
   return potion_double(P, fabs(PN_DBL(n)));
@@ -820,6 +869,7 @@ void p5_number_init(Potion *P) {
   potion_method(P->lobby, "p5gmtimel", p5_gmtimel, "t=o");
   potion_method(P->lobby, "p5numeq", p5_numeq, "a=o,b=o");
   potion_method(P->lobby, "atan2", p5_atan2, "y=o,x=o");
+  potion_method(P->lobby, "p5ncmp", p5_ncmp, "a=o,b=o");
   {
     PN rv[7] = { PN_VTABLE(PN_TNUMBER), PN_VTABLE(PN_TINTEGER), PN_VTABLE(PN_TDOUBLE),
                  PN_VTABLE(PN_TSTRING), PN_VTABLE(PN_TNIL), PN_VTABLE(PN_TBOOLEAN), PN_VTABLE(PN_TBIGINT) };
@@ -856,6 +906,9 @@ void p5_number_init(Potion *P) {
   potion_method(P->lobby, "p5hhsnap", p5_hh_snap, 0);
   potion_define_global(P, PN_STR("%^H"), potion_send(PN_TUP0(), PN_STR("table")));
   potion_method(PN_VTABLE(PN_TTUPLE), "p5join", p5_join_items, 0);
+  potion_method(PN_VTABLE(PN_TTUPLE), "p5concat", p5_concat, 0);
+  potion_method(PN_VTABLE(PN_TTABLE), "abs", p5_abs, 0); /* abs($obj): use overload */
+  potion_method(PN_VTABLE(PN_TTUPLE), "abs", p5_abs, 0);
   potion_method(PN_VTABLE(PN_TTABLE), "p5join", p5_join_items, 0);
   potion_method(PN_VTABLE(PN_TSTRING), "p5join", p5_join_items, 0); /* print reverse("abc"): one item */
   { /* chr "-1" / chr undef: the numeric value of the string */

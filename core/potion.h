@@ -786,6 +786,8 @@ struct Potion_State {
   struct PNFinalizer *fins;   ///< weak: the objects with native resources, see potion_gc_finalizer
   int nfins, fins_cap;
   int p5args;              ///< a p5 sub reads \@_: jit call sites pad the arguments with PN_P5NOARG
+  PN (*numcmp_hook)(Potion *P, PN a, PN b, const char *op, int *handled);
+                           ///< p5: < <= > >= with an object operand (use overload), NULL: numeric
 };
 
 ///

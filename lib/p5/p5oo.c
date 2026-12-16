@@ -1008,6 +1008,28 @@ PN p5_ovl_numeq(Potion *P, PN a, PN b, int *handled) {
   return PN_NIL;
 }
 static PN p5_str_m(Potion *P, PN cl, PN self) { return p5_tostr(P, self); }
+static int p5_is_obj(PN x) { return PN_IS_PTR(x) && !PN_IS_STR(x) && !PN_IS_NUM(x); }
+/* A < B, <=, >, >= with an object operand (core/vm.c numcmp_hook): the overloaded operator of the left object, else
+   of the right one called swapped, else their <=> compared with 0; no overloading: the VM's numeric compare */
+static PN p5_numcmp_hook(Potion *P, PN a, PN b, const char *op, int *handled) {
+  PN m = PN_NIL, obj = a, other = b, sw = PN_STR0, r;
+  long c;
+  int k;
+  for (k = 0; k < 2 && m == PN_NIL; k++) {
+    obj = k ? b : a; other = k ? a : b; sw = k ? PN_NUM(1) : PN_STR0;
+    if (p5_is_obj(obj)) m = p5_overload_find(P, obj, op);
+  }
+  if (m != PN_NIL) { *handled = 1; return PN_BOOL(PN_TEST(p5_invoke(P, m, obj, PN_PUSH(PN_PUSH(PN_TUP0(), other), sw)))); }
+  for (k = 0; k < 2 && m == PN_NIL; k++) {
+    obj = k ? b : a; other = k ? a : b; sw = k ? PN_NUM(1) : PN_STR0;
+    if (p5_is_obj(obj)) m = p5_overload_find(P, obj, "<=>");
+  }
+  if (m == PN_NIL) return PN_NIL;
+  r = p5_invoke(P, m, obj, PN_PUSH(PN_PUSH(PN_TUP0(), other), sw)); /* the code orders (a, b): it gets the swap flag */
+  c = PN_IS_INT(r) ? PN_INT(r) : PN_IS_NUM(r) ? (PN_DBL(r) < 0 ? -1 : PN_DBL(r) > 0) : 0;
+  *handled = 1;
+  return PN_BOOL(op[0] == '<' ? (op[1] == '=' ? c <= 0 : c < 0) : (op[1] == '=' ? c >= 0 : c > 0));
+}
 
 /* ---- the Exporter: `use MODULE LIST` imports into the package of the use statement ----
  * p5import(MODULE, TARGET, \@MODULE::EXPORT, \@MODULE::EXPORT_OK, \%MODULE::EXPORT_TAGS, [LIST]) is
@@ -1111,6 +1133,7 @@ void p5_oo_init(Potion *P) {
   p5_ovl = potion_table_empty(P); potion_gc_root(P, &p5_ovl);
   potion_method(P->lobby, "p5overload", p5_overload, "pkg=o,list=o");
   potion_method(P->lobby, "p5str", p5_str_m, 0);
+  P->numcmp_hook = p5_numcmp_hook;
   { PN vts[2] = { PN_VTABLE(PN_TTABLE), PN_VTABLE(PN_TTUPLE) }; int i;
     for (i = 0; i < 2; i++) {
       potion_method(vts[i], "+", p5_ovl_add, "other=o");

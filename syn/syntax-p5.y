@@ -3621,7 +3621,7 @@ static int p5_is_callish(PN e) {
 /* \EXPR of a value that is no variable: a string/number constant, a sub call, do { } or a string builtin.
  * Such a reference points to a copy (perl: \"x" / \f() are SCALAR or REF refs to a temporary) */
 static int p5_is_rvalue(PN e) {
-  static const char *const fns[] = { "p5do", "uc", "lc", "ucfirst", "lcfirst", "join", "p5sprintf", "sprintf", "p5substr", "substr", "p5join", "select",
+  static const char *const fns[] = { "p5do", "uc", "lc", "ucfirst", "lcfirst", "join", "p5sprintf", "sprintf", "p5substr", "substr", "p5join", "p5concat", "select",
                                      "p5subref", "p5alen", "length", 0 };   /* \\&f: a REF to the code; \\scalar @a */
   PN n = e;
   int i;
@@ -3842,7 +3842,7 @@ static PN p5_fix_assign(Potion *P, long lineno, PN line, PN n) {
       if (PN_IS_PTR(lm) && PN_VTYPE(lm) == PN_TSOURCE && PN_PART(lm) == AST_MSG && PN_IS_STR(PN_S(lm, 0)) && !strcmp(PN_STR_PTR(PN_S(lm, 0)), "at")) konst = 1;
     }
     { /* @a = s///r / uc($x) / join(..): a string function's value is one element */
-      static const char *const sfns[] = { "p5subst", "p5substf", "uc", "lc", "ucfirst", "lcfirst", "join", "p5join", "sprintf", "p5sprintf", "substr", "p5substr", 0 };
+      static const char *const sfns[] = { "p5subst", "p5substf", "uc", "lc", "ucfirst", "lcfirst", "join", "p5join", "p5concat", "sprintf", "p5sprintf", "substr", "p5substr", 0 };
       PN lm = r;
       int k;
       if (PN_IS_PTR(r) && PN_VTYPE(r) == PN_TSOURCE && PN_PART(r) == AST_EXPR && PN_IS_TUPLE(PN_S(r, 0)) && PN_TUPLE_LEN(PN_S(r, 0)) >= 1)
@@ -8746,18 +8746,17 @@ static PN p5_listctx(Potion *P, PN item) {
 }
 
 
-/* a . b: string concatenation is (a, b, ...).p5join, one flat node per chain
+/* a . b: string concatenation is (a, b, ...).p5concat (p5join plus the overloaded '.'), one flat node per chain
  * (nested calls would exhaust the registers); '+' is always numeric in p5 */
-static PN p5_pat_cat;
+/* a concatenation chain: EXPR[ LIST, MSG p5concat ] */
 static int p5_is_cat(Potion *P, PN n) {
-  PN caps[PN_AST_CAPS];
-  if (!p5_pat_cat) { /* EXPR[ ?_, MSG p5join ] */
-    p5_pat_cat = potion_source(P, AST_EXPR, PN_PUSH(PN_PUSH(PN_TUP0(), potion_ast_wild(P, -1)),
-      potion_source(P, AST_MSG, PN_STR("p5join"), potion_ast_wild(P, -1), potion_ast_wild(P, -1), 0, PN_NIL)),
-      PN_NIL, PN_NIL, 0, PN_NIL);
-    potion_gc_root(P, &p5_pat_cat);
-  }
-  return potion_ast_match(P, p5_pat_cat, n, caps, 0);
+  PN t, m;
+  (void)P;
+  if (!PN_IS_PTR(n) || PN_VTYPE(n) != PN_TSOURCE || PN_PART(n) != AST_EXPR || !PN_IS_TUPLE(PN_S(n, 0)) || PN_TUPLE_LEN(PN_S(n, 0)) != 2) return 0;
+  t = PN_S(n, 0); m = PN_TUPLE_AT(t, 1);
+  if (!PN_IS_PTR(PN_TUPLE_AT(t, 0)) || PN_VTYPE(PN_TUPLE_AT(t, 0)) != PN_TSOURCE || PN_PART(PN_TUPLE_AT(t, 0)) != AST_LIST) return 0;
+  return PN_IS_PTR(m) && PN_VTYPE(m) == PN_TSOURCE && PN_PART(m) == AST_MSG && PN_IS_STR(PN_S(m, 0)) && PN_SRC(m)->a[1] == PN_NIL &&
+         !strcmp(PN_STR_PTR(PN_S(m, 0)), "p5concat");
 }
 static PN p5_cat_item(Potion *P, long lineno, PN line, PN a) {
   a = p5_unparen(P, a); /* "f" . ($x || ""): a parenthesized single item is not a list */
@@ -8865,6 +8864,7 @@ static PN p5_stash_slice(Potion *P, long lineno, PN line, PN pkg, PN keys, PN va
                vals == PN_NIL ? potion_source(P, AST_VALUE, PN_NIL, PN_NIL, PN_NIL, lineno, line) : potion_source(P, AST_EXPR, PN_TUP(vals), PN_NIL, PN_NIL, lineno, line)),
              PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
 }
+/* a . b, and the pieces of an interpolated string ("$o" uses an overloaded '.' too, as perl 5.44 does) */
 static PN p5_cat2(Potion *P, long lineno, PN line, PN a, PN b) {
   b = p5_cat_item(P, lineno, line, b);
   if (p5_is_cat(P, a)) { /* extend the chain */
@@ -8875,7 +8875,7 @@ static PN p5_cat2(Potion *P, long lineno, PN line, PN a, PN b) {
   a = p5_cat_item(P, lineno, line, a);
   return potion_source(P, AST_EXPR,
            PN_PUSH(PN_TUP(potion_source(P, AST_LIST, PN_PUSH(PN_TUP(a), b), PN_NIL, PN_NIL, lineno, line)),
-                   potion_source(P, AST_MSG, PN_STR("p5join"), PN_NIL, PN_NIL, lineno, line)),
+                   potion_source(P, AST_MSG, PN_STR("p5concat"), PN_NIL, PN_NIL, lineno, line)),
            PN_NIL, PN_NIL, lineno, line);
 }
 
@@ -10553,7 +10553,7 @@ sets = v:vecasg { $$ = v }
        { p5_top_scalar(e); $$ = p5_fix_assign(P, G->lineno, P->line, e) }
 
 eqterm = c:cmps
-      ( numcmp x:cmps       { c = P5N(c); x = P5N(x); c = PN_OP(AST_CMP, PN_OP(AST_PLUS, c, PN_AST(VALUE, PN_ZERO)), PN_OP(AST_PLUS, x, PN_AST(VALUE, PN_ZERO))) } # numify strings
+      ( numcmp x:cmps       { c = p5_bitop(P, G->lineno, P->line, "p5ncmp", P5N(c), P5N(x)) } # numify strings, use overload '<=>' 
       | strcmpop x:cmps     { c = p5_unparen(P, c); x = p5_unparen(P, x); c = PN_OP(AST_CMP, p5_strval(P, G->lineno, P->line, c), p5_strval(P, G->lineno, P->line, x)) }
       | numeq x:cmps        { c = p5_opmacro(P, G->lineno, P->line, "==", c, x, p5_numeq(P, G->lineno, P->line, P5N(c), P5N(x))) }
       | streq x:cmps        { c = P5N(c); x = P5N(x); c = PN_OP(AST_EQ, p5_strval(P, G->lineno, P->line, c),

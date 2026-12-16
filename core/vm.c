@@ -627,10 +627,20 @@ static int potion_vm_bigcmp(PN a, PN b, int *c) {
   if (PN_IS_NUM(a) && PN_IS_NUM(b)) { double x = PN_DBL(a), y = PN_DBL(b); *c = x < y ? -1 : x > y; return 1; }
   return 0;
 }
+#ifdef P2 /* an object operand: its overloaded operator (lib/p5, use overload) */
+#define POTION_VM_OVLCMP(cmp)					\
+  if (P->numcmp_hook && ((PN_IS_PTR(a) && !PN_IS_STR(a) && !PN_IS_NUM(a)) || (PN_IS_PTR(b) && !PN_IS_STR(b) && !PN_IS_NUM(b)))) { \
+    int h = 0; PN r = P->numcmp_hook(P, a, b, #cmp, &h);	\
+    if (h) return r;						\
+  }
+#else
+#define POTION_VM_OVLCMP(cmp)
+#endif
 #define POTION_VM_NUMCMP_FN(name, cmp)				\
 PN potion_vm_##name(Potion *P, PN a, PN b) {			\
   double x, y;							\
   int bigc;							\
+  POTION_VM_OVLCMP(cmp)						\
   if (potion_vm_bigcmp(a, b, &bigc)) return PN_BOOL(bigc cmp 0);	\
   if (!potion_vm_numval(a, &x)) PN_CHECK_NUM(a);		\
   if (!potion_vm_numval(b, &y)) PN_CHECK_NUM(b);		\
