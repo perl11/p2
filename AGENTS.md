@@ -1552,15 +1552,8 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   N inserts with a random `name`). Not I/O: strace shows 2.7 syscalls per row (write + lseek), linear. Profile the
   in-memory insert path (page split, index insert with duplicate keys, the row copy) in `syn/sqlbt.c`.
 
-- **OPEN p5 bugs found by the doc audit** (each verified with `./bin/p2 -e`, the docs now say "not working"):
-  slurpy signature parameters (`sub f($a, @r) { scalar @r }; f(1,2,3)` prints nothing, `%o` the same); `elsif`/`else`
-  as a value (`my $t = if (0) {1} elsif (1) {2} else {3}` and `if (0) {"x"} else {"y"}` give the lobby object
-  "P2"; a true condition works); a paren-less `if $c { .. }` prints nothing and does not fail; `my const str $s =
-  "string"` / `my const int @a = (0..9)` leave the variable empty; a user `:infix` word macro next to a builtin
-  operator (`1 + 2 comet 3`) returns "P2"; types in p5 signatures (`sub f(Int $a)`, `int`) give "Invalid
-  signature type" (`potion_class_find` compares name pointers, core/objmodel.c); p6 junctions (`1|2`, `any`,
-  `all`) and `minmax` (only the minimum); `use p6; .. no p6;` segfaults (rc=139); after `fork` + `waitpid` the
-  parent's `print` never appeared (not investigated).
+- **OPEN p6 gaps found by the doc audit**: junctions (`1|2`, `any`, `all`) and `minmax` (only the minimum).
+  `use p6; .. no p6;` in a p6 file: `no p6` does not switch back to p5 (it is no statement at all).
 
 ## Process notes for whoever continues this
 

@@ -432,7 +432,7 @@ PN potion_tuple_slice(Potion *P, PN cl, PN self, PN start, PN end) {
     l = e - i;
     if (l < 0) { i = e; l = labs(l) + 1; }
     else l++;
-    if (l > t1->len) l = t1->len; // permit overshoots
+    if (i >= 0 && i + l > t1->len) l = t1->len - i; // permit overshoots (slice(1, 3) of 3 elements read past the end)
   }
   DBG_vt("; splice(i=%ld,len=%ld)\n", i, l);
   if (!l || i >= t1->len) return PN_NIL;

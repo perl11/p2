@@ -2830,6 +2830,17 @@ static int p5_word_set(const char *set, const char *key, int kl) { /* KEY is one
   }
   return 0;
 }
+/* the class of a typed signature parameter: a class name, or perltypes' native words int, uint, num, str and bool
+ * for the core classes Int, Num, Str, Bool (sub f(int $a) gave "Invalid signature type") */
+static PN p5_sig_class(Potion *P, PN name) {
+  static const char *const nat[][2] = { {"int","Int"}, {"uint","Int"}, {"num","Num"}, {"str","Str"}, {"bool","Bool"} };
+  PN c = potion_class_find(P, name);
+  size_t i;
+  if (c != PN_NIL || !PN_IS_STR(name)) return c;
+  for (i = 0; i < sizeof nat / sizeof nat[0]; i++)
+    if (!strcmp(PN_STR_PTR(name), nat[i][0])) return potion_class_find(P, PN_STR(nat[i][1]));
+  return PN_NIL;
+}
 static void p5_decl_note(PN sigil, PN name) { /* a signature parameter is a lexical like a `my` */
   if ((p5_repl || p5_evlex) && p5_rdecl_n < 4096 && PN_IS_STR(sigil) && PN_IS_STR(name))
     snprintf(p5_rdecl[p5_rdecl_n++], sizeof p5_rdecl[0], "%s%s", PN_STR_PTR(sigil), PN_STR_PTR(name));
@@ -9368,6 +9379,45 @@ static PN p5_sig_names(Potion *P, PN sig) {
   return names;
 }
 
+/* sub f($a, $b = 2, @rest) / (.., %opts): the VM binds one value per parameter, so a signature that ends with an
+ * array or hash parameter is lowered to statements on @_ in front of the body (then the usual @_ machinery of
+ * p5_sub_proto applies): $a = $_[0]; $b = 2 if @_ <= 1, else $_[1]; @rest = @_[2..]; %opts = (@_[2..]) as a hash.
+ * Other signatures stay real parameters. (The slurpy parameter used to stay empty.) */
+static PN p5_sig_proto(Potion *P, long lineno, PN line, PN sig, PN body) {
+  PN e = sig != PN_NIL ? PN_S(sig, 0) : PN_NIL, stmts = PN_TUP0(), old;
+  long i, n, idx = 0, slurpy = 0;
+  if (!PN_IS_TUPLE(e) || !(n = (long)PN_TUPLE_LEN(e))) return CS2(PROTO, sig, body);
+  for (i = 0; i < n; i++) {
+    PN x = PN_TUPLE_AT(e, i);
+    if (PN_IS_STR(x) && (PN_STR_PTR(x)[0] == '@' || PN_STR_PTR(x)[0] == '%')) slurpy = 1;
+  }
+  if (!slurpy) return CS2(PROTO, sig, body);
+  for (i = 0; i < n; i++) {
+    PN nm = PN_TUPLE_AT(e, i), def = PN_NONE, args;
+    char s;
+    if (!PN_IS_STR(nm)) continue; /* types, modifiers, the '|' and '...' markers */
+    if (i + 2 < n && PN_TUPLE_AT(e, i + 1) == PN_NUM(':')) { def = PN_TUPLE_AT(e, i + 2); i += 2; }
+    s = PN_STR_PTR(nm)[0];
+    if (s == '@' || s == '%') {
+      args = PN_PUSH(PN_TUP(CMSG("@_")), CS2(MSG, PN_STR("p5rest"), CS1(LIST, PN_TUP(CS1(VALUE, PN_NUM(idx))))));
+      if (s == '%') args = PN_PUSH(args, CMSG("p5table")); /* p5rest is already a fresh list */
+      args = CS1(EXPR, args);
+      stmts = PN_PUSH(stmts, CS2(ASSIGN, CS1(MSG, nm), args));
+      break; /* the slurpy parameter takes the rest */
+    }
+    args = CS2(MSG, PN_STR("@_"), CS1(LIST, PN_TUP(CS1(VALUE, PN_NUM(idx)))));
+    if (def != PN_NONE && def != PN_NIL) /* the default when the argument is missing: @_ <= idx */
+      args = CS1(EXPR, PN_PUSH(PN_TUP(CS(MSG, PN_if, CS1(LIST, PN_TUP(CS2(GT, CS1(EXPR, PN_PUSH(PN_TUP(CMSG("@_")), CMSG("length"))),
+                                                                              CS1(VALUE, PN_NUM(idx))))), CS1(BLOCK, PN_TUP(args)))),
+                               CS(MSG, PN_else, PN_NIL, CS1(BLOCK, PN_TUP(CS1(VALUE, def))))));
+    stmts = PN_PUSH(stmts, CS2(ASSIGN, CS1(MSG, nm), args));
+    idx++;
+  }
+  old = PN_S(body, 0);
+  if (PN_IS_TUPLE(old)) for (i = 0; i < (long)PN_TUPLE_LEN(old); i++) stmts = PN_PUSH(stmts, PN_TUPLE_AT(old, i));
+  return p5_sub_proto(P, lineno, line, CS1(BLOCK, stmts));
+}
+
 /* the statements of a method / ADJUST body, with field references rewritten and
  * `my $self = self;` plus aliases for the array and hash fields in front of them.
  * SIGVARS are the parameter names, which shadow fields. */
@@ -10087,7 +10137,9 @@ WHILE   = "while" !utfw -
 UNTIL   = "until" !utfw -
 ELSIF   = "elsif" !utfw -
 ELSE    = "else" !utfw -
-MY      = "my" !utfw space* ( &'(' { p5_in_my = 2; } | '' { p5_in_my = 1; p5_my_fresh = 1; } )   # see p5_vn: the session variables of p2 -d
+# `my const [TYPE] $x`: the const word is accepted, not enforced (my const str $s = "s" left $s empty: the words
+# were calls my(const(str(..))))
+MY      = "my" !utfw space* ("const" !utfw space+)? ( &'(' { p5_in_my = 2; } | '' { p5_in_my = 1; p5_my_fresh = 1; } )   # see p5_vn: the session variables of p2 -d
 MYFOR   = "my" !utfw space* { p5_in_my = 3; }
 LOCAL   = "local" !utfw space*
 localkw = "local" !utfw - { $$ = PN_TRUE } | '' { $$ = PN_NIL }   # an optional local (the value tells; `x:rule?` would keep a stale slot)
@@ -10116,7 +10168,7 @@ subdecl = SUB qid - ( p5proto )? subattrs ';' - { $$ = PN_TUP0() }
 subrout = SUB n:qid { p5_set_cursub(n); p5_subnest_in(); } - pr:p5proto subattrs b:lbblock
           { p5_proto_record(P, n, pr); $$ = p5_subnest_out(P, G->lineno, P->line, p5_sub_def(P, G->lineno, P->line, n, p5_cf_proto(P, G->lineno, P->line, p5_sub_proto(P, G->lineno, P->line, p5_cursub_named(P, G->lineno, P->line, b)))), 1) }
         | SUB n:qid { p5_set_cursub(n); p5_subnest_in(); } - l:p5-siglist subattrs b:lbblock
-          { $$ = p5_subnest_out(P, G->lineno, P->line, p5_sub_def(P, G->lineno, P->line, n, p5_cf_proto(P, G->lineno, P->line, PN_AST2(PROTO, l, p5_cursub_named(P, G->lineno, P->line, b)))), 1) }
+          { $$ = p5_subnest_out(P, G->lineno, P->line, p5_sub_def(P, G->lineno, P->line, n, p5_cf_proto(P, G->lineno, P->line, p5_sig_proto(P, G->lineno, P->line, l, p5_cursub_named(P, G->lineno, P->line, b)))), 1) }
         | SUB n:qid { p5_set_cursub(n); p5_subnest_in(); } - subattrs b:lbblock
           { $$ = p5_subnest_out(P, G->lineno, P->line, p5_sub_def(P, G->lineno, P->line, n, p5_cf_proto(P, G->lineno, P->line, p5_sub_proto(P, G->lineno, P->line, p5_cursub_named(P, G->lineno, P->line, b)))), 1) }
 # macro NAME [:infix|:prefix|:postfix|:circumfix|:postcircumfix] [(sig)] BLOCK; NAME may be a
@@ -10145,7 +10197,7 @@ sqlblock = USE "sql" !utfw - b:syntax-block
 anonsub = SUB { p5_subnest_in(); } p5proto subattrs b:lbblock
         { $$ = p5_subnest_out(P, G->lineno, P->line, p5_cursub_anon(P, G->lineno, P->line, p5_cf_proto_anon(P, G->lineno, P->line, p5_sub_proto(P, G->lineno, P->line, b))), 0) }
         | SUB { p5_subnest_in(); } l:p5-siglist b:lbblock
-        { $$ = p5_subnest_out(P, G->lineno, P->line, p5_cursub_anon(P, G->lineno, P->line, p5_cf_proto_anon(P, G->lineno, P->line, PN_AST2(PROTO, l, b))), 0) }
+        { $$ = p5_subnest_out(P, G->lineno, P->line, p5_cursub_anon(P, G->lineno, P->line, p5_cf_proto_anon(P, G->lineno, P->line, p5_sig_proto(P, G->lineno, P->line, l, b))), 0) }
         | SUB { p5_subnest_in(); } subattrs b:lbblock
         { $$ = p5_subnest_out(P, G->lineno, P->line, p5_cursub_anon(P, G->lineno, P->line, p5_cf_proto_anon(P, G->lineno, P->line, p5_sub_proto(P, G->lineno, P->line, b))), 0) }
 # so far no difference in global or lex assignment
@@ -10989,6 +11041,9 @@ expr = e:sqlblock                { $$ = PN_AST(EXPR, PN_TUP(e)) }   # use sql { 
     | c:p5coderef       { $$ = PN_AST(EXPR, c) }
     | c:loopctl         { $$ = PN_AST(EXPR, PN_TUP(c)) }
     | c:method  	        { $$ = PN_AST(EXPR, c) }
+    # $v = if (C) {..} elsif (D) {..} else {..}: the whole chain is the value (special below took only the
+    # if part and dropped the rest)
+    | &(("if" | "unless") !utfw) i:ifstmt  { $$ = PN_AST(EXPR, i) }
     | m:special l:list b:block  { PN_SRC(m)->a[1] = PN_SRC(l); PN_TOUCH(m);
             PN_SRC(m)->a[2] = PN_SRC(b); PN_TOUCH(m);
             $$ = PN_AST(EXPR, PN_TUP(m)) }
@@ -12712,7 +12767,7 @@ arg2-set = arg2 (comma - arg2)*
 arg2-sigil = < [$@%] >          { $$ = PN_STRN(yytext, yyleng) }
 arg2-name = s:arg2-sigil i:id - { p5_decl_note(s, i); $$ = potion_str_add(P, 0, s, i) }
 # types are classes
-arg2-type = !'$' i:id space+  { $$ = potion_class_find(P, i); if (!$$) yyerror(G,"Invalid signature type") }
+arg2-type = !'$' i:id space+  { $$ = p5_sig_class(P, i); if (!$$) yyerror(G,"Invalid signature type") }
 arg2 = !arg2-sigil t:arg2-type m:arg-modifier n:arg2-name { SRC_TPL3(n,t,m) }
      | !arg2-sigil t:arg2-type n:arg2-name 		{ SRC_TPL2(n,t) }
      | m:arg-modifier n:arg2-name 		 	{ SRC_TPL3(n,PN_ZERO,m) }

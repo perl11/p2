@@ -914,9 +914,8 @@ void potion_source_asmb(Potion *P, struct PNProto * volatile f, struct PNLoop *l
       creg breg = reg;
       int arg = (PN_S(t,1) != PN_NIL);
       int call = (PN_S(t,2) != PN_NIL || arg);
-      PN ifconst = PN_NONE;
 #ifdef P2
-      if (t->part == AST_MSG && PN_S(t,0) == PN_p6) {
+      if (t->part == AST_MSG && PN_S(t,0) == PN_p6 && PN_IS_STR(PN_S(t,1))) { /* a bare p6 word (p6 code: `no p6;`) is no block */
         PN raw = PN_S(t,1); /* raw p6 source text (PN_STR) */
         PN subtree;
         /* load p6 runtime library (once) */
@@ -954,28 +953,12 @@ void potion_source_asmb(Potion *P, struct PNProto * volatile f, struct PNLoop *l
       if (t->part == AST_MSG && PN_S(t,0) == PN_if) {
         int jmp; breg++;
 #ifdef P2
-	if (!t->a[2]) { // rhs ifexpr: missing block
-          DBG_c("expr (msg if, (cond)), block => expr (msg if, (cond), block)\n");
-          if (PN_SYNTAX(P) == MODE_P2) {
-            //TODO
-            breg++;
-            break;
-          } else {
-            potion_syntax_error(P, t,
-                "%s statement used as expr only valid with use p2;", "if");
-          }
-	}
+	if (!t->a[2]) /* `if $c {..}` / `if 1;`: a condition without parentheses and block (was silently dropped) */
+          potion_syntax_error(P, t, "syntax error near \"if\": the condition needs parentheses and a block");
 #endif
-        if (t->a[1]->part == AST_VALUE && !t->a[1]->a[1]) {
-          ifconst = PN_S(t->a[1], 0);
-          if (PN_TEST1(ifconst)) {
-            DBG_c("if (true) {block} => block\n");
-            potion_source_asmb(P, f, loop, 0, t->a[2], reg);
-          } else {
-            DBG_c("if (false) {block} => \n");
-          }
-        } else {
-          ifconst = PN_NONE;
+        /* a constant condition is not folded away: an elsif/else is a separate node that re-tests the
+         * condition in breg, so it must hold this one (if (0) {..} else {..} as a value gave garbage) */
+        {
           PN_ARG_TABLE(PN_S(t,1), breg, 0);
           jmp = PN_OP_LEN(f->asmb);
           PN_ASM2(OP_NOTJMP, breg, 0);
@@ -989,30 +972,10 @@ void potion_source_asmb(Potion *P, struct PNProto * volatile f, struct PNLoop *l
         int jmp1 = PN_OP_LEN(f->asmb), jmp2; breg++;
         // true ifconst: ignore. use only 1st if
 #ifdef P2
-	if (!t->a[2]) { // rhs ifexpr: missing block
-          DBG_c("expr (msg elsif, (cond)), block => expr (msg elsif, (cond), block)\n");
-          if (PN_SYNTAX(P) == MODE_P2) {
-            //TODO
-            breg++;
-            break;
-          } else {
-            potion_syntax_error(P, t,
-                "%s statement used as expr only valid with use p2;", "elsif");
-          }
-	}
+	if (!t->a[2]) /* `if $c {..}` / `if 1;`: a condition without parentheses and block (was silently dropped) */
+          potion_syntax_error(P, t, "syntax error near \"elsif\": the condition needs parentheses and a block");
 #endif
-        if (ifconst != PN_NONE && PN_TEST1(ifconst)) {
-          DBG_c("elsif (...) {block} => [false]\n");
-        } else if (t->a[1]->part == AST_VALUE && !t->a[1]->a[1]) {
-          ifconst = PN_S(t->a[1], 0);
-          if (!PN_TEST1(ifconst)) {
-            DBG_c("elsif (true) {block} => block\n");
-            potion_source_asmb(P, f, loop, 0, t->a[2], reg);
-          } else {
-            DBG_c("elsif (false) {block} =>\n");
-          }
-        }
-        else {
+        {
           PN_ASM2(OP_TESTJMP, breg, 0);
           PN_ARG_TABLE(PN_S(t,1), breg, 0);
           jmp2 = PN_OP_LEN(f->asmb);
@@ -1025,26 +988,10 @@ void potion_source_asmb(Potion *P, struct PNProto * volatile f, struct PNLoop *l
       } else if (t->part == AST_MSG && PN_S(t,0) == PN_else) {
         int jmp = PN_OP_LEN(f->asmb); breg++;
 #ifdef P2
-	if (!t->a[2]) { // rhs ifexpr: missing block
-          DBG_c("expr (msg else), block => expr (msg else, block)\n");
-          if (PN_SYNTAX(P) == MODE_P2) {
-            //TODO
-            break;
-          } else {
-            potion_syntax_error(P, t,
-                "%s statement used as expr only valid with use p2;", "else");
-          }
-	}
+	if (!t->a[2]) /* `if $c {..}` / `if 1;`: a condition without parentheses and block (was silently dropped) */
+          potion_syntax_error(P, t, "syntax error near \"else\": the condition needs parentheses and a block");
 #endif
-        if (ifconst != PN_NONE) {
-          if (!PN_TEST1(ifconst)) {
-            DBG_c("else {block} => block [false]\n");
-            potion_source_asmb(P, f, loop, 0, t->a[2], reg);
-          } else {
-            DBG_c("else {block} => [true]\n");
-          }
-        }
-        else {
+        {
           PN_ASM2(OP_TESTJMP, breg, 0);
           potion_source_asmb(P, f, loop, 0, t->a[2], reg);
           PN_OP_AT(f->asmb, jmp).b = (PN_OP_LEN(f->asmb) - jmp) - 1;

@@ -34,9 +34,10 @@ and `num`.
 
 ### const declarations
 
-Not done. `my const str $s = "string"` (a second type word) does not
-work: the variable stays empty. Data, `@ISA`, classes and methods cannot
-be declared constant, and method calls are not inlined.
+`my const $c = 1`, `my const str $s = "string"` and `my const int @a`
+are accepted, but the const is not enforced: `$c = 2` assigns 2. Data,
+`@ISA`, classes and methods cannot be declared constant, and method calls
+are not inlined.
 
 ### classes
 
@@ -55,16 +56,17 @@ A class is not final, there is no `use oo` options pragma.
 ### function and method signatures
 
 perl5 signatures work for subs, anonymous subs and methods: positional
-parameters, default values (`$b = 2`) and optional parameters (`$b?`).
-A slurpy `@rest` / `%opts` parameter stays empty.
+parameters, default values (`$b = 2`), optional parameters (`$b?`) and a
+slurpy last `@rest` / `%opts` parameter that takes the remaining arguments.
 
     sub f($a, $b = 2) { $a + $b }    # f(1) is 3
 
 A `\` prefix takes a reference and binds the parameter to the referenced
 array or hash: `sub f(\@a) { push @a, 9 }` called as `f(\@x)` appends to
 `@x`; `\$s` does not alias a scalar. A `-` prefix (read-only) is accepted
-but not enforced. Types in signatures (`sub f(int $a)`, also class names)
-fail with `Invalid signature type`.
+but not enforced. A parameter may have a type: a class name (`Int`, `Str`,
+a user class) or perltypes' native words `int`, `uint`, `num`, `str` and
+`bool` for the core classes. The type is kept, not checked.
 
 ### sized arrays
 
@@ -113,10 +115,10 @@ parser in `perly.y`, and needs no separate lexer.
 
     $s = if ($a < 1) { "less" } else { "more" };
 
-Not done: an `elsif` chain as a value (returns garbage), and the
-paren-less forms `if $a < 1 "less" else "more"`, `if $cmp {..}` and
-`while $x {..}`: conditions need their parentheses as in perl5 (the
-paren-less `if` is silently misparsed, `while` is a syntax error). The
+The whole `if`/`elsif`/`else` (and `unless`/`else`) chain is the value.
+Not done: the paren-less forms `if $a < 1 "less" else "more"`, `if $cmp
+{..}` and `while $x {..}`: conditions need their parentheses as in perl5,
+a paren-less `if` or `while` is a syntax error. The
 pre-5.18 `for my $i qw(a b c) {..}` and `for my $i get_list() {..}`
 without parens around the list do not work either (the loop body does
 not run).

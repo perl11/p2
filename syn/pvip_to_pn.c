@@ -1458,7 +1458,8 @@ static PVIPNode *p6_parse_src(Potion *P, pvip_t *pvip, PN src, PVIPString **erro
 
 static int p6_builtin_module(const char *s, size_t n) {
   static const char *b[] = { "Test", "NativeCall", "nqp", "strict", "soft", "fatal", "isms", "experimental", "worries",
-    "variables", "trace", "newline", "precompilation", "invocant", "attributes", "parameters", "dynamic-scope", 0 };
+    "variables", "trace", "newline", "precompilation", "invocant", "attributes", "parameters", "dynamic-scope",
+    "p6", 0 }; /* use p6; starting a p6 file (the whole-file form) is the pragma, no module */
   if (n >= 2 && s[0] == 'v' && s[1] >= '0' && s[1] <= '9') return 1;  /* use v6.d */
   if (n >= 6 && !memcmp(s, "MONKEY", 6)) return 1;                       /* use MONKEY-SEE-NO-EVAL */
   return p6_in_list(s, n, b);
