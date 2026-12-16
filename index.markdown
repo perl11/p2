@@ -1,3 +1,8 @@
+---
+layout: default
+title: "p2"
+---
+{% raw %}
 ## ~ readme ~
 
 ```
@@ -48,10 +53,29 @@ Its exciting points for perl folks are:
 
 - Radically simplified and functional core.
 
-- Should parse most of perl5, just some XS and B tricks not.
+- Parses most of perl5, including XS modules, which are converted for p2
+  (`bin/p2xs`, see below); just some B tricks not.
 
 - Signatures, fast mop, types, native threads, call-replacing
   macros for perl5.
+
+- SQL is a syntax of its own: `p2 --sql` (or a `.sql` script) runs it like
+  the sqlite3 shell, and perl code embeds it with `use sql { .. }`. The
+  compiler binds perl variables (lexicals, closure upvalues, globals) as
+  SQL parameters, so there is no quoting and no injection; a query returns
+  an iterator, anything else the number of changed rows.
+
+  ```perl
+  my $min = 2;
+  my $q = use sql { SELECT id, name FROM t WHERE id >= $min ORDER BY id };
+  my $it = $q->();
+  while (my $r = $it->next) { print join("|", @$r), "\n" }
+  ```
+
+  It runs on sqlite3, or on p2's own B-tree engine (an append-only `.db`
+  log plus a `.idx` file of B-tree pages) when sqlite3 is not there; for
+  many small statements that one beats sqlite (20000 inserts: 0.96s vs
+  1.67s, neither syncing to disk). See `doc/p2-extensions.md`.
 
 - No worries about pseudo-scientific discussions, project management,
   performance bugs and feature deadlocks. Leaving the slack behind.
@@ -78,8 +102,9 @@ Its exciting points for perl folks are:
   Tokuhiro Matsuno already wrote a p6 parser, `pvip`.
 
 - Native and fast calling convention, no XS stack args on the heap.
-  XS is replaced by extern (dynamic ffi), and/or shared libraries
-  with normal function calls into the vm.
+  Existing XS modules are converted to it (`bin/p2xs`); new bindings
+  use extern (dynamic ffi), and/or shared libraries with normal function
+  calls into the vm.
 
 - Just-in-time compilation for x86, x86-64, ppc and arm (aarch64) done.
 
@@ -196,8 +221,31 @@ However, some warnings:
 - No type checks, bounds-check elimination and type optimizations
   yet.
 
-- no XS converter yet. Should be trivial though to target the most
-  important perl5.h API's though.
+- XS modules work via a converter, `lib/p5/ExtUtils-ParseXS`: `perl
+  lib/p5/ExtUtils-ParseXS/bin/p2xs DIST-DIR` builds a perl XS dist
+  (tested: MIME::Base64, Digest::MD5) for p2, and `use Module` loads it.
+  Not all of the perl API is emulated (no DESTROY, no tie magic, no
+  OP/pad/regexp internals, no Windows build yet), see `doc/p2-extensions.md`.
+
+- C functions are called without libffi (`core/ffi.c`, x86-64 and AArch64): potion's
+  `ffi(lib, name, signature)`, `ffi_callback` and `extern`, and p6's NativeCall (`is native`,
+  CStruct with `HAS`, CPointer, CArray, Pointer, Buf/Blob, `is rw`, callbacks); the C memory
+  of p6 objects is freed by GC finalizers. p6 `use Module` loads .rakumod/.pm6 files with
+  `is export` imports and `sub EXPORT`. See `doc/p6.md`.
+
+## ~ spec test status ~
+
+The perl5 (`test/roast5`) and Raku (`test/roast6`) spec test corpora, as of 2026-12-14 (x86-64
+Linux, JIT). A file "passes" when it exits 0 and every planned test prints `ok`; the planned tests
+include those of files that stop early. `perl test/roast-rates.pl [-j N] [5] [6]` recalculates them.
+
+| corpus | files | exit 0 | files passing | tests ok / planned |
+|---|---|---|---|---|
+| roast5 (perl 5) | 482 | 450 (93.4%) | 172 (35.7%) | 57419 / 81835 (70.2%) |
+| roast6 (Raku) | 1463 | 780 (53.3%) | 92 (6.3%) | 49066 / 147772 (33.2%) |
+
+`make test.p2` / `make test.roast6` run the files that pass on every CI platform (`OK_ROAST` in
+`test/roast5.sh`, `OK_ROAST6` in `test/roast6.sh`).
 
 ## ~ compiler backends ~
 
@@ -295,3 +343,4 @@ Thanks.
 See COPYING for legal information.
 potion is MIT licensed, which lets you do anything you want with this.
 p2 and perl6 code is ARTISTIC 2 licensed.
+{% endraw %}

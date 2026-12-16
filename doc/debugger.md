@@ -1,3 +1,9 @@
+---
+root: ..
+layout: default
+title: "The interactive loop and the debugger"
+---
+{% raw %}
 # The interactive loop and the debugger
 
 `potion` and `p2` have two interactive modes that share one set of `:` commands:
@@ -176,3 +182,4 @@ The `:` commands are one C function, `potion_debug_cmd` in `core/vm.c`. The debu
 compiler emits one per new source line). `/r /l /u /v /p` read the frame layout of the VM,
 `upvals | locals | self | registers`. The loops are in `front/potion.c` and `front/p2.c`;
 the p5 registries are exported as `p5subnames` and `p5pkgnames` (`lib/p5/p5oo.c`).
+{% endraw %}

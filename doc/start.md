@@ -1,3 +1,9 @@
+---
+root: ..
+layout: default
+title: "ポーション"
+---
+{% raw %}
 # ポーション
 
 # A Short Pamphlet
@@ -617,6 +623,35 @@ matching compiler/linker flags.
 p5 and p6, including closures, arguments, constants and shared module loading.
 `POTION_CC` can override the compiler used by that regression script.
 
+## Calling C Functions
+
+`ffi(library, name, signature)` returns a function that calls the C function `name` of a shared
+library (nil: the program and the libraries it has loaded), or nil when the library or the symbol
+is missing. The signature has one character for the return type, then one per argument:
+`v` void, `c C s S i I l L` signed and unsigned 8, 16, 32 and 64 bit integers, `b` bool, `f` float,
+`d` double, `p` a pointer (nil, an address or a string's bytes) and `z` a C string.
+
+    sqrt = ffi(nil, "sqrt", "dd")
+    sqrt(2.0) print
+    strlen = ffi(nil, "strlen", "Lz")
+    strlen("potion") print
+
+`extern name(N, S, D)` binds a function of the program the same way at compile time, with the
+argument types `N` (int64), `S` (string), `D` (double), `F` (float) and `P` (pointer); it returns an
+int64. The calls need no libffi (`core/ffi.c`): up to 12 arguments, at most 8 of them floating
+point, on x86-64 (System V and Windows) and AArch64; no struct values and no variadic functions.
+
+`ffi_callback(closure, signature)` returns the address of a C function that calls the closure, for
+a function pointer argument (signature `p`); its signature has the same form, the result is
+converted back to the return type:
+
+    qsort = ffi(nil, "qsort", "vpLLp")
+    cmp = ffi_callback((a, b): 0., "ipp")
+
+Up to 8 integer and 8 floating point arguments (Windows: 12 arguments). There are 32 trampolines
+(Windows: 4 per mix of integer and floating point among the first 4 arguments); the same closure
+with the same signature reuses its trampoline, and a potion trampoline is never released.
+
 ## And That’s It?
 
 Yes, that’s the important stuff for now. But a number of new features are coming to Potion soon[^3].
@@ -705,3 +740,4 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 [^4]: [sol](http://github.com/rsms/sol).
 
 [^5]: [Potion Documentation](http://perl11.com/potion/html/).
+{% endraw %}

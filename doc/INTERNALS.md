@@ -1,3 +1,9 @@
+---
+root: ..
+layout: default
+title: "the nature of potion's insides"
+---
+{% raw %}
 # ~ the nature of potion's insides ~
 
 Potion's internals are based around the idea
@@ -895,3 +901,4 @@ that fits the existing code:
 
 `doc/concurrency.md` collects the language level ideas (automatic threads, isolation, parallel
 loops) that this runtime part would have to carry.
+{% endraw %}

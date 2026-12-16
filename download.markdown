@@ -1,19 +1,20 @@
 ---
 layout: default
-title: Download Potion
+title: Download p2
 ---
-Download potion from [here](http://github.com/fogus/potion) by clicking on the 'Download' button.
-Then unzip potion, cd to that directory, and run:
+Get the source from [github.com/perl11/p2](https://github.com/perl11/p2):
 
+    $ git clone --recursive https://github.com/perl11/p2.git
+    $ cd p2
     $ make
 
-There should be no errors and you should see a welcome message at the end of the output. If anything goes wrong,
-report it [here](http://github.com/fogus/potion/issues).
-
-You now have a 'potion' binary in the directory. Optionally, to test it, run:
+You get `bin/p2`. To test it, run:
 
     $ make test
 
-## ~
+and run a script with
 
-    $ ./potion the_file_to_run.pn
+    $ bin/p2 script.pl
+
+`make install` installs it (`PREFIX=/usr/local` by default). Report problems
+[here](https://github.com/perl11/p2/issues).
