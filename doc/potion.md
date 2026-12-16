@@ -1,7 +1,7 @@
 ---
 root: ..
 layout: default
-title: "Potion"
+title: "Potion README"
 ---
 {% raw %}
 ## ~ readme ~

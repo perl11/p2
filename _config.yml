@@ -1,5 +1,10 @@
+name:         p2
+tagline:      a fast perl5 and perl6 on the potion VM
+description:  "p2: a fast perl5 and perl6 implementation on the potion VM"
+github:       https://github.com/perl11/p2/
 permalink:    none
 markdown:     kramdown
 kramdown:
   input:      GFM
   hard_wrap:  false
+exclude:      [include, lib, stuff]

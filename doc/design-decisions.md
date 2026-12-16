@@ -1,7 +1,7 @@
 ---
 root: ..
 layout: default
-title: "design decisions on p2"
+title: "Design decisions"
 ---
 {% raw %}
 # design decisions on p2

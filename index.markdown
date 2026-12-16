@@ -274,7 +274,7 @@ The runs are very short, so the ratios are noisy.
 ## ~ debugger ~
 
 There is now a full interactive debugger with readline, to evaluate and inspect all internals at runtime.
-See [doc/debugger.md](doc/debugger.md).
+See [doc/debugger](doc/debugger.html).
 
 ## ~ building and installing ~
 

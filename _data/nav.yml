@@ -1,0 +1,52 @@
+# Sidebar navigation; doc/index.markdown lists the same sections.
+- section: p2
+  pages:
+    - title: Home
+      url: index.html
+    - title: Download
+      url: download.html
+    - title: All docs
+      url: doc/index.html
+- section: Perl on p2
+  pages:
+    - title: Perl5 on p2
+      url: doc/p2-extensions.html
+      desc: what p2 runs, extensions, XS modules, FFI
+    - title: Perl 6 syntax
+      url: doc/p6.html
+      desc: "use perl6, p2 -6"
+    - title: Design decisions
+      url: doc/design-decisions.html
+      desc: incompatibilities and new features
+    - title: Debugger and REPL
+      url: doc/debugger.html
+      desc: the interactive loop and the debugger
+    - title: Concurrency
+      url: doc/concurrency.html
+      desc: coroutines, threads, async IO
+    - title: Glossary
+      url: doc/glossary.html
+- section: Potion
+  pages:
+    - title: Pamphlet
+      url: doc/start.html
+      desc: "ポーション: a short pamphlet by why the lucky stiff"
+    - title: Potion README
+      url: doc/potion.html
+    - title: Internals
+      url: doc/INTERNALS.html
+      desc: the nature of potion's insides
+    - title: Core files
+      url: doc/core-files.html
+      desc: what is in core/
+- section: Hacking
+  pages:
+    - title: Type representation
+      url: doc/types.html
+      desc: design notes, not implemented
+    - title: ARM64 JIT
+      url: doc/ARM64-JIT.html
+      desc: implementation guide for the AArch64 JIT
+    - title: ucontext notes
+      url: doc/UCONTEXT.html
+      desc: coroutine and byte tricks from lwan

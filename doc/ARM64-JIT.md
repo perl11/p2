@@ -1,7 +1,7 @@
 ---
 root: ..
 layout: default
-title: "Implementing the AArch64 (ARM64) JIT for p2 — implementation guide"
+title: "ARM64 JIT implementation guide"
 ---
 {% raw %}
 # Implementing the AArch64 (ARM64) JIT for p2 — implementation guide
@@ -301,7 +301,7 @@ Test binaries (`bin/potion-test`) need the same treatment or run with JIT off.
 - **method cache (`mcache`)**: implemented (`potion_arm_mcache`): maps the
   32-bit uniq (`w0`, compare 32-bit, the upper half of `x0` is undefined)
   to the khash bucket index or `PN_MCACHE_MISS`; see
-  [design-decisions](design-decisions.md#method-cache).
+  [design-decisions](design-decisions.html#method-cache).
 - **`ivars`**: still `NULL` (`vm.c`): the inline cache compares full 64-bit
   registers. `objmodel.c` falls back (`if (P->target.ivars != NULL)`).
 
