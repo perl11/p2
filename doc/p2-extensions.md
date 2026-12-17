@@ -40,9 +40,10 @@ and `num`.
 
 ### const declarations
 
-Not done. `my const str $s = "string"` (a second type word) does not
-work: the variable stays empty. Data, `@ISA`, classes and methods cannot
-be declared constant, and method calls are not inlined.
+`my const $c = 1`, `my const str $s = "string"` and `my const int @a`
+are accepted, but the const is not enforced: `$c = 2` assigns 2. Data,
+`@ISA`, classes and methods cannot be declared constant, and method calls
+are not inlined.
 
 ### classes
 
@@ -61,16 +62,17 @@ A class is not final, there is no `use oo` options pragma.
 ### function and method signatures
 
 perl5 signatures work for subs, anonymous subs and methods: positional
-parameters, default values (`$b = 2`) and optional parameters (`$b?`).
-A slurpy `@rest` / `%opts` parameter stays empty.
+parameters, default values (`$b = 2`), optional parameters (`$b?`) and a
+slurpy last `@rest` / `%opts` parameter that takes the remaining arguments.
 
     sub f($a, $b = 2) { $a + $b }    # f(1) is 3
 
 A `\` prefix takes a reference and binds the parameter to the referenced
 array or hash: `sub f(\@a) { push @a, 9 }` called as `f(\@x)` appends to
 `@x`; `\$s` does not alias a scalar. A `-` prefix (read-only) is accepted
-but not enforced. Types in signatures (`sub f(int $a)`, also class names)
-fail with `Invalid signature type`.
+but not enforced. A parameter may have a type: a class name (`Int`, `Str`,
+a user class) or perltypes' native words `int`, `uint`, `num`, `str` and
+`bool` for the core classes. The type is kept, not checked.
 
 ### sized arrays
 
@@ -119,10 +121,10 @@ parser in `perly.y`, and needs no separate lexer.
 
     $s = if ($a < 1) { "less" } else { "more" };
 
-Not done: an `elsif` chain as a value (returns garbage), and the
-paren-less forms `if $a < 1 "less" else "more"`, `if $cmp {..}` and
-`while $x {..}`: conditions need their parentheses as in perl5 (the
-paren-less `if` is silently misparsed, `while` is a syntax error). The
+The whole `if`/`elsif`/`else` (and `unless`/`else`) chain is the value.
+Not done: the paren-less forms `if $a < 1 "less" else "more"`, `if $cmp
+{..}` and `while $x {..}`: conditions need their parentheses as in perl5,
+a paren-less `if` or `while` is a syntax error. The
 pre-5.18 `for my $i qw(a b c) {..}` and `for my $i get_list() {..}`
 without parens around the list do not work either (the loop body does
 not run).
@@ -312,18 +314,18 @@ neither engine syncs to disk; the queries are 5000 point lookups by
 rowid, 5000 index lookups, 500 ranges, 20 scans with GROUP BY and 5000
 updates:
 
-| phase        | 1000 rows: sqlite | btree | 20000 rows: sqlite | btree |
-|--------------|------------------:|------:|-------------------:|------:|
-| insert       | 0.079 | 0.032 | 1.766 | 0.929 |
-| point lookup | 0.228 | 0.090 | 0.226 | 0.123 |
-| index lookup | 0.229 | 0.096 | 0.232 | 0.133 |
-| range        | 0.031 | 0.024 | 0.065 | 0.127 |
-| scan         | 0.013 | 0.018 | 0.083 | 0.144 |
-| update       | 0.333 | 0.175 | 0.370 | 0.263 |
+| phase        | 1000 rows: sqlite | btree | 20000 rows: sqlite | btree | 80000 rows: sqlite | btree |
+|--------------|------------------:|------:|-------------------:|------:|-------------------:|------:|
+| insert       | 0.066 | 0.030 | 1.230 | 0.576 | 5.774 | 2.236 |
+| point lookup | 0.177 | 0.090 | 0.202 | 0.106 | 0.196 | 0.127 |
+| index lookup | 0.194 | 0.085 | 0.228 | 0.113 | 0.204 | 0.128 |
+| range        | 0.032 | 0.024 | 0.068 | 0.133 | 0.171 | 0.493 |
+| scan         | 0.011 | 0.015 | 0.079 | 0.145 | 0.313 | 0.547 |
+| update       | 0.289 | 0.162 | 0.306 | 0.182 | 0.291 | 0.197 |
 
 Its files are bigger: for 20000 rows 1.2 MB log plus 3.0 MB index,
-sqlite needs 0.9 MB. It does not scale linearly yet: inserting 60000
-rows took 31s, 20000 rows 4.3s (wall time on a loaded machine).
+sqlite needs 0.9 MB. Inserts scale linearly; ranges and scans grow with
+the table, as the copying of the rows does.
 
 Not supported in `use sql`: chaining the call (`$q->()->all` does not
 parse; use a temporary); `:x` falls back to `$x` when there is no

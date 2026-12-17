@@ -130,17 +130,16 @@ efficiency
 Also needed for threads and oo to avoid generating writer methods.
 Define immutable and final classes.
 
-Not done: `my const $c = 1; $c = 2` assigns 2.
+`my const [TYPE] $c = 1` is accepted. Not done: `$c = 2` still assigns 2.
 
 ### optional function signatures and type declarations
 
 efficiency and safety, compile-time checks
 
 Signatures work with defaults and optional parameters:
-`sub f($x, $y = 2) {..}`, `sub f($x, $y?) {..}`. Not done: slurpy
-parameters (in `sub f($x, @r)` the `@r` stays empty), types in p5
-signatures (`sub f(int $x)` is an `Invalid signature type` parse error)
-and compile-time checks. In p6,
+`sub f($x, $y = 2) {..}`, `sub f($x, $y?) {..}`, slurpy parameters
+(`sub f($x, @r)`, `%opts`) and typed parameters (`sub f(int $x, Str $s)`,
+the type is kept, not checked). Not done: compile-time checks. In p6,
 typed parameters select `multi` candidates, but a plain sub does not
 check them (`sub f(Int $x)` accepts `"a"`).
 
