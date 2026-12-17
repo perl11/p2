@@ -663,7 +663,12 @@ static PN p5_undef_stub(Potion *P, PN cl, PN self) {
   snprintf(buf, sizeof buf, "Undefined subroutine &%s called", PN_IS_STR(nm) ? PN_STR_PTR(nm) : "main::__ANON__");
   return potion_send(P->lobby, PN_STR("die"), potion_str(P, buf));
 }
-int p5_is_undef_stub(PN c) { return PN_IS_PTR(c) && PN_TYPE(c) == PN_TCLOSURE && PN_CLOSURE(potion_fwd(c))->method == (PN_F)p5_undef_stub; }
+static PN p5_autoload_stub(Potion *P, PN cl, PN self, PN a0, PN a1, PN a2, PN a3, PN a4, PN a5, PN a6, PN a7,
+                           PN a8, PN a9, PN a10, PN a11);
+int p5_is_undef_stub(PN c) { /* also the AUTOLOAD stub of a called name: defined(&NAME) is false */
+  return PN_IS_PTR(c) && PN_TYPE(c) == PN_TCLOSURE &&
+         (PN_CLOSURE(potion_fwd(c))->method == (PN_F)p5_undef_stub || PN_CLOSURE(potion_fwd(c))->method == (PN_F)p5_autoload_stub);
+}
 static PN p5_subundef(Potion *P, PN cl, PN self, PN name) {
   PN qn = p5_tostr(P, name), c;
   if (!PN_IS_STR(qn)) return PN_NIL;
@@ -675,6 +680,70 @@ static PN p5_subundef(Potion *P, PN cl, PN self, PN name) {
     if (potion_table_at(P, PN_NIL, p5_subs, qn) != PN_NIL) potion_table_set(P, p5_subs, qn, c);
     potion_table_set(P, p5_subs, plain, c);
   } else potion_table_set(P, p5_subs, qn, c);
+  return PN_NIL;
+}
+/* function AUTOLOAD: the parser defines a called name that no sub has, in a package with a `sub AUTOLOAD`,
+   as this stub (p5autodef). A call runs the sub if one got defined meanwhile (glob, eval STRING), else
+   AUTOLOAD with $Pkg::AUTOLOAD (main: $AUTOLOAD) set to "Pkg::name"; arguments a0..a11 as for an XSUB */
+static PN p5_autoload_sig;
+static PN p5_autoload_stub(Potion *P, PN cl, PN self, PN a0, PN a1, PN a2, PN a3, PN a4, PN a5, PN a6, PN a7,
+                           PN a8, PN a9, PN a10, PN a11) {
+  PN a[12] = { a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11 };
+  PN qn = PN_CLOSURE(potion_fwd(cl))->data[0], pkg = PN_CLOSURE(potion_fwd(cl))->data[1], args, m;
+  long n = 0, i;
+  char buf[300];
+  while (n < 12 && a[n] != PN_P5NOARG) n++;
+  if (n == 12 && PN_IS_TUPLE(a[11]) && PN_TUPLE_LEN(a[11]) >= 1 && PN_TUPLE_AT(a[11], 0) == PN_P5REST) {
+    args = PN_TUP0();
+    for (i = 0; i < 11; i++) args = PN_PUSH(args, a[i]);
+    for (i = 1; i < (long)PN_TUPLE_LEN(a[11]); i++) args = PN_PUSH(args, PN_TUPLE_AT(a[11], i));
+  } else {
+    if (n == 12 && !P->p5args) { n = 8; while (n > 0 && a[n - 1] == PN_NIL) n--; } /* a call site padded with nil */
+    args = PN_TUP0();
+    for (i = 0; i < n; i++) args = PN_PUSH(args, a[i]);
+  }
+  m = potion_table_at(P, PN_NIL, p5_subs, PN_STR_LEN(pkg) ? qn : potion_str(P, PN_STR_PTR(qn) + 6));
+  if (PN_IS_PTR(m) && PN_TYPE(m) == PN_TCLOSURE && PN_CLOSURE(potion_fwd(m))->method != (PN_F)p5_autoload_stub)
+    return potion_send(m, PN_STR("p5callv"), args); /* the sub exists now */
+  snprintf(buf, sizeof buf, "%s%sAUTOLOAD", PN_STR_LEN(pkg) ? PN_STR_PTR(pkg) : "main", "::");
+  m = potion_table_at(P, PN_NIL, p5_subs, potion_str(P, buf));
+  if (m == PN_NIL && !PN_STR_LEN(pkg)) m = potion_table_at(P, PN_NIL, p5_subs, potion_str(P, "AUTOLOAD"));
+  if (m == PN_NIL) { /* a sub is also the lobby global of its name */
+    PN g = potion_bind(P, P->lobby, potion_str(P, PN_STR_LEN(pkg) ? buf : "AUTOLOAD"));
+    if (PN_IS_PTR(g) && PN_TYPE(g) == PN_TCLOSURE) m = g;
+  }
+  if (m == PN_NIL) {
+    snprintf(buf, sizeof buf, "Undefined subroutine &%s called", PN_STR_PTR(qn));
+    return potion_send(P->lobby, PN_STR("die"), potion_str(P, buf));
+  }
+  snprintf(buf, sizeof buf, "$%s::AUTOLOAD", PN_STR_LEN(pkg) ? PN_STR_PTR(pkg) : "main");
+  potion_define_global(P, potion_str(P, buf), qn);
+  return potion_send(m, PN_STR("p5callv"), args);
+}
+/* p5autodef("pkg", "name"): define the lobby global NAME (Pkg::NAME) as the AUTOLOAD stub, unless something has the name */
+static PN p5_autodef(Potion *P, PN cl, PN self, PN pkg, PN name) {
+  PN gname, c, qn;
+  char buf[300];
+  if (!PN_IS_STR(pkg) || !PN_IS_STR(name)) return PN_NIL;
+  snprintf(buf, sizeof buf, "%s%s", PN_STR_LEN(pkg) ? PN_STR_PTR(pkg) : "", PN_STR_LEN(pkg) ? "::" : "");
+  gname = PN_STRCAT(buf, PN_STR_PTR(name)); /* the name the call site looks up */
+  if (potion_bind(P, P->lobby, gname) != PN_NIL) return PN_NIL;
+  qn = PN_STR_LEN(pkg) ? gname : PN_STRCAT("main::", PN_STR_PTR(name));
+  if (p5_autoload_sig == PN_NIL) { /* the tuple potion_sig makes for |a0:=SENTINEL,..: this runs during a parse */
+    long k;
+    potion_gc_root(P, &p5_autoload_sig);
+    p5_autoload_sig = PN_PUSH(PN_TUP0(), PN_NUM('|'));
+    for (k = 0; k < 12; k++) {
+      char nm[8];
+      snprintf(nm, sizeof nm, "a%ld", k);
+      p5_autoload_sig = PN_PUSH(PN_PUSH(PN_PUSH(p5_autoload_sig, potion_str(P, nm)), PN_NUM(':')), PN_P5NOARG);
+    }
+  }
+  c = potion_closure_new(P, (PN_F)p5_autoload_stub, p5_autoload_sig, 2);
+  PN_CLOSURE(potion_fwd(c))->data[0] = qn;
+  PN_CLOSURE(potion_fwd(c))->data[1] = pkg; PN_TOUCH(c);
+  potion_define_global(P, gname, c);
+  potion_table_set(P, p5_subs, PN_STR_LEN(pkg) ? qn : name, c); /* \&NAME and the spread call f(@a) find it (p5subref) */
   return PN_NIL;
 }
 void p5_sub_set(Potion *P, PN name, PN closure) { p5_defsub(P, PN_NIL, PN_NIL, name, closure, PN_NIL); }
@@ -1192,6 +1261,7 @@ void p5_oo_init(Potion *P) {
   p5_exports = potion_table_empty(P); potion_gc_root(P, &p5_exports);
   potion_method(P->lobby, "p5import", p5_import, "module=o,target=o,exp=o,ok=o,tags=o,list=o");
   potion_method(P->lobby, "p5subundef", p5_subundef, "name=o");
+  potion_method(P->lobby, "p5autodef", p5_autodef, "pkg=o,name=o");
   potion_method(P->lobby, "p5haspkg", p5_haspkg, "name=o");
   potion_method(P->lobby, "p5classof", p5_classof, "v=o");
   /* the missing arguments of a 12 parameter native are the p5 sentinel PN_P5NOARG (as for the XSUBs, lib/p5/p5xs.c) */

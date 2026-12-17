@@ -1,0 +1,13 @@
+auto[main::early](1)
+auto[main::with_args](1,b,u,4)
+auto[main::spread](5,6,7)
+15
+undef
+first(1) installed(2)
+def
+real(3)
+auto[main::viaref](3)
+auto[main::meth](main,1)
+Foo auto Foo::hello(9)
+known
+known Foo auto Foo::meth2(Foo 2)

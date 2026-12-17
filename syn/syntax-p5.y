@@ -2984,6 +2984,8 @@ static PN p5_vn(Potion *P, const char *sigil, PN name) {
       if (i >= 0) return potion_str2(P, key, kl);
     }
   }
+  if (sigil[0] == '$' && ((!p5_pkg[0] && !strcmp(nm, "AUTOLOAD")) || !strcmp(nm, "main::AUTOLOAD") || !strcmp(nm, "::AUTOLOAD")))
+    return PN_STR("$main::AUTOLOAD"); /* set by the AUTOLOAD stubs of libp5, as $Pkg::AUTOLOAD is in a package */
   int qmain = 0;
   if (!strncmp(nm, "main::", 6) && nm[6]) { nm += 6; qmain = 1; } /* $main::x is the global $x */
   else if (nm[0] == ':' && nm[1] == ':' && nm[2]) { nm += 2; qmain = 1; }
@@ -3152,6 +3154,37 @@ static PN p5_glob_ast(Potion *P, long lineno, PN line, PN name, PN pkg) {
  * A call of XSLoader::load / DynaLoader::bootstrap loads XSUBs: natives with 12 optional parameters
  * that count their arguments up to the sentinel, so the call sites must pad with it (p5_note_args) */
 static void p5_note_args(Potion *P);
+/* NAME(..) of a name that no sub has, in a package with a `sub AUTOLOAD` (seen by the pre-scan or defined
+   before): NAME becomes the AUTOLOAD stub (p5autodef in lib/p5/p5oo.c), which calls AUTOLOAD at run time
+   with $AUTOLOAD set, or the sub if one got defined meanwhile. A builtin or a lobby method keeps its name. */
+static void p5_xs_note(Potion *P, PN names);
+static void p5_autoload_call(Potion *P, PN m) {
+  const char *nm;
+  long nl;
+  char q[160];
+  if (PN_S(m, 1) != PN_NIL || !PN_IS_STR(PN_S(m, 0))) return;
+  nm = PN_STR_PTR(PN_S(m, 0)); nl = PN_STR_LEN(PN_S(m, 0));
+  if (nl == 0 || nl > 96 || strstr(nm, "::") || !strcmp(nm, "AUTOLOAD")) return;
+  if (p5_pkg[0]) {
+    int ql = snprintf(q, sizeof q, "%s::AUTOLOAD", p5_pkg);
+    if (!p5_is_subname(q, ql)) return;
+    ql = snprintf(q, sizeof q, "%s::%s", p5_pkg, nm);
+    if (p5_is_subname(q, ql)) return;
+  } else if ((!p5_is_presub("AUTOLOAD", 8) && !p5_is_subname("AUTOLOAD", 8)) || p5_is_presub(nm, nl) || p5_is_subname(nm, nl))
+    return;
+  if (potion_bind(P, P->lobby, PN_S(m, 0)) != PN_NIL) return;
+  {
+    PN pkg = potion_str(P, p5_pkg), name = PN_S(m, 0);
+    potion_send(P->lobby, PN_STR("p5autodef"), pkg, name);
+    p5_note_args(P); /* the stub counts its arguments up to the sentinel */
+    if (p5_pkg[0]) { /* the call looks up the stub's global Pkg::NAME */
+      PN qn = PN_STRCAT(p5_pkg, "::");
+      qn = PN_STRCAT(PN_STR_PTR(qn), PN_STR_PTR(PN_S(m, 0)));
+      PN_SRC(m)->a[0] = PN_SRC(qn); PN_TOUCH(m);
+    }
+    p5_xs_note(P, PN_TUP(PN_S(m, 0))); /* a sub that is a native lobby global, as an XSUB: f(@a) spreads @a through p5subref */
+  }
+}
 static PN p5_qualify_call(Potion *P, PN m) {
   if (PN_S(m, 1) == PN_NIL && PN_IS_STR(PN_S(m, 0))
       && (!strncmp(PN_STR_PTR(PN_S(m, 0)), "XSLoader::", 10) || !strncmp(PN_STR_PTR(PN_S(m, 0)), "DynaLoader::", 12)))
@@ -6227,6 +6260,7 @@ static void p5_prescan_use_xs(Potion *P, const char *mod) {
  * are found by name too */
 static PN p5_code_ref(Potion *P, long lineno, PN line, PN name) {
   PN m = p5_qualify_call(P, potion_source(P, AST_MSG, name, PN_NIL, PN_NIL, lineno, line));
+  p5_autoload_call(P, m); /* \&f of a name no sub has, with a sub AUTOLOAD: a reference to the stub */
   return potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5subref"),
            potion_source(P, AST_LIST, PN_PUSH(PN_TUP(p5_str_value(P, potion_str(P, p5_pkg[0] ? p5_pkg : "main"))), p5_str_value(P, PN_S(m, 0))),
                          PN_NIL, PN_NIL, lineno, line),
@@ -11302,11 +11336,11 @@ calllist = &(("shift" | "pop") !utfw) u:p5unary - list-start - list-end -   # sh
          | &'&' m:name - &ampbinop   # &name eq 3: a call without arguments, the operator is not one
            { p5_qualify_call(P, m); PN_SRC(m)->a[1] = PN_SRC(PN_AST(LIST, PN_NIL)); PN_TOUCH(m); $$ = PN_TUP(m) }
          | m:name - list-start - list-end
-           { p5_qualify_call(P, m);
+           { p5_qualify_call(P, m); p5_autoload_call(P, m);
              if (!p5_macro_call(P, G->lineno, P->line, m, PN_NIL)) { PN_SRC(m)->a[1] = PN_SRC(PN_AST(LIST, p5_pad_args(P, m, PN_NIL))); PN_TOUCH(m); }
              $$ = PN_TUP(m) }
          | m:name - l:list -
-           { PN sc = (p5_qualify_call(P, m), PN_NIL), tm = p5_toomany(P, G->lineno, P->line, m, PN_S(l, 0));   /* f(1) for sub f (): a die */
+           { PN sc = (p5_qualify_call(P, m), p5_autoload_call(P, m), PN_NIL), tm = p5_toomany(P, G->lineno, P->line, m, PN_S(l, 0));   /* f(1) for sub f (): a die */
              PN pa = tm != PN_NIL ? PN_S(l, 0) : p5_proto_ctx(P, G->lineno, P->line, m, p5_call_assigns(P, m, PN_S(l, 0)));   /* f($x = 5): an assignment argument, no named one */
              if (pa != PN_S(l, 0)) { PN_SRC(l)->a[0] = PN_SRC(pa); PN_TOUCH(l); }
              int mc = tm != PN_NIL ? 0 : p5_macro_call(P, G->lineno, P->line, m, p5_unparen_args(P, PN_S(l, 0)));
@@ -11316,7 +11350,7 @@ calllist = &(("shift" | "pop") !utfw) u:p5unary - list-start - list-end -   # sh
              else if (sc != PN_NIL) $$ = sc;
              else { PN_SRC(m)->a[1] = PN_SRC(PN_AST(LIST, p5_pad_args(P, m, PN_S(l, 0)))); PN_TOUCH(m); $$ = PN_TUP(m); } }
          | m:name - list-start l:callexprs list-end -
-           { PN sc = (p5_qualify_call(P, m), PN_NIL), tm = p5_toomany(P, G->lineno, P->line, m, l);   /* f(1) for sub f (): a die */
+           { PN sc = (p5_qualify_call(P, m), p5_autoload_call(P, m), PN_NIL), tm = p5_toomany(P, G->lineno, P->line, m, l);   /* f(1) for sub f (): a die */
              PN la = tm != PN_NIL ? l : p5_proto_ctx(P, G->lineno, P->line, m, p5_call_assigns(P, m, l));
              int mc = tm != PN_NIL ? 0 : p5_macro_call(P, G->lineno, P->line, m, p5_unparen_args(P, la));
              if (!mc && tm == PN_NIL) sc = p5_spread_call(P, G->lineno, P->line, m, p5_unparen_args(P, la));

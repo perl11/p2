@@ -1010,7 +1010,12 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   operator overloading of `+ - * / % ** ==` (an object on either side: NUM op OBJ calls the code swapped, `p5_ovl_swap` in p5number.c;
   `==` only for plain variable operands; `< <= > >=` through `numcmp_hook` (core/vm.c), `<=>` (`p5ncmp`), `neg`, `abs`, `.`
   (`p5concat`, also interpolation) are dispatched; `cmp`/`bool`/`x`/`+=`/`++` are not) are done.
-  Missing: DESTROY (the gc has no refcounts), function (not method) AUTOLOAD, `local *glob`.
+  Function AUTOLOAD: a `NAME(..)` or `\&NAME` of a name no sub has, in a package with a `sub AUTOLOAD`, is defined at parse
+  time as a native stub (`p5_autoload_call` in syn/syntax-p5.y, `p5autodef`/`p5_autoload_stub` in lib/p5/p5oo.c: lobby global
+  and sub registry, `defined &NAME` stays false), which calls the sub if one got defined meanwhile, else AUTOLOAD with
+  `$Pkg::AUTOLOAD` set; main's `$AUTOLOAD` is the global `$main::AUTOLOAD`. Open: a call without parentheses, a call of an
+  unknown name without any AUTOLOAD returns undef instead of dying "Undefined subroutine".
+  Missing: DESTROY (the gc has no refcounts), `local *glob`.
 - **AST node mutation needs a write barrier**: grammar actions that assign
   `PN_SRC(node)->a[k] = ...` must follow with `PN_TOUCH(node)`; the node may have been
   promoted by a GC during the parse, and a young child behind an old parent goes stale
