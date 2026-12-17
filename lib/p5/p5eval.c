@@ -807,6 +807,62 @@ static PN p5_unlink(Potion *P, PN cl, PN self, PN a, PN b, PN c, PN d, PN e, PN 
   return PN_NUM(n);
 }
 
+/* kill SIGNAL, LIST: the number of processes signalled. SIGNAL is a number or a name (TERM, SIGTERM); a negative one
+   ("-TERM", -15) signals process groups; 0 only checks that the process exists. The parser pads the call to 7 arguments
+   with nil, a list argument (kill 0, @pids) is spread. Windows has no signals: only kill 0 of the own process counts. */
+static int p5_signum(const char *s) {
+  static const struct { const char *n; int v; } sigs[] = {
+#ifndef _WIN32
+    { "HUP", SIGHUP }, { "QUIT", SIGQUIT }, { "TRAP", SIGTRAP }, { "KILL", SIGKILL }, { "USR1", SIGUSR1 }, { "USR2", SIGUSR2 },
+    { "PIPE", SIGPIPE }, { "ALRM", SIGALRM }, { "CHLD", SIGCHLD }, { "CONT", SIGCONT }, { "STOP", SIGSTOP }, { "TSTP", SIGTSTP },
+    { "TTIN", SIGTTIN }, { "TTOU", SIGTTOU }, { "BUS", SIGBUS },
+#endif
+    { "INT", SIGINT }, { "ILL", SIGILL }, { "ABRT", SIGABRT }, { "FPE", SIGFPE }, { "SEGV", SIGSEGV }, { "TERM", SIGTERM },
+    { 0, 0 } };
+  int i;
+  if (!strncmp(s, "SIG", 3)) s += 3;
+  for (i = 0; sigs[i].n; i++) if (!strcmp(s, sigs[i].n)) return sigs[i].v;
+  return -1;
+}
+static PN p5_kill(Potion *P, PN cl, PN self, PN sig, PN a, PN b, PN c, PN d, PN e, PN f) {
+  PN args[6] = { a, b, c, d, e, f };
+  long i, n = 0, signo, group = 0;
+  if (PN_IS_INT(sig)) signo = PN_INT(sig);
+  else {
+    PN s = sig == PN_NIL || sig == PN_P5NOARG ? PN_NIL : p5_tostr(P, sig);
+    char buf[32];
+    const char *t;
+    snprintf(buf, sizeof buf, "%s", PN_IS_STR(s) ? PN_STR_PTR(s) : "");
+    t = buf;
+    if (*t == '-') { group = 1; t++; }
+    if (isdigit((unsigned char)*t)) signo = atol(t);
+    else if ((signo = p5_signum(t)) < 0) {
+      char msg[64];
+      snprintf(msg, sizeof msg, "Unrecognized signal name \"%s\"", t);
+      return potion_send(P->lobby, PN_STR("die"), potion_str(P, msg));
+    }
+  }
+  if (signo < 0) { group = 1; signo = -signo; }
+  for (i = 0; i < 6; i++) {
+    PN_SIZE j, m = PN_IS_TUPLE(args[i]) ? PN_TUPLE_LEN(args[i]) : 1;
+    for (j = 0; j < m; j++) {
+      PN x = PN_IS_TUPLE(args[i]) ? PN_TUPLE_AT(args[i], j) : args[i];
+      long pid;
+      if (x == PN_NIL || x == PN_P5NOARG) continue;
+      pid = p5_ival(P, x);
+#ifndef _WIN32
+      if (kill(group ? -pid : pid, (int)signo) == 0) n++;
+      else potion_define_global(P, PN_STR("$!"), potion_str(P, strerror(errno)));
+#else
+      if (signo == 0 && pid == (long)getpid()) n++;
+#endif
+    }
+  }
+  return PN_NUM(n);
+}
+/* study: a no-op since perl 5.16 that returns true */
+static PN p5_study(Potion *P, PN cl, PN self, PN x) { return PN_NUM(1); }
+
 /* umask(MASK) sets the mask and returns the old one; umask() only reads it */
 static PN p5_umask(Potion *P, PN cl, PN self, PN a) {
   mode_t old;
@@ -924,6 +980,8 @@ void p5_eval_init(Potion *P) {
   potion_define_global(P, PN_STR("%INC"), potion_send(PN_TUP0(), PN_STR("table")));
   potion_method(P->lobby, "readpipelist", p5_readpipelist, "cmd=o");
   potion_method(P->lobby, "unlink", p5_unlink, "a=o,b=o,c=o,d=o,e=o,f=o");
+  potion_method(P->lobby, "kill", p5_kill, "sig=o,a=o,b=o,c=o,d=o,e=o,f=o");
+  potion_method(P->lobby, "study", p5_study, "|x=o");
   potion_method(P->lobby, "p5evalstrh", p5_evalstrh, "idx=o|names=o,refs=o");
   potion_method(P->lobby, "umask", p5_umask, "a=o");
   potion_method(P->lobby, "system", p5_system, "cmd=o");

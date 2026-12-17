@@ -4591,7 +4591,7 @@ static PN p5_unary_call(Potion *P, long lineno, PN line, PN c, PN e) {
 }
 static PN p5_pad_args(Potion *P, PN name, PN items) {
   static const struct { const char *n; int max; } pads[] = {
-    {"substr", 3}, {"unlink", 6}, {"umask", 1}, {"mkdir", 2}, {"chmod", 7}, {"chown", 8}, {"utime", 8}, {"index", 3}, {"rindex", 3}, {"sprintf", 7}, {"split", 3}, {"localtime", 1}, {"gmtime", 1}, {"mro::get_linear_isa", 2}, {0, 0}
+    {"substr", 3}, {"unlink", 6}, {"kill", 7}, {"umask", 1}, {"mkdir", 2}, {"chmod", 7}, {"chown", 8}, {"utime", 8}, {"index", 3}, {"rindex", 3}, {"sprintf", 7}, {"split", 3}, {"localtime", 1}, {"gmtime", 1}, {"mro::get_linear_isa", 2}, {0, 0}
   };
   int i;
   PN nm = PN_S(name, 0);
@@ -8455,6 +8455,28 @@ static PN p5_chomp_elem(Potion *P, long lineno, PN line, PN e, int chomp) {
   return potion_source(P, AST_OR, potion_source(P, AST_AND, st, g1, PN_NIL, lineno, line), g2, PN_NIL, lineno, line);
 }
 
+/* chop($x .= EXPR) / chomp($x OP= EXPR): the assignment, then the chop of its variable (perldoc: chop works on any
+   lvalue, including an assignment); any other EXPR stays the call of the name (as before) */
+static PN p5_chop_expr(Potion *P, long lineno, PN line, PN e, int chomp) {
+  PN a, t;
+  e = PN_TUPLE_AT(p5_list_assigns(P, PN_TUP(e)), 0); /* an assignment item, not a named argument */
+  a = e;
+  while (PN_IS_PTR(a) && PN_VTYPE(a) == PN_TSOURCE && (PN_PART(a) == AST_EXPR || PN_PART(a) == AST_LIST) &&
+         PN_IS_TUPLE(PN_S(a, 0)) && PN_TUPLE_LEN(PN_S(a, 0)) == 1)
+    a = PN_TUPLE_AT(PN_S(a, 0), 0);
+  t = PN_IS_PTR(a) && PN_VTYPE(a) == PN_TSOURCE && PN_PART(a) == AST_ASSIGN ? PN_S(a, 0) : PN_NIL;
+  while (PN_IS_PTR(t) && PN_VTYPE(t) == PN_TSOURCE && PN_PART(t) == AST_EXPR && PN_IS_TUPLE(PN_S(t, 0)) && PN_TUPLE_LEN(PN_S(t, 0)) == 1)
+    t = PN_TUPLE_AT(PN_S(t, 0), 0);
+  if (PN_IS_PTR(t) && PN_VTYPE(t) == PN_TSOURCE && PN_PART(t) == AST_MSG && PN_S(t, 1) == PN_NIL && PN_IS_STR(PN_S(t, 0)) &&
+      PN_STR_PTR(PN_S(t, 0))[0] == '$') {
+    PN v = potion_source(P, AST_MSG, PN_S(t, 0), PN_NIL, PN_NIL, lineno, line);
+    return potion_source(P, AST_BLOCK, PN_PUSH(PN_TUP(potion_source(P, AST_EXPR, PN_TUP(a), PN_NIL, PN_NIL, lineno, line)),
+             potion_source(P, AST_EXPR, PN_TUP(chomp ? p5_chomp(P, lineno, line, v) : p5_chop(P, lineno, line, v)), PN_NIL, PN_NIL, lineno, line)),
+             PN_NIL, PN_NIL, lineno, line);
+  }
+  return potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR(chomp ? "chomp" : "chop"),
+           potion_source(P, AST_LIST, PN_TUP(e), PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
+}
 /* chomp(my $x = EXPR)  =>  $x = ($x = EXPR)->p5chomp */
 static PN p5_chomp_assign(Potion *P, long lineno, PN line, PN var, PN e, const char *op) {
   PN inner = potion_source(P, AST_ASSIGN, var, e, PN_NIL, lineno, line);
@@ -8531,7 +8553,7 @@ static PN p5_matchval(Potion *P, long lineno, PN line, PN subject,
  * that may call an XSUB (when a module booted XSUBs): a croak there is a die at the caller's line. */
 /* the natives whose die/warn message carries the position: die, warn, substr (outside of string), sprintf (invalid conversion) */
 static const char *const p5_loc_names[] = { "die", "warn", "substr", "p5substrset", "sprintf", "p5sprintf", "p5ftest",
-                                              "p5meth", "p5open3", "p5table", "p5anontable", "lstat", "chdir", NULL }; /* $o->m: "Can't locate object method .. at FILE line N." */
+                                              "p5meth", "p5open3", "p5table", "p5anontable", "lstat", "chdir", "kill", NULL }; /* $o->m: "Can't locate object method .. at FILE line N." */
 static PN p5_pat_loc[sizeof p5_loc_names / sizeof p5_loc_names[0]];
 static void p5_xscall_node(Potion *P, PN node, void *ud) { /* must not allocate */
   const char *n;
@@ -11054,6 +11076,7 @@ expr = e:sqlblock                { $$ = PN_AST(EXPR, PN_TUP(e)) }   # use sql { 
     | "chop" !utfw - '(' - s:plainscalar - comma - l:listexprs - ')' -   { $$ = p5_chop_list(P, G->lineno, P->line, s, l, 0) }   # chop($a, $b): each one
     | "chop" !utfw - '(' - s:plainscalar ')' -   { $$ = p5_chop(P, G->lineno, P->line, s) }
     | "chop" !utfw - s:plainscalar               { $$ = p5_chop(P, G->lineno, P->line, s) }
+    | "chop" !utfw - '(' - e:callitem - ')' -    { $$ = p5_chop_expr(P, G->lineno, P->line, e, 0) }   # chop($x .= "c")
     | "chomp" !utfw - '(' - ')' -   { $$ = p5_chomp(P, G->lineno, P->line, PN_AST(MSG, PN_STR("$_"))) }
     | "chomp" !utfw - &(semi | '}' | FOR | FOREACH | IF | UNLESS | WHILE | UNTIL | !.)
         { $$ = p5_chomp(P, G->lineno, P->line, PN_AST(MSG, PN_STR("$_"))) }
@@ -11068,6 +11091,7 @@ expr = e:sqlblock                { $$ = PN_AST(EXPR, PN_TUP(e)) }   # use sql { 
     | "chomp" !utfw - '(' - s:plainscalar - comma - l:listexprs - ')' -   { $$ = p5_chop_list(P, G->lineno, P->line, s, l, 1) }
     | "chomp" !utfw - '(' - s:plainscalar ')' -   { $$ = p5_chomp(P, G->lineno, P->line, s) }
     | "chomp" !utfw - s:plainscalar               { $$ = p5_chomp(P, G->lineno, P->line, s) }
+    | "chomp" !utfw - '(' - e:callitem - ')' -    { $$ = p5_chop_expr(P, G->lineno, P->line, e, 1) }   # chomp($x .= "\n")
     | e:blockeval              { $$ = e }
     | e:stringeval             { $$ = e }
     | c:elemchain !(- '->' - ('(' | [A-Za-z_$] | '@*' | '%*' | '@[' | '@{')) !'(' !(- (pplus | mminus))    { $$ = p5_elem_chain(P, G->lineno, P->line, c, PN_NIL) }

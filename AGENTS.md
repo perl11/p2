@@ -1014,7 +1014,10 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   time as a native stub (`p5_autoload_call` in syn/syntax-p5.y, `p5autodef`/`p5_autoload_stub` in lib/p5/p5oo.c: lobby global
   and sub registry, `defined &NAME` stays false), which calls the sub if one got defined meanwhile, else AUTOLOAD with
   `$Pkg::AUTOLOAD` set; main's `$AUTOLOAD` is the global `$main::AUTOLOAD`. Open: a call without parentheses, a call of an
-  unknown name without any AUTOLOAD returns undef instead of dying "Undefined subroutine".
+  unknown name without any AUTOLOAD returns undef instead of dying "Undefined subroutine": making every unknown `NAME(..)` a dying
+  stub took roast5 from 447 to 388 files exiting 0, because builtins that some call forms miss (`push(x,3)`, `exists($^H{k})`,
+  `tied($_[0])`, `local(*F)`, `chop(@a[0,1])`) and helpers the small test/p5/test.pl lacks (`run_multiple_progs`, `use_ok`,
+  `warnings_like`) are such calls; fix those first.
   Missing: DESTROY (the gc has no refcounts), `local *glob`.
 - **AST node mutation needs a write barrier**: grammar actions that assign
   `PN_SRC(node)->a[k] = ...` must follow with `PN_TOUCH(node)`; the node may have been
