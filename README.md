@@ -70,8 +70,8 @@ Its exciting points for perl folks are:
 
   It runs on sqlite3, or on p2's own B-tree engine (an append-only `.db`
   log plus a `.idx` file of B-tree pages) when sqlite3 is not there; for
-  many small statements that one beats sqlite (20000 inserts: 0.96s vs
-  1.67s, neither syncing to disk). See `doc/p2-extensions.md`.
+  many small statements that one beats sqlite (20000 inserts: 0.58s vs
+  1.23s, neither syncing to disk). See `doc/p2-extensions.md`.
 
 - No worries about pseudo-scientific discussions, project management,
   performance bugs and feature deadlocks. Leaving the slack behind.

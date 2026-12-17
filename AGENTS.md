@@ -1546,12 +1546,6 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
 - GOTCHA (greg): a literal `'""'` is emitted as the C string `""""` (empty), which matches without consuming: an
   infinite loop; write `'"' '"'`.
 
-- **OPEN: the B-tree engine slows down superlinearly with the table size**: inserting 20000 rows took 4.3s, 40000
-  14.3s, 60000 31s (wall, loaded machine; `--sql-backend=btree`, one `.open`ed file, the insert script of the size
-  benchmark: `create table t(id integer primary key, name text, v real, g integer); create index tn on t(name);` then
-  N inserts with a random `name`). Not I/O: strace shows 2.7 syscalls per row (write + lseek), linear. Profile the
-  in-memory insert path (page split, index insert with duplicate keys, the row copy) in `syn/sqlbt.c`.
-
 - **OPEN p6 gaps found by the doc audit**: junctions (`1|2`, `any`, `all`) and `minmax` (only the minimum).
   `use p6; .. no p6;` in a p6 file: `no p6` does not switch back to p5 (it is no statement at all).
 
