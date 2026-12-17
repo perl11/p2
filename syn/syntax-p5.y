@@ -3744,6 +3744,8 @@ static PN p5_scalar_of(Potion *P, long lineno, PN line, PN e) {
     }
   }
   if (p5_is_callish(u)) return p5_want_wrap(P, lineno, line, u); /* scalar(f()): wantarray, the count of a list result */
+  if (p5_readline_all(P, u) != PN_NIL) /* scalar(<FH>): one record; the block hides the readline from an outer list context (p5_listctx) */
+    return potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_BLOCK, PN_TUPIF(u), PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
   return potion_source(P, AST_EXPR, PN_TUPIF(u), PN_NIL, PN_NIL, lineno, line);
 }
 static PN p5_want_void(Potion *P, long lineno, PN line, PN e) {
@@ -4469,8 +4471,10 @@ static PN p5_unparen_args(Potion *P, PN items) {
       lst = PN_TUPLE_AT(PN_S(it, 0), 0);
     if (PN_IS_PTR(lst) && PN_VTYPE(lst) == PN_TSOURCE && PN_PART(lst) == AST_LIST && PN_S(lst, 0) == PN_NIL) continue; /* () */
     if (PN_IS_PTR(lst) && PN_VTYPE(lst) == PN_TSOURCE && PN_PART(lst) == AST_LIST && PN_IS_TUPLE(PN_S(lst, 0))) {
-      /* a literal list (a, b) / (x) / (): its items are the arguments themselves */
-      PN inner = p5_unparen_args(P, PN_S(lst, 0));
+      /* a literal list (a, b) / (x) / (): its items are the arguments themselves, in list context: f(<FH>) */
+      PN inner;
+      for (m = 0; m < PN_TUPLE_LEN(PN_S(lst, 0)); m++) p5_listctx(P, PN_TUPLE_AT(PN_S(lst, 0), m));
+      inner = p5_unparen_args(P, PN_S(lst, 0));
       if (PN_TUPLE_LEN(PN_S(lst, 0)) == 1 && p5_arrayish(P, PN_TUPLE_AT(PN_S(lst, 0), 0)) && !p5_is_listlit(P, PN_TUPLE_AT(PN_S(lst, 0), 0))) { un = PN_PUSH(un, PN_TUPLE_AT(PN_S(lst, 0), 0)); continue; }
       for (m = 0; m < PN_TUPLE_LEN(inner); m++) un = PN_PUSH(un, PN_TUPLE_AT(inner, m));
       continue;
@@ -7191,7 +7195,8 @@ static int p5_arrayish(Potion *P, PN item) {
     PN names = PN_TUP0();
     static const char *ops[] = { "p5aref", "p5slice", "p5sliceof", "p5matchall", "p5matchl", "p5range", "p5map", "p5mapr", "p5grep", "p5sort", "keys",
                                  "values", "reverse", "p5lreverse", "split", "p5each", "p5lrepeat", "p5splice", "glob", "p5unpack", "p5unpackl",
-                                 "p5gmtimel", "p5localtimel", "p5readdirall", "p5globall", "p5times", "p5hassign", 0 };
+                                 "p5gmtimel", "p5localtimel", "p5readdirall", "p5globall", "p5times", "p5hassign", "p5readall", "p5argvall",
+                                 "readpipelist", 0 };
     int k;
     for (k = 0; ops[k]; k++) names = PN_PUSH(names, PN_STR(ops[k]));
     p5_pat_array_bare = potion_source(P, AST_MSG, sigil, PN_NIL, potion_ast_wild(P, -1), 0, PN_NIL); potion_gc_root(P, &p5_pat_array_bare);
@@ -8741,6 +8746,12 @@ static PN p5_listctx(Potion *P, PN item) {
     } else
     if (PN_IS_PTR(m) && PN_VTYPE(m) == PN_TSOURCE && PN_PART(m) == AST_MSG && PN_IS_STR(PN_S(m, 0)) && !strcmp(PN_STR_PTR(PN_S(m, 0)), "p5unpack")) {
       PN_SRC(m)->a[0] = PN_SRC(PN_STR("p5unpackl")); PN_TOUCH(m); /* unpack in list context: all the values */
+    } else
+    if (PN_IS_PTR(m) && PN_VTYPE(m) == PN_TSOURCE && PN_PART(m) == AST_MSG && PN_IS_STR(PN_S(m, 0)) &&
+        (!strcmp(PN_STR_PTR(PN_S(m, 0)), "p5readline") || !strcmp(PN_STR_PTR(PN_S(m, 0)), "p5argvread") || !strcmp(PN_STR_PTR(PN_S(m, 0)), "readpipe"))) {
+      const char *rn = PN_STR_PTR(PN_S(m, 0)); /* <FH>, <>, `cmd` in list context: all the records (join, map, foreach, call args, ($a, $b) = ..) */
+      PN nm = PN_STR(!strcmp(rn, "p5readline") ? "p5readall" : !strcmp(rn, "p5argvread") ? "p5argvall" : "readpipelist");
+      PN_SRC(m)->a[0] = PN_SRC(nm); PN_TOUCH(m);
     } else
     if (PN_IS_PTR(m) && PN_VTYPE(m) == PN_TSOURCE && PN_PART(m) == AST_MSG && PN_IS_STR(PN_S(m, 0)) && !strcmp(PN_STR_PTR(PN_S(m, 0)), "p5match")) {
       PN_SRC(m)->a[0] = PN_SRC(PN_STR("p5matchl")); PN_TOUCH(m); /* the groups, or (1) */

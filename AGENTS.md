@@ -941,8 +941,10 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   (`p2_switches` in `front/p2.c`), a program is read from stdin (`p2 < file`, `p2 -`), `BEGIN` blocks of a -n/-p script are hoisted in front of
   the loop (the `__DATA__` text stays behind it), `*ARGV = *DATA` in a BEGIN block works (`$P5::DATA_ALIAS`), `$.` counts per handle (`<>` over all files).
   Missing: `qx'..'` (no
-  interpolation), `-C`, `-s`, `END` inside -n/-p code, `eof` resets, list contexts other than `@a = ..`/print
-  (`my ($a, $b) = <FH>`, `foreach (<FH>)`), a NUL in a string (`length` stops at it). `@b = @a` copies, `\@a` is one call argument
+  interpolation), `-C`, `-s`, `END` inside -n/-p code, `eof` resets, a NUL in a string (`length` stops at it).
+  `<FH>`/`<>`/`` `cmd` `` in any list context (join, map/grep/sort, foreach, call arguments, `($a, $b) = ..`) read all the
+  records: `p5_listctx` renames the message to `p5readall`/`p5argvall`/`readpipelist`; `scalar(<FH>)` hides it in a block.
+  `@b = @a` copies, `\@a` is one call argument
   (`p5refid`); `while (<>) {..} continue {..}` works (the loop variable is declared before the test).
 - **`wantarray`** (only compiled when the source text mentions it, `p5_want_used`): a sub whose body reads it starts with
   `my $__wa = p5wantget()` (`p5_sub_proto`); the context comes from a global that the call site sets: `$x = f()` (scalar) and a

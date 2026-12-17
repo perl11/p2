@@ -1,0 +1,19 @@
+first: one
+scalar: two
+args: 4
+join: c
+|a
+|b
+sort: a
+b
+c
+map: C
+ A
+ B
+grep: 2
+for: c
+for: a
+for: b
+pair: c
+a
+count: 3
