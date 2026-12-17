@@ -526,7 +526,7 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   never terminated; list assignments see `NIL` = empty list, unchanged. Scalar `glob('pat')` is
   an iterator (`p5_glob`, `lib/p5/p5file.c`: state per pattern string in the rooted
   `p5_glob_tab`, undef at exhaustion then restart — perl keeps the state per source location,
-  a documented divergence); list contexts call `p5globall` (`p5_listctx` renames the message).
+  a documented divergence); list contexts call `p5globall` (`p5_listctx` renames the message). `"$#{EXPR}"` and `qq{$#a}` interpolate the last index in every string form: the plain-text rules (`c2`, `qq-*-c`) stop at `$#` followed by a name, `$` or `{`.
 - **perl 5.38+ `class` feature (`use v5.42; use feature 'class'`) is p2's object syntax**:
   `class NAME [VERSION] [:isa(PARENT)] {..}` / `class NAME;`, `field $x|@a|%h [:param[(name)]]
   [:reader[(name)]] [= | //= | ||= EXPR]`, `method name [(sig)] {..}`, `ADJUST {..}`, `$self`,

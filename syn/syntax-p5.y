@@ -12176,7 +12176,7 @@ escc = esc < utf8 > { P->pbuf = potion_asm_write(P, P->pbuf, yytext, yyleng) }
 
 q2 = ["]
 e2 = '\\' ["] { P->pbuf = potion_asm_write(P, P->pbuf, "\"", 1) }
-c2 = < (!q2 !esc !(('$' (IDFIRST | '::' IDFIRST | '$' IDFIRST | '{^' [A-Z_] | '{$' IDFIRST | '{' IDFIRST | '{' [1-9] | '{' [ \t]* '\\' | [ \t]+ '{' ('^' [A-Z_] | IDFIRST) | [1-9] | '0' ![0-9] | '&' | '@' | '!' | '?' | '^' [A-Z] | ',' | ';' | '.' | '/' | '`' | ['] | '$' !'{' | '+' | '-' '[' | '#' (IDFIRST | '$' IDFIRST | '{$' IDFIRST))) | ('@' (IDFIRST | '$' IDFIRST | '{[' | '{$' | '{' IDFIRST (!'}' utfw)* '}' | '{' [-+] '}' | [-+] ![\[{]))) utf8)+ > { P->pbuf = potion_asm_write(P, P->pbuf, yytext, yyleng) }
+c2 = < (!q2 !esc !(('$' (IDFIRST | '::' IDFIRST | '$' IDFIRST | '{^' [A-Z_] | '{$' IDFIRST | '{' IDFIRST | '{' [1-9] | '{' [ \t]* '\\' | [ \t]+ '{' ('^' [A-Z_] | IDFIRST) | [1-9] | '0' ![0-9] | '&' | '@' | '!' | '?' | '^' [A-Z] | ',' | ';' | '.' | '/' | '`' | ['] | '$' !'{' | '+' | '-' '[' | '#' (IDFIRST | '$' IDFIRST | '{'))) | ('@' (IDFIRST | '$' IDFIRST | '{[' | '{$' | '{' IDFIRST (!'}' utfw)* '}' | '{' [-+] '}' | [-+] ![\[{]))) utf8)+ > { P->pbuf = potion_asm_write(P, P->pbuf, yytext, yyleng) }
 # "$a[1]" / "$a[$i]" / "$h{key}" / "$h{$k}": subscripted interpolation,
 # same AST as the listel/hashel code rules but without their trailing
 # whitespace skipping (which would eat literal spaces in the string).
@@ -12618,23 +12618,23 @@ qx = "qx" !utfw - (
 bq = &{ p5_qd(0) } '`' { p5_dq_start(P); }
        (escn | escb | escf | escr | esct | escm | escu | escx | escc | '\\`' { P->pbuf = potion_asm_write(P, P->pbuf, "`", 1); } | dqvar | bq-c)*
      '`' { $$ = p5_readpipe_node(P, p5_dq_finish(P, G->lineno)); } -
-bq-c = < (!'`' !esc !dqsp !('$' IDFIRST) !('${$' IDFIRST) utf8)+ >
+bq-c = < (!'`' !esc !dqsp !('$' IDFIRST) !('${$' IDFIRST) !('$#' (IDFIRST | '$' | '{')) utf8)+ >
        { P->pbuf = potion_asm_write(P, P->pbuf, yytext, yyleng); }
 
 # $/ $, $; $. $^W in a q-string: the end of a run of characters, the variable is interpolated (dqspecial)
 dqsp = '$' ( [,;./] | '^' [A-Z] )
 dqspnos = '$' ( [,;.] | '^' [A-Z] )
-qq-quote-c = < (!"'" !esc !dqsp !('$' IDFIRST) !('${$' IDFIRST) utf8)+ >
+qq-quote-c = < (!"'" !esc !dqsp !('$' IDFIRST) !('${$' IDFIRST) !('$#' (IDFIRST | '$' | '{')) utf8)+ >
              { P->pbuf = potion_asm_write(P, P->pbuf, yytext, yyleng); }
-qq-bar-c = < (!'|' !esc !dqsp !('$' IDFIRST) !('${$' IDFIRST) utf8)+ >
+qq-bar-c = < (!'|' !esc !dqsp !('$' IDFIRST) !('${$' IDFIRST) !('$#' (IDFIRST | '$' | '{')) utf8)+ >
              { P->pbuf = potion_asm_write(P, P->pbuf, yytext, yyleng); }
-qq-dquote-c = < (!'"' !esc !dqsp !('$' IDFIRST) !('${$' IDFIRST) utf8)+ >
+qq-dquote-c = < (!'"' !esc !dqsp !('$' IDFIRST) !('${$' IDFIRST) !('$#' (IDFIRST | '$' | '{')) utf8)+ >
              { P->pbuf = potion_asm_write(P, P->pbuf, yytext, yyleng); }
-qq-tilde-c = < (!'~' !esc !dqsp !('$' IDFIRST) !('${$' IDFIRST) utf8)+ >
+qq-tilde-c = < (!'~' !esc !dqsp !('$' IDFIRST) !('${$' IDFIRST) !('$#' (IDFIRST | '$' | '{')) utf8)+ >
              { P->pbuf = potion_asm_write(P, P->pbuf, yytext, yyleng); }
-qq-caret-c = < (!'^' !esc !dqsp !('$' IDFIRST) !('${$' IDFIRST) utf8)+ >
+qq-caret-c = < (!'^' !esc !dqsp !('$' IDFIRST) !('${$' IDFIRST) !('$#' (IDFIRST | '$' | '{')) utf8)+ >
              { P->pbuf = potion_asm_write(P, P->pbuf, yytext, yyleng); }
-qq-angle-c = < (!'<' !'>' !esc !dqsp !('$' IDFIRST) !('${$' IDFIRST) utf8)+ >
+qq-angle-c = < (!'<' !'>' !esc !dqsp !('$' IDFIRST) !('${$' IDFIRST) !('$#' (IDFIRST | '$' | '{')) utf8)+ >
              { P->pbuf = potion_asm_write(P, P->pbuf, yytext, yyleng); }
 qq-angle-nested = '<' { P->pbuf = potion_asm_write(P, P->pbuf, "<", 1); }
                    (escn | escb | escf | escr | esct | escm | escu | escx | escc | dqvar | qq-angle-nested | qq-angle-c)*
@@ -12642,26 +12642,26 @@ qq-angle-nested = '<' { P->pbuf = potion_asm_write(P, P->pbuf, "<", 1); }
 
 xutf8 = [\300-\376] [\200-\277]+
 qq-gen-close = &{ p5_qgd_at(G) } xutf8
-qq-gen-c = < (!qq-gen-close !esc !dqsp !('$' IDFIRST) !('${$' IDFIRST) (utf8 | xutf8))+ >
+qq-gen-c = < (!qq-gen-close !esc !dqsp !('$' IDFIRST) !('${$' IDFIRST) !('$#' (IDFIRST | '$' | '{')) (utf8 | xutf8))+ >
              { P->pbuf = potion_asm_write(P, P->pbuf, yytext, yyleng); }
-qq-bang-c = < (!'!' !esc !dqsp !('$' IDFIRST) !('${$' IDFIRST) utf8)+ >
+qq-bang-c = < (!'!' !esc !dqsp !('$' IDFIRST) !('${$' IDFIRST) !('$#' (IDFIRST | '$' | '{')) utf8)+ >
             { P->pbuf = potion_asm_write(P, P->pbuf, yytext, yyleng); }
-qq-slash-c = < (!'/' !esc !dqspnos !('$' IDFIRST) !('${$' IDFIRST) utf8)+ >
+qq-slash-c = < (!'/' !esc !dqspnos !('$' IDFIRST) !('${$' IDFIRST) !('$#' (IDFIRST | '$' | '{')) utf8)+ >
              { P->pbuf = potion_asm_write(P, P->pbuf, yytext, yyleng); }
 
-qq-paren-c = < (!'(' !')' !esc !dqsp !('$' IDFIRST) !('${$' IDFIRST) utf8)+ >
+qq-paren-c = < (!'(' !')' !esc !dqsp !('$' IDFIRST) !('${$' IDFIRST) !('$#' (IDFIRST | '$' | '{')) utf8)+ >
              { P->pbuf = potion_asm_write(P, P->pbuf, yytext, yyleng); }
 qq-paren-nested = '(' { P->pbuf = potion_asm_write(P, P->pbuf, "(", 1); }
                    (escn | escb | escf | escr | esct | escm | escu | escx | escc | dqvar | qq-paren-nested | qq-paren-c)*
                  ')' { P->pbuf = potion_asm_write(P, P->pbuf, ")", 1); }
 
-qq-square-c = < (!'[' !']' !esc !dqsp !('$' IDFIRST) !('${$' IDFIRST) utf8)+ >
+qq-square-c = < (!'[' !']' !esc !dqsp !('$' IDFIRST) !('${$' IDFIRST) !('$#' (IDFIRST | '$' | '{')) utf8)+ >
               { P->pbuf = potion_asm_write(P, P->pbuf, yytext, yyleng); }
 qq-square-nested = '[' { P->pbuf = potion_asm_write(P, P->pbuf, "[", 1); }
                     (escn | escb | escf | escr | esct | escm | escu | escx | escc | dqvar | qq-square-nested | qq-square-c)*
                   ']' { P->pbuf = potion_asm_write(P, P->pbuf, "]", 1); }
 
-qq-brace-c = < (!'{' !'}' !esc !dqsp !('$' IDFIRST) !('${$' IDFIRST) utf8)+ >
+qq-brace-c = < (!'{' !'}' !esc !dqsp !('$' IDFIRST) !('${$' IDFIRST) !('$#' (IDFIRST | '$' | '{')) utf8)+ >
              { P->pbuf = potion_asm_write(P, P->pbuf, yytext, yyleng); }
 qq-brace-nested = '{' { P->pbuf = potion_asm_write(P, P->pbuf, "\x7b", 1); }
                    (escn | escb | escf | escr | esct | escm | escu | escx | escc | dqvar | qq-brace-nested | qq-brace-c)*
