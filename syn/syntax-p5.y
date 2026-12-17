@@ -10789,7 +10789,7 @@ expr = e:sqlblock                { $$ = PN_AST(EXPR, PN_TUP(e)) }   # use sql { 
         { $$ = PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5times"), PN_AST(LIST, PN_TUP0())))) }
     | "time" !utfw - !'(' !'=>'   # a term without arguments: `time - $start` is a subtraction
         { $$ = PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("time"), PN_AST(LIST, PN_TUP0())))) }
-    | "split" !utfw - &(semi | '}' | ')' | !.)
+    | "split" !utfw - &(semi | '}' | ')' | ']' | !.)
         { $$ = p5_call_padded(P, G->lineno, P->line, "split",
                  PN_PUSH(PN_TUP(potion_source(P, AST_VALUE, PN_STRN("\001", 1), PN_NIL, PN_NIL, G->lineno, P->line)),
                          PN_AST(MSG, PN_STR("$_")))) }
@@ -10798,7 +10798,7 @@ expr = e:sqlblock                { $$ = PN_AST(EXPR, PN_TUP(e)) }   # use sql { 
         { $$ = p5_call_padded(P, G->lineno, P->line, "split", p5_prepend(P, c, l)) }
     | "split" !utfw - list-start - c:splitpat - list-end -
         { $$ = p5_call_padded(P, G->lineno, P->line, "split", PN_PUSH(PN_TUP(c), PN_AST(MSG, PN_STR("$_")))) }
-    | "split" !utfw - c:splitpat - &(semi | '}' | ')' | !.)
+    | "split" !utfw - c:splitpat - &(semi | '}' | ')' | ']' | !.)
         { $$ = p5_call_padded(P, G->lineno, P->line, "split", PN_PUSH(PN_TUP(c), PN_AST(MSG, PN_STR("$_")))) }
     | "split" !utfw - c:splitpat - (comma | "=>") - l:listexprs
         { $$ = p5_call_padded(P, G->lineno, P->line, "split", p5_prepend(P, c, l)) }
