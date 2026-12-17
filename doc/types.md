@@ -1,5 +1,4 @@
-types representation
---------------------
+# Type representation
 
 This is a design for the compiler's type representation. It is not
 implemented: the compiler does no type inference and has no type hints.
@@ -16,7 +15,9 @@ we also need a size, for all current types (x or y or ...)
 maxsize=15 (we collect only a certain number of types until we
 unify some into the next common upper type, and replace them by it)
 
-# 1-2 words:
+1-2 words:
+
+```c
 struct type {
   uint32_t size:4;  # 0-15 size of types[]
   uint32_t nil:1;
@@ -28,6 +29,7 @@ struct type {
   uint32_t free:2;  #
   short types[0-15];#range: max 32767 user types, max length: 15
 };
+```
 
 type of types
 -------------
@@ -37,6 +39,8 @@ vs run-time observed types (traced-based, see luajit.
   after some >hits we want to add an optimization on this type.)
 
 bits reflect the 0x250000 offsets in potion.h (`PN_TNIL` + n)
+
+```
 0 nil
 1 num
 2 bool
@@ -52,10 +56,14 @@ bits reflect the 0x250000 offsets in potion.h (`PN_TNIL` + n)
 23 bigint
 24 user++
 (any has no type id)
+```
 
+```c
 type *unify_types(exp *eo, type *a, type *b, int a_is_upper_limit=TRUE);
 type *exact_unify(exp *eo, type *a, type *b);
+```
 
+```
 typeprim
 typeaggr
 typeobj
@@ -63,19 +71,19 @@ typetuple
 typefun
 subtype
 param
+```
 
 Links
 -----
-http://www.typescriptlang.org/Content/TypeScript%20Language%20Specification.pdf  (microsoft's javascript with types)
-https://code.facebook.com/posts/1505962329687926/flow-a-new-static-type-checker-for-javascript/ (facebook's javascript with types)
-https://github.com/rwaldron/tc39-notes/blob/master/es6/2015-01/JSExperimentalDirections.pdf Soundscript, google's javascript with types
-https://www.python.org/dev/peps/pep-0484/  (planned python with types)
-http://www.mypy-lang.org/ (existing python with types)
-https://news.ycombinator.com/item?id=8620129 (ruby 3.0 planned with types)
-http://crystal-lang.org/ (a good existing ruby with types)
-http://hacklang.org/ (facebook's php with types)
-http://blog.pascal-martin.fr/post/in-favor-of-rfc-scalar-type-hints.html (php 7 types overview)
-https://wiki.php.net/rfc/scalar_type_hints (php 7)
-https://wiki.php.net/rfc/return_types (php 7)
-https://github.com/Microsoft/TypeScript/issues/1265 (Comparison with Facebook Flow Type System)
-
+- <http://www.typescriptlang.org/Content/TypeScript%20Language%20Specification.pdf> (microsoft's javascript with types)
+- <https://code.facebook.com/posts/1505962329687926/flow-a-new-static-type-checker-for-javascript/> (facebook's javascript with types)
+- <https://github.com/rwaldron/tc39-notes/blob/master/es6/2015-01/JSExperimentalDirections.pdf> Soundscript, google's javascript with types
+- <https://www.python.org/dev/peps/pep-0484/> (planned python with types)
+- <http://www.mypy-lang.org/> (existing python with types)
+- <https://news.ycombinator.com/item?id=8620129> (ruby 3.0 planned with types)
+- <http://crystal-lang.org/> (a good existing ruby with types)
+- <http://hacklang.org/> (facebook's php with types)
+- <http://blog.pascal-martin.fr/post/in-favor-of-rfc-scalar-type-hints.html> (php 7 types overview)
+- <https://wiki.php.net/rfc/scalar_type_hints> (php 7)
+- <https://wiki.php.net/rfc/return_types> (php 7)
+- <https://github.com/Microsoft/TypeScript/issues/1265> (Comparison with Facebook Flow Type System)
