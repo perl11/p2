@@ -113,8 +113,6 @@ OBJ_P2_TEST = test/api/p2-test.${OBJEXT} test/api/CuTest.${OBJEXT}
 OBJ_GC_TEST = test/api/gc-test.${OBJEXT} test/api/CuTest.${OBJEXT}
 OBJ_GC_BENCH = test/api/gc-bench.${OBJEXT}
 BINS = bin/potion${EXE} bin/p2${EXE}
-PNLIB = $(foreach l,potion p2,lib/lib$l${DLL})
-PNLIB += $(foreach s,syntax syntax-p5 syntax-p6,lib/p2/lib$s${DLL})
 #EXTLIBS = $(foreach m,uv pcre,lib/p2/lib$m${LOADEXT})
 #EXTLIBS = -L3rd/pcre -lpcre -L3rd/libuv -luv
 EXTLIBS = -Llib -luv
@@ -160,7 +158,8 @@ ifeq ($(shell tools/config.sh "${CC}" lib -lsqlite3 sqlite3.h),1)
 SQLITE_LIBS = -lsqlite3
 SQLITE_DEFS = -DHAVE_SQLITE
 endif
-DYNLIBS = $(foreach m,${PLIBS},lib/potion/$m${LOADEXT}) lib/p2/aio${LOADEXT} lib/p2/libsyntax-p6${LOADEXT} lib/p2/libp6${LOADEXT} lib/p2/libp5${LOADEXT} ${SQL_SYNTAX}
+# lib/potion/libsyntax: the potion syntax as a loadable library; dist.mak packages it
+DYNLIBS = $(foreach m,${PLIBS},lib/potion/$m${LOADEXT}) lib/potion/libsyntax${DLL} lib/p2/aio${LOADEXT} lib/p2/libsyntax-p6${LOADEXT} lib/p2/libp6${LOADEXT} lib/p2/libp5${LOADEXT} ${SQL_SYNTAX}
 PLIBS_OBJ = ${PLIBS_SRC:.c=.${OPIC}}
 PLIBS_OBJS = ${PLIBS_SRC:.c=.${OBJEXT}}
 PLIBS_OBJS2 = ${PLIBS_SRC:.c=.${OBJEXT}2}
