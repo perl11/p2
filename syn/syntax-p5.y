@@ -9273,8 +9273,12 @@ static PN p5_open(Potion *P, long lineno, PN line, PN target, PN args) {
       s1 = PN_PUSH(s1, tmp);
       return potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_BLOCK, s1, PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
     } }
-  /* an EXPR: a bare assignment as a call argument (ok(open(my $fh, ..))) is lost */
-  return potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_ASSIGN, target, call, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
+  /* an EXPR: a bare assignment as a call argument (ok(open(my $fh, ..))) is lost; the value is p5openval(handle):
+     the child's pid for a command pipe, as in perl, else the handle */
+  return potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5openval"),
+           potion_source(P, AST_LIST, PN_TUP(potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_ASSIGN, target, call, PN_NIL, lineno, line)),
+                                                           PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line),
+           PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
 }
 
 /* 'while (<FH>) {...}' => while (defined($_ = <FH>)) {...}; same for

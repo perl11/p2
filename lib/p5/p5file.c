@@ -22,6 +22,7 @@
 #endif
 #ifndef _WIN32
 # include <sys/file.h>
+# include <sys/wait.h>
 #endif
 #include <sys/time.h>
 #ifdef _WIN32
@@ -139,22 +140,54 @@ static PN p5_memopen(Potion *P, int flags, PN ref) {
   p5 3-arg open(FH, MODE, PATH): MODE is <, >, >>, +<, +>, +>> with an optional
   ":layer" suffix (ignored). On error sets $!.
   \return a new PNFile, or PN_NIL on error */
-/* open(FH, "cmd|") / open(FH, "|cmd"): a popen'ed pipe; the table maps the fd to its FILE so that close waits for the child */
-static struct { int fd; FILE *fp; } p5_pipes[64];
+/* open(FH, "cmd|") / open(FH, "|cmd"): a pipe to `sh -c CMD`; the table maps the fd to its FILE and the child's pid,
+   so that close waits for the child and open's value is the pid (perl). Windows: popen, the pid is unknown (0). */
+static struct { int fd; FILE *fp; long pid; } p5_pipes[64];
+#ifndef _WIN32
+static FILE *p5_spawn_pipe(const char *cmd, int wr, long *pid) {
+  int fds[2], j;
+  pid_t c;
+  if (pipe(fds) < 0) return NULL;
+  if ((c = fork()) < 0) { int e = errno; close(fds[0]); close(fds[1]); errno = e; return NULL; }
+  if (c == 0) { /* the child: its end of the pipe is stdin (|cmd) or stdout (cmd|); no other pipe ends stay open, as popen */
+    for (j = 0; j < 64; j++) if (p5_pipes[j].fp) close(p5_pipes[j].fd);
+    dup2(wr ? fds[0] : fds[1], wr ? 0 : 1);
+    close(fds[0]); close(fds[1]);
+    execl("/bin/sh", "sh", "-c", cmd, (char *)NULL);
+    _exit(127);
+  }
+  close(wr ? fds[0] : fds[1]);
+  *pid = (long)c;
+  return fdopen(wr ? fds[1] : fds[0], wr ? "w" : "r");
+}
+#endif
 static PN p5_popen(Potion *P, PN cmd, int wr) {
   FILE *fp;
   struct PNFile *file;
+  long pid = 0;
   int i;
   p5_env_sync(P);
   fflush(stdout);
   cmd = p5_tostr(P, cmd);
-  if (!(fp = popen(PN_STR_PTR(cmd), wr ? "w" : "r"))) {
+#ifndef _WIN32
+  fp = p5_spawn_pipe(PN_STR_PTR(cmd), wr, &pid);
+#else
+  fp = popen(PN_STR_PTR(cmd), wr ? "w" : "r");
+#endif
+  if (!fp) {
     potion_define_global(P, PN_STR("$!"), PN_STR(strerror(errno)));
     return PN_NIL;
   }
   for (i = 0; i < 64 && p5_pipes[i].fp; i++) ;
-  if (i == 64) { pclose(fp); return PN_NIL; }
-  p5_pipes[i].fd = fileno(fp); p5_pipes[i].fp = fp;
+  if (i == 64) {
+#ifndef _WIN32
+    fclose(fp); waitpid((pid_t)pid, NULL, 0);
+#else
+    pclose(fp);
+#endif
+    return PN_NIL;
+  }
+  p5_pipes[i].fd = fileno(fp); p5_pipes[i].fp = fp; p5_pipes[i].pid = pid;
   p5_buf(p5_pipes[i].fd, 1);
   file = (struct PNFile *)potion_object_new(P, PN_NIL, PN_VTABLE(PN_TFILE));
   file->fd = p5_pipes[i].fd;
@@ -162,6 +195,16 @@ static PN p5_popen(Potion *P, PN cmd, int wr) {
   PN_TOUCH(file);
   file->mode = wr ? O_WRONLY : O_RDONLY;
   return (PN)file;
+}
+
+/* the value of open(..): the child's pid for a command pipe (when known), else the handle (or undef on failure) */
+static PN p5_openval(Potion *P, PN cl, PN self, PN h) {
+  int i;
+  if (PN_IS_PTR(h) && PN_TYPE(h) == PN_TFILE)
+    for (i = 0; i < 64; i++)
+      if (p5_pipes[i].fp && p5_pipes[i].fd == ((struct PNFile *)potion_fwd(h))->fd && p5_pipes[i].pid > 0)
+        return PN_NUM(p5_pipes[i].pid);
+  return h;
 }
 
 /* open(FH, ">&STDOUT"), open(FH, "<&", $fh), ">&=N":
@@ -675,7 +718,13 @@ static PN p5_close(Potion *P, PN cl, PN self) {
     for (i = 0; i < 64; i++)
       if (p5_pipes[i].fp && p5_pipes[i].fd == f->fd) {
         /* a command pipe: wait for the child, $? is its status */
-        int st = pclose(p5_pipes[i].fp);
+        int st = -1;
+#ifndef _WIN32
+        fclose(p5_pipes[i].fp);
+        while (waitpid((pid_t)p5_pipes[i].pid, &st, 0) < 0 && errno == EINTR) ;
+#else
+        st = pclose(p5_pipes[i].fp);
+#endif
         p5_pipes[i].fp = NULL;
         f->fd = -1;
         potion_define_global(P, PN_STR("$?"), PN_NUM(st));
@@ -1424,6 +1473,7 @@ void p5_file_init(Potion *P) {
   PN file_vt = PN_VTABLE(PN_TFILE);
   potion_method(P->lobby, "p5open2", p5_open2, "spec=o");
   potion_method(P->lobby, "p5open3", p5_open3, "mode=o,path=o");
+  potion_method(P->lobby, "p5openval", p5_openval, "h=o");
   potion_method(P->lobby, "p5symfh", p5_symfh, "old=o,h=o");
   potion_method(P->lobby, "p5pipe", p5_pipe, 0);
   potion_method(P->lobby, "p5pipew", p5_pipew, 0);

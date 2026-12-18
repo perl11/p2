@@ -849,6 +849,16 @@ static PN p5_kill(Potion *P, PN cl, PN self, PN sig, PN a, PN b, PN c, PN d, PN 
       PN x = PN_IS_TUPLE(args[i]) ? PN_TUPLE_AT(args[i], j) : args[i];
       long pid;
       if (x == PN_NIL || x == PN_P5NOARG) continue;
+      if (!PN_IS_INT(x) && !PN_IS_DBL(x)) { /* a string must be an integer: never turn a handle or "abc" into 0, the process group */
+        PN s = p5_tostr(P, x);
+        const char *t = PN_IS_STR(s) ? PN_STR_PTR(s) : "";
+        char *end;
+        while (isspace((unsigned char)*t)) t++;
+        strtol(t, &end, 10);
+        while (isspace((unsigned char)*end)) end++;
+        if (end == t || *end || !(isdigit((unsigned char)*t) || ((*t == '-' || *t == '+') && isdigit((unsigned char)t[1]))))
+          return potion_send(P->lobby, PN_STR("die"), PN_STR("Can't kill a non-numeric process ID"));
+      }
       pid = p5_ival(P, x);
 #ifndef _WIN32
       if (kill(group ? -pid : pid, (int)signo) == 0) n++;
