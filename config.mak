@@ -11,8 +11,6 @@ WARNINGS = -Wall -Wno-variadic-macros -Wno-pointer-arith -Wno-return-type
 CFLAGS = -D_GNU_SOURCE -fno-strict-aliasing
 INCS   = -I${PWD}/core
 LIBPTH = -L${PWD}/lib
-RPATH         = -Wl,-rpath=${PWD}/lib
-RPATH_INSTALL = -Wl,-rpath=\$${PREFIX}/lib
 LIBS   = -lm
 LDFLAGS ?=
 LDDLLFLAGS = -shared -fpic
@@ -188,8 +186,6 @@ ifeq ($(shell tools/config.sh "${CC}" mingw),1)
     else
 	LIBS += -lpthread -lws2_32 -lpsapi
     endif
-	RPATH =
-	RPATH_INSTALL =
     ifneq (${CROSS},1)
 # mingw32 shell, not cmd.exe
 	ECHO = echo
@@ -224,8 +220,6 @@ ifeq ($(shell tools/config.sh "${CC}" apple),1)
 	LOADEXT  = .bundle
 	LDDLLFLAGS = -dynamiclib -undefined dynamic_lookup -fpic -Wl,-flat_namespace
 	LDDLLFLAGS += -install_name "@executable_path/../lib/libpotion${DLL}"
-	RPATH =
-	RPATH_INSTALL =
 else
 	DLL  = .so
 	LOADEXT = .so
@@ -276,8 +270,6 @@ config.inc.echo:
 	@${ECHO} "CFLAGS  = ${CFLAGS} " "\$$"{DEFINES} "\$$"{DEBUGFLAGS} "\$$"{WARNINGS}
 	@${ECHO} "INCS    = ${INCS}"
 	@${ECHO} "LIBPTH  = ${LIBPTH}"
-	@${ECHO} "RPATH   = ${RPATH}"
-	@${ECHO} "RPATH_INSTALL = " ${RPATH_INSTALL}
 	@${ECHO} "LIBS    = ${LIBS}"
 	@${ECHO} "LDFLAGS = ${LDFLAGS}"
 	@${ECHO} "LDDLLFLAGS = ${LDDLLFLAGS}"

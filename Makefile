@@ -12,6 +12,14 @@ GREGCFLAGS = -O3 -DNDEBUG
 
 # bootstrap config.inc with make -f config.mak
 include config.inc
+# the library search paths relative to the object ($ORIGIN), right in the build tree and after the install, which
+# share one layout: bin/ (RPATH_BIN), lib/ (RPATH_LIB), lib/p2/ and lib/potion/ (RPATH_SUB). Not for PE (Windows,
+# Cygwin) and Mach-O (macOS uses its install_name).
+ifeq (${WIN32}${APPLE}${CYGWIN},000)
+RPATH_BIN = -Wl,-z,origin -Wl,-rpath,'$$ORIGIN/../lib'
+RPATH_LIB = -Wl,-z,origin -Wl,-rpath,'$$ORIGIN'
+RPATH_SUB = -Wl,-z,origin -Wl,-rpath,'$$ORIGIN/..'
+endif
 # ASAN builds: the fake stacks of detect_stack_use_after_return hide the locals from the
 # conservative GC, so the test scripts (runtests.sh, roast5.sh, ..) must run without them
 ifneq (,$(findstring -fsanitize=address,${DEBUGFLAGS}))
@@ -433,14 +441,14 @@ ${GREG}: syn/greg.c syn/compile.c syn/tree.c
 bin/potion${EXE}: ${PIC_OBJ_POTION} lib/libpotion${DLL}
 	@${ECHO} LINK $@
 	@${LIBPNA_AWAY}
-	@${CC} ${CFLAGS} ${LDFLAGS} ${PIC_OBJ_POTION} -o $@ ${LIBPTH} ${RPATH} -lpotion  ${LIBS}
+	@${CC} ${CFLAGS} ${LDFLAGS} ${PIC_OBJ_POTION} -o $@ ${LIBPTH} ${RPATH_BIN} -lpotion  ${LIBS}
 	@${LIBPNA_BACK}
 	@if [ "${DEBUG}" != "1" ]; then ${ECHO} STRIP $@; ${STRIP} $@; fi
 
 bin/p2${EXE}: ${OBJ_P2} lib/libp2${DLL} lib/p2/libp5${LOADEXT} lib/p2/libp6${LOADEXT} lib/p2/libsyntax-p6${LOADEXT}
 	@${ECHO} LINK $@
 	@${LIBP2A_AWAY}
-	@${CC} ${CFLAGS} ${LDFLAGS} ${OBJ_P2} -o $@ ${LIBPTH} ${RPATH} -lp2 ${LIBS}
+	@${CC} ${CFLAGS} ${LDFLAGS} ${OBJ_P2} -o $@ ${LIBPTH} ${RPATH_BIN} -lp2 ${LIBS}
 	@${LIBP2A_BACK}
 	@if [ "${DEBUG}" != "1" ]; then ${ECHO} STRIP $@; ${STRIP} $@; fi
 
@@ -448,7 +456,7 @@ bin/potion-s${EXE}: lib/libpotion.a ${PLIBS_OBJS}
 	@${ECHO} LINK $@
 	@${CC} -c ${CFLAGS} ${INCS} -DSTATIC -o front/potion.${OBJEXT}s front/potion.c
 	@${CC} ${CFLAGS} ${LDFLAGS} front/potion.${OBJEXT}s -o $@ ${PLIBS_OBJS} \
-          lib/libpotion.a ${LIBPTH} ${RPATH} ${EXTLIBS} ${LIBS}
+          lib/libpotion.a ${LIBPTH} ${RPATH_BIN} ${EXTLIBS} ${LIBS}
 	@if [ "${DEBUG}" != "1" ]; then ${ECHO} STRIP $@; ${STRIP} $@; fi
 	@if [ "${SANDBOX}" = "1" ]; then rm bin/potion${EXE}; cd bin; ln -s potion-s${EXE} potion${EXE}; cd ..; fi
 
@@ -456,7 +464,7 @@ bin/p2-s${EXE}: lib/libp2.a ${PLIBS_OBJS2} ${P5_OBJS2}
 	@${ECHO} LINK $@
 	@${CC} -c ${CFLAGS} ${INCS} -DSTATIC -DP2 -o front/p2.${OBJEXT}s front/p2.c
 	@${CC} ${CFLAGS} ${LDFLAGS} front/p2.${OBJEXT}s -o $@ ${PLIBS_OBJS2} ${P5_OBJS2} \
-          lib/libp2.a ${LIBPTH} ${RPATH} ${EXTLIBS} ${LIBS}
+          lib/libp2.a ${LIBPTH} ${RPATH_BIN} ${EXTLIBS} ${LIBS}
 	@if [ "${DEBUG}" != "1" ]; then ${ECHO} STRIP $@; ${STRIP} $@; fi
 	@if [ "${SANDBOX}" = "1" ]; then rm bin/p2${EXE}; cd bin; ln -s p2-s${EXE} p2${EXE}; cd ..; fi
 
@@ -484,20 +492,20 @@ lib/libp2.a: ${OBJ_P2_SYN} ${OBJ2} ${PCRE2_LIB} core/config.h core/potion.h
 lib/libpotion${DLL}: ${PIC_OBJ} ${PIC_OBJ_SYN} ${EXTLIBDEPS} ${PCRE2_LIB} core/config.h core/potion.h
 	@${ECHO} LD $@
 	@if [ -e $@ ]; then rm -f $@; fi
-	@${CC} ${DEBUGFLAGS} -o $@ ${LDDLLFLAGS} ${RPATH} \
+	@${CC} ${DEBUGFLAGS} -o $@ ${LDDLLFLAGS} ${RPATH_LIB} \
 	  ${PIC_OBJ} ${PIC_OBJ_SYN} ${LIBPTH} ${LIBS} > /dev/null
 	@if [ x${DLL} = x.dll ]; then cp $@ bin/; fi
 
 lib/libp2${DLL}: $(subst .${OPIC},.${OPIC}2,${PIC_OBJ}) ${PIC_OBJ_P2_SYN} ${EXTLIBDEPS} ${PCRE2_LIB} core/config.h core/potion.h
 	@${ECHO} LD $@
 	@if [ -e $@ ]; then rm -f $@; fi
-	@${CC} ${DEBUGFLAGS} -o $@ $(subst libpotion,libp2,${LDDLLFLAGS}) ${RPATH} \
+	@${CC} ${DEBUGFLAGS} -o $@ $(subst libpotion,libp2,${LDDLLFLAGS}) ${RPATH_LIB} \
 	  $(subst .${OPIC},.${OPIC}2,${PIC_OBJ}) ${PIC_OBJ_P2_SYN} ${LIBPTH} ${LIBS} > /dev/null
 	@if [ x${DLL} = x.dll ]; then cp $@ bin/; fi
 
 lib/potion/libsyntax${DLL}: syn/syntax.${OPIC} lib/libpotion${DLL}
 	@${ECHO} LD $@
-	@$(CC) ${DEBUGFLAGS} -o $@ $(INCS) ${LDDLLFLAGS} ${RPATH} \
+	@$(CC) ${DEBUGFLAGS} -o $@ $(INCS) ${LDDLLFLAGS} ${RPATH_SUB} \
 	  $< ${LIBPTH} -lpotion $(LIBS)
 
 lib/p2/libsyntax-p5${DLL}: syn/syntax-p5.${OPIC}2 lib/libp2${DLL}
@@ -508,7 +516,7 @@ lib/p2/libsyntax-p5${DLL}: syn/syntax-p5.${OPIC}2 lib/libp2${DLL}
 lib/p2/libsyntax-p6${LOADEXT}: syn/syntax-p6.${OPIC}2 $(wildcard syn/pvip*.c syn/pvip*.h) lib/libp2${DLL}
 	@${ECHO} LD $@
 	${CC} ${DEBUGFLAGS} -o $@ $(INCS) $(subst libpotion,potion/libsyntax-p6,${LDDLLFLAGS}) \
-	  ${RPATH} $< syn/pvip*.c ${LIBPTH} -lp2 $(LIBS)
+	  ${RPATH_SUB} $< syn/pvip*.c ${LIBPTH} -lp2 $(LIBS)
 
 syn/syntax-sql.${OPIC}2: syn/syntax-sql.c syn/sqlbt.h core/config.h
 	@${ECHO} CC $@
@@ -519,18 +527,18 @@ syn/sqlbt.${OPIC}2: syn/sqlbt.c syn/sqlbt.h
 lib/p2/libsyntax-sql${LOADEXT}: syn/syntax-sql.${OPIC}2 syn/sqlbt.${OPIC}2 lib/libp2${DLL}
 	@${ECHO} LD $@
 	@${CC} ${DEBUGFLAGS} -o $@ $(INCS) $(subst libpotion,potion/libsyntax-sql,${LDDLLFLAGS}) \
-	  ${RPATH} syn/syntax-sql.${OPIC}2 syn/sqlbt.${OPIC}2 ${LIBPTH} -lp2 ${SQLITE_LIBS} $(LIBS)
+	  ${RPATH_SUB} syn/syntax-sql.${OPIC}2 syn/sqlbt.${OPIC}2 ${LIBPTH} -lp2 ${SQLITE_LIBS} $(LIBS)
 
 
 # p5 runtime: natives for the p5 syntax, kept out of the core
 lib/p2/libp5${LOADEXT}: ${P5_SRC} lib/p5/p5.h ${SYN_HDRS} lib/libp2${DLL}
 	@${ECHO} LD $@
-	@${CC} ${DEBUGFLAGS} -o $@ $(INCS) -Ilib/p5 $(subst libpotion,p2/libp5,${LDDLLFLAGS}) ${RPATH} ${P5_SRC} ${LIBPTH} -lp2 $(LIBS)
+	@${CC} ${DEBUGFLAGS} -o $@ $(INCS) -Ilib/p5 $(subst libpotion,p2/libp5,${LDDLLFLAGS}) ${RPATH_SUB} ${P5_SRC} ${LIBPTH} -lp2 $(LIBS)
 
 # p6 runtime
 lib/p2/libp6${LOADEXT}: lib/p6/libp6.c lib/p6/p6test.c lib/p6/p6core.c lib/p6/p6native.c lib/p6/p6regex.c ${SYN_HDRS} lib/libp2${DLL}
 	@${ECHO} LD $@
-	${CC} ${DEBUGFLAGS} -o $@ $(INCS) ${LDDLLFLAGS} ${RPATH} $< ${LIBPTH} -lp2 $(LIBS)
+	${CC} ${DEBUGFLAGS} -o $@ $(INCS) ${LDDLLFLAGS} ${RPATH_SUB} $< ${LIBPTH} -lp2 $(LIBS)
 # 3rdparty EXTLIBS statically linked
 3rd/libuv/Makefile.am: .gitmodules
 	git submodule update --init
@@ -647,7 +655,7 @@ lib/potion/buffile${LOADEXT}: core/config.h core/potion.h \
   lib/buffile.${OPIC} lib/buffile.c lib/libpotion${DLL}
 	@${ECHO} LD $@
 	@${LIBPNA_AWAY}
-	@${CC} $(DEBUGFLAGS) -o $@ $(subst libpotion,potion/buffile,${LDDLLFLAGS}) ${RPATH} \
+	@${CC} $(DEBUGFLAGS) -o $@ $(subst libpotion,potion/buffile,${LDDLLFLAGS}) ${RPATH_SUB} \
 	  lib/buffile.${OPIC} ${LIBPTH} -lpotion ${LIBS} > /dev/null
 	@${LIBPNA_BACK}
 
@@ -655,7 +663,7 @@ lib/p2/buffile${LOADEXT}: core/config.h core/potion.h core/p2.h \
   lib/buffile.${OPIC}2 lib/buffile.c lib/libp2${DLL}
 	@${ECHO} LD $@
 	@${LIBP2A_AWAY}
-	@${CC} $(DEBUGFLAGS) -o $@ $(subst libpotion,p2/buffile,${LDDLLFLAGS}) ${RPATH} \
+	@${CC} $(DEBUGFLAGS) -o $@ $(subst libpotion,p2/buffile,${LDDLLFLAGS}) ${RPATH_SUB} \
 	  lib/buffile.${OPIC}2 ${LIBPTH} -lp2 ${LIBS} > /dev/null
 	@${LIBP2A_BACK}
 
@@ -678,7 +686,7 @@ lib/potion/aio${LOADEXT}: core/config.h core/potion.h \
 	@${CC} -c ${FPIC} ${CFLAGS} ${INCS} -o lib/aio.${OPIC} lib/aio.c > /dev/null
 	@${ECHO} LD $@
 	@${LIBPNA_AWAY}
-	@${CC} $(DEBUGFLAGS) -o $@ $(subst libpotion,potion/aio,${LDDLLFLAGS}) ${RPATH} \
+	@${CC} $(DEBUGFLAGS) -o $@ $(subst libpotion,potion/aio,${LDDLLFLAGS}) ${RPATH_SUB} \
 	  lib/aio.${OPIC} ${LIBPTH} -lpotion ${EXTLIBS} ${LIBS} ${AIO_DEPLIBS} > /dev/null
 	@${LIBPNA_BACK}
 
@@ -688,7 +696,7 @@ lib/p2/aio${LOADEXT}: core/config.h core/potion.h \
 	@${CC} -c ${FPIC} -DP2 ${CFLAGS} ${INCS} -o lib/aio.${OPIC}2 lib/aio.c > /dev/null
 	@${ECHO} LD $@
 	@${LIBP2A_AWAY}
-	@${CC} $(DEBUGFLAGS) -o $@ $(subst libp2,p2/aio,${LDDLLFLAGS}) ${RPATH} \
+	@${CC} $(DEBUGFLAGS) -o $@ $(subst libp2,p2/aio,${LDDLLFLAGS}) ${RPATH_SUB} \
 	  lib/aio.${OPIC}2 ${LIBPTH} -lp2 ${EXTLIBS} ${LIBS} ${AIO_DEPLIBS} > /dev/null
 	@${LIBP2A_BACK}
 
@@ -811,31 +819,28 @@ fulltest: testable test/spectest.data
 # for LTO gold -O4
 bin/potion-test${EXE}: ${OBJ_TEST} lib/libpotion.a
 	@${ECHO} LINK $@
-	@if ${CC} ${CFLAGS} ${LDFLAGS} ${OBJ_TEST} -o $@ lib/libpotion.a ${RPATH} ${LIBPTH} ${EXTLIBS} ${LIBS}; then true; else \
+	@if ${CC} ${CFLAGS} ${LDFLAGS} ${OBJ_TEST} -o $@ lib/libpotion.a ${RPATH_BIN} ${LIBPTH} ${EXTLIBS} ${LIBS}; then true; else \
 	  ${CC} ${CFLAGS} ${LDFLAGS} ${OBJ_TEST} -o $@ ${OBJ} ${OBJ_SYN} ${LIBPTH} ${LIBS}; fi
 
 bin/gc-test${EXE}: ${OBJ_GC_TEST} lib/libp2.a
 	@${ECHO} LINK $@
-	@${CC} ${CFLAGS} ${LDFLAGS} ${OBJ_GC_TEST} -o $@ lib/libp2.a ${RPATH} ${LIBPTH} ${EXTLIBS} ${LIBS}
+	@${CC} ${CFLAGS} ${LDFLAGS} ${OBJ_GC_TEST} -o $@ lib/libp2.a ${RPATH_BIN} ${LIBPTH} ${EXTLIBS} ${LIBS}
 
 bin/gc-bench${EXE}: ${OBJ_GC_BENCH} lib/libp2.a
 	@${ECHO} LINK $@
-	@${CC} ${CFLAGS} ${LDFLAGS} ${OBJ_GC_BENCH} -o $@ lib/libp2.a ${RPATH} ${LIBPTH} ${EXTLIBS} ${LIBS}
+	@${CC} ${CFLAGS} ${LDFLAGS} ${OBJ_GC_BENCH} -o $@ lib/libp2.a ${RPATH_BIN} ${LIBPTH} ${EXTLIBS} ${LIBS}
 
 bin/p2-test${EXE}: ${OBJ_P2_TEST} lib/libp2.a
 	@${ECHO} LINK $@
-	@if ${CC} ${CFLAGS} ${LDFLAGS} ${OBJ_P2_TEST} -o $@ lib/libp2.a ${RPATH} ${LIBPTH} ${EXTLIBS} ${LIBS}; then true; else \
-	  ${CC} ${CFLAGS} ${LDFLAGS} ${OBJ_P2_TEST} -o $@ ${OBJ2} ${OBJ_P2_SYN} ${RPATH} ${LIBPTH} ${EXTLIBS} ${LIBS}; fi
+	@if ${CC} ${CFLAGS} ${LDFLAGS} ${OBJ_P2_TEST} -o $@ lib/libp2.a ${RPATH_BIN} ${LIBPTH} ${EXTLIBS} ${LIBS}; then true; else \
+	  ${CC} ${CFLAGS} ${LDFLAGS} ${OBJ_P2_TEST} -o $@ ${OBJ2} ${OBJ_P2_SYN} ${RPATH_BIN} ${LIBPTH} ${EXTLIBS} ${LIBS}; fi
 
 examples: pn p2
 	for e in example/*.pn; do echo $$e; time bin/potion $$e; done
 	for e in example/*.pl; do echo $$e; time bin/p2 $$e; done
 
+# the RPATHs are relative to the objects (RPATH_BIN, ..), so the built files are installed as they are
 dist: bins libs $(AIO_DEPS) static ${SRC_SYN} ${SRC_P2_SYN} ${GREG}
-	+@if [ -n "${RPATH}" ]; then \
-	  rm -f ${BINS} ${PNLIB}; \
-	  $(MAKE) bins libs RPATH="${RPATH_INSTALL}"; \
-	fi
 	+$(MAKE) -f dist.mak $@ PREFIX="${PREFIX}" EXE=${EXE} DLL=${DLL} LOADEXT=${LOADEXT}
 
 install: bins libs $(AIO_DEPS) ${GREG}

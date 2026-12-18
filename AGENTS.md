@@ -853,8 +853,8 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   variable (no `my`) is saved before and restored after the loop.
 - **GC stress**: build with `-DP2_GCSTRESS` (all objects, `touch` the sources: the header is not a make dependency) and run with
   `P2_GCSTRESS=N` (a collection at every Nth allocation after `potion_init`; during init the boot page is not collected, its
-  objects are protected by `GC_PROTECT`). A copy of the tree runs the libs of the original tree (absolute RUNPATH): set
-  `LD_LIBRARY_PATH=copy/lib`; get backtraces of ASLR dependent crashes from `coredumpctl gdb`. Bug classes found so far (all fixed):
+  objects are protected by `GC_PROTECT`). The RUNPATHs are relative ($ORIGIN, `RPATH_BIN`/`RPATH_LIB`/`RPATH_SUB`
+  in the Makefile), so a copy of the tree runs its own libs (an older build has absolute ones: relink it); get backtraces of ASLR dependent crashes from `coredumpctl gdb`. Bug classes found so far (all fixed):
   an old owner written with a young value and no `PN_TOUCH` *before the next allocation* (Proto fields, vtables, closure upvals,
   `PNFile.path`, method tables); a slot reserved but not yet filled while an allocation collects (`kh_put` in `potion_def_method`,
   new `P->vts` slots); a static AST pattern or registry not rooted right after it is built; a raw `PN_STR_PTR` kept across an

@@ -1,4 +1,10 @@
 include ../../config.inc
+# installed as lib/potion/readline: libpotion/libp2 are one directory up (as RPATH_SUB in ../../Makefile)
+ifeq (${WIN32}${APPLE}${CYGWIN},000)
+RPATH = -Wl,-z,origin -Wl,-rpath,'$$ORIGIN/..'
+else
+RPATH =
+endif
 SRC   = linenoise.c
 ifeq ($(WIN32),1)
   SRC  += win32fixes.c
