@@ -468,6 +468,48 @@ static PN p5_tdelete(Potion *P, PN cl, PN self, PN key) {
   return potion_table_delete(P, cl, self, k);
 }
 
+/* chop(@a[LIST]) / chomp(@h{LIST}): each element of the slice is chopped in place; chop's value is the last
+   removed character, chomp's the total number of removed characters ($^CHOPPED/$^CHOMPED of the string methods) */
+static PN p5_chop_slice(Potion *P, PN cl, PN self, PN keys, PN chomp) {
+  int ch = PN_TEST(chomp), tab;
+  long total = 0;
+  PN last = PN_STR0;
+  PN_SIZE i, nk;
+  self = potion_fwd(self);
+  tab = PN_TYPE(self) == PN_TTABLE;
+  if (!PN_IS_TUPLE(keys)) keys = PN_TUP(keys);
+  { /* @a[0, 2..3]: a range item is a list of its own */
+    PN flat = PN_TUP0();
+    for (i = 0; i < PN_TUPLE_LEN(keys); i++) {
+      PN k = PN_TUPLE_AT(keys, i);
+      if (PN_IS_TUPLE(k)) { PN_SIZE j; for (j = 0; j < PN_TUPLE_LEN(k); j++) flat = PN_PUSH(flat, PN_TUPLE_AT(k, j)); }
+      else flat = PN_PUSH(flat, k);
+    }
+    keys = flat;
+  }
+  nk = PN_TUPLE_LEN(keys);
+  for (i = 0; i < nk; i++) {
+    PN k = PN_TUPLE_AT(keys, i), e, r;
+    long ix = 0;
+    if (tab) { k = p5_hk(P, k); e = potion_table_at(P, PN_NIL, self, k); }
+    else {
+      long n = (long)PN_TUPLE_LEN(self);
+      ix = PN_IS_INT(k) ? PN_INT(k) : (long)p5_ival(P, k);
+      if (ix < 0) ix += n;
+      if (ix < 0 || ix >= n) continue;
+      e = PN_TUPLE_AT(self, ix);
+    }
+    if (e == PN_NIL) continue;
+    if (!PN_IS_STR(e)) e = p5_tostr(P, e);
+    r = potion_send(e, PN_STR(ch ? "p5chomp" : "p5chop"));
+    if (ch) { PN c = potion_send(P->lobby, PN_STR("$^CHOMPED")); total += PN_IS_INT(c) ? PN_INT(c) : 0; }
+    else last = potion_send(P->lobby, PN_STR("$^CHOPPED"));
+    if (tab) potion_table_put(P, PN_NIL, self, k, r);
+    else { self = potion_fwd(self); ((struct PNTuple *)self)->set[ix] = r; PN_TOUCH(self); }
+  }
+  return ch ? PN_NUM(total) : last;
+}
+
 /* keys %h / values %h: like the core table methods, but (perl semantics) they also
  * reset the each iterator of the hash. Overrides the core methods in p5 mode; tied
  * hashes keep their own vtable's keys (TIEHASH FIRSTKEY/NEXTKEY). */
@@ -1164,6 +1206,8 @@ void p5_table_init(Potion *P) {
   potion_method(P->lobby, "p5smartmatch", p5_smartmatch, "a=o,b=o");
   potion_method(PN_VTABLE(PN_TTABLE), "p5exists", p5_texists, "key=o");
   potion_method(PN_VTABLE(PN_TTABLE), "p5delete", p5_tdelete, "key=o");
+  potion_method(PN_VTABLE(PN_TTABLE), "p5chopsl", p5_chop_slice, "keys=o,chomp=o");
+  potion_method(PN_VTABLE(PN_TTUPLE), "p5chopsl", p5_chop_slice, "keys=o,chomp=o");
   potion_method(PN_VTABLE(PN_TOBJECT), "p5rest", p5_rest, "from=o");
   potion_method(PN_VTABLE(PN_TCLOSURE), "p5callv", p5_callv, "args=o");
   PN tpl_vt = PN_VTABLE(PN_TTUPLE);

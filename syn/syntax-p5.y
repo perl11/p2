@@ -8455,6 +8455,17 @@ static PN p5_chomp_elem(Potion *P, long lineno, PN line, PN e, int chomp) {
   return potion_source(P, AST_OR, potion_source(P, AST_AND, st, g1, PN_NIL, lineno, line), g2, PN_NIL, lineno, line);
 }
 
+/* chop(@a[LIST]) / chomp(@h{LIST}): CONTAINER.p5chopsl((LIST), chomp) chops the elements in place (lib/p5/p5table.c) */
+static PN p5_chop_slice(Potion *P, long lineno, PN line, PN pair, int chomp) {
+  PN container = PN_TUPLE_AT(pair, 0), items = PN_TUPLE_AT(pair, 1);
+  PN cont = PN_IS_PTR(container) && PN_VTYPE(container) == PN_TSOURCE ? container
+            : potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, container, PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
+  PN idx = potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_LIST, items, PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
+  PN args = potion_source(P, AST_LIST, PN_PUSH(PN_TUP(idx),
+              potion_source(P, AST_VALUE, chomp ? PN_TRUE : PN_FALSE, PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
+  return potion_source(P, AST_EXPR, PN_PUSH(PN_TUP(cont), potion_source(P, AST_MSG, PN_STR("p5chopsl"), args, PN_NIL, lineno, line)),
+           PN_NIL, PN_NIL, lineno, line);
+}
 /* chop($x .= EXPR) / chomp($x OP= EXPR): the assignment, then the chop of its variable (perldoc: chop works on any
    lvalue, including an assignment); any other EXPR stays the call of the name (as before) */
 static PN p5_chop_expr(Potion *P, long lineno, PN line, PN e, int chomp) {
@@ -11076,6 +11087,7 @@ expr = e:sqlblock                { $$ = PN_AST(EXPR, PN_TUP(e)) }   # use sql { 
     | "chop" !utfw - '(' - s:plainscalar - comma - l:listexprs - ')' -   { $$ = p5_chop_list(P, G->lineno, P->line, s, l, 0) }   # chop($a, $b): each one
     | "chop" !utfw - '(' - s:plainscalar ')' -   { $$ = p5_chop(P, G->lineno, P->line, s) }
     | "chop" !utfw - s:plainscalar               { $$ = p5_chop(P, G->lineno, P->line, s) }
+    | "chop" !utfw - '(' - p:slicepair ')' -     { $$ = p5_chop_slice(P, G->lineno, P->line, p, 0) }   # chop(@a[0, 1]): each element
     | "chop" !utfw - '(' - e:callitem - ')' -    { $$ = p5_chop_expr(P, G->lineno, P->line, e, 0) }   # chop($x .= "c")
     | "chomp" !utfw - '(' - ')' -   { $$ = p5_chomp(P, G->lineno, P->line, PN_AST(MSG, PN_STR("$_"))) }
     | "chomp" !utfw - &(semi | '}' | FOR | FOREACH | IF | UNLESS | WHILE | UNTIL | !.)
@@ -11091,6 +11103,7 @@ expr = e:sqlblock                { $$ = PN_AST(EXPR, PN_TUP(e)) }   # use sql { 
     | "chomp" !utfw - '(' - s:plainscalar - comma - l:listexprs - ')' -   { $$ = p5_chop_list(P, G->lineno, P->line, s, l, 1) }
     | "chomp" !utfw - '(' - s:plainscalar ')' -   { $$ = p5_chomp(P, G->lineno, P->line, s) }
     | "chomp" !utfw - s:plainscalar               { $$ = p5_chomp(P, G->lineno, P->line, s) }
+    | "chomp" !utfw - '(' - p:slicepair ')' -     { $$ = p5_chop_slice(P, G->lineno, P->line, p, 1) }   # chomp(@h{qw(a b)})
     | "chomp" !utfw - '(' - e:callitem - ')' -    { $$ = p5_chop_expr(P, G->lineno, P->line, e, 1) }   # chomp($x .= "\n")
     | e:blockeval              { $$ = e }
     | e:stringeval             { $$ = e }
@@ -11476,36 +11489,38 @@ p5coderef0 = s:scalar arrow l:list -
             { PN_SRC(s)->a[1] = PN_SRC(PN_AST(LIST, PN_NIL)); PN_TOUCH(s); $$ = PN_TUP(s) }
 ampbinop = ("eq" | "ne" | "lt" | "gt" | "le" | "ge" | "cmp" | "x") !utfw | [.=!<>+*/?|^~] | '-' ![a-zA-Z]   # an operator after &name: no argument list
 # exists $h{k} / exists $h->{k}: table "exists" method
-p5exists = "exists" !utfw - '&' sn:qid -
+p5exists = "exists" !utfw - '(' - x:p5existsx - ')' - { $$ = x }   # exists($h{k}): the same forms in parentheses
+         | "exists" !utfw - x:p5existsx { $$ = x }
+p5existsx = '&' sn:qid -
            { $$ = PN_TUP(p5_sub_exists(P, G->lineno, P->line, p5_qname(P, sn))) }
-         | "exists" !utfw - c:elemchain
+         | c:elemchain
            { $$ = PN_TUP(p5_elem_op(P, G->lineno, P->line, c, "p5exists", PN_NIL)) }
-         | "exists" !utfw - '$' h:gid - '[' - i:eqs - ']' -
+         | '$' h:gid - '[' - i:eqs - ']' -
            { $$ = PN_PUSH(PN_TUP(PN_AST(MSG, p5_vn(P, "@", h))),
                           PN_AST2(MSG, PN_STR("p5exists"), PN_AST(LIST, PN_TUP(p5_index(P, i))))) }
-         | "exists" !utfw - '$' h:id - '{' - k:value - '}' -
+         | '$' h:id - '{' - k:value - '}' -
            { $$ = PN_PUSH(PN_TUP(PN_AST(MSG, p5_vn(P, "%", h))),
                           PN_AST2(MSG, PN_STR("exists"), PN_AST(LIST, PN_TUP(k)))) }
-         | "exists" !utfw - '$' h:id - '{' - k:id - '}' -
+         | '$' h:id - '{' - k:id - '}' -
            { $$ = PN_PUSH(PN_TUP(PN_AST(MSG, p5_vn(P, "%", h))),
                           PN_AST2(MSG, PN_STR("exists"), PN_AST(LIST, PN_TUP(PN_AST(VALUE, k))))) }
-         | "exists" !utfw - stn:stashname stk:stashkey   # exists $Foo::{name}: a glob of the name with a sub, or a package variable
+         | stn:stashname stk:stashkey   # exists $Foo::{name}: a glob of the name with a sub, or a package variable
            { $$ = PN_TUP(PN_AST2(MSG, PN_STR("p5globexists"), PN_AST(LIST, PN_TUP(p5_stash_name(P, G->lineno, P->line, stn, stk))))) }
-         | "exists" !utfw - '$' h:gid - '::' - '{' - k:value - '}' -   # exists $Foo::{key}
+         | '$' h:gid - '::' - '{' - k:value - '}' -   # exists $Foo::{key}
            { $$ = PN_PUSH(PN_TUP(PN_AST(MSG, p5_vn(P, "%", PN_STRCAT(PN_STR_PTR(h), "::")))),
                           PN_AST2(MSG, PN_STR("exists"), PN_AST(LIST, PN_TUP(k)))) }
-         | "exists" !utfw - '$' h:gid - '::' - '{' - k:id - '}' -
+         | '$' h:gid - '::' - '{' - k:id - '}' -
            { $$ = PN_PUSH(PN_TUP(PN_AST(MSG, p5_vn(P, "%", PN_STRCAT(PN_STR_PTR(h), "::")))),
                           PN_AST2(MSG, PN_STR("exists"), PN_AST(LIST, PN_TUP(PN_AST(VALUE, k))))) }
-         | "exists" !utfw - '$' - '::' - '{' - k:value - '}' -         # exists $::{"key"}
+         | '$' - '::' - '{' - k:value - '}' -         # exists $::{"key"}
            { $$ = PN_PUSH(PN_TUP(PN_AST(MSG, p5_vn(P, "%", PN_STR("::")))),
                           PN_AST2(MSG, PN_STR("exists"), PN_AST(LIST, PN_TUP(k)))) }
-         | "exists" !utfw - '$' - '::' - '{' - k:id - '}' -
+         | '$' - '::' - '{' - k:id - '}' -
            { $$ = PN_PUSH(PN_TUP(PN_AST(MSG, p5_vn(P, "%", PN_STR("::")))),
                           PN_AST2(MSG, PN_STR("exists"), PN_AST(LIST, PN_TUP(PN_AST(VALUE, k))))) }
-         | "exists" !utfw - '$^H' '{' - k:value - '}' -
+         | '$^H' '{' - k:value - '}' -
            { $$ = PN_PUSH(PN_TUP(PN_AST(MSG, PN_STR("%^H"))), PN_AST2(MSG, PN_STR("exists"), PN_AST(LIST, PN_TUP(k)))) }
-         | "exists" !utfw - '$^H' '{' - k:id - '}' -
+         | '$^H' '{' - k:id - '}' -
            { $$ = PN_PUSH(PN_TUP(PN_AST(MSG, PN_STR("%^H"))), PN_AST2(MSG, PN_STR("exists"), PN_AST(LIST, PN_TUP(PN_AST(VALUE, k))))) }
 # push/unshift @a, LIST: one push/unshift send per item, chained
 pushop = < ("push" | "unshift") > !utfw - { $$ = PN_STRN(yytext, yyleng) }
