@@ -1437,18 +1437,21 @@ static PN p5_call_assigns(Potion *P, PN name, PN items) {
 /* tie VAR, CLASS, LIST: VAR = p5tie(sigil, CLASS, [LIST]); the value is the tie object (p5tobj) */
 static int p5_is_subname(const char *name, long len);
 static int p5_is_presub(const char *name, long len);
+/* tie %h, Foo / bless {}, Foo::Bar: a bareword class that names no sub is the class name (perl), not a call */
+static PN p5_bareword_class(Potion *P, long lineno, PN line, PN cls) {
+  PN m = cls;
+  while (PN_IS_PTR(m) && PN_VTYPE(m) == PN_TSOURCE && PN_PART(m) == AST_EXPR && PN_IS_TUPLE(PN_S(m, 0)) && PN_TUPLE_LEN(PN_S(m, 0)) == 1)
+    m = PN_TUPLE_AT(PN_S(m, 0), 0);
+  if (PN_IS_PTR(m) && PN_VTYPE(m) == PN_TSOURCE && PN_PART(m) == AST_MSG && PN_S(m, 1) == PN_NIL && PN_IS_STR(PN_S(m, 0)) &&
+      PN_STR_LEN(PN_S(m, 0)) > 0 && (isalpha((unsigned char)PN_STR_PTR(PN_S(m, 0))[0]) || PN_STR_PTR(PN_S(m, 0))[0] == '_') &&
+      !p5_is_subname(PN_STR_PTR(PN_S(m, 0)), PN_STR_LEN(PN_S(m, 0))) && !p5_is_presub(PN_STR_PTR(PN_S(m, 0)), PN_STR_LEN(PN_S(m, 0))))
+    return potion_source(P, AST_VALUE, PN_S(m, 0), PN_NIL, PN_NIL, lineno, line);
+  return cls;
+}
 static int p5_tie_kind; /* set by the tvar rule: '%' / '@' for tie %$r / @$r, 0 for a named variable */
 static PN p5_tie_ast(Potion *P, long lineno, PN line, PN var, PN cls, PN args) {
   PN name = PN_S(var, 0), kind, call, asg;
-  { /* tie %h, Tie::StdHash: a bareword class that is no sub is the class name */
-    PN m = cls;
-    while (PN_IS_PTR(m) && PN_VTYPE(m) == PN_TSOURCE && PN_PART(m) == AST_EXPR && PN_IS_TUPLE(PN_S(m, 0)) && PN_TUPLE_LEN(PN_S(m, 0)) == 1)
-      m = PN_TUPLE_AT(PN_S(m, 0), 0);
-    if (PN_IS_PTR(m) && PN_VTYPE(m) == PN_TSOURCE && PN_PART(m) == AST_MSG && PN_S(m, 1) == PN_NIL && PN_IS_STR(PN_S(m, 0)) &&
-        PN_STR_LEN(PN_S(m, 0)) > 0 && (isalpha((unsigned char)PN_STR_PTR(PN_S(m, 0))[0]) || PN_STR_PTR(PN_S(m, 0))[0] == '_') &&
-        !p5_is_subname(PN_STR_PTR(PN_S(m, 0)), PN_STR_LEN(PN_S(m, 0))) && !p5_is_presub(PN_STR_PTR(PN_S(m, 0)), PN_STR_LEN(PN_S(m, 0))))
-      cls = potion_source(P, AST_VALUE, PN_S(m, 0), PN_NIL, PN_NIL, lineno, line);
-  }
+  cls = p5_bareword_class(P, lineno, line, cls);
   if (p5_tie_kind) /* tie %$r: $r gets the tie object; its reads are no tied scalar reads */
     kind = potion_source(P, AST_VALUE, potion_str(P, p5_tie_kind == '@' ? "@" : "%"), PN_NIL, PN_NIL, lineno, line);
   else {
@@ -4646,6 +4649,10 @@ static PN p5_pad_args(Potion *P, PN name, PN items) {
     else if (PN_IS_PTR(it) && PN_VTYPE(it) == PN_TSOURCE && PN_PART(it) == AST_MSG && PN_S(it, 1) == PN_NIL && PN_IS_STR(PN_S(it, 0)) &&
              PN_STR_LEN(PN_S(it, 0)) == 1 && PN_STR_PTR(PN_S(it, 0))[0] == '_')
       items = PN_TUP(p5_str_value(P, PN_STR("_"))); /* stat _: the file of the last stat */
+  }
+  if (PN_STR_LEN(nm) == 5 && !memcmp(PN_STR_PTR(nm), "bless", 5) && PN_TUPLE_LEN(items) == 2) { /* bless REF, Foo: the class name */
+    PN c = p5_bareword_class(P, 0, PN_NIL, PN_TUPLE_AT(items, 1));
+    if (c != PN_TUPLE_AT(items, 1)) items = PN_PUSH(PN_TUP(PN_TUPLE_AT(items, 0)), c);
   }
   if (PN_STR_LEN(nm) == 5 && !memcmp(PN_STR_PTR(nm), "bless", 5) && PN_TUPLE_LEN(items) == 1 && !p5_arrayish(P, PN_TUPLE_AT(items, 0)))
     /* bless REF: the package of the code (where it is compiled, not where it runs) */

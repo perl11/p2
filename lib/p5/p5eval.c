@@ -157,10 +157,14 @@ static PN p5_evglobals(Potion *P, PN cl, PN self, PN names, PN refs) {
   return PN_NIL;
 }
 static int eval_str;
+/* perl names the code of an eval STRING "(eval N)", N counting the eval strings compiled so far: p5_eval_cur is the
+   number of the one running (0: none), the position of its statements (p5setloc of "<eval>") uses it */
+static long p5_eval_seq, p5_eval_cur;
 static PN p5_evalstr(Potion *P, PN cl, PN self, PN names, PN refs) {
   PNEvalFrame frame;
   volatile PN result = PN_NIL;
   int depth = eval_str;
+  volatile long outer = p5_eval_cur;
   volatile int sig = p5_in_sig;
   struct PNParseRoot *roots = P->parse_roots; /* a syntax error longjmps out of a running parse */
   struct p5_evlex ev;
@@ -185,11 +189,13 @@ static PN p5_evalstr(Potion *P, PN cl, PN self, PN names, PN refs) {
   frame.prev = eval_top;
   eval_top = &frame;
   eval_str++;
+  p5_eval_cur = ++p5_eval_seq;
   p5_set_errsv(P, PN_STR(""));
   if (setjmp(frame.jb) == 0) {
     result = potion_send(self, potion_str(P, "eval"));
     eval_top = frame.prev;
     eval_str = depth;
+    p5_eval_cur = outer;
     p5_evlex_unbind(P, &ev);
     p5_set_errsv(P, PN_STR(""));
     return result;
@@ -198,6 +204,7 @@ static PN p5_evalstr(Potion *P, PN cl, PN self, PN names, PN refs) {
   eval_top = frame.prev;
   p5_in_sig = sig;
   eval_str = depth;
+  p5_eval_cur = outer;
   while (P->parse_roots != roots) { /* the parses the longjmp left */
     struct PNParseRoot *pr = P->parse_roots;
     P->parse_roots = pr->prev;
@@ -235,7 +242,7 @@ static PN p5_synfail(Potion *P, PN cl, PN self, PN msg, PN line, PN file, PN eof
     cm = strdup("syntax error");
     if (!cm) potion_allocation_error();
   }
-  text = potion_str_format(P, "%s at (eval) line %d.\n", cm, (int)PN_INT(line));
+  text = potion_str_format(P, "%s at (eval %ld) line %d.\n", cm, p5_eval_cur, (int)PN_INT(line));
   free(cm);
   p5_set_errsv(P, potion_str2(P, PN_STR_PTR(text), PN_STR_LEN(text)));
   longjmp(eval_top->jb, 1);
@@ -500,6 +507,8 @@ static PN p5_locfile = PN_NIL;
 static long p5_locline;
 static PN p5_setloc(Potion *P, PN cl, PN self, PN file, PN line) {
   if (!p5_locfile) potion_gc_root(P, &p5_locfile);
+  if (p5_eval_cur > 0 && PN_IS_STR(file) && !strcmp(PN_STR_PTR(file), "<eval>")) /* the code of eval STRING N */
+    file = potion_str_format(P, "(eval %ld)", p5_eval_cur);
   p5_locfile = file;
   p5_locline = PN_IS_INT(line) ? PN_INT(line) : 0;
   return PN_NIL;
@@ -573,6 +582,20 @@ static int p5_sig_call(Potion *P, const char *name, PN text) {
   tbl = potion_send(P->lobby, k);
   if (!PN_IS_PTR(tbl) || PN_TYPE(tbl) != PN_TTABLE) return 0;
   h = potion_send(tbl, PN_STR("at"), potion_str(P, name));
+  if (PN_IS_STR(h) && PN_STR_LEN(h) && strcmp(PN_STR_PTR(h), "DEFAULT") && strcmp(PN_STR_PTR(h), "IGNORE")) {
+    /* $SIG{__WARN__} = 'warnhook': the sub of that name (an unqualified name is main's) */
+    char nb[256];
+    PN s;
+    snprintf(nb, sizeof nb, "%s", PN_STR_PTR(h));
+    s = p5_sub_get(P, potion_str(P, nb));
+    if (s == PN_NIL && !strstr(nb, "::")) s = p5_sub_get(P, PN_STRCAT("main::", nb));
+    if (s == PN_NIL && !strncmp(nb, "main::", 6)) s = p5_sub_get(P, potion_str(P, nb + 6));
+    if (s == PN_NIL && !strncmp(nb, "::", 2)) {
+      s = p5_sub_get(P, PN_STRCAT("main", nb));
+      if (s == PN_NIL) s = p5_sub_get(P, potion_str(P, nb + 2));
+    }
+    h = s;
+  }
   if (!PN_IS_PTR(h) || PN_TYPE(h) != PN_TCLOSURE) return 0;
   p5_in_sig = 1;
   potion_send(h, PN_STR("p5callv"), PN_PUSH(PN_TUP0(), text));

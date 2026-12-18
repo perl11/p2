@@ -1,0 +1,12 @@
+T
+Foo::Bar
+Foo
+x at (eval 1) line 1.
+y at (eval 2) line 1.
+z at (eval 4) line 1.
+syn
+WARNHOOK dfsds
+WARNHOOK two
+WARNHOOK three
+end
+STR
