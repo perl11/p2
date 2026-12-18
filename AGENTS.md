@@ -504,7 +504,10 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   variable (`p5_tied_depth`, `p5_tie_blockend`, `p5_my_fresh`). Limits: names are tied lexically-after-the-tie in source order only (a sub
   defined before the `tie` still reads the plain variable), `%h` / `@a` read as a whole list
   (`my @l = %h`, `print %h`) are not forwarded, no tied handles (TIEHANDLE), no `local` on tied elements.
-  Test: `test/p5/tie.t` (+ .expected, cross-checked with perl).
+  `tie %$r, ..` / `tie @{$r}, ..` bind `$r` itself to the tie object (`p5_tie_kind`, set by the `tvar` rule; the name is not
+  tracked), so `$r->{k}`, `$r->{k} = v` (`p5put`), `keys %$r` and `@$r` (`p5aref`) reach it. A bareword class (`tie %h, Foo`)
+  is the class name. `Tie::Hash`, `Tie::Array`, `Tie::Scalar` and their Std classes are p2's own modules (`p5_builtin_mods`).
+  Test: `test/p5/tie.t`, `test/p5/tie-modules.t` (+ .expected, cross-checked with perl).
 - **Element/iterator assignment values (op/defins.t + op/glob.t used to hang on this chain):**
   `p5aput`/`p5tput` (`lib/p5/p5table.c`) store like the core `put` but return the STORED value —
   perl's `$h{k} = v` / `$a[i] = v` as an expression is `v`; a container-returning value made

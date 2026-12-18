@@ -1435,10 +1435,26 @@ static PN p5_call_assigns(Potion *P, PN name, PN items) {
   return p5_list_assigns(P, items);
 }
 /* tie VAR, CLASS, LIST: VAR = p5tie(sigil, CLASS, [LIST]); the value is the tie object (p5tobj) */
+static int p5_is_subname(const char *name, long len);
+static int p5_is_presub(const char *name, long len);
+static int p5_tie_kind; /* set by the tvar rule: '%' / '@' for tie %$r / @$r, 0 for a named variable */
 static PN p5_tie_ast(Potion *P, long lineno, PN line, PN var, PN cls, PN args) {
   PN name = PN_S(var, 0), kind, call, asg;
-  kind = potion_source(P, AST_VALUE, potion_str(P, PN_STR_PTR(name)[0] == '@' ? "@" : PN_STR_PTR(name)[0] == '%' ? "%" : "$"), PN_NIL, PN_NIL, lineno, line);
-  p5_tie_note(name);
+  { /* tie %h, Tie::StdHash: a bareword class that is no sub is the class name */
+    PN m = cls;
+    while (PN_IS_PTR(m) && PN_VTYPE(m) == PN_TSOURCE && PN_PART(m) == AST_EXPR && PN_IS_TUPLE(PN_S(m, 0)) && PN_TUPLE_LEN(PN_S(m, 0)) == 1)
+      m = PN_TUPLE_AT(PN_S(m, 0), 0);
+    if (PN_IS_PTR(m) && PN_VTYPE(m) == PN_TSOURCE && PN_PART(m) == AST_MSG && PN_S(m, 1) == PN_NIL && PN_IS_STR(PN_S(m, 0)) &&
+        PN_STR_LEN(PN_S(m, 0)) > 0 && (isalpha((unsigned char)PN_STR_PTR(PN_S(m, 0))[0]) || PN_STR_PTR(PN_S(m, 0))[0] == '_') &&
+        !p5_is_subname(PN_STR_PTR(PN_S(m, 0)), PN_STR_LEN(PN_S(m, 0))) && !p5_is_presub(PN_STR_PTR(PN_S(m, 0)), PN_STR_LEN(PN_S(m, 0))))
+      cls = potion_source(P, AST_VALUE, PN_S(m, 0), PN_NIL, PN_NIL, lineno, line);
+  }
+  if (p5_tie_kind) /* tie %$r: $r gets the tie object; its reads are no tied scalar reads */
+    kind = potion_source(P, AST_VALUE, potion_str(P, p5_tie_kind == '@' ? "@" : "%"), PN_NIL, PN_NIL, lineno, line);
+  else {
+    kind = potion_source(P, AST_VALUE, potion_str(P, PN_STR_PTR(name)[0] == '@' ? "@" : PN_STR_PTR(name)[0] == '%' ? "%" : "$"), PN_NIL, PN_NIL, lineno, line);
+    p5_tie_note(name);
+  }
   call = p5_fcall(P, lineno, line, "p5tie", PN_PUSH(PN_PUSH(PN_TUP(kind), p5_unparen(P, cls)),
            args == PN_NIL ? potion_source(P, AST_LIST, PN_NIL, PN_NIL, PN_NIL, lineno, line) : p5_list_items(P, lineno, line, args)));
   asg = potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_ASSIGN, var, call, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
@@ -6267,7 +6283,9 @@ static PN p5_code_ref(Potion *P, long lineno, PN line, PN name) {
            PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
 }
 /* p2's own modules: used when @INC has no file of the name (roast5 sets @INC = '../lib'). Pure perl, parsed like a .pm file.
-   List::Util, Scalar::Util, Data::Dumper, Benchmark and the POSIX subset stand in for perl's XS modules (p2 cannot load perl's XS .so files) */
+   List::Util, Scalar::Util, Data::Dumper, Benchmark and the POSIX subset stand in for perl's XS modules (p2 cannot load perl's XS .so files);
+   Tie::Hash, Tie::Array and Tie::Scalar (with their Std classes) follow perl's, FIRSTKEY/NEXTKEY take the key explicitly (p2 calls them
+   without scalar context) */
 static const struct { const char *rel, *src; } p5_builtin_mods[] = {
   { "File/Spec.pm",
     "package File::Spec;\n"
@@ -6843,6 +6861,120 @@ static const struct { const char *rel, *src; } p5_builtin_mods[] = {
     "  }\n"
     "  return $out;\n"
     "}\n"
+    "1;\n" },
+  { "Tie/Hash.pm",
+    "package Tie::Hash;\n"
+    "sub new { my $pkg = shift; $pkg->TIEHASH(@_) }\n"
+    "sub TIEHASH { my $pkg = shift; die \"$pkg doesn't define a TIEHASH method\\n\" }\n"
+    "sub CLEAR {\n"
+    "  my $self = shift;\n"
+    "  my $key = $self->FIRSTKEY(@_);\n"
+    "  my @keys;\n"
+    "  while (defined $key) { push @keys, $key; $key = $self->NEXTKEY(@_, $key) }\n"
+    "  foreach $key (@keys) { $self->DELETE(@_, $key) }\n"
+    "}\n"
+    "package Tie::StdHash;\n"
+    "our @ISA = ('Tie::Hash');\n"
+    "sub TIEHASH  { bless {}, $_[0] }\n"
+    "sub STORE    { $_[0]->{$_[1]} = $_[2] }\n"
+    "sub FETCH    { $_[0]->{$_[1]} }\n"
+    "sub FIRSTKEY { my $a = scalar keys %{$_[0]}; my ($k) = each %{$_[0]}; $k }\n"
+    "sub NEXTKEY  { my ($k) = each %{$_[0]}; $k }\n"
+    "sub EXISTS   { exists $_[0]->{$_[1]} }\n"
+    "sub DELETE   { delete $_[0]->{$_[1]} }\n"
+    "sub CLEAR    { %{$_[0]} = () }\n"
+    "sub SCALAR   { scalar %{$_[0]} }\n"
+    "package Tie::ExtraHash;\n"
+    "our @ISA = ('Tie::Hash');\n"
+    "sub TIEHASH  { my $p = shift; bless [{}, @_], $p }\n"
+    "sub STORE    { $_[0][0]{$_[1]} = $_[2] }\n"
+    "sub FETCH    { $_[0][0]{$_[1]} }\n"
+    "sub FIRSTKEY { my $a = scalar keys %{$_[0][0]}; my ($k) = each %{$_[0][0]}; $k }\n"
+    "sub NEXTKEY  { my ($k) = each %{$_[0][0]}; $k }\n"
+    "sub EXISTS   { exists $_[0][0]->{$_[1]} }\n"
+    "sub DELETE   { delete $_[0][0]->{$_[1]} }\n"
+    "sub CLEAR    { %{$_[0][0]} = () }\n"
+    "sub SCALAR   { scalar %{$_[0][0]} }\n"
+    "1;\n" },
+  { "Tie/Array.pm",
+    "package Tie::Array;\n"
+    "sub DESTROY { }\n"
+    "sub EXTEND  { }\n"
+    "sub UNSHIFT { scalar shift->SPLICE(0, 0, @_) }\n"
+    "sub SHIFT   { shift->SPLICE(0, 1) }\n"
+    "sub CLEAR   { shift->STORESIZE(0) }\n"
+    "sub PUSH {\n"
+    "  my $obj = shift;\n"
+    "  my $i = $obj->FETCHSIZE;\n"
+    "  $obj->STORE($i++, shift) while (@_);\n"
+    "}\n"
+    "sub POP {\n"
+    "  my $obj = shift;\n"
+    "  my $newsize = $obj->FETCHSIZE - 1;\n"
+    "  my $val;\n"
+    "  if ($newsize >= 0) { $val = $obj->FETCH($newsize); $obj->STORESIZE($newsize); }\n"
+    "  $val;\n"
+    "}\n"
+    "sub SPLICE {\n"
+    "  my $obj = shift;\n"
+    "  my $sz = $obj->FETCHSIZE;\n"
+    "  my $off = (@_) ? shift : 0;\n"
+    "  $off += $sz if ($off < 0);\n"
+    "  my $len = (@_) ? shift : $sz - $off;\n"
+    "  $len += $sz - $off if $len < 0;\n"
+    "  my @result;\n"
+    "  for (my $i = 0; $i < $len; $i++) { push(@result, $obj->FETCH($off + $i)); }\n"
+    "  $off = $sz if $off > $sz;\n"
+    "  $len -= $off + $len - $sz if $off + $len > $sz;\n"
+    "  if (@_ > $len) {\n"
+    "    my $d = @_ - $len;\n"
+    "    $obj->EXTEND($sz + $d);\n"
+    "    for (my $i = $sz - 1; $i >= $off + $len; $i--) { my $val = $obj->FETCH($i); $obj->STORE($i + $d, $val); }\n"
+    "  } elsif (@_ < $len) {\n"
+    "    my $d = $len - @_;\n"
+    "    for (my $i = $off + $len; $i < $sz; $i++) { my $val = $obj->FETCH($i); $obj->STORE($i - $d, $val); }\n"
+    "    $obj->STORESIZE($sz - $d);\n"
+    "  }\n"
+    "  for (my $i = 0; $i < @_; $i++) { $obj->STORE($off + $i, $_[$i]); }\n"
+    "  return wantarray ? @result : pop @result;\n"
+    "}\n"
+    "sub EXISTS { my $pkg = ref $_[0]; die \"$pkg doesn't define an EXISTS method\\n\" }\n"
+    "sub DELETE { my $pkg = ref $_[0]; die \"$pkg doesn't define a DELETE method\\n\" }\n"
+    "package Tie::StdArray;\n"
+    "our @ISA = ('Tie::Array');\n"
+    "sub TIEARRAY  { bless [], $_[0] }\n"
+    "sub FETCHSIZE { scalar @{$_[0]} }\n"
+    "sub STORESIZE { $#{$_[0]} = $_[1] - 1 }\n"
+    "sub STORE     { $_[0]->[$_[1]] = $_[2] }\n"
+    "sub FETCH     { $_[0]->[$_[1]] }\n"
+    "sub CLEAR     { @{$_[0]} = () }\n"
+    "sub POP       { pop(@{$_[0]}) }\n"
+    "sub PUSH      { my $o = shift; push(@$o, @_) }\n"
+    "sub SHIFT     { shift(@{$_[0]}) }\n"
+    "sub UNSHIFT   { my $o = shift; unshift(@$o, @_) }\n"
+    "sub EXISTS    { exists $_[0]->[$_[1]] }\n"
+    "sub DELETE    { delete $_[0]->[$_[1]] }\n"
+    "sub SPLICE {\n"
+    "  my $ob = shift;\n"
+    "  my $sz = $ob->FETCHSIZE;\n"
+    "  my $off = @_ ? shift : 0;\n"
+    "  $off += $sz if $off < 0;\n"
+    "  my $len = @_ ? shift : $sz - $off;\n"
+    "  return splice(@$ob, $off, $len, @_);\n"
+    "}\n"
+    "1;\n" },
+  { "Tie/Scalar.pm",
+    "package Tie::Scalar;\n"
+    "sub new { my $pkg = shift; $pkg->TIESCALAR(@_) }\n"
+    "sub TIESCALAR { my $pkg = shift; die \"$pkg doesn't define a TIESCALAR method\\n\" }\n"
+    "sub FETCH { my $pkg = ref $_[0]; die \"$pkg doesn't define a FETCH method\\n\" }\n"
+    "sub STORE { my $pkg = ref $_[0]; die \"$pkg doesn't define a STORE method\\n\" }\n"
+    "package Tie::StdScalar;\n"
+    "our @ISA = ('Tie::Scalar');\n"
+    "sub TIESCALAR { my $class = shift; my $instance = @_ ? shift : undef; return bless \\$instance => $class; }\n"
+    "sub FETCH { ${$_[0]} }\n"
+    "sub STORE { ${$_[0]} = $_[1] }\n"
+    "sub DESTROY { undef ${$_[0]} }\n"
     "1;\n" },
   { 0, 0 }
 };
@@ -11568,9 +11700,14 @@ p5delslice = "delete" !utfw - LOCAL p:slicepair   # delete local @h{LIST} / @a[L
              $$ = PN_TUP(so) }
 # delete $h{key}: send "delete" (removes key, returns the old value) to %h
 # tie VAR, CLASS, LIST / tied VAR / untie VAR: the variable holds a Tie object (lib/p5/p5tie.c)
-tvar = < '$' i:gid > -  { $$ = PN_AST(MSG, p5_vn(P, "$", i)) }
-     | v:listvar { $$ = v }
-     | v:hashvar { $$ = v }
+# tie %$r / @{$r}: the reference variable itself holds the tie object (p5_tie_kind gives the kind, the name is not tracked)
+tvar = < '$' i:gid > -  { p5_tie_kind = 0; $$ = PN_AST(MSG, p5_vn(P, "$", i)) }
+     | '%' '$' i:gid - { p5_tie_kind = '%'; $$ = PN_AST(MSG, p5_vn(P, "$", i)) }
+     | '%{' - '$' i:gid - '}' - { p5_tie_kind = '%'; $$ = PN_AST(MSG, p5_vn(P, "$", i)) }
+     | '@' '$' i:gid - { p5_tie_kind = '@'; $$ = PN_AST(MSG, p5_vn(P, "$", i)) }
+     | '@{' - '$' i:gid - '}' - { p5_tie_kind = '@'; $$ = PN_AST(MSG, p5_vn(P, "$", i)) }
+     | v:listvar { p5_tie_kind = 0; $$ = v }
+     | v:hashvar { p5_tie_kind = 0; $$ = v }
 tiedel = v:listel { $$ = v } | v:hashel { $$ = v }   # tied $a[0] / tied $h{k}: the element has no tie of its own, so undef
 p5tie = "tie" !utfw - '(' - MY? v:tvar - (comma | fatcomma) - (cls:fatkey - fatcomma | cls:eqs - comma) - a:listexprs - ')' -
         { $$ = p5_tie_ast(P, G->lineno, P->line, v, cls, a) }

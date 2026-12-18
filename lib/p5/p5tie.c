@@ -121,6 +121,7 @@ static PN tar_put(Potion *P, PN cl, PN self, PN i, PN v) {
   return v;
 }
 static PN tar_length(Potion *P, PN cl, PN self) { return PN_NUM(tar_size(P, self)); } /* the element count: $#a is length - 1 */
+static PN tie_self(Potion *P, PN cl, PN self) { return self; }
 static PN tar_alen(Potion *P, PN cl, PN self) { return PN_NUM(tar_size(P, self)); }
 static PN tar_list(Potion *P, PN cl, PN self) {
   long i, n = tar_size(P, self);
@@ -248,6 +249,9 @@ void p5_tie_init(Potion *P) {
   potion_method(p5_tar_vt, "p5slice", tar_slice, "i=o");
   potion_method(p5_tar_vt, "clone", tar_clone, 0);
   potion_method(p5_tar_vt, "string", tar_string, 0);
+  /* tie @$r: $r holds the tie object, so the reference forms reach it too ($r->[i] = v stores with p5put, @$r is p5aref) */
+  potion_method(p5_tar_vt, "p5put", tar_put, "i=o,v=o");
+  potion_method(p5_tar_vt, "p5aref", tie_self, 0);
 
   potion_method(p5_thv_vt, "at", thv_at, "k=o");
   potion_method(p5_thv_vt, "put", thv_put, "k=o,v=o");
@@ -259,6 +263,8 @@ void p5_tie_init(Potion *P) {
   potion_method(p5_thv_vt, "length", thv_length, 0);
   potion_method(p5_thv_vt, "p5hscalar", thv_scalar, 0);
   potion_method(p5_thv_vt, "string", thv_string, 0);
+  potion_method(p5_thv_vt, "p5put", thv_put, "k=o,v=o");
+  potion_method(p5_thv_vt, "p5exists", thv_exists, "k=o");
 
   potion_method(p5_tsc_vt, "string", p5_tfetch_string, 0);
 }
