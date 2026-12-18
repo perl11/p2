@@ -336,6 +336,103 @@ sub warning_like {
     $code->();
     return like(join('', @w), $re, $name);
 }
+# warnings_like(CODE, [EXPECTED, ..], NAME): one test for the number of warnings, one per expected warning
+# (a regex is matched, a string compared), as perl's t/test.pl
+sub warnings_like {
+    my ($code, $expect, $name) = @_;
+    my @w = ();
+    local $SIG{__WARN__} = sub { push @w, $_[0] };
+    $code->();
+    my @e = @$expect;
+    cmp_ok(scalar(@w), '==', scalar(@e), $name);
+    foreach my $e (@e) {
+        my $got = shift @w;
+        if (ref $e) { like($got, $e, $name) } else { is($got, $e, $name) }
+    }
+}
+# run_multiple_progs(UP, \*DATA or LIST): the programs after __END__, separated by ######## lines, each
+# "[-SWITCH] PROG\nEXPECT\nOUTPUT", are run in a fresh interpreter (stderr into stdout, empty stdin) and their output
+# compared, one test each, as perl's t/test.pl. PROG may start with "# SKIP reason", "# TODO reason" (a reason
+# starting with ? is code to eval) and "# NAME name"; OUTPUT with "OPTIONS regex|random|fatal|nonfatal".
+# --FILE-- programs of several files are skipped.
+sub run_multiple_progs {
+    my $up = shift;
+    my @prgs;
+    # \*DATA: a GLOB reference in perl, the glob itself (it stringifies as *main::DATA) in p2
+    if (ref $_[0] eq 'GLOB' || (!ref $_[0] && "$_[0]" =~ /^\*\w+(?:::\w+)*$/)) {
+        my $fh = shift;
+        local $/ = undef;
+        my $data = <$fh>;
+        @prgs = split /^########[^\n]*\n/m, $data;
+    } else {
+        @prgs = @_;
+    }
+    my $tmpfile = tempfile();
+    foreach my $p (@prgs) {
+        next unless $p =~ /\S/;
+        my $switch = '';
+        if ($p =~ s/^(\s*-\w+)//) { $switch = $1; }
+        my ($prog, $expected) = split /\nEXPECT(?:\n|$)/, $p, 2;
+        $expected = '' unless defined $expected;
+        my %reason;
+        foreach my $what ('skip', 'todo') {
+            my $W = uc $what;
+            if ($prog =~ s/^#\s*$W\s*(.*)\n//m) {
+                my $r = $1;
+                if ($r =~ s/^\?//) { $r = eval $r; die "# In $W code reason:\n$@" if $@; }
+                $reason{$what} = $r;
+            }
+        }
+        my $name = '';
+        if ($prog =~ s/^#\s*NAME\s+(.+)\n//m) { $name = $1; }
+        if ($reason{skip}) { skip($name ? "$name - $reason{skip}" : $reason{skip}, 1); next; }
+        if ($prog =~ /--FILE--/) { skip("p2: --FILE-- programs of several files are not supported", 1); next; }
+        open(my $pf, '>', $tmpfile) or die "run_multiple_progs: can't write $tmpfile: $!";
+        print $pf $prog, "\n";
+        close $pf;
+        my @sw = length($switch) ? ($switch) : ();
+        unshift @sw, "-I$up/lib" if $up;
+        my $results = runperl(stderr => 1, progfile => $tmpfile, stdin => '', switches => [@sw]);
+        my $status = $?;
+        $results =~ s/\Q$tmpfile\E/-/g;
+        $results =~ s/^(syntax|parse) error/syntax error/mig;
+        $results =~ s/\n+$//;
+        $expected =~ s/\n+$//;
+        my ($regex, $random, $fatal) = (0, 0, 0);
+        if ($expected =~ s/^OPTIONS? (.+)\n?//) {
+            foreach my $o (split ' ', $1) {
+                if ($o eq 'regex') { $regex = 1 }
+                elsif ($o eq 'random') { $random = 1 }
+                elsif ($o eq 'fatal') { $fatal = 1 }
+                elsif ($o eq 'nonfatal') { $fatal = 0 }
+                else { die "$0: Unknown OPTION '$o'\n" }
+            }
+        }
+        my $ok;
+        if ($results =~ s/^SKIPPED\n//) { print "$results\n"; $ok = 1; }
+        elsif ($random) { $ok = join("\n", sort split /\n/, $results) eq join("\n", sort split /\n/, $expected); }
+        elsif ($regex) { $ok = $results =~ /^$expected/ ? 1 : 0; }
+        else { $ok = $results eq $expected ? 1 : 0; }
+        $ok = 0 if $ok && $fatal && !($status >> 8);
+        local $::TODO = $reason{todo};
+        unless ($ok) {
+            print STDERR "# PROG: $switch\n$prog\n# EXPECTED:\n$expected\n# GOT:\n$results\n";
+        }
+        ok($ok, $name);
+    }
+    unlink $tmpfile;
+}
+# require_ok(MODULE) / use_ok(MODULE): $@ of the require / use is empty
+sub require_ok {
+    my ($m) = @_;
+    eval "require $m; 1";
+    return is($@, '', "require $m");
+}
+sub use_ok {
+    my ($m) = @_;
+    eval "use $m; 1";
+    return is($@, '', "use $m");
+}
 
 # an ASCII platform: the native code points are the Latin-1 / Unicode ones (perl's t/test.pl)
 sub latin1_to_native { $_[0] }

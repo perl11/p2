@@ -754,7 +754,9 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   callers holding a raw `PN_STR_PTR`.
 - **`test/p5/test.pl` is a small p2-subset TAP library** (plan, ok, is,
   isnt, pass, fail, skip, skip_all, skip_all_without_config,
-  skip_all_if_miniperl, diag, note, done_testing/done), not
+  skip_all_if_miniperl, diag, note, done_testing/done, like, cmp_ok,
+  warning(s)_like, use_ok/require_ok, run_multiple_progs: the programs after __END__
+  in a fresh interpreter; `\*DATA` is the glob itself in p2, recognised by its `*main::DATA` string), not
   perl's real `t/test.pl`, which p2 cannot parse yet (about 50 of 88
   top-level chunks fail: sub prototypes `sub f ($$)`, `map`/`grep` blocks,
   `local`, `wantarray`, `//`, `@{[...]}`, `qx`). `require "file"` is
@@ -787,7 +789,7 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   (repro: re/reg_posixcc.t, rc=139). Tradeoff: a future test querying a
   key p2 DOES define (e.g. `osname`, `d_link`) would over-skip; none do.
   Known limits: no
-  `like`/`is_deeply`/`cmp_ok`, named subs may be called before their definition (`p5_predeclare`:
+  `is_deeply`, no `--FILE--` programs in run_multiple_progs; named subs may be called before their definition (`p5_predeclare`:
   when an earlier top-level statement mentions a later top-level sub, the
   assigned names are predeclared and the subs hoisted; not done inside
   `require`d files, hoisting there breaks compiled .tc programs, not

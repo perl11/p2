@@ -1,0 +1,14 @@
+1..13
+ok 1 - two warnings
+ok 2 - two warnings
+ok 3 - two warnings
+ok 4 - none
+ok 5 - require strict
+ok 6 - use strict
+ok 7 - require v5.5.640
+ok 8 - 
+ok 9 - second
+ok 10 - 
+ok 11 - 
+ok 12 # skip not here
+not ok 13 -  # TODO a todo
