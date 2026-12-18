@@ -505,7 +505,7 @@ lib/libp2${DLL}: $(subst .${OPIC},.${OPIC}2,${PIC_OBJ}) ${PIC_OBJ_P2_SYN} ${EXTL
 
 lib/potion/libsyntax${DLL}: syn/syntax.${OPIC} lib/libpotion${DLL}
 	@${ECHO} LD $@
-	@$(CC) ${DEBUGFLAGS} -o $@ $(INCS) ${LDDLLFLAGS} ${RPATH_SUB} \
+	@$(CC) ${DEBUGFLAGS} -o $@ $(INCS) $(subst libpotion,potion/libsyntax,${LDDLLFLAGS}) ${RPATH_SUB} \
 	  $< ${LIBPTH} -lpotion $(LIBS)
 
 lib/p2/libsyntax-p5${DLL}: syn/syntax-p5.${OPIC}2 lib/libp2${DLL}
@@ -538,7 +538,7 @@ lib/p2/libp5${LOADEXT}: ${P5_SRC} lib/p5/p5.h ${SYN_HDRS} lib/libp2${DLL}
 # p6 runtime
 lib/p2/libp6${LOADEXT}: lib/p6/libp6.c lib/p6/p6test.c lib/p6/p6core.c lib/p6/p6native.c lib/p6/p6regex.c ${SYN_HDRS} lib/libp2${DLL}
 	@${ECHO} LD $@
-	${CC} ${DEBUGFLAGS} -o $@ $(INCS) ${LDDLLFLAGS} ${RPATH_SUB} $< ${LIBPTH} -lp2 $(LIBS)
+	${CC} ${DEBUGFLAGS} -o $@ $(INCS) $(subst libpotion,p2/libp6,${LDDLLFLAGS}) ${RPATH_SUB} $< ${LIBPTH} -lp2 $(LIBS)
 # 3rdparty EXTLIBS statically linked
 3rd/libuv/Makefile.am: .gitmodules
 	git submodule update --init
