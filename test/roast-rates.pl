@@ -23,6 +23,8 @@ my $root = getcwd;
 my $p2 = abs_path($o{p} || 'bin/p2');
 my @corpora = @ARGV ? @ARGV : (5, 6);
 
+my $MAXPLAN = 1_000_000;
+
 # one file: "rc plan ok notok" (rc 124 on timeout)
 sub score {
   my ($corpus, $f) = @_;
@@ -37,6 +39,9 @@ sub score {
     elsif (/^not ok\b/) { $nok++ }
     elsif (/^ok\b/) { $ok++ }
   }
+  # a garbage plan (a file whose plan argument is misread prints e.g. 1..2026045912) would swamp the totals: it
+  # counts as no plan and is reported
+  if ($plan > $MAXPLAN) { warn "roast-rates: $f: absurd plan 1..$plan ignored\n"; $plan = 0 }
   my $full = ($rc == 0 && !$nok && (($plan && $ok == $plan) || $skipall)) ? 1 : 0;
   return "$rc $plan $ok $nok $full";
 }
