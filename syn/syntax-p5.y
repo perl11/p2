@@ -12180,15 +12180,15 @@ expr = e:sqlblock                { $$ = PN_AST(EXPR, PN_TUP(e)) }   # use sql { 
         { $$ = PN_AST(EXPR, PN_PUSH(PN_TUP(PN_AST(MSG, PN_STR("$_"))), u)) }
     # indirect object syntax: `method $obj (ARGS)`, `method Class "a", "b"`, `new Foo` (p5_indir_ok). A $obj receiver
     # needs ( or ) after it: `diag $x;` / `ok $x, "name"` of a sub the parser has not seen (test.pl) is a call
-    | &( < [a-z_] [A-Za-z0-9_]* > !utfw &{ p5_indir_ok(G, yytext) } ) n:id [ \t]+ r:indirrecv - l:list
+    | &( &[a-z_\200-\377] < IDFIRST utfw* > !utfw &{ p5_indir_ok(G, yytext) } ) n:id [ \t]+ r:indirrecv - l:list
         { $$ = p5_indirect(P, G->lineno, P->line, n, r, l) }
-    | &( < [a-z_] [A-Za-z0-9_]* > !utfw &{ p5_indir_ok(G, yytext) } ) n:id [ \t]+ r:indirrecv - &(['"] | [0-9]) l:listexprs   # a literal right after $obj is no call argument
+    | &( &[a-z_\200-\377] < IDFIRST utfw* > !utfw &{ p5_indir_ok(G, yytext) } ) n:id [ \t]+ r:indirrecv - &(['"] | [0-9]) l:listexprs   # a literal right after $obj is no call argument
         { $$ = p5_indirect(P, G->lineno, P->line, n, r, PN_AST(LIST, l)) }
-    | &( < [a-z_] [A-Za-z0-9_]* > !utfw &{ p5_indir_ok(G, yytext) } ) n:id [ \t]+ r:indirclass [ \t]+ &[$@] l:listexprs   # new Foo $x, $y
+    | &( &[a-z_\200-\377] < IDFIRST utfw* > !utfw &{ p5_indir_ok(G, yytext) } ) n:id [ \t]+ r:indirclass [ \t]+ &[$@] l:listexprs   # new Foo $x, $y
         { $$ = p5_indirect(P, G->lineno, P->line, n, r, PN_AST(LIST, l)) }
-    | &( < [a-z_] [A-Za-z0-9_]* > !utfw &{ p5_indir_ok(G, yytext) } ) n:id [ \t]+ r:indirclass - &(',' | ')' | semi | '}' | !.)
+    | &( &[a-z_\200-\377] < IDFIRST utfw* > !utfw &{ p5_indir_ok(G, yytext) } ) n:id [ \t]+ r:indirclass - &(',' | ')' | semi | '}' | !.)
         { $$ = p5_indirect(P, G->lineno, P->line, n, r, PN_NIL) }
-    | &( < [a-z_] [A-Za-z0-9_]* > !utfw &{ p5_indir_ok(G, yytext) } ) n:id [ \t]+ r:indirrecv - &')'
+    | &( &[a-z_\200-\377] < IDFIRST utfw* > !utfw &{ p5_indir_ok(G, yytext) } ) n:id [ \t]+ r:indirrecv - &')'
         { $$ = p5_indirect(P, G->lineno, P->line, n, r, PN_NIL) }
     # name BLOCK LIST for a sub with a (&...) prototype
     | &( < [A-Za-z_] [A-Za-z0-9_]* > &{ p5_blocksub(yytext, (long)strlen(yytext)) } ) c:call - b:block - l:listexprs
@@ -12767,7 +12767,7 @@ specialscalar = < '$' ( [[@%!"$()0<>&`'+|/,.;?\\\]~=] | ':' !':' | '-' | special
 # the invocant of an indirect method call: $obj or a class name
 indirrecv = s:plainscalar !(- ('->' | '[' | '{' | '=')) { $$ = s }
           | indirclass
-indirclass = !(("STDIN" | "STDOUT" | "STDERR") !utfw) < [A-Z] [A-Z0-9_]* [a-z] [A-Za-z0-9_]* ('::' [A-Za-z_] [A-Za-z0-9_]*)* > !'::' !utfw !(- ('->' | '=>'))   # Alice, not the constant IPC_PRIVATE
+indirclass = !(("STDIN" | "STDOUT" | "STDERR") !utfw) < ( [A-Z] [A-Z0-9_]* [a-z] [A-Za-z0-9_]* | &[\200-\377] IDFIRST utfw* ) ('::' IDFIRST utfw*)* > !'::' !utfw !(- ('->' | '=>'))   # Alice, not the constant IPC_PRIVATE
             { $$ = p5_str_value(P, PN_STRN(yytext, yyleng)) }
 dbrace = '${' | '$' [ \t]+ '{'   # ${ / $ {: perl allows space between the sigil and the block
 stashname = '${' - < ( IDFIRST utfw* ( '::' IDFIRST utfw* )* )? > '::' - '}' - { $$ = PN_STRN(yytext, yyleng) }
