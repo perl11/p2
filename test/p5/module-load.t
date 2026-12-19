@@ -10,7 +10,7 @@ eval "use No::Such::Other; 1" or print $@ =~ /^Can't locate No\/Such\/Other\.pm/
 eval "no No::Such::Third; 1" or print $@ =~ /^Can't locate No\/Such\/Third\.pm/ ? "no missing ok\n" : "bad: $@";
 
 # a BEGIN block of a module that dies: the require dies with it, an eval catches it
-my $dir = "/tmp/p2-coremod-$$";
+my $dir = "p2-modload-$$"; # relative: native Windows has no /tmp
 mkdir $dir;
 open my $fh, '>', "$dir/P2BadMod.pm" or die "open: $!";
 print $fh "package P2BadMod;\nBEGIN { die \"boom\\n\" }\n1;\n";
