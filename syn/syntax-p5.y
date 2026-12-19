@@ -2754,6 +2754,14 @@ static void p5_prescan_subs(Potion *P, const char *src, long n) {
       }
       f = b;
       while (f < e && (isalnum((unsigned char)src[f]) || src[f] == '_' || src[f] == ':')) f++;
+      if (pk == 4 && f > b && f - b < 40) { /* sub NAME; (a forward declaration): the bareword NAME is a call from here on */
+        long q = f;
+        while (q < e && (src[q] == ' ' || src[q] == '\t')) q++;
+        if (q < e && src[q] == ';') {
+          if (!pkg[0] || memchr(src + b, ':', f - b)) p5_note_subc(src + b, f - b);
+          else { char qn[96]; int l = snprintf(qn, sizeof qn, "%s::%.*s", pkg, (int)(f - b), src + b); p5_note_subc(qn, l); }
+        }
+      }
       if (pk == 4 && f > b && f - b < 32 && p5_blocksubs_n < 64) { /* sub NAME (&...) */
         long q = f;
         while (q < e && (src[q] == ' ' || src[q] == '\t')) q++;
