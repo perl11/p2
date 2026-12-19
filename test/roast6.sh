@@ -77,7 +77,11 @@ S32-str/sprintf-f.t
 S32-str/sprintf-x.t
 "
 
-cd "$root/test/roast6" || exit 1
+. "$root/test/roast-clean.sh"
+dir=$root/test/roast6
+roast_snap "$dir"
+trap 'roast_clean "$dir"' EXIT INT TERM
+cd "$dir" || exit 1
 [ $# -eq 0 ] && set -- $OK_ROAST6
 for a; do shift; set -- "$@" "${a#test/roast6/}"; done
-exec prove -e "$root/bin/p2 -6" "$@"
+prove -e "$root/bin/p2 -6" "$@"
