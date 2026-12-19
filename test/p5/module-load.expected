@@ -1,0 +1,17 @@
+missing ok
+use missing ok
+no missing ok
+E: boom
+BEGIN failed--compilation aborted at DIR/P2BadMod.pm line 2.
+Compilation failed in require at SCRIPT line 19.
+use version ok
+require version ok
+croak ok
+cwd ok
+hires ok
+4 1-2
+1 ab
+2 2 7
+tied: yes 10
+hello from LaterPkg
+args: 1 2 3

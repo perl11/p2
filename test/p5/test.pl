@@ -273,6 +273,7 @@ sub runperl {
     if ($a{stderr}) { $cmd = $cmd . " 2>&1"; }
     return readpipe($cmd);
 }
+sub run_perl { runperl(@_) }   # perl's t/test.pl: *run_perl = \&runperl
 
 # fresh_perl($prog, $opt): run $prog in a fresh interpreter, return its output. Like perl's t/test.pl
 # the program is a temporary file ($^X SWITCHES FILE): a BOM or a #! line at its start is the file's.

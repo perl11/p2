@@ -14,6 +14,7 @@
 #include <ctype.h>
 #include <limits.h>
 #include <time.h>
+#include <sys/time.h>
 #include <unistd.h>
 #ifndef _WIN32
 # include <sys/times.h>
@@ -714,6 +715,27 @@ static PN p5_oct(Potion *P, PN cl, PN self) {
 
 /* time and sleep */
 static PN p5_time(Potion *P, PN cl, PN self) { p5_sig_dispatch(P); return PN_NUM((intptr_t)time(NULL)); } /* a busy loop polls time: a pending alarm runs */
+/* Time::HiRes: time() with microseconds, sleep(SECS) with fractions (the seconds slept) */
+static PN p5_hirestime(Potion *P, PN cl, PN self, PN x) {
+  struct timeval tv;
+  p5_sig_dispatch(P);
+  gettimeofday(&tv, NULL);
+  return potion_double(P, (double)tv.tv_sec + tv.tv_usec / 1e6);
+}
+static PN p5_hiressleep(Potion *P, PN cl, PN self, PN secs) {
+  struct timeval a, b;
+  double s = PN_IS_INT(secs) ? (double)PN_INT(secs) : PN_IS_DBL(secs) ? PN_DBL(secs) : 0;
+  gettimeofday(&a, NULL);
+  if (s > 0) {
+    struct timespec ts;
+    ts.tv_sec = (time_t)s;
+    ts.tv_nsec = (long)((s - (double)ts.tv_sec) * 1e9);
+    nanosleep(&ts, NULL);
+    p5_sig_dispatch(P);
+  }
+  gettimeofday(&b, NULL);
+  return potion_double(P, (double)(b.tv_sec - a.tv_sec) + (b.tv_usec - a.tv_usec) / 1e6);
+}
 /* times: (user, system, child user, child system) CPU seconds */
 static PN p5_times(Potion *P, PN cl, PN self, PN x) {
   double u, s, cu = 0, cs = 0;
@@ -858,6 +880,8 @@ void p5_number_init(Potion *P) {
   potion_method(PN_VTABLE(PN_TOBJECT), "p5undef0", p5_undef0, 0);
   potion_method(PN_VTABLE(PN_TNIL), "p5undef0", p5_undef0, 0);
   potion_method(P->lobby, "time", p5_time, 0);
+  potion_method(P->lobby, "p5hirestime", p5_hirestime, "x=o");
+  potion_method(P->lobby, "p5hiressleep", p5_hiressleep, "secs=o");
   /* an (unused) parameter: a lobby method with a nil signature is a getter, the message send then calls its
      value (the tuple) with the padded arguments of a program with @_ subs, which indexes it (undef) */
   potion_method(P->lobby, "p5times", p5_times, "x=o");

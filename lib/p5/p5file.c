@@ -1188,6 +1188,26 @@ static PN p5_readlink(Potion *P, PN cl, PN self, PN path) {
   return potion_str2(P, buf, (PN_SIZE)n);
 #endif
 }
+/* Cwd: the working directory, and a path with symlinks, . and .. resolved (undef and $! when it does not exist) */
+static PN p5_getcwd(Potion *P, PN cl, PN self, PN x) {
+  char buf[4096];
+  if (!getcwd(buf, sizeof buf)) { p5_oserr(P); return PN_NIL; }
+#ifdef _WIN32
+  for (char *s = buf; *s; s++) if (*s == '\\') *s = '/';
+#endif
+  return potion_str(P, buf);
+}
+static PN p5_realpath(Potion *P, PN cl, PN self, PN path) {
+  char buf[4096];
+  const char *p = PN_IS_STR(path) && PN_STR_LEN(path) ? p5_cpath(P, path) : ".";
+#ifdef _WIN32
+  if (!_fullpath(buf, p, sizeof buf)) { p5_oserr(P); return PN_NIL; }
+  for (char *s = buf; *s; s++) if (*s == '\\') *s = '/';
+#else
+  if (!realpath(p, buf)) { p5_oserr(P); return PN_NIL; }
+#endif
+  return potion_str(P, buf);
+}
 static PN p5_truncate(Potion *P, PN cl, PN self, PN file, PN len) {
   off_t n = PN_IS_INT(len) ? (off_t)PN_INT(len) : 0;
   int r;
@@ -1528,6 +1548,8 @@ void p5_file_init(Potion *P) {
   potion_method(P->lobby, "link", p5_link, "a=o,b=o");
   potion_method(P->lobby, "symlink", p5_symlink, "a=o,b=o");
   potion_method(P->lobby, "readlink", p5_readlink, "path=o");
+  potion_method(P->lobby, "p5getcwd", p5_getcwd, "x=o"); /* the unused parameter: no getter (p5times) */
+  potion_method(P->lobby, "p5realpath", p5_realpath, "path=o");
   potion_method(P->lobby, "truncate", p5_truncate, "file=o,len=o");
   potion_method(P->lobby, "chmod", p5_chmod, "mode=o,a=o,b=o,c=o,d=o,e=o,f=o");
   potion_method(P->lobby, "chown", p5_chown, "uid=o,gid=o,a=o,b=o,c=o,d=o,e=o,f=o");

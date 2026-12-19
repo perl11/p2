@@ -1,11 +1,11 @@
 #!perl
 # p2-only: uses p2 extensions or p2 semantics that differ from perl; not cross-checked
-# p2-specific regression test: 'package Foo::Bar;', 'use Module LIST;' (import
-# lists are skipped) and punctuation special variables such as $|, compared
-# by test/runtests.sh -p5.
+# p2-specific regression test: 'package Foo::Bar;', 'use Module' of a missing
+# module (dies like perl) and punctuation special variables such as $|,
+# compared by test/runtests.sh -p5.
 use vars qw($x);
-use Foo::Bar;
 use strict;
+eval "use Foo::Bar; 1"; say $@ =~ /^Can't locate Foo\/Bar.pm in \@INC/ ? "missing" : "loaded"; #=> missing
 $| = 1;
 package Foo::Bar;
 say "after package"; #=> after package

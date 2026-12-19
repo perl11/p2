@@ -304,6 +304,7 @@ config.h.echo:
 	@${ECHO} "#define POTION_DLL    \"${DLL}\""
 	@${ECHO} "#define POTION_LOADEXT \"${LOADEXT}\""
 	@${ECHO} "#define POTION_WIN32  ${WIN32}"
+	@${ECHO} "#define P2_PERL5_INC  \"$(if $(filter 1,${WIN32} ${CROSS}),,$(shell perl -MConfig -e 'print join q(:), grep { length && -d } @Config{qw(sitelib vendorarch vendorlib archlib privlib)}' 2>/dev/null))\""
 	@${ECHO} "#define POTION_JIT    ${JIT}"
 	@test -z "${JIT_TARGET}" || ${ECHO} "#define POTION_JIT_TARGET POTION_${JIT_TARGET}"
 	@test -z "${JIT_TARGET}" || ${ECHO} "#define POTION_JIT_NAME " $(shell echo ${JIT_TARGET} | tr A-Z a-z)

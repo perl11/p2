@@ -388,6 +388,18 @@ void potion_loader_init(Potion *P) {
 #endif
   PN_PUSH(pn_loader_path, potion_str(P, "lib/potion"));
   PN_PUSH(pn_loader_path, potion_str(P, POTION_PREFIX"/lib/potion"));
+#if defined(P2) && defined(P2_PERL5_INC)
+  { /* the library dirs of the perl p2 was configured with (perl's @INC order without sitearch: site_perl, vendor, core), so that
+       its pure perl modules load; p2's own modules (p5_builtin_mods) win over those of these dirs */
+    const char *s = P2_PERL5_INC, *e;
+    while (*s) {
+      e = strchr(s, ':');
+      if (!e) e = s + strlen(s);
+      if (e > s) PN_PUSH(pn_loader_path, potion_str2(P, s, (size_t)(e - s)));
+      s = *e ? e + 1 : e;
+    }
+  }
+#endif
   PN_PUSH(pn_loader_path, potion_str(P, "."));
 
 #ifdef P2

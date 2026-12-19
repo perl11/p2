@@ -372,20 +372,30 @@ static PN p5_dofile(Potion *P, PN cl, PN self, PN file) {
   fclose(fp);
   code = potion_str2(P, src, sz);
   free(src);
-  return p5_evalstr(P, cl, code, PN_NIL, PN_NIL);
+  potion_define_global(P, PN_STR("$P5::DOFILE"), potion_str(P, path)); /* the parse names the code by the file (p2_parse) */
+  code = p5_evalstr(P, cl, code, PN_NIL, PN_NIL);
+  potion_define_global(P, PN_STR("$P5::DOFILE"), PN_NIL);
+  return code;
 }
 static PN p5_die(Potion *P, PN cl, PN self, PN msg);
 /* *CORE::GLOBAL::require = sub {..}: every run-time require calls it instead (with the file or version) */
+static int p5_core_require; /* CORE::require: the next require does not call the override */
 static int p5_require_override(Potion *P, PN arg, PN *out) {
-  PN code = p5_sub_get(P, PN_STR("CORE::GLOBAL::require"));
+  PN code;
+  if (p5_core_require) { p5_core_require = 0; return 0; } /* a require inside the loaded file is overridden again */
+  code = p5_sub_get(P, PN_STR("CORE::GLOBAL::require"));
   if (!PN_IS_PTR(code) || PN_TYPE(code) != PN_TCLOSURE) return 0;
   *out = potion_send(code, PN_STR("p5callv"), PN_TUP(arg));
   return 1;
 }
 /* require FILE at run time (the parser inlines a file it finds; one that does not exist yet comes here):
  * once per name (%INC), a missing file, an error and a false value die like perl */
+static char p5_require_at[512]; /* "FILE line N" of the require statement (p5_requiresoft), else empty */
 static PN p5_requirefile(Potion *P, PN cl, PN self, PN file) {
   PN inc, key, r, err;
+  char at[512];
+  snprintf(at, sizeof at, "%s", p5_require_at); /* the loaded file may require again */
+  p5_require_at[0] = 0;
   if (p5_require_override(P, file, &r)) return r;
   inc = potion_send(P->lobby, PN_STR("%INC")); key = p5_tostr(P, file);
   char name[512];
@@ -413,6 +423,7 @@ static PN p5_requirefile(Potion *P, PN cl, PN self, PN file) {
     char eb[1024];
     snprintf(eb, sizeof eb, "%s", PN_STR_PTR(err));
     if (PN_IS_TABLE(inc)) potion_table_put(P, PN_NIL, inc, key, PN_NIL);
+    if (at[0]) return p5_die(P, cl, P->lobby, potion_str_format(P, "%sCompilation failed in require at %s.\n", eb, at));
     return p5_die(P, cl, P->lobby, potion_str_format(P, "%sCompilation failed in require", eb));
   }
   if (!PN_TEST(r) || (PN_IS_INT(r) && PN_INT(r) == 0) || (PN_IS_STR(r) && (PN_STR_LEN(r) == 0 || !strcmp(PN_STR_PTR(r), "0")))) {
@@ -461,24 +472,76 @@ static PN p5_requirever(Potion *P, PN cl, PN self, PN text, PN vstr) {
   } else if (p5_require_override(P, s, &r)) return r;
   return p5_require_version(P, cl, b, isv);
 }
+PN potion_exit(Potion *P, PN cl, PN self, PN code); /* core/objmodel.c */
+/* after the END blocks of the program: perl's exit status is $? (an END block may set it: Test::More's number of
+   failures) */
+static PN p5_endstatus(Potion *P, PN cl, PN self, PN x) {
+  PN st = potion_send(P->lobby, PN_STR("$?"));
+  long rc = PN_IS_INT(st) ? PN_INT(st) : PN_IS_STR(st) ? strtol(PN_STR_PTR(st), NULL, 10) : 0;
+  if (rc) { fflush(stdout); fflush(stderr); potion_exit(P, PN_NIL, P->lobby, PN_NUM(rc & 0xff)); }
+  return PN_NIL;
+}
 /* require EXPR at run time: a number is a version, anything else a file */
 static PN p5_require(Potion *P, PN cl, PN self, PN x) {
   if (PN_IS_INT(x) || PN_IS_DBL(x)) return p5_requirever(P, cl, self, x, PN_NUM(0));
   return p5_requirefile(P, cl, self, x);
 }
-/* require Module of a module the parser did not find: loaded if the file exists now, else the no-op */
-static PN p5_requiresoft(Potion *P, PN cl, PN self, PN file) {
+/* CORE::require EXPR: the builtin, also where *CORE::GLOBAL::require is set (an override calling CORE::require) */
+static PN p5_corerequire(Potion *P, PN cl, PN self, PN x) {
+  if (PN_IS_INT(x) || PN_IS_DBL(x)) return p5_requirever(P, cl, self, x, PN_NUM(0));
+  p5_core_require = 1;
+  return p5_requirefile(P, cl, self, x);
+}
+/* require Module (the parser did not find Foo/Bar.pm, or `use` of it): loaded if it is in @INC now, else perl's error,
+ * at AT ("FILE line N", the position of the statement) */
+/* "FILE line N" of a parse position (the format allocates: a copy, no GC string pointer); "<eval> line N" is the code
+   of eval STRING N: "(eval N) line N" */
+static void p5_at_text(char *atb, size_t n, PN at) {
+  snprintf(atb, n, "%s", PN_IS_STR(at) ? PN_STR_PTR(at) : "-");
+  if (p5_eval_cur > 0 && !strncmp(atb, "<eval> ", 7)) {
+    char rest[512];
+    snprintf(rest, sizeof rest, "%s", atb + 6);
+    snprintf(atb, n, "(eval %ld)%s", p5_eval_cur, rest);
+  }
+}
+static PN p5_die(Potion *P, PN cl, PN self, PN msg);
+/* the error ERR of a BEGIN block of run-time code (eval STRING, require): perl adds "BEGIN failed--compilation aborted at AT." */
+static PN p5_beginfail(Potion *P, PN cl, PN self, PN err, PN at) {
+  char atb[512];
+  PN text;
+  p5_at_text(atb, sizeof atb, at);
+  if (!PN_IS_STR(err)) err = p5_tostr(P, err); /* die REF in BEGIN: perl's error is the stringified reference */
+  text = potion_strcat(P, PN_STR_PTR(err), "BEGIN failed--compilation aborted at ");
+  text = potion_strcat(P, PN_STR_PTR(text), atb);
+  return p5_die(P, cl, P->lobby, potion_strcat(P, PN_STR_PTR(text), ".\n"));
+}
+static PN p5_requiresoft(Potion *P, PN cl, PN self, PN file, PN at) {
   PN inc = potion_send(P->lobby, PN_STR("@INC")), key = p5_tostr(P, file), r;
   if (p5_require_override(P, key, &r)) return r;
   PN_SIZE i;
-  char path[4096];
+  char path[4096], mod[512], dirs[2048] = "", atb[512], *d;
+  const char *k;
   for (i = 0; PN_IS_TUPLE(inc) && i < PN_TUPLE_LEN(inc); i++) {
-    PN d = PN_TUPLE_AT(inc, i);
-    if (!PN_IS_STR(d)) return p5_requirefile(P, cl, self, key); /* an @INC hook: it may have the file (else the require dies) */
-    snprintf(path, sizeof path, "%s/%s", PN_STR_PTR(d), PN_STR_PTR(key));
-    if (access(path, R_OK) == 0) return p5_requirefile(P, cl, self, key);
+    PN e = PN_TUPLE_AT(inc, i);
+    if (!PN_IS_STR(e)) return p5_requirefile(P, cl, self, key); /* an @INC hook: it may have the file (else the require dies) */
+    snprintf(path, sizeof path, "%s/%s", PN_STR_PTR(e), PN_STR_PTR(key));
+    if (access(path, R_OK) == 0) { p5_at_text(p5_require_at, sizeof p5_require_at, at); return p5_requirefile(P, cl, self, key); }
+    if (strlen(dirs) + PN_STR_LEN(e) + 2 < sizeof dirs) {
+      if (dirs[0]) strcat(dirs, " ");
+      strcat(dirs, PN_STR_PTR(e));
+    }
   }
-  return PN_NUM(1);
+  /* Foo/Bar.pm: "(you may need to install the Foo::Bar module) " */
+  for (k = PN_STR_PTR(key), d = mod; *k && d < mod + sizeof mod - 3; k++) {
+    if (*k == '/') { *d++ = ':'; *d++ = ':'; } else *d++ = *k;
+  }
+  *d = 0;
+  if (d - mod > 3 && !strcmp(d - 3, ".pm")) d[-3] = 0; else mod[0] = 0;
+  snprintf(path, sizeof path, "%s", PN_STR_PTR(key));
+  p5_at_text(atb, sizeof atb, at);
+  potion_define_global(P, PN_STR("$!"), PN_STR(strerror(ENOENT))); /* perl's exit code of the uncaught error: 2 */
+  return p5_die(P, cl, P->lobby, potion_str_format(P, "Can't locate %s in @INC (%s%s%s(@INC entries checked: %s) at %s.\n", path,
+                mod[0] ? "you may need to install the " : "", mod, mod[0] ? " module) " : "", dirs, atb));
 }
 /* require "file" whose file was not there at parse time: loaded if it is there now; still missing, it is the
  * note on stderr the parse-time require prints (the roast copy lacks some support files of perl's t/) */
@@ -517,9 +580,14 @@ static PN p5_setloc(Potion *P, PN cl, PN self, PN file, PN line) {
  * (package, file, line of the calling statement, sub name, the caller's frame); every statement sets the
  * position and the frame of the code it is in (p5setlocf). At file level there is no frame: empty. */
 static PN p5_curframe = PN_NIL, p5_locpkg = PN_NIL;
-static PN p5_setlocf(Potion *P, PN cl, PN self, PN file, PN line, PN pkg, PN frame) {
+/* every writer roots them first: a frame kept in an unrooted static is not moved along by a collection (a BEGIN
+ * block of a module runs p5callerenter before any p5setlocf) */
+static void p5_frame_root(Potion *P) {
   static int rooted;
   if (!rooted) { potion_gc_root(P, &p5_curframe); potion_gc_root(P, &p5_locpkg); rooted = 1; }
+}
+static PN p5_setlocf(Potion *P, PN cl, PN self, PN file, PN line, PN pkg, PN frame) {
+  p5_frame_root(P);
   p5_setloc(P, cl, self, file, line);
   p5_locpkg = pkg;
   p5_curframe = PN_IS_TUPLE(frame) ? frame : PN_NIL;
@@ -527,14 +595,15 @@ static PN p5_setlocf(Potion *P, PN cl, PN self, PN file, PN line, PN pkg, PN fra
 }
 /* the package caller() reports for the next sub entry: Module->import called by `use` sees the use site's package */
 PN p5_swap_locpkg(Potion *P, PN pkg) {
-  static int rooted;
   PN old = p5_locpkg;
-  if (!rooted) { potion_gc_root(P, &p5_locpkg); rooted = 1; }
+  p5_frame_root(P);
   p5_locpkg = pkg;
   return old;
 }
 static PN p5_callerenter(Potion *P, PN cl, PN self, PN name) {
-  PN f = PN_PUSH(PN_PUSH(PN_PUSH(PN_PUSH(PN_PUSH(PN_TUP0(), p5_locpkg == PN_NIL ? PN_STR("main") : p5_locpkg),
+  PN f;
+  p5_frame_root(P);
+  f = PN_PUSH(PN_PUSH(PN_PUSH(PN_PUSH(PN_PUSH(PN_TUP0(), p5_locpkg == PN_NIL ? PN_STR("main") : p5_locpkg),
            p5_locfile ? p5_locfile : PN_STR("-")), PN_NUM(p5_locline)), name), p5_curframe);
   p5_curframe = f;
   return f;
@@ -1032,7 +1101,10 @@ void p5_eval_init(Potion *P) {
   potion_method(P->lobby, "p5requirefile", p5_requirefile, "file=o");
   potion_method(P->lobby, "p5requirever", p5_requirever, "text=o,vstr=o");
   potion_method(P->lobby, "require", p5_require, "x=o");
-  potion_method(P->lobby, "p5requiresoft", p5_requiresoft, "file=o");
+  potion_method(P->lobby, "p5corerequire", p5_corerequire, "x=o");
+  potion_method(P->lobby, "p5endstatus", p5_endstatus, "x=o");
+  potion_method(P->lobby, "p5requiresoft", p5_requiresoft, "file=o,at=o");
+  potion_method(P->lobby, "p5beginfail", p5_beginfail, "err=o,at=o");
   potion_method(P->lobby, "p5requirestatic", p5_requirestatic, "file=o");
   potion_method(P->lobby, "caller", p5_caller, "|n=o");
   potion_method(P->lobby, "p5evglobals", p5_evglobals, "names=o,refs=o");

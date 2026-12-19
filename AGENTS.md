@@ -1511,8 +1511,8 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   the sentinel); SVs are malloc'ed and refcounted, p2 aggregates/code/handles are reached through a GC rooted registry slot,
   a blessed or magic referent is a `P2XS::Box` object (2 integer ivars: tag, SV pointer; never freed, no DESTROY); a croak
   longjmps to the trampoline, which cleans up and dies in p2. Module loading in the parser: `use`/`require Module` inline
-  Module.pm from @INC once per program (`p5_use_module`; not found: the old no-op; p2 cannot parse it: a warning and the
-  no-op, `p5_soft_parse`), then `p5import(..)` (Exporter semantics, subs only, lib/p5/p5oo.c); a module whose source calls
+  Module.pm from @INC once per program (`p5_use_module`; p2 cannot parse it: a warning and the no-op, `p5_soft_parse`),
+  then `p5import(..)` (Exporter semantics, subs only, lib/p5/p5oo.c); a module whose source calls
   XSLoader::load is booted at parse time (`p5_xs_preload`) so its XSUB names are known: calls in the package are qualified,
   `\&Pkg::xsub` and >12 argument calls go through `p5subref` (an XSUB is a lobby global, its bare message would call it).
   XSUB prototypes (`PROTOTYPE:`/`newXSproto`) are recorded in `%P5::PROTO` by `p2xs_newXS` (so `prototype(\&f)` works) and
@@ -1530,6 +1530,26 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   OP/pad/regexp internals, no tie magic get/set. p5 gaps seen on the way: `f(\%h, "k")` passes 3 arguments, a list in
   method arguments is not flattened (`->add(split //, $s)`), a top-level `open(FILE, ..)` handle is a local, so `*FILE{IO}`
   is empty (Digest-MD5 t/files.t).
+- **Module loading is perl's** (test/p5/module-load.t): @INC ends with perl's own library dirs (`P2_PERL5_INC` in
+  core/config.h, written by config.mak from the system perl's `%Config`: sitelib vendorarch vendorlib archlib privlib, no
+  sitearch; empty for Windows/cross builds; core/load.c). A missing module dies at `use`/`no` (parse time, BEGIN failed)
+  or at the `require` (`p5requiresoft`: "Can't locate X.pm in @INC (you may need to install the X module) ..", `$!` ENOENT,
+  exit 2) unless p2 implements it natively (`p5_native_module`) or bundles it (`p5_builtin_mods`: Carp, Cwd, Time::HiRes,
+  Test::More/Simple/Builder, ...; a bundled module wins over the perl-lib file, `p5_in_perl5_lib`). A BEGIN block of a
+  module that dies fails the require (`p5_module_fail`; perl's "BEGIN failed--compilation aborted at M line N.\nCompilation
+  failed in require at .."); a BEGIN of run-time code (eval STRING, require at run time) rethrows with that suffix
+  (`p5beginfail`). A run-time require is parsed under its file name (`$P5::DOFILE`, consumed by `p2_parse`), never as
+  the main program (`p5_main_done`; a `.tc` program parses no main source, and the main-parse flag resets
+  `potion_regex_prepost`). Open: most perl-lib modules still do not parse (File::Copy, File::Temp, Socket, Encode,
+  Test2, Math::BigInt) or need XS (B, Encode); Carp frames have no arguments (`@DB::args`); `local *glob` does not
+  restore, so `{ local *foo; tie %foo, .. }` stays tied (op/tiehandle.t 31-32).
+- **GC: a C static holding a GC value must be rooted before its first store** (`potion_gc_root`), by every writer:
+  `p5_curframe` was rooted only by `p5setlocf`, a module BEGIN block ran `p5callerenter` first and the next frame got a
+  freed parent (crash in `potion_mark_minor`, Socket.pm under `P2_GCSTRESS=1`; `p5_frame_root`).
+- **`=~` binds tighter than `* / %` and `+ - .`** (`powerb`/`bindop`: `0 + $f =~ s/!//` is `0 + ($f =~ s/!//)`,
+  Unicode/UCD.pm). Only `s///`, `tr///` and `m//` right sides; the other right sides (an element, a call, a string) are
+  still bound at `eqterm`, after the arithmetic. A package sub of a bare block (`{ tie %h, 'P'; package P; sub TIEHASH
+  {..} }`) is lifted in front of the block like a called one (`p5_is_pkg_subname`), unless it closes over a block lexical.
 
 ## sql syntax (MODE_SQL)
 

@@ -756,6 +756,8 @@ static PN p5_universal(Potion *P, PN name) {
   return potion_table_at(P, PN_NIL, p5_subs, potion_str(P, buf));
 }
 /* INV.p5meth(NAME, ARGS): a method call on anything */
+static PN p5_u_isa(Potion *P, PN cl, PN self, PN obj, PN parent);
+static PN p5_u_can(Potion *P, PN cl, PN self, PN obj, PN name);
 static PN p5_meth(Potion *P, PN cl, PN self, PN name, PN args) {
   PN cls, m;
   if (PN_IS_PTR(name) && PN_TYPE(name) == PN_TCLOSURE) return p5_invoke(P, name, self, args); /* $o->$coderef(args) */
@@ -851,6 +853,11 @@ static PN p5_meth(Potion *P, PN cl, PN self, PN name, PN args) {
     { char cb[256]; snprintf(cb, sizeof cb, "%s", PN_STR_PTR(cls));
       return p5_die_msg(P, potion_str_format(P, "Can't locate object method \"%s\" via package \"%s\"", nm, cb)); } /* a package that exists: no "perhaps you forgot to load" */
   }
+  if (self == PN_NIL || self == PN_P5NOARG) { /* a nil receiver's vtable would find a lobby sub of the name (Test::More's ok) */
+    char nb[256];
+    snprintf(nb, sizeof nb, "%s", PN_STR_PTR(name));
+    return p5_die_msg(P, potion_str_format(P, "Can't call method \"%s\" on an undefined value", nb));
+  }
   { /* not a class: the builtin methods of the value (potion message send) */
     PN clo;
     if (PN_IS_STR(self) && PN_STR_LEN(self) > 0 && PN_STR_PTR(self)[0] >= 'A' && PN_STR_PTR(self)[0] <= 'Z' &&
@@ -861,7 +868,30 @@ static PN p5_meth(Potion *P, PN cl, PN self, PN name, PN args) {
     clo = potion_bind(P, self, name);
     if (clo == PN_NIL && PN_IS_PTR(self) && PN_TYPE(self) == PN_TCLOSURE && !strcmp(PN_STR_PTR(name), "call"))
       return potion_send(self, PN_STR("p5callv"), args); /* $code->call(1, 2) is $code->(1, 2) */
-    if (clo == PN_NIL) return PN_NIL;
+    if (clo == PN_NIL) { /* perl's errors, not a silent undef */
+      char nb[256], sb[256];
+      snprintf(nb, sizeof nb, "%s", PN_STR_PTR(name));
+      /* perl: a missing import/unimport is no error (Config->import, base->import), the UNIVERSAL methods work on any name */
+      if (!strcmp(nb, "import") || !strcmp(nb, "unimport")) return PN_NIL;
+      if (!strcmp(nb, "isa") || !strcmp(nb, "DOES") || !strcmp(nb, "can")) {
+        PN a0 = PN_IS_TUPLE(args) && PN_TUPLE_LEN(args) > 0 ? PN_TUPLE_AT(args, 0) : PN_IS_TUPLE(args) ? PN_NIL : args;
+        return nb[0] == 'c' ? p5_u_can(P, cl, self, self, a0) : p5_u_isa(P, cl, self, self, a0);
+      }
+      if (!strcmp(nb, "VERSION") && PN_IS_STR(self)) {
+        char vb[300];
+        PN key;
+        snprintf(vb, sizeof vb, "$%s::VERSION", PN_STR_PTR(self));
+        key = potion_str(P, vb);
+        return potion_bind(P, P->lobby, key) == PN_NIL ? PN_NIL : potion_send(P->lobby, key);
+      }
+      if (PN_IS_STR(self) || PN_IS_NUM(self)) {
+        PN s = p5_tostr(P, self);
+        snprintf(sb, sizeof sb, "%s", PN_STR_PTR(s));
+        if (!sb[0]) return p5_die_msg(P, potion_str_format(P, "Can't call method \"%s\" without a package or object reference", nb));
+        return p5_die_msg(P, potion_str_format(P, "Can't locate object method \"%s\" via package \"%s\" (perhaps you forgot to load \"%s\"?)", nb, sb, sb));
+      }
+      return p5_die_msg(P, potion_str_format(P, "Can't call method \"%s\" on unblessed reference", nb));
+    }
     return p5_call_method(P, clo, self, args);
   }
 }
@@ -886,6 +916,14 @@ static PN p5_super(Potion *P, PN cl, PN self, PN pkg, PN inv, PN name, PN args) 
   return p5_invoke(P, m, inv, args);
 }
 
+/* PerlIO::Layer->find(NAME): the layers of perl's default build; true (1) or the empty string */
+static PN p5_perlio_find(Potion *P, PN cl, PN self, PN cls, PN layer) {
+  static const char *const l[] = { "perlio", "stdio", "unix", "crlf", "utf8", "bytes", "raw", "pop", "encoding", "scalar", NULL };
+  PN s = p5_tostr(P, layer);
+  int i;
+  for (i = 0; l[i]; i++) if (PN_IS_STR(s) && !strcmp(PN_STR_PTR(s), l[i])) return PN_NUM(1);
+  return PN_STR0;
+}
 /* UNIVERSAL::isa(OBJ, CLASS) / UNIVERSAL::can(OBJ, NAME) / Scalar::Util::blessed(OBJ) */
 static const char *p5_reftype(PN v) {
   if (PN_IS_TUPLE(v)) return "ARRAY";
@@ -1255,6 +1293,9 @@ void p5_oo_init(Potion *P) {
   /* \&UNIVERSAL::isa / ->can("isa"): the natives as named subs */
   potion_table_set(P, p5_subs, PN_STR("UNIVERSAL::isa"), potion_bind(P, P->lobby, PN_STR("UNIVERSAL::isa")));
   potion_table_set(P, p5_subs, PN_STR("UNIVERSAL::can"), potion_bind(P, P->lobby, PN_STR("UNIVERSAL::can")));
+  potion_method(P->lobby, "PerlIO::Layer::find", p5_perlio_find, "cls=o,layer=o"); /* PerlIO::Layer->find('crlf') */
+  potion_table_set(P, p5_subs, PN_STR("PerlIO::Layer::find"), potion_bind(P, P->lobby, PN_STR("PerlIO::Layer::find")));
+  potion_table_set(P, p5_pkgs, PN_STR("PerlIO::Layer"), PN_TRUE);
   potion_method(P->lobby, "Scalar::Util::blessed", p5_u_blessed, "obj=o");
   potion_method(P->lobby, "mro::get_linear_isa", p5_linear_isa, "cls=o|kind=o");
   potion_method(P->lobby, "p5meth", p5_meth, "name=o,args=o"); /* every value inherits the lobby methods */
