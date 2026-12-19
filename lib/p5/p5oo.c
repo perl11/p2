@@ -1236,6 +1236,23 @@ static PN p5_haspkg(Potion *P, PN cl, PN self, PN name) {
 }
 static PN p5_classof(Potion *P, PN cl, PN self, PN v) { return p5_class_of(P, v); }
 
+/* length / uc / lc / ucfirst / lcfirst of an object: the text of its overloaded "" (a plain list or table is "ARRAY(0x..)") */
+PN potion_tuple_length(Potion *P, PN cl, PN self);
+PN potion_table_length(Potion *P, PN cl, PN self);
+static PN p5_obj_text(Potion *P, PN self) {
+  PN n = p5_overload_str(P, self);
+  return n != PN_NIL ? n : p5_tostr(P, self);
+}
+static PN p5_obj_length(Potion *P, PN cl, PN self) {
+  PN n = p5_overload_str(P, self);
+  if (n != PN_NIL) return potion_send(n, PN_STR("length"));
+  return PN_TYPE(self) == PN_TTUPLE ? potion_tuple_length(P, cl, self) : potion_table_length(P, cl, self);
+}
+static PN p5_obj_uc(Potion *P, PN cl, PN self) { return potion_send(p5_obj_text(P, self), PN_STR("uc")); }
+static PN p5_obj_lc(Potion *P, PN cl, PN self) { return potion_send(p5_obj_text(P, self), PN_STR("lc")); }
+static PN p5_obj_ucfirst(Potion *P, PN cl, PN self) { return potion_send(p5_obj_text(P, self), PN_STR("ucfirst")); }
+static PN p5_obj_lcfirst(Potion *P, PN cl, PN self) { return potion_send(p5_obj_text(P, self), PN_STR("lcfirst")); }
+
 void p5_oo_init(Potion *P) {
   p5_ovl = potion_table_empty(P); potion_gc_root(P, &p5_ovl);
   potion_method(P->lobby, "p5overload", p5_overload, "pkg=o,list=o");
@@ -1273,6 +1290,14 @@ void p5_oo_init(Potion *P) {
   potion_method(P->lobby, "p5setisa", p5_setisa, "pkg=o,list=o");
   potion_method(P->lobby, "p5isapush", p5_isapush, "pkg=o,item=o");
   potion_method(P->lobby, "p5isalive", p5_isalive, 0);
+  { static const PN_SIZE vts[2] = { PN_TTUPLE, PN_TTABLE }; int i;
+    for (i = 0; i < 2; i++) {
+      potion_method(PN_VTABLE(vts[i]), "length", p5_obj_length, 0);
+      potion_method(PN_VTABLE(vts[i]), "uc", p5_obj_uc, 0);
+      potion_method(PN_VTABLE(vts[i]), "lc", p5_obj_lc, 0);
+      potion_method(PN_VTABLE(vts[i]), "ucfirst", p5_obj_ucfirst, 0);
+      potion_method(PN_VTABLE(vts[i]), "lcfirst", p5_obj_lcfirst, 0);
+    } }
   potion_method(PN_VTABLE(PN_TSTRING), "p5aref", p5_str_aref, 0);
   potion_method(PN_VTABLE(PN_TSTRING), "p5deref", p5_str_sref, 0);
   potion_method(PN_VTABLE(PN_TSTRING), "p5href", p5_str_href, 0);

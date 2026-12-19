@@ -1265,7 +1265,7 @@ static void p6_regex_init(Potion *P) {
     int k;
     for (k = 0; fwd[k]; k++) {
       PN name = potion_str(P, fwd[k]), f;
-      if (potion_lookup(P, PN_NIL, tv, name) != PN_NIL) continue; /* a hash method of the same name wins */
+      if (strcmp(fwd[k], "uc") && strcmp(fwd[k], "lc") && potion_lookup(P, PN_NIL, tv, name) != PN_NIL) continue; /* a hash method of the same name wins (not the object uc/lc of libp5) */
       f = potion_closure_new(P, (PN_F)p6_match_fwd, PN_NIL, 1);
       PN_CLOSURE(f)->data[0] = name;
       PN_TOUCH(f);

@@ -1,0 +1,21 @@
+# length/uc/lc/ucfirst/lcfirst of an object with an overloaded "" use its text; paren-less seek/tell
+package O; use overload q("") => sub { "abcDe" };
+package main;
+my $o = bless [1, 2], "O";
+my $h = bless { a => 1 }, "O";
+print length($o), length($h), " ", uc($o), " ", lc $o, " ", ucfirst(lc $h), lcfirst($o), "\n";
+my $f = "ovl-seek-$$.tmp";
+open my $fh, "+>", $f or die;
+print $fh "ab\ncd\n";
+my $r = seek $fh, 0, 0;
+print "r=$r\n";
+seek $fh, 3, 0 or print "FAIL\n";
+print scalar <$fh>;
+seek $fh, 1, 0;
+print tell $fh;
+print "\n";
+my $t = tell $fh;
+print "$t ", tell($fh) + 1, "\n";
+print "ok\n" if tell $fh == 1;
+close $fh;
+unlink $f;

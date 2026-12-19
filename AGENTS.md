@@ -1558,6 +1558,10 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   unless caller ();`). Without the declaration it stays a string, as in perl. roast-rates.pl under load: a 60 s timeout lies, use
   `-j 3 -t 120` on a busy machine. Open in re/regexp_unicode_prop.t (782 of 1060 ok): `\P{IsLl}`/`\P{InBasicLatin}` (the Is/In
   prefixes and block names are not translated for PCRE), `\N{NAME}` in a pattern string, user-defined `sub InKana1 {<<'--'}` properties.
+- **Objects as strings** (`p5_obj_length`, `p5_obj_uc`.. in lib/p5/p5oo.c, registered on the tuple and table vtables): `length`, `uc`, `lc`,
+  `ucfirst`, `lcfirst` of a blessed value use its overloaded `""` (else the list/hash `length`); libp6's Match forwarding
+  replaces uc/lc again in p6 mode. Paren-less `seek FH, POS, WHENCE`, `sysseek`, `tell FH` parse. Open: `length(@a)` is the count (perl: the
+  length of that count), `tell;` without a handle, uni/overload.t needs latin-1 vs utf8 string semantics (lc of "\311" etc.).
 - **`=~` binds tighter than `* / %` and `+ - .`** (`powerb`/`bindop`: `0 + $f =~ s/!//` is `0 + ($f =~ s/!//)`,
   Unicode/UCD.pm). Only `s///`, `tr///` and `m//` right sides; the other right sides (an element, a call, a string) are
   still bound at `eqterm`, after the arithmetic. A package sub of a bare block (`{ tie %h, 'P'; package P; sub TIEHASH

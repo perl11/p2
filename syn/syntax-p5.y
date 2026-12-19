@@ -11847,10 +11847,16 @@ expr = e:sqlblock                { $$ = PN_AST(EXPR, PN_TUP(e)) }   # use sql { 
         { $$ = PN_AST(EXPR, PN_PUSH(PN_TUP(h), PN_AST2(MSG, PN_STR("p5syswrite"), PN_AST(LIST, PN_PUSH(PN_PUSH(PN_TUP(p5_unparen(P, d)), p5_unparen(P, n)), PN_AST(VALUE, PN_NIL)))))) }
     | "syswrite" !utfw - list-start - h:fhval - comma - d:eqs - list-end -
         { $$ = PN_AST(EXPR, PN_PUSH(PN_TUP(h), PN_AST2(MSG, PN_STR("p5syswrite"), PN_AST(LIST, PN_PUSH(PN_PUSH(PN_TUP(p5_unparen(P, d)), PN_AST(VALUE, PN_NIL)), PN_AST(VALUE, PN_NIL)))))) }
+    | "sysseek" !utfw - !'(' h:fhval - comma - p:bitshift - comma - w:bitshift -   # sysseek FH, POS, WHENCE
+        { $$ = PN_AST(EXPR, PN_PUSH(PN_TUP(h), PN_AST2(MSG, PN_STR("p5sysseek"), PN_AST(LIST, PN_PUSH(PN_TUP(p5_unparen(P, p)), p5_unparen(P, w)))))) }
+    | "seek" !utfw - !'(' h:fhval - comma - p:bitshift - comma - w:bitshift -   # seek FH, POS, WHENCE (`seek $fh, 0, 0 or die`)
+        { $$ = PN_AST(EXPR, PN_PUSH(PN_TUP(h), PN_AST2(MSG, PN_STR("p5seek"), PN_AST(LIST, PN_PUSH(PN_TUP(p5_unparen(P, p)), p5_unparen(P, w)))))) }
     | "sysseek" !utfw - list-start - h:fhval - comma - p:eqs - comma - w:eqs - list-end -
         { $$ = PN_AST(EXPR, PN_PUSH(PN_TUP(h), PN_AST2(MSG, PN_STR("p5sysseek"), PN_AST(LIST, PN_PUSH(PN_TUP(p5_unparen(P, p)), p5_unparen(P, w)))))) }
     | "seek" !utfw - list-start - h:fhval - comma - p:eqs - comma - w:eqs - list-end -
         { $$ = PN_AST(EXPR, PN_PUSH(PN_TUP(h), PN_AST2(MSG, PN_STR("p5seek"), PN_AST(LIST, PN_PUSH(PN_TUP(p5_unparen(P, p)), p5_unparen(P, w)))))) }
+    | "tell" !utfw - !'(' h:fhval -   # tell FH / tell $fh
+        { $$ = PN_AST(EXPR, PN_PUSH(PN_TUP(h), PN_AST(MSG, PN_STR("p5tell")))) }
     | "tell" !utfw - list-start - h:fhval - list-end -
         { $$ = PN_AST(EXPR, PN_PUSH(PN_TUP(h), PN_AST(MSG, PN_STR("p5tell")))) }
     | "write" !utfw - list-start - h:fhval - list-end -    { $$ = p5_write_ast(P, G->lineno, P->line, h) }
