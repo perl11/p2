@@ -20,6 +20,7 @@ PVIPString *PVIP_string_new() {
         fprintf(stderr, "[PVIP] Cannot allocate memory\n");
         abort();
     }
+    str->buf[0] = '\0'; /* buf is always a C string: the translator reads it with strtol/strcmp */
     return str;
 }
 
@@ -30,8 +31,8 @@ void PVIP_string_destroy(PVIPString *str) {
 }
 
 PVIP_BOOL PVIP_string_concat(PVIPString *str, const char *src, size_t len) {
-    if (str->len + len > str->buflen) {
-        str->buflen = ( str->len + len ) * 2;
+    if (str->len + len + 1 > str->buflen) {
+        str->buflen = ( str->len + len + 1 ) * 2;
         str->buf    = realloc(str->buf, str->buflen);
         if (!str->buf) {
             return PVIP_FALSE;
@@ -39,6 +40,7 @@ PVIP_BOOL PVIP_string_concat(PVIPString *str, const char *src, size_t len) {
     }
     memcpy(str->buf + str->len, src, len);
     str->len += len;
+    str->buf[str->len] = '\0';
     return PVIP_TRUE;
 }
 

@@ -899,9 +899,9 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   (`potion_source_asmb`, AST_PROTO whose sig LIST node has a zeroed child tuple); plain Linux stress passes for N=1..40, and the
   commit 38af919 (before tie) crashes the same way (N=13), so it is old: it shows up as random single-test failures of the
   Windows CI job (given-when, rule-in-class-Str, num-perl-semantics, require, roast5 op/exp.t), a rerun usually passes.
-  Seen again on 95e01afb (p5-only change that shifted the startup allocations): the p6 regex captures lost their text
-  (`$0`/`$1` empty in test/p6/regex-more.p6, regex-raku.p6, then grammar-misc.p6 on the rerun), the third attempt passed;
-  a local mingw build of the same commit under wine printed the right text.
+  Not this bug: the empty p6 regex captures of the Windows CI (regex-more/regex-raku/grammar-misc, `$0` empty) were an
+  unterminated `PVIPString` buffer (`strtol` read "$0" plus heap garbage as 02, 07, 010); malloc garbage bugs of the
+  translator reproduce on Linux with `MALLOC_PERTURB_=202` (fills new memory with the digit 5).
   Already fixed on the way: callee-saved registers spilled before the stack scan (`__builtin_unwind_init`), the object
   start maps (`P2_GCMAP`) are on in every build (stale integers collide with the small Windows heap addresses), closure upvalue barrier
   in the JIT. Debug with the CI temp-branch technique: a workflow that builds with `#define P2_GCSTRESS 1` prepended to
