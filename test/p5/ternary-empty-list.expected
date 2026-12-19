@@ -1,0 +1,14 @@
+2
+5
+1
+undef
+1
+FH WORD
+AB
+3
+33
+UTF-16LE bom=0: 42
+UTF-16BE bom=0: 42
+UTF-16LE bom=1: 42
+UTF-8 bom=1: 42
+7 8 1 2 3

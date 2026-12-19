@@ -307,6 +307,38 @@ static PN p5_hook_source(Potion *P, PN r) {
 static int p5_dofile_missing; /* the last do FILE found no file */
 static char p5_dofile_path[4096]; /* the path the last do FILE read */
 static PN p5_dofile_hook = PN_NIL; /* the @INC hook that gave the source of the last do FILE, else nil: its %INC value */
+/* A source file in UTF-16 (BOM FFFE/FEFF, or perl's no-BOM heuristic: the first four octets alternate NUL and non-NUL) is
+ * recoded to UTF-8, a UTF-8 BOM is dropped (perl's S_swallow_bom). Returns a malloc'ed buffer (or src itself) and sets *n. */
+static char *p5_source_recode(char *src, long *n) {
+  unsigned char *u = (unsigned char *)src;
+  long len = *n, i = 0, o = 0;
+  int be;
+  char *out;
+  if (len >= 3 && u[0] == 0xEF && u[1] == 0xBB && u[2] == 0xBF) { memmove(src, src + 3, len - 3); *n = len - 3; src[*n] = 0; return src; }
+  if (len >= 2 && u[0] == 0xFF && u[1] == 0xFE) { be = 0; i = 2; }
+  else if (len >= 2 && u[0] == 0xFE && u[1] == 0xFF) { be = 1; i = 2; }
+  else if (len >= 4 && u[0] == 0 && u[1] && u[2] == 0 && u[3]) be = 1;
+  else if (len >= 4 && u[0] && u[1] == 0 && u[2] && u[3] == 0) be = 0;
+  else return src;
+  out = malloc(len * 2 + 1); /* 2 octets give at most 3 UTF-8 octets */
+  if (!out) return src;
+  while (i + 1 < len) {
+    unsigned long c = be ? (u[i] << 8 | u[i + 1]) : (u[i + 1] << 8 | u[i]);
+    i += 2;
+    if (c >= 0xD800 && c < 0xDC00 && i + 1 < len) {
+      unsigned long d = be ? (u[i] << 8 | u[i + 1]) : (u[i + 1] << 8 | u[i]);
+      if (d >= 0xDC00 && d < 0xE000) { c = 0x10000 + ((c - 0xD800) << 10) + (d - 0xDC00); i += 2; }
+    }
+    if (c < 0x80) out[o++] = c;
+    else if (c < 0x800) { out[o++] = 0xC0 | c >> 6; out[o++] = 0x80 | (c & 0x3F); }
+    else if (c < 0x10000) { out[o++] = 0xE0 | c >> 12; out[o++] = 0x80 | ((c >> 6) & 0x3F); out[o++] = 0x80 | (c & 0x3F); }
+    else { out[o++] = 0xF0 | c >> 18; out[o++] = 0x80 | ((c >> 12) & 0x3F); out[o++] = 0x80 | ((c >> 6) & 0x3F); out[o++] = 0x80 | (c & 0x3F); }
+  }
+  out[o] = 0;
+  free(src);
+  *n = o;
+  return out;
+}
 /* fopen of a file for do FILE: a directory is no file (errno EISDIR, *isdir set) */
 static FILE *p5_dofopen(const char *path, int *isdir) {
   FILE *f = fopen(path, "rb");
@@ -370,6 +402,8 @@ static PN p5_dofile(Potion *P, PN cl, PN self, PN file) {
   src = malloc(sz + 1);
   if (!src || fread(src, 1, sz, fp) != (size_t)sz) { fclose(fp); free(src); return PN_NIL; }
   fclose(fp);
+  src[sz] = 0;
+  src = p5_source_recode(src, &sz);
   code = potion_str2(P, src, sz);
   free(src);
   potion_define_global(P, PN_STR("$P5::DOFILE"), potion_str(P, path)); /* the parse names the code by the file (p2_parse) */

@@ -1546,6 +1546,13 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
 - **GC: a C static holding a GC value must be rooted before its first store** (`potion_gc_root`), by every writer:
   `p5_curframe` was rooted only by `p5setlocf`, a module BEGIN block ran `p5callerenter` first and the next frame got a
   freed parent (crash in `potion_mark_minor`, Socket.pm under `P2_GCSTRESS=1`; `p5_frame_root`).
+- **Source files and list values** (`p5_source_recode` in lib/p5/p5eval.c, `p5_valparse` in syn/syntax-p5.y): `do FILE`/`require`
+  recode a UTF-16 file (BOM, or perl's no-BOM NUL pattern heuristic) to UTF-8 and drop a UTF-8 BOM (comp/utf.t); the last
+  statement of an eval STRING / do FILE gets `p5_listret_last` (`eval "(7, 8)"` is 8 in scalar context). `c ? x : ()`: the empty
+  branch is a `p5listret` (comma) marked list, so list contexts splice it to nothing (`p5_is_nolist`, the `else` MSG counts as
+  callish for `p5ext` in `p5_is_callish`) and scalar context gives undef. `print $fh WORD(..)`: a word after the handle variable
+  starts the list when whitespace precedes it (`fhprint`; `$$ar` stays a deref). Open: `if ($x ? 1 : ())` tests the empty list as true,
+  `eval { (4, 5) }` in scalar context is the array.
 - **`=~` binds tighter than `* / %` and `+ - .`** (`powerb`/`bindop`: `0 + $f =~ s/!//` is `0 + ($f =~ s/!//)`,
   Unicode/UCD.pm). Only `s///`, `tr///` and `m//` right sides; the other right sides (an element, a call, a string) are
   still bound at `eqterm`, after the arithmetic. A package sub of a bare block (`{ tie %h, 'P'; package P; sub TIEHASH
