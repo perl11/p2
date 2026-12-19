@@ -7567,7 +7567,10 @@ static int p5_native_module(const char *m) {
     "overload", "overloading", "mro", "parent", "base", "lib", "constant", "bytes", "open", "re", "locale", "charnames",
     "encoding", "if", "vmsish", "sigtrap", "fields", "experimental", "attributes", "version", "less", "sort", "subs",
     "diagnostics", "filetest", "deprecate", "builtin", "threads", "threads::shared", "Config", "Exporter",
-    "Exporter::Heavy", "XSLoader", "DynaLoader", "UNIVERSAL", NULL };
+    "Exporter::Heavy", "XSLoader", "DynaLoader", "UNIVERSAL",
+    /* $obj->NEXT::m (p5_meth); the handle methods of p2's file handles (seek tell eof binmode getline fileno, lib/p5/p5file.c):
+       a method p2 does not have (FileHandle->new) dies at its call */
+    "NEXT", "IO::Handle", "IO::Seekable", "IO::File", "FileHandle", NULL };
   int i;
   for (i = 0; l[i]; i++) if (!strcmp(l[i], m)) return 1;
   return 0;
