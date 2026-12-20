@@ -858,7 +858,71 @@ static PN p5_num_string(Potion *P, PN cl, PN self) {
 
 static PN p5_undef0(Potion *P, PN cl, PN self) { return self == PN_NIL ? PN_ZERO : self; }
 
+/* ---- cperl native types: my int $x / my uint $x / my num $x / my str $x (the parser wraps the assignments to them and the int
+ * arithmetic, p5_native_walk in syn/syntax-p5.y). int is 62 bits wide and wraps there, % is C's (the sign of the dividend). */
+static PN p5_i64(Potion *P, int64_t v) { /* p2's native int is 62 bits (-2**61 .. 2**61-1): wrap there */
+  v = (int64_t)((uint64_t)v << 2) >> 2;
+  return PN_NUM(v);
+}
+static int64_t p5_wrap64(Potion *P, PN v) { /* the low 64 bits as a signed integer */
+  uint64_t u;
+  if (PN_IS_INT(v)) return (int64_t)PN_INT(v);
+  if (PN_IS_PTR(v) && PN_TYPE(v) == PN_TBIGINT) {
+    if (!potion_big_to_u64(v, &u)) {
+      PN two64 = potion_big_from_str(P, "18446744073709551616", 10), m = potion_big_mod(P, v, two64);
+      if (!potion_big_to_u64(m, &u)) return 0;
+    }
+    return (int64_t)u;
+  }
+  if (PN_IS_DBL(v)) {
+    double d = PN_DBL(v);
+    if (d != d) return 0;
+    if (d >= 9223372036854775807.0) return INT64_MAX;
+    if (d <= -9223372036854775808.0) return INT64_MIN;
+    return (int64_t)d;
+  }
+  return 0;
+}
+/* p5nint(V): the value of a `my int` lexical (undef stays undef) */
+static PN p5_nint(Potion *P, PN cl, PN self, PN v) {
+  if (v == PN_NIL) return v;
+  if (!PN_IS_INT(v)) v = p5_numify(P, v);
+  return p5_i64(P, p5_wrap64(P, v));
+}
+static PN p5_nuint(Potion *P, PN cl, PN self, PN v) {
+  int64_t i;
+  if (v == PN_NIL) return v;
+  if (!PN_IS_INT(v)) v = p5_numify(P, v);
+  i = p5_wrap64(P, v);
+  return PN_NUM((int64_t)((uint64_t)i & (((uint64_t)1 << 62) - 1))); /* 62 bits, 0 .. 2**62-1 */
+}
+static PN p5_nnum(Potion *P, PN cl, PN self, PN v) {
+  if (v == PN_NIL) return v;
+  v = p5_numify(P, v);
+  return PN_IS_DBL(v) ? v : potion_double(P, PN_IS_INT(v) ? (double)PN_INT(v) : PN_DBL(potion_send(v, PN_STR("number"))));
+}
+static PN p5_nstr(Potion *P, PN cl, PN self, PN v) { return v == PN_NIL ? PN_STR("") : p5_tostr(P, v); } /* (my str $x; stays undef) */
+/* p5iwrap(V): an int expression wraps */
+static PN p5_iwrap(Potion *P, PN cl, PN self, PN v) {
+  if (PN_IS_PTR(v) && PN_TYPE(v) == PN_TBIGINT) return p5_i64(P, p5_wrap64(P, v));
+  return v;
+}
+/* p5imod(A, B): C's % of two ints */
+static PN p5_imod(Potion *P, PN cl, PN self, PN a, PN b) {
+  int64_t x = p5_wrap64(P, PN_IS_INT(a) || (PN_IS_PTR(a) && PN_TYPE(a) == PN_TBIGINT) ? a : p5_numify(P, a));
+  int64_t y = p5_wrap64(P, PN_IS_INT(b) || (PN_IS_PTR(b) && PN_TYPE(b) == PN_TBIGINT) ? b : p5_numify(P, b));
+  if (y == 0) return potion_send(P->lobby, PN_STR("die"), PN_STR("Illegal modulus zero"));
+  if (y == -1) return PN_ZERO;
+  return p5_i64(P, x % y);
+}
+
 void p5_number_init(Potion *P) {
+  potion_method(P->lobby, "p5nint", p5_nint, "v=o");
+  potion_method(P->lobby, "p5nuint", p5_nuint, "v=o");
+  potion_method(P->lobby, "p5nnum", p5_nnum, "v=o");
+  potion_method(P->lobby, "p5nstr", p5_nstr, "v=o");
+  potion_method(P->lobby, "p5iwrap", p5_iwrap, "v=o");
+  potion_method(P->lobby, "p5imod", p5_imod, "a=o,b=o");
   PN vts[4];
   int i;
   p5_errP = P;

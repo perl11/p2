@@ -4206,6 +4206,8 @@ static int p5_is_value_ast(PN st) {
   part = PN_PART(st);
   return part != AST_BLOCK && part != AST_PROTO && part != AST_LICK && part != AST_DEBUG && part != AST_CODE;
 }
+static char p5_nat_names[256][48], p5_nat_types[256]; /* cperl native lexicals, see p5_native_decl */
+static int p5_nat_n, p5_nat_depth[256];
 static PN p5_local_blockend(Potion *P, long lineno, PN line, PN stmts) {
   int mark, i, nloc;
   long n, j;
@@ -4213,6 +4215,7 @@ static PN p5_local_blockend(Potion *P, long lineno, PN line, PN stmts) {
   char nb[40];
   int nn;
   p5_local_depth--;
+  while (p5_nat_n > 0 && p5_nat_depth[p5_nat_n - 1] > p5_local_depth) p5_nat_n--;
   while (p5_lex_n > 0 && p5_lex_depth[p5_lex_n - 1] > p5_local_depth) p5_lex_n--; /* the block's `my` variables go out of scope */
   p5_pkg_restore(); p5_hh_restore(P); p5_tie_blockend();
   if (p5_local_depth >= 0 && p5_local_depth < 16) p5_state_n = p5_state_marks[p5_local_depth];
@@ -11258,6 +11261,95 @@ static PN p5_cclass_end(Potion *P, long lineno, PN line, PN name, PN heads, PN i
   return stmts;
 }
 
+/* ---- cperl native lexicals: my int $x, my uint $x, my num $x, my str $x (p5nint .. in lib/p5/p5number.c) ----
+ * The parser remembers the names (by name for the whole parse), converts every assignment to them and wraps the int
+ * arithmetic of them: + - * wrap around at 64 bits (p5iwrap), % is C's (p5imod). */
+
+static int p5_native_type(const char *n) {
+  int i;
+  for (i = p5_nat_n - 1; i >= 0; i--) if (!strcmp(p5_nat_names[i], n)) return p5_nat_types[i];
+  return 0;
+}
+static void p5_native_decl(Potion *P, PN t, PN v) {
+  const char *tn, *vn;
+  char k = 0;
+  int i;
+  if (PN_IS_PTR(t) && PN_VTYPE(t) == PN_TSOURCE && PN_PART(t) == AST_MSG) t = PN_S(t, 0);
+  while (PN_IS_PTR(v) && PN_VTYPE(v) == PN_TSOURCE && PN_PART(v) == AST_EXPR && PN_IS_TUPLE(PN_S(v, 0)) && PN_TUPLE_LEN(PN_S(v, 0)) == 1) v = PN_TUPLE_AT(PN_S(v, 0), 0);
+  if (!PN_IS_STR(t) || !(PN_IS_PTR(v) && PN_VTYPE(v) == PN_TSOURCE && PN_PART(v) == AST_MSG && PN_IS_STR(PN_S(v, 0)))) return;
+  tn = PN_STR_PTR(t); vn = PN_STR_PTR(PN_S(v, 0));
+  k = !strcmp(tn, "int") ? 'i' : !strcmp(tn, "uint") ? 'u' : !strcmp(tn, "num") ? 'n' : !strcmp(tn, "str") ? 's' : 0;
+  if (k && vn[0] == '$' && p5_nat_n < 256 && strlen(vn) < 48) { /* (native arrays: not yet) */ /* scoped: p5_local_blockend drops the names of the block */
+    strcpy(p5_nat_names[p5_nat_n], vn); p5_nat_depth[p5_nat_n] = p5_local_depth; p5_nat_types[p5_nat_n++] = k;
+  }
+}
+static int p5_native_type_of(Potion *P, PN v) {
+  while (PN_IS_PTR(v) && PN_VTYPE(v) == PN_TSOURCE && PN_PART(v) == AST_EXPR && PN_IS_TUPLE(PN_S(v, 0)) && PN_TUPLE_LEN(PN_S(v, 0)) == 1) v = PN_TUPLE_AT(PN_S(v, 0), 0);
+  return PN_IS_PTR(v) && PN_VTYPE(v) == PN_TSOURCE && PN_PART(v) == AST_MSG && PN_IS_STR(PN_S(v, 0)) ? p5_native_type(PN_STR_PTR(PN_S(v, 0))) : 0;
+}
+static PN p5_nat_peel(PN n) {
+  while (PN_IS_PTR(n) && PN_VTYPE(n) == PN_TSOURCE && PN_PART(n) == AST_EXPR && PN_IS_TUPLE(PN_S(n, 0)) && PN_TUPLE_LEN(PN_S(n, 0)) == 1) n = PN_TUPLE_AT(PN_S(n, 0), 0);
+  return n;
+}
+static int p5_nat_call(PN n, const char *fn) { /* EXPR(MSG fn(..)) */
+  n = p5_nat_peel(n);
+  return PN_IS_PTR(n) && PN_VTYPE(n) == PN_TSOURCE && PN_PART(n) == AST_MSG && PN_IS_STR(PN_S(n, 0)) && !strcmp(PN_STR_PTR(PN_S(n, 0)), fn);
+}
+/* 2: an int lexical (or an int expression of them), 1: an integer constant, 0: something else */
+static int p5_nat_int(PN n) {
+  n = p5_nat_peel(n);
+  if (!PN_IS_PTR(n) || PN_VTYPE(n) != PN_TSOURCE) return 0;
+  if (PN_PART(n) == AST_MSG && PN_IS_STR(PN_S(n, 0))) {
+    if (PN_S(n, 1) == PN_NIL) { int t = p5_native_type(PN_STR_PTR(PN_S(n, 0))); return t == 'i' || t == 'u' ? 2 : 0; }
+    return !strcmp(PN_STR_PTR(PN_S(n, 0)), "p5iwrap") || !strcmp(PN_STR_PTR(PN_S(n, 0)), "p5imod") ? 2 : 0;
+  }
+  if (PN_PART(n) == AST_VALUE) return PN_IS_INT(PN_S(n, 0)) ? 1 : 0;
+  return 0;
+}
+static PN p5_nat_wrap(Potion *P, const char *fn, PN a, PN b) {
+  long lineno = PN_IS_PTR(a) && PN_VTYPE(a) == PN_TSOURCE ? PN_SRC(a)->loc.lineno : 0;
+  PN line = lineno ? PN_SRC(a)->line : PN_NIL, l = b == PN_NONE ? PN_TUP(a) : PN_PUSH(PN_TUP(a), b);
+  return CS1(EXPR, PN_TUP(CS2(MSG, potion_str(P, fn), CS1(LIST, l))));
+}
+static PN p5_native_walk(Potion *P, PN n) {
+  long i;
+  if (!PN_IS_PTR(n) || !p5_nat_n) return n;
+  if (PN_IS_TUPLE(n)) {
+    for (i = 0; i < (long)PN_TUPLE_LEN(n); i++) {
+      PN o = PN_TUPLE_AT(n, i), r = p5_native_walk(P, o);
+      if (r != o) { PN_TUPLE_AT(n, i) = r; PN_TOUCH(n); }
+    }
+    return n;
+  }
+  if (PN_VTYPE(n) != PN_TSOURCE) return n;
+  if (p5_nat_call(n, "p5iwrap") || p5_nat_call(n, "p5imod") || p5_nat_call(n, "p5nint") || p5_nat_call(n, "p5nuint") ||
+      p5_nat_call(n, "p5nnum") || p5_nat_call(n, "p5nstr")) return n; /* done by an inner statement */
+  for (i = 0; i < P5_KIDS(n); i++) {
+    PN o = PN_S(n, i), r = p5_native_walk(P, o);
+    if (r != o) { PN_SRC(n)->a[i] = PN_SRC(r); PN_TOUCH(n); }
+  }
+  if (PN_PART(n) == AST_ASSIGN) {
+    PN lhs = p5_nat_peel(PN_S(n, 0));
+    if (PN_IS_PTR(lhs) && PN_VTYPE(lhs) == PN_TSOURCE && PN_PART(lhs) == AST_MSG && PN_S(lhs, 1) == PN_NIL && PN_IS_STR(PN_S(lhs, 0))) {
+      int t = p5_native_type(PN_STR_PTR(PN_S(lhs, 0)));
+      if (t) {
+        PN r = p5_nat_wrap(P, t == 'i' ? "p5nint" : t == 'u' ? "p5nuint" : t == 'n' ? "p5nnum" : "p5nstr", PN_S(n, 1), PN_NONE);
+        PN_SRC(n)->a[1] = PN_SRC(r); PN_TOUCH(n);
+      }
+    }
+    return n;
+  }
+  if (PN_PART(n) == AST_PLUS || PN_PART(n) == AST_MINUS || PN_PART(n) == AST_TIMES) {
+    int a = p5_nat_int(PN_S(n, 0)), b = p5_nat_int(PN_S(n, 1));
+    if (a && b && (a == 2 || b == 2)) return p5_nat_wrap(P, "p5iwrap", n, PN_NONE);
+  }
+  if (PN_PART(n) == AST_REM) {
+    int a = p5_nat_int(PN_S(n, 0)), b = p5_nat_int(PN_S(n, 1));
+    if (a && b && (a == 2 || b == 2)) return p5_nat_wrap(P, "p5imod", PN_S(n, 0), PN_S(n, 1));
+  }
+  return n;
+}
+
 static int p5_synfail(Potion *P, int line, const char *msg, const char *file, int eof) {
   if (p5_soft_parse && p5_soft_parse == p5_parse_depth) { p5_soft_failed = 1; return 1; } /* a module of use/require: p5_use_module drops it */
   return potion_send(P->lobby, potion_str(P, "p5synfail"), potion_str(P, msg), PN_NUM(line),
@@ -11292,8 +11384,8 @@ perl5 = vivstart -- repl-mark s:statements end-of-file
 
 stmt-line = '' { $$ = PN_NUM(G->lineno) }
 statements =
-    l1:stmt-line s1:stmt    { s1 = p5_decl_mark(P, s1); $$ = s1 = p5_attr_flush(P, PN_IS_TUPLE(s1) ? p5_alias_stmts(P, PN_INT(l1), s1) : p5_with_loc(P, G->filename, PN_INT(l1), p5_alias_stmt(P, PN_INT(l1), p5_voidctx(P, s1)))) }
-        (sep? l2:stmt-line s2:stmt { PN w; s2 = p5_decl_mark(P, s2); w = p5_attr_flush(P, PN_IS_TUPLE(s2) ? p5_alias_stmts(P, PN_INT(l2), s2) : p5_with_loc(P, G->filename, PN_INT(l2), p5_alias_stmt(P, PN_INT(l2), p5_voidctx(P, s2)))); PN_SIZE wi; for (wi = 0; wi < PN_TUPLE_LEN(w); wi++) s1 = PN_PUSH(s1, PN_TUPLE_AT(w, wi)); $$ = s1 } )* sep?
+    l1:stmt-line s1:stmt    { s1 = p5_decl_mark(P, s1); $$ = s1 = p5_attr_flush(P, p5_native_walk(P, PN_IS_TUPLE(s1) ? p5_alias_stmts(P, PN_INT(l1), s1) : p5_with_loc(P, G->filename, PN_INT(l1), p5_alias_stmt(P, PN_INT(l1), p5_voidctx(P, s1))))) }
+        (sep? l2:stmt-line s2:stmt { PN w; s2 = p5_decl_mark(P, s2); w = p5_attr_flush(P, p5_native_walk(P, PN_IS_TUPLE(s2) ? p5_alias_stmts(P, PN_INT(l2), s2) : p5_with_loc(P, G->filename, PN_INT(l2), p5_alias_stmt(P, PN_INT(l2), p5_voidctx(P, s2))))); PN_SIZE wi; for (wi = 0; wi < PN_TUPLE_LEN(w); wi++) s1 = PN_PUSH(s1, PN_TUPLE_AT(w, wi)); $$ = s1 } )* sep?
     | ''              { $$ = PN_NIL }
 begin-mark = '' { p5_begin_start(); }
 vivstart = '' { p5_viv_begin(P, G->filename); }
@@ -11925,8 +12017,9 @@ assigndecl0 =
                                                          PN_AST(MSG, PN_STR("table"))))) }
       | MY l:scalar d:declattrs &(- (semi | '}' | !.))   # my $x :attr; a real variable (undef), so that closures and eval blocks capture it
           { $$ = PN_AST2(ASSIGN, l, PN_AST(VALUE, PN_NIL)) }
-      | MY name - l:scalar d:declattrs &(- (semi | '}' | !.))   # my Class $x :attr; (Class's MODIFY_SCALAR_ATTRIBUTES)
-          { $$ = PN_AST2(ASSIGN, l, PN_AST(VALUE, PN_NIL)) }
+      | MY t:name - l:scalar d:declattrs &(- (semi | '}' | !.))   # my Class $x :attr; (Class's MODIFY_SCALAR_ATTRIBUTES); my int $x;
+          { p5_native_decl(P, t, l); /* my int $x; is undef: p5iwrap(undef) keeps the conversion away */
+            $$ = PN_AST2(ASSIGN, l, p5_native_type_of(P, l) ? p5_nat_wrap(P, "p5iwrap", PN_AST(VALUE, PN_NIL), PN_NONE) : PN_AST(VALUE, PN_NIL)) }
       | myopassign
       | MY l:list d:declattrs &(- (semi | '}' | !.))   # my ($a, @b) :attr; the arrays and hashes start out empty
           { PN s1 = PN_TUP0(); if (PN_IS_TUPLE(PN_S(l,0))) PN_TUPLE_EACH(PN_S(l,0), i, v, {   /* my (): no items */
@@ -13323,7 +13416,7 @@ immed = undef { $$ = PN_NIL }
       | dec_wo_zero { long cn; const char *c = p5_num_clean(yytext, yyleng, &cn); $$ = potion_strtod(P, (char *)c, cn) }
       | str1
 
-lexglobal = MY t:name i:global { PN_SRC(i)->a[2] = PN_SRC(t); PN_TOUCH(i); p5_lex_my = 1; $$ = i }
+lexglobal = MY t:name i:global { p5_native_decl(P, t, i); PN_SRC(i)->a[2] = PN_SRC(t); PN_TOUCH(i); p5_lex_my = 1; $$ = i }
           | MY i:global        { p5_lex_my = 1; $$ = i }
           | OUR i:global       { p5_lex_my = 0; $$ = i }   # for our $i (..): the package variable
           | i:global           { p5_lex_my = 0; $$ = i }
