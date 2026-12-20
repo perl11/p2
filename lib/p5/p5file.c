@@ -445,19 +445,27 @@ static PN p5_readbuf(Potion *P, PN cl, PN self, PN buf, PN len, PN off) {
       potion_allocation_error();
     memcpy(old, PN_STR_PTR(buf), blen);
   }
-  if (o < 0) {
-    if (-o > blen) { free(old); return potion_send(P->lobby, PN_STR("die"), PN_STR("Offset outside string")); }
-    o += blen;
+  { /* OFFSET counts characters (a UTF-8 buffer): the byte position of character o, or the end plus NUL padding */
+    long nch = 0, k, pad = 0;
+    for (k = 0; k < blen; k++) if (((unsigned char)old[k] & 0xC0) != 0x80) nch++;
+    if (o < 0) {
+      if (-o > nch) { free(old); return potion_send(P->lobby, PN_STR("die"), PN_STR("Offset outside string")); }
+      o += nch;
+    }
+    if (o > nch) { pad = o - nch; o = blen; }
+    else { long c = 0; for (k = 0; k < blen && c < o; k++) if (((unsigned char)old[k] & 0xC0) != 0x80) { if (c == o) break; c++; }
+           while (k < blen && ((unsigned char)old[k] & 0xC0) == 0x80) k++; o = c == 0 && o == 0 ? 0 : k; }
+    pb = p5_buf(f->fd, 0);
+    while (pb->len - pb->pos < want && p5_fill(f)) pb = p5_buf(f->fd, 0);
+    have = pb->len - pb->pos;
+    got = have < want ? have : want;
+    out = malloc(o + pad + got + 1);
+    if (!out) potion_allocation_error();
+    if (old) memcpy(out, old, o);
+    memset(out + o, 0, pad);
+    memcpy(out + o + pad, pb->b + pb->pos, got);
+    o += pad;
   }
-  pb = p5_buf(f->fd, 0);
-  while (pb->len - pb->pos < want && p5_fill(f)) pb = p5_buf(f->fd, 0);
-  have = pb->len - pb->pos;
-  got = have < want ? have : want;
-  out = malloc(o + got + 1);
-  if (!out) potion_allocation_error();
-  if (o <= blen) { if (old) memcpy(out, old, o); }
-  else { if (old) memcpy(out, old, blen); memset(out + blen, 0, o - blen); }
-  memcpy(out + o, pb->b + pb->pos, got);
   pb->pos += got;
   p5_read_n = got;
   r = potion_str2(P, out, o + got);
