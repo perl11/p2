@@ -2930,11 +2930,16 @@ static int p5_word_set(const char *set, const char *key, int kl) { /* KEY is one
 }
 /* the class of a typed signature parameter: a class name, or perltypes' native words int, uint, num, str and bool
  * for the core classes Int, Num, Str, Bool (sub f(int $a) gave "Invalid signature type") */
+static int p5_ccls_known(const char *n);
 static PN p5_sig_class(Potion *P, PN name) {
   static const char *const nat[][2] = { {"int","Int"}, {"uint","Int"}, {"num","Num"}, {"str","Str"}, {"bool","Bool"} };
   PN c = potion_class_find(P, name);
   size_t i;
   if (c != PN_NIL || !PN_IS_STR(name)) return c;
+  if (p5_ccls_known(PN_STR_PTR(name)) || !strcmp(PN_STR_PTR(name), "UInt") || !strcmp(PN_STR_PTR(name), "Numeric")
+      || !strcmp(PN_STR_PTR(name), "Any") || !strcmp(PN_STR_PTR(name), "Scalar"))
+    return potion_class_find(P, PN_STR("Num")) != PN_NIL ? potion_class_find(P, PN_STR("Num")) : potion_class_find(P, PN_STR("Int")); /* a class
+                                                     of perlclass or a coretype: (the VM checks no parameter types) */
   for (i = 0; i < sizeof nat / sizeof nat[0]; i++)
     if (!strcmp(PN_STR_PTR(name), nat[i][0])) return potion_class_find(P, PN_STR(nat[i][1]));
   return PN_NIL;
@@ -3305,7 +3310,12 @@ static int p5_is_builtin_func(const char *n) {
   for (i = 0; f[i]; i++) if (!strcmp(f[i], n)) return 1;
   return 0;
 }
+static int p5_cmeth_qualified(const char *qn, char *out, size_t on);
 static PN p5_qualify_call(Potion *P, PN m) {
+  if (PN_S(m, 1) == PN_NIL && PN_IS_STR(PN_S(m, 0)) && strstr(PN_STR_PTR(PN_S(m, 0)), "::")) { /* Class::method(..) of a cperl class */
+    char inv[160];
+    if (p5_cmeth_qualified(PN_STR_PTR(PN_S(m, 0)), inv, sizeof inv)) { PN nn = potion_str(P, inv); PN_SRC(m)->a[0] = PN_SRC(nn); PN_TOUCH(m); return m; }
+  }
   if (PN_S(m, 1) == PN_NIL && PN_IS_STR(PN_S(m, 0))
       && (!strncmp(PN_STR_PTR(PN_S(m, 0)), "XSLoader::", 10) || !strncmp(PN_STR_PTR(PN_S(m, 0)), "DynaLoader::", 12)))
     p5_note_args(P);
@@ -3338,6 +3348,36 @@ static PN p5_meth_msg(Potion *P, PN st) {
            potion_source(P, AST_LIST, PN_PUSH(PN_TUP(name),
                            potion_source(P, AST_EXPR, PN_TUP(l), PN_NIL, PN_NIL, 0, PN_NIL)), PN_NIL, PN_NIL, 0, PN_NIL),
            PN_NIL, 0, PN_NIL);
+}
+/* $o->name = EXPR (an lvalue accessor of a cperl class): $o->name(EXPR), the value is the last argument */
+static PN p5_meth_lvalue(Potion *P, long lineno, PN line, PN chain, PN value) {
+  PN last, args, l, items = PN_TUP0();
+  long i;
+  if (!PN_IS_TUPLE(chain) || !PN_TUPLE_LEN(chain)) return PN_NIL;
+  last = PN_TUPLE_AT(chain, PN_TUPLE_LEN(chain) - 1);
+  if (!(PN_IS_PTR(last) && PN_VTYPE(last) == PN_TSOURCE && PN_PART(last) == AST_MSG && PN_IS_STR(PN_S(last, 0)) &&
+        !strcmp(PN_STR_PTR(PN_S(last, 0)), "p5meth"))) return PN_NIL;
+  args = PN_S(PN_S(last, 1), 0); /* (name, EXPR(LIST)) */
+  l = PN_TUPLE_AT(PN_S(PN_TUPLE_AT(args, 1), 0), 0);
+  if (PN_IS_PTR(l) && PN_VTYPE(l) == PN_TSOURCE && PN_PART(l) == AST_LIST && PN_IS_TUPLE(PN_S(l, 0)))
+    for (i = 0; i < (long)PN_TUPLE_LEN(PN_S(l, 0)); i++) items = PN_PUSH(items, PN_TUPLE_AT(PN_S(l, 0), i));
+  else if (!(PN_IS_PTR(l) && PN_VTYPE(l) == PN_TSOURCE && PN_PART(l) == AST_LIST)) return PN_NIL;
+  while (PN_IS_PTR(value) && PN_VTYPE(value) == PN_TSOURCE && PN_PART(value) == AST_EXPR && PN_IS_TUPLE(PN_S(value, 0)) && PN_TUPLE_LEN(PN_S(value, 0)) == 1)
+    value = PN_TUPLE_AT(PN_S(value, 0), 0);
+  if (PN_IS_PTR(value) && PN_VTYPE(value) == PN_TSOURCE && PN_PART(value) == AST_LIST && PN_IS_TUPLE(PN_S(value, 0)))
+    for (i = 0; i < (long)PN_TUPLE_LEN(PN_S(value, 0)); i++) items = PN_PUSH(items, PN_TUPLE_AT(PN_S(value, 0), i)); /* = (0, 1): the list */
+  else items = PN_PUSH(items, value);
+  l = potion_source(P, AST_LIST, items, PN_NIL, PN_NIL, lineno, line);
+  { PN f = PN_TUPLE_LEN(items) > 1 ? p5_flatten_multi(P, lineno, line, l) : l;
+    PN e = potion_source(P, AST_EXPR, PN_TUP(f), PN_NIL, PN_NIL, lineno, line);
+    PN_TUPLE_AT(args, 1) = e; PN_TOUCH(args); }
+  return potion_source(P, AST_EXPR, chain, PN_NIL, PN_NIL, lineno, line);
+}
+static int p5_lvmeth_ok(Potion *P, PN v) { /* the parse is a method chain ending in a plain ->name */
+  PN last;
+  if (!PN_IS_TUPLE(v) || !PN_TUPLE_LEN(v)) return 0;
+  last = PN_TUPLE_AT(v, PN_TUPLE_LEN(v) - 1);
+  return PN_IS_PTR(last) && PN_VTYPE(last) == PN_TSOURCE && PN_PART(last) == AST_MSG && PN_IS_STR(PN_S(last, 0)) && !strcmp(PN_STR_PTR(PN_S(last, 0)), "p5meth");
 }
 static PN p5_meth_recv(Potion *P, PN v) {
   if (PN_IS_PTR(v) && PN_VTYPE(v) == PN_TSOURCE && PN_PART(v) == AST_MSG && PN_S(v, 1) == PN_NIL && PN_IS_STR(PN_S(v, 0))) {
@@ -7602,6 +7642,7 @@ static int p5_native_module(const char *m) {
     "Exporter::Heavy", "XSLoader", "DynaLoader", "UNIVERSAL",
     /* $obj->NEXT::m (p5_meth); the handle methods of p2's file handles (seek tell eof binmode getline fileno, lib/p5/p5file.c):
        a method p2 does not have (FileHandle->new) dies at its call */
+    "types", "coretypes", /* cperl's type pragmas: p2 checks the types it knows (p5ctypecheck), no compile time type errors */
     "NEXT", "IO::Handle", "IO::Seekable", "IO::File", "FileHandle", NULL };
   int i;
   for (i = 0; l[i]; i++) if (!strcmp(l[i], m)) return 1;
@@ -10789,6 +10830,302 @@ static PN p5_attr_flush(Potion *P, PN t) {
   return t;
 }
 
+/* ---- cperl classes (perlclass): class NAME [is P].. [does R].. [:native] { has [TYPE] $x [= D]; method m [(SIG)] {..}; sub f {..} }
+ * and role NAME { .. }. Without `use feature 'class'` (p5_class538: perl 5.38's syntax) `class` is cperl's. An object is a blessed
+ * array, one slot per field: the fields of the parents (in their order), of the roles, then the class's own. A method is a sub
+ * NAME::m with `my $self = shift;` (or a $self in front of its signature); a field name in a method body is the hidden accessor
+ * $self->__cf_x (p5_cfield_rewrite), so role methods (subs of the role package, aliased into the class) and inherited methods
+ * find the field of the object's own layout. The constructor `new` (Mu::new: positional arguments in field order, else the
+ * defaults of the class block), the accessors (`$o->x`, `$o->x = v` is `$o->x(v)`), `fields` and @ISA (with Mu, mro c3) are Perl
+ * text made by p5_cclass_end and parsed in place. */
+#define P5_MAXCC 128
+typedef struct {
+  char name[64]; int role, n, np, nr; char f[32][48], t[32][32], par[8][64], roles[8][64];
+  int nm, own0; char meth[64][64]; /* own0: the first own field (the method bodies see only the own fields as lexicals) */
+  char *def[32]; /* the default text of the own fields (malloc'ed), by the index of dn */
+  int dn; char dv[32][48];
+} p5_cclass_t;
+static p5_cclass_t p5_ccls[P5_MAXCC];
+static int p5_nccls, p5_class538;
+static p5_cclass_t *p5_ccls_cur;
+static char p5_ccls_prevpkg[64];
+static p5_cclass_t *p5_ccls_find(const char *n) {
+  int i;
+  for (i = 0; i < p5_nccls; i++) if (!strcmp(p5_ccls[i].name, n)) return &p5_ccls[i];
+  return NULL;
+}
+static int p5_ccls_known(const char *n) { return p5_ccls_find(n) != NULL; }
+/* Class::method as a sub call: Class::__invalid_method, which dies "Invalid subroutine call" */
+static int p5_cmeth_qualified(const char *qn, char *out, size_t on) {
+  const char *e = strrchr(qn, ':');
+  char cn[64];
+  p5_cclass_t *c;
+  int i;
+  if (!e || e - qn < 2 || (size_t)(e - 1 - qn) >= sizeof cn) return 0;
+  memcpy(cn, qn, e - 1 - qn); cn[e - 1 - qn] = 0;
+  if (!(c = p5_ccls_find(cn)) || c->role) return 0;
+  for (i = 0; i < c->nm; i++)
+    if (!strcmp(c->meth[i], e + 1)) { snprintf(out, on, "%s::__invalid_%s", cn, e + 1); return 1; }
+  return 0;
+}
+static int p5_ccls_hasmeth(p5_cclass_t *c, const char *m) {
+  int i;
+  for (i = 0; i < c->nm; i++) if (!strcmp(c->meth[i], m)) return 1;
+  return 0;
+}
+static void p5_cclass_begin(Potion *P, PN name, int role) {
+  p5_cclass_t *c = p5_ccls_find(PN_STR_PTR(name));
+  if (!c && p5_nccls < P5_MAXCC) c = &p5_ccls[p5_nccls++];
+  if (!c) return;
+  { int d; for (d = 0; d < c->dn; d++) free(c->def[d]); } /* a class declared again (an eval STRING run twice) */
+  memset(c, 0, sizeof *c);
+  snprintf(c->name, sizeof c->name, "%s", PN_STR_PTR(name));
+  c->role = role;
+  p5_ccls_cur = c;
+  strcpy(p5_ccls_prevpkg, p5_pkg);
+  p5_set_pkg(name);
+}
+/* has [TYPE] $x [= DEFAULT]: (1, "$x", TYPE, default text) */
+static PN p5_cfield_item(Potion *P, PN var, PN type, PN def) {
+  return PN_PUSH(PN_PUSH(PN_PUSH(PN_PUSH(PN_TUP(PN_NUM(1)), var), type), def == PN_NIL ? PN_NIL : PN_TUPLE_AT(def, 1)), PN_NIL);
+}
+/* method NAME [(SIG)] [:ATTRS] BODY: the sub NAME of the class package; (2, name, stmt, body) */
+static PN p5_cmethod_item(Potion *P, long lineno, PN line, PN name, PN sig, PN attrs, PN body) {
+  PN stmts, nb, proto, def;
+  long i;
+  if (p5_ccls_cur && p5_ccls_cur->nm < 64) snprintf(p5_ccls_cur->meth[p5_ccls_cur->nm++], 64, "%s", PN_STR_PTR(name));
+  if (sig != PN_NIL && PN_IS_TUPLE(PN_S(sig, 0)) && !(PN_TUPLE_LEN(PN_S(sig, 0)) && PN_IS_STR(PN_TUPLE_AT(PN_S(sig, 0), 0))
+                                                     && !strcmp(PN_STR_PTR(PN_TUPLE_AT(PN_S(sig, 0), 0)), "$self"))) {
+    PN ns = PN_TUP(PN_STR("$self")), os = PN_S(sig, 0);
+    for (i = 0; i < (long)PN_TUPLE_LEN(os); i++) ns = PN_PUSH(ns, PN_TUPLE_AT(os, i));
+    PN_SRC(sig)->a[0] = PN_SRC(ns); PN_TOUCH(sig);
+  } else if (sig == PN_NIL || !PN_IS_TUPLE(PN_S(sig, 0))) { /* my $self = shift; */
+    nb = PN_TUP(CS2(ASSIGN, CMSG("$self"), CS1(EXPR, PN_PUSH(PN_TUP(CMSG("@_")), CMSG("shift")))));
+    stmts = PN_S(body, 0);
+    if (PN_IS_TUPLE(stmts)) for (i = 0; i < (long)PN_TUPLE_LEN(stmts); i++) nb = PN_PUSH(nb, PN_TUPLE_AT(stmts, i));
+    PN_SRC(body)->a[0] = PN_SRC(nb); PN_TOUCH(body);
+    sig = PN_NIL;
+  }
+  (void)attrs;
+  body = p5_cursub_named(P, lineno, line, body);
+  proto = sig != PN_NIL ? p5_sig_proto(P, lineno, line, sig, body) : p5_sub_proto(P, lineno, line, body);
+  def = p5_subnest_out(P, lineno, line, p5_sub_def(P, lineno, line, name, p5_cf_proto(P, lineno, line, proto)), 1);
+  return PN_PUSH(PN_PUSH(PN_PUSH(PN_TUP(PN_NUM(2)), name), def), body);
+}
+static void p5_cdefault_set(p5_cclass_t *c, const char *v, const char *def) {
+  if (c->dn < 32) { snprintf(c->dv[c->dn], 48, "%s", v); c->def[c->dn] = strdup(def); c->dn++; }
+}
+/* the default text of the field V of class C: its own, else of a parent or role (depth first) */
+static const char *p5_cdefault1(p5_cclass_t *c, const char *v, int depth) {
+  int i;
+  if (!c || depth > 16) return NULL;
+  for (i = 0; i < c->dn; i++) if (!strcmp(c->dv[i], v)) return c->def[i];
+  for (i = 0; i < c->np; i++) { const char *d = p5_cdefault1(p5_ccls_find(c->par[i]), v, depth + 1); if (d) return d; }
+  for (i = 0; i < c->nr; i++) { const char *d = p5_cdefault1(p5_ccls_find(c->roles[i]), v, depth + 1); if (d) return d; }
+  return NULL;
+}
+#define p5_cdefault(c, v) p5_cdefault1(c, v, 0)
+static int p5_cfield_idx(p5_cclass_t *c, const char *v) {
+  int i;
+  for (i = 0; i < c->n; i++) if (!strcmp(c->f[i], v)) return i;
+  return -1;
+}
+/* the field variables of class C in the method body NODE: $x is $self->__cf_x, $x = v is $self->__cf_x(v), @a / %h the
+   dereferenced field */
+static PN p5_cfield_get(Potion *P, long lineno, PN line, const char *v, PN arg) {
+  char an[64];
+  PN st, call;
+  snprintf(an, sizeof an, "__cf_%s", v + 1);
+  st = CS2(MSG, potion_str(P, an), arg == PN_NIL ? PN_NIL : CS1(LIST, PN_TUP(arg)));
+  call = CS1(EXPR, p5_meth_step(P, PN_TUP(CMSG("$self")), st));
+  if (v[0] == '$') return call;
+  return p5_deref(P, lineno, line, call) == PN_NIL ? call : CS1(EXPR, PN_PUSH(PN_TUP(call), CMSG(v[0] == '@' ? "p5aref" : "p5href")));
+}
+static int p5_cfield_ref(p5_cclass_t *c, PN n) {
+  return PN_IS_PTR(n) && PN_VTYPE(n) == PN_TSOURCE && PN_PART(n) == AST_MSG && PN_S(n, 1) == PN_NIL && PN_IS_STR(PN_S(n, 0)) &&
+         p5_cfield_idx(c, PN_STR_PTR(PN_S(n, 0))) >= c->own0;
+}
+static void p5_cfield_rewrite(Potion *P, p5_cclass_t *c, PN node) {
+  long i;
+  if (!PN_IS_PTR(node)) return;
+  if (PN_IS_TUPLE(node)) {
+    for (i = 0; i < (long)PN_TUPLE_LEN(node); i++) {
+      PN el = PN_TUPLE_AT(node, i);
+      if (p5_cfield_ref(c, el)) {
+        PN g = p5_cfield_get(P, PN_SRC(el)->loc.lineno, PN_SRC(el)->line, PN_STR_PTR(PN_S(el, 0)), PN_NIL);
+        PN_TUPLE_AT(node, i) = g; PN_TOUCH(node);
+      } else p5_cfield_rewrite(P, c, el);
+    }
+    return;
+  }
+  if (PN_VTYPE(node) != PN_TSOURCE) return;
+  if (PN_PART(node) == AST_PROTO) { /* an inner sub: its own variables (a field is still the field: closures) */ }
+  if (PN_PART(node) == AST_ASSIGN || PN_PART(node) == AST_INC) {
+    PN lhs = PN_S(node, 0);
+    while (PN_IS_PTR(lhs) && PN_VTYPE(lhs) == PN_TSOURCE && PN_PART(lhs) == AST_EXPR && PN_IS_TUPLE(PN_S(lhs, 0)) && PN_TUPLE_LEN(PN_S(lhs, 0)) == 1)
+      lhs = PN_TUPLE_AT(PN_S(lhs, 0), 0);
+    if (p5_cfield_ref(c, lhs) && PN_STR_PTR(PN_S(lhs, 0))[0] == '$') {
+      long lineno = PN_SRC(node)->loc.lineno;
+      PN line = PN_SRC(node)->line, rhs, call;
+      const char *v = PN_STR_PTR(PN_S(lhs, 0));
+      if (PN_PART(node) == AST_INC) /* $x++: $x = $x + 1 */
+        rhs = CS2(PLUS, p5_cfield_get(P, lineno, line, v, PN_NIL), CS1(VALUE, (PN)((_PN)PN_S(node, 1) | PN_FINTEGER)));
+      else { rhs = PN_S(node, 1); p5_cfield_rewrite(P, c, rhs); }
+      call = p5_cfield_get(P, lineno, line, v, rhs);
+      PN_SRC(node)->part = AST_EXPR;
+      PN_SRC(node)->a[0] = PN_SRC(PN_S(call, 0)); PN_TOUCH(node);
+      PN_SRC(node)->a[1] = NULL;
+      return;
+    }
+  }
+  for (i = 0; i < P5_KIDS(node); i++) {
+    PN ch = PN_S(node, i);
+    if (p5_cfield_ref(c, ch)) {
+      PN g = p5_cfield_get(P, PN_SRC(ch)->loc.lineno, PN_SRC(ch)->line, PN_STR_PTR(PN_S(ch, 0)), PN_NIL);
+      PN_SRC(node)->a[i] = PN_SRC(g); PN_TOUCH(node);
+    } else p5_cfield_rewrite(P, c, ch);
+  }
+}
+/* the fields of class or role NAME (composed): into C, the names not yet there */
+static void p5_ccls_compose(p5_cclass_t *c, const char *name, int depth) {
+  p5_cclass_t *p = p5_ccls_find(name);
+  int i;
+  if (!p || depth > 16) return;
+  for (i = 0; i < p->n && c->n < 32; i++)
+    if (p5_cfield_idx(c, p->f[i]) < 0) { strcpy(c->f[c->n], p->f[i]); strcpy(c->t[c->n], p->t[i]); c->n++; }
+}
+static int p5_ctype_known(const char *t) {
+  static const char *const core[] = { "int", "uint", "num", "str", "Int", "UInt", "Num", "Str", "Bool", "Numeric", "Scalar", "Any",
+    "Ref", "Sub", "Array", "Hash", "List", "Undef", "Void", "char", "short", "long", "double", "float", "int8", "int16", "int32",
+    "int64", "uint8", "uint16", "uint32", "uint64", "size_t", "ptr", "bool", NULL };
+  int i;
+  for (i = 0; core[i]; i++) if (!strcmp(core[i], t)) return 1;
+  return p5_ccls_find(t) != NULL;
+}
+static PN p5_cclass_end(Potion *P, long lineno, PN line, PN name, PN heads, PN items) {
+  p5_cclass_t *c = p5_ccls_find(PN_STR_PTR(name));
+  PN stmts = PN_TUP0(), code;
+  long i, nit = items == PN_NIL ? 0 : (long)PN_TUPLE_LEN(items), k = 0, cap;
+  int j, own0, hasnew;
+  char *t;
+  if (!c) return stmts;
+  p5_ccls_cur = NULL;
+  for (i = 0; PN_IS_TUPLE(heads) && i < (long)PN_TUPLE_LEN(heads); i++) {
+    PN h = PN_TUPLE_AT(heads, i);
+    const char *kd = PN_STR_PTR(PN_TUPLE_AT(h, 0)), *v = PN_STR_PTR(PN_TUPLE_AT(h, 1));
+    p5_cclass_t *pc = p5_ccls_find(v);
+    if (!strcmp(kd, "does") || (!strcmp(kd, "is") && pc && pc->role)) { if (c->nr < 8) snprintf(c->roles[c->nr++], 64, "%s", v); }
+    else if (!strcmp(kd, "is") && c->np < 8) snprintf(c->par[c->np++], 64, "%s", v);
+  }
+  c->n = 0;
+  for (j = 0; j < c->np; j++) p5_ccls_compose(c, c->par[j], 0);
+  for (j = 0; j < c->nr; j++) p5_ccls_compose(c, c->roles[j], 0);
+  own0 = c->own0 = c->n;
+  for (i = 0; i < nit; i++) {
+    PN it = PN_TUPLE_AT(items, i);
+    if (PN_TUPLE_AT(it, 0) == PN_NUM(1) && c->n < 32) {
+      const char *v = PN_STR_PTR(PN_TUPLE_AT(it, 1));
+      PN ty = PN_TUPLE_AT(it, 2);
+      if (PN_IS_STR(ty) && !p5_ctype_known(PN_STR_PTR(ty))) {
+        char tb[96]; /* a copy: the error allocates before it formats, a GC string moves */
+        snprintf(tb, sizeof tb, "No such class %s", PN_STR_PTR(ty));
+        potion_syntax_error(P, PN_SRC(CMSG("has")), "%s", tb);
+      }
+      if (p5_cfield_idx(c, v) < 0) {
+        snprintf(c->f[c->n], 48, "%s", v);
+        snprintf(c->t[c->n], 32, "%s", PN_IS_STR(ty) ? PN_STR_PTR(ty) : "");
+        c->n++;
+      }
+    }
+  }
+  /* the Perl text: package, @ISA, the constructor, accessors, fields, the role methods */
+  cap = 8192;
+  t = malloc(cap);
+  if (!t) potion_allocation_error();
+#define P5CT(...) do { long r_ = snprintf(t + k, cap - k, __VA_ARGS__); \
+    if (k + r_ >= cap) { cap = 2 * (k + r_) + 1024; t = realloc(t, cap); if (!t) potion_allocation_error(); snprintf(t + k, cap - k, __VA_ARGS__); } k += r_; } while (0)
+  P5CT("package Mu::Field; sub name { $_[0]->{name} } package %s;", c->name);
+  if (!c->role) {
+    P5CT("our @ISA = (");
+    for (j = 0; j < c->np; j++) P5CT("'%s', ", c->par[j]);
+    P5CT("'Mu'); use mro 'c3';");
+  }
+  hasnew = p5_ccls_hasmeth(c, "new");
+  for (j = 0; j < c->n; j++) { /* the accessors: __cf_x for the method bodies, x for everybody */
+    const char *v = c->f[j];
+    if (v[0] == '$') P5CT("sub __cf_%s { $#_ ? ($_[0]->[%d] = $_[1]) : $_[0]->[%d] }", v + 1, j, j);
+    else P5CT("sub __cf_%s { $#_ ? ($_[0]->[%d] = $_[1]) : $_[0]->[%d] }", v + 1, j, j);
+    if (c->role || p5_ccls_hasmeth(c, v + 1)) continue;
+    if (v[0] == '$') P5CT("sub %s { $_[0]->[%d] = $_[1] if @_ > 1; $_[0]->[%d] }", v + 1, j, j);
+    else if (v[0] == '@') P5CT("sub %s { my $s = shift; $s->[%d] = [@_] if @_; @{$s->[%d]} }", v + 1, j, j);
+    else P5CT("sub %s { my $s = shift; $s->[%d] = +{@_} if @_; my %%h = %%{$s->[%d]}; return %%h if wantarray; scalar(keys %%h) }", v + 1, j, j);
+  }
+  if (!c->role) {
+    P5CT("sub fields { map { bless { name => $_ }, 'Mu::Field' } (");
+    for (j = 0; j < c->n; j++) P5CT("'%s', ", c->f[j]);
+    P5CT(") }");
+  }
+  for (j = 0; j < c->nr; j++) { /* the methods of the roles that the class does not define itself */
+    p5_cclass_t *r = p5_ccls_find(c->roles[j]);
+    int m;
+    for (m = 0; r && m < r->nm; m++)
+      if (!p5_ccls_hasmeth(c, r->meth[m])) { P5CT("*%s::%s = \\&%s::%s;", c->name, r->meth[m], r->name, r->meth[m]); if (c->nm < 64) strcpy(c->meth[c->nm++], r->meth[m]); }
+  }
+  if (!c->role && !hasnew) { /* Mu::new: positional arguments in field order, else the defaults */
+    P5CT("sub new { my $c = shift; $c = ref($c) || $c; die \"Too many arguments for method %s::new\\n\" if @_ > %d; my @o;", c->name, c->n);
+    for (j = 0; j < c->n; j++) {
+      const char *v = c->f[j], *def = NULL;
+      long d;
+      for (d = 0; d < nit && !def; d++) { /* the default of the declaring class (this one, a parent's or a role's text) */
+        PN it = PN_TUPLE_AT(items, d);
+        if (PN_TUPLE_AT(it, 0) == PN_NUM(1) && !strcmp(PN_STR_PTR(PN_TUPLE_AT(it, 1)), v) && PN_IS_STR(PN_TUPLE_AT(it, 3))) def = PN_STR_PTR(PN_TUPLE_AT(it, 3));
+      }
+      if (!def) def = p5_cdefault(c, v);
+      if (c->t[j][0]) P5CT("p5ctypecheck('%s', \\@_, %d, '%s', '%s');", c->t[j], j, v, c->name);
+      if (v[0] == '$') P5CT("$o[%d] = @_ > %d ? $_[%d] : (%s);", j, j, j, def ? def : "undef");
+      else if (v[0] == '@') P5CT("$o[%d] = @_ > %d ? $_[%d] : [%s];", j, j, j, def ? def : "");
+      else P5CT("$o[%d] = @_ > %d ? $_[%d] : +{%s};", j, j, j, def ? def : "");
+    }
+    P5CT("bless \\@o, $c }");
+  }
+  for (i = 0; i < nit; i++) { /* plain subs of the class are no methods */
+    PN it = PN_TUPLE_AT(items, i);
+    (void)it;
+  }
+  for (j = 0; !c->role && j < c->nm; j++)
+    P5CT("sub __invalid_%s { die \"Invalid subroutine call of method %s::%s\\n\" }", c->meth[j], c->name, c->meth[j]);
+  for (i = 0; i < nit; i++) { /* the plain subs of a class are no methods: p5csub notes them for p5meth */
+    PN it = PN_TUPLE_AT(items, i), st = PN_TUPLE_AT(it, 0) == PN_NUM(4) ? PN_TUPLE_AT(it, 1) : PN_NIL, nm = PN_NIL;
+    if (st != PN_NIL && p5_is_subdef(P, st)) nm = p5_assign_name(st);
+    if (PN_IS_STR(nm)) P5CT("p5csub('%s');", PN_STR_PTR(nm));
+  }
+  P5CT("1;");
+#undef P5CT
+  { /* the defaults of a parent's or role's fields are kept for the subclasses */
+    long d;
+    for (d = 0; d < nit; d++) {
+      PN it = PN_TUPLE_AT(items, d);
+      if (PN_TUPLE_AT(it, 0) == PN_NUM(1) && PN_IS_STR(PN_TUPLE_AT(it, 3))) p5_cdefault_set(c, PN_STR_PTR(PN_TUPLE_AT(it, 1)), PN_STR_PTR(PN_TUPLE_AT(it, 3)));
+    }
+  }
+  if (getenv("P2_CCLASS_DEBUG")) fprintf(stderr, "%s\n", t);
+  code = p2_parse(P, potion_str(P, t), "-");
+  free(t);
+  if (code && PN_IS_PTR(code) && potion_ptr_type(code) == PN_TSOURCE && PN_IS_TUPLE(PN_S(code, 0)))
+    for (i = 0; i < (long)PN_TUPLE_LEN(PN_S(code, 0)); i++) stmts = PN_PUSH(stmts, PN_TUPLE_AT(PN_S(code, 0), i));
+  for (i = 0; i < nit; i++) {
+    PN it = PN_TUPLE_AT(items, i), st;
+    if (PN_TUPLE_AT(it, 0) == PN_NUM(2)) { p5_cfield_rewrite(P, c, PN_TUPLE_AT(it, 3)); st = PN_TUPLE_AT(it, 2); }
+    else if (PN_TUPLE_AT(it, 0) == PN_NUM(4)) st = PN_TUPLE_AT(it, 1);
+    else continue;
+    if (PN_IS_TUPLE(st)) { long q; for (q = 0; q < (long)PN_TUPLE_LEN(st); q++) stmts = PN_PUSH(stmts, PN_TUPLE_AT(st, q)); }
+    else if (st != PN_NIL) stmts = PN_PUSH(stmts, st);
+  }
+  (void)own0;
+  snprintf(p5_pkg, sizeof p5_pkg, "%s", p5_ccls_prevpkg);
+  return stmts;
+}
+
 static int p5_synfail(Potion *P, int line, const char *msg, const char *file, int eof) {
   if (p5_soft_parse && p5_soft_parse == p5_parse_depth) { p5_soft_failed = 1; return 1; } /* a module of use/require: p5_use_module drops it */
   return potion_send(P->lobby, potion_str(P, "p5synfail"), potion_str(P, msg), PN_NUM(line),
@@ -10834,6 +11171,9 @@ dataend = "CORE::"? ("__END__" | "__DATA__") !utfw [ \t]* '\r'? '\n'? < .* >
     { if (!p5_data_text) { p5_data_text = PN_NIL; potion_gc_root(P, &p5_data_text); }
       p5_data_text = PN_STRN(yytext, yyleng); $$ = PN_TUP0() }
 stmt = dataend
+    | v:method - '=' !('=' | '~' | '>') - e:eqs - sep?   # $o->x = v: the lvalue accessor $o->x(v)
+        { PN lvr = p5_lvmeth_ok(P, v) ? p5_meth_lvalue(P, G->lineno, P->line, v, e) : PN_NIL;
+          $$ = lvr != PN_NIL ? lvr : PN_AST2(ASSIGN, PN_AST(EXPR, v), e) }
     | STATE '$' n:gid - d:declattrs assign e:eqs - sep?
         { $$ = p5_state_decl(P, G->lineno, P->line, "$", n, p5_unparen(P, e)) }
     | STATE '$' n:gid - "++" - sep?   # state $x++: the p5inc magic, the value is the old one
@@ -10878,6 +11218,7 @@ stmt = dataend
     | ("my" | "state" | "our") !utfw - &SUB { p5_lexsub_next = 1; } s:subrout { $$ = s }   # a lexical sub: defined where it is
     | subrout
     | macrodecl
+    | cclassdecl
     | classdecl
     # use sql { STMTS }: run the SQL statements here (sqlite3; parameters :x / $x are the variables)
     | USE "sql" !utfw - b:syntax-block --
@@ -11327,6 +11668,37 @@ fielddecl = FIELD v:plainscalar a:fieldattrs d:fielddef-s &(- (semi | '}' | !.))
               { $$ = p5_class_field_item(P, v, a, (int)PN_INT(PN_TUPLE_AT(d, 0)), PN_TUPLE_AT(d, 1)) }
           | FIELD v:hashvar a:fieldattrs d:fielddef-h &(- (semi | '}' | !.)) sep?
               { $$ = p5_class_field_item(P, v, a, (int)PN_INT(PN_TUPLE_AT(d, 0)), PN_TUPLE_AT(d, 1)) }
+# cperl classes and roles (p5_cclass_end): without `use feature 'class'`, which is perl 5.38's syntax (classdecl)
+ROLE   = "role" space+
+HAS    = "has" !utfw -
+MULTI  = "multi" !utfw -
+cclassdecl = &{ !p5_class538 } CLASS n:qid - h:cclassheads '{' { p5_cclass_begin(P, n, 0); } - ci:cclassitems - '}' -
+               { $$ = p5_cclass_end(P, G->lineno, P->line, n, h, ci) }
+           | ROLE n:qid - h:cclassheads '{' { p5_cclass_begin(P, n, 1); } - ci:cclassitems - '}' -
+               { $$ = p5_cclass_end(P, G->lineno, P->line, n, h, ci) }
+cclassheads = h1:cclasshd { $$ = h1 = PN_TUP(h1) } ( h2:cclasshd { $$ = h1 = PN_PUSH(h1, h2) } )*
+            | '' { $$ = PN_TUP0() }
+cclasshd = "is" !utfw - "repr" !utfw - '(' - ['"]? < IDFIRST utfw* > ['"]? - ')' - { $$ = PN_PUSH(PN_TUP(PN_STR("repr")), PN_STRN(yytext, yyleng)) }
+         | "is" !utfw - p:qid - { $$ = PN_PUSH(PN_TUP(PN_STR("is")), p) }
+         | "does" !utfw - p:qid - { $$ = PN_PUSH(PN_TUP(PN_STR("does")), p) }
+         | ':' - "repr" !utfw - '(' - ['"]? < IDFIRST utfw* > ['"]? - ')' - { $$ = PN_PUSH(PN_TUP(PN_STR("repr")), PN_STRN(yytext, yyleng)) }
+         | ':' - < IDFIRST utfw* > - { $$ = PN_PUSH(PN_TUP(PN_STR(":")), PN_STRN(yytext, yyleng)) }
+cclassitems = i1:cclassitem { $$ = i1 = PN_TUP(i1) } ( -- i2:cclassitem { $$ = i1 = PN_PUSH(i1, i2) } )* --
+            | -- { $$ = PN_NIL }
+cclassitem = HAS t:cfieldtype - v:cfieldvar - d:cfielddef sep? { $$ = p5_cfield_item(P, v, t, d) }
+           | HAS v:cfieldvar - d:cfielddef sep?                 { $$ = p5_cfield_item(P, v, PN_NIL, d) }
+           | MULTI? METHOD n:id { p5_set_cursub(n); p5_subnest_in(); } - l:p5-siglist a:subattrs b:lbblock
+               { $$ = p5_cmethod_item(P, G->lineno, P->line, n, l, a, b) }
+           | MULTI? METHOD n:id { p5_set_cursub(n); p5_subnest_in(); } - a:subattrs b:lbblock
+               { $$ = p5_cmethod_item(P, G->lineno, P->line, n, PN_NIL, a, b) }
+           | s:stmt { $$ = PN_PUSH(PN_TUP(PN_NUM(4)), s) }
+cfieldtype = !'$' !'@' !'%' < IDFIRST utfw* ('::' IDFIRST utfw*)* > !utfw { $$ = PN_STRN(yytext, yyleng) }
+cfieldvar = < [$@%] IDFIRST utfw* > { $$ = PN_STRN(yytext, yyleng) }
+cfielddef = assign < cfieldtext > - { $$ = PN_PUSH(PN_TUP(PN_NIL), PN_STRN(yytext, yyleng)) }   # the text of the default, for new
+          | '' { $$ = PN_NIL }
+cfieldtext = ( cfieldbal | !(semi | '}') . )+
+cfieldbal = '(' ( cfieldbal | cfieldq | !')' . )* ')' | '[' ( cfieldbal | cfieldq | !']' . )* ']' | '{' ( cfieldbal | cfieldq | !'}' . )* '}' | cfieldq
+cfieldq = '"' ( '\\' . | !'"' . )* '"' | "'" ( '\\' . | !"'" . )* "'"
 # version? leaves a stale slot when it does not match (greg gotcha); pkgver pins it to PN_NIL
 pkgver = v:version - { $$ = v } | '' { $$ = PN_NIL }
 pkgdecl = PACKAGE n:pkgname v:pkgver sep
@@ -14085,6 +14457,11 @@ PN p2_parse(Potion *P, PN code, char *filename) {
   p5_lsep_used = strstr(PN_STR_PTR(code), "$\"") != NULL;
   p5_goto_used = strstr(PN_STR_PTR(code), "goto") != NULL;
   p5_cursub_line = p5_cursub_feature(PN_STR_PTR(code));
+  { /* perl 5.38's class syntax when the source enables the feature (an eval STRING keeps it), else cperl's */
+    const char *c = PN_STR_PTR(code);
+    int f = strstr(c, "feature") && (strstr(c, "'class'") || strstr(c, "\"class\"") || strstr(c, "qw(class") || strstr(c, " class)") || strstr(c, " class "));
+    if (f || p5_parse_depth == 0) p5_class538 = f;
+  }
   { /* $` and $' cost a copy of the subject per match: published only once a source mentions them */
     static int first = 1;
     const char *c = PN_STR_PTR(code);

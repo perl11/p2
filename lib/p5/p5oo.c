@@ -43,6 +43,8 @@ PN p5_class_of(Potion *P, PN v) {
 }
 
 static PN p5_attrtab; /* (see p5_attrs_apply) */
+static long p5_csubs_n;
+static PN p5_csubs;   /* the plain subs of cperl classes ("Pkg::name" => true): no method calls */
 /* bless REF, CLASS */
 PN p5_overload_str(Potion *P, PN obj);
 static PN p5_bless(Potion *P, PN cl, PN self, PN ref, PN cls) {
@@ -790,6 +792,21 @@ static PN p5_meth(Potion *P, PN cl, PN self, PN name, PN args) {
       }
     }
     m = p5_find(P, cls, name, 0);
+    if (m != PN_NIL && p5_csubs && p5_csubs_n) { /* a plain sub of a cperl class: no method */
+      PN lin[P5_MAXLIN];
+      int n = p5_mro(P, cls, lin), k;
+      for (k = 0; k < n; k++) {
+        PN key = p5_key2(P, PN_STR_PTR(lin[k]), PN_STR_LEN(lin[k]), nm, (long)strlen(nm));
+        if (key != PN_NIL && potion_table_at(P, PN_NIL, p5_subs, key) != PN_NIL) {
+          if (potion_table_at(P, PN_NIL, p5_csubs, key) != PN_NIL) {
+            char eb[256];
+            snprintf(eb, sizeof eb, "Invalid method call of sub %s\n", PN_STR_PTR(key));
+            return p5_die_msg(P, potion_str(P, eb));
+          }
+          break;
+        }
+      }
+    }
     if (m != PN_NIL) {
       PN save = p5_runtime_pkg;
       p5_runtime_pkg = cls;
@@ -1438,6 +1455,43 @@ static PN p5_attr_get(Potion *P, PN cl, PN self, PN ref) {
   return out;
 }
 
+/* p5ctypecheck(TYPE, ARGS, I, FIELD, CLASS): the constructor argument I of a typed field (has int $i) */
+static const char *p5_cvaltype(PN v) {
+  if (v == PN_NIL) return "Undef";
+  if (PN_IS_INT(v) || (PN_IS_PTR(v) && PN_TYPE(v) == PN_TBIGINT)) return "Int";
+  if (PN_IS_DBL(v)) return "Num";
+  if (PN_IS_STR(v)) return "Str";
+  if (PN_IS_BOOL(v)) return "Bool";
+  return "Ref";
+}
+/* p5csub(NAME): the sub NAME of a cperl class is no method */
+static PN p5_csub(Potion *P, PN cl, PN self, PN name) {
+  p5_csubs_n++;
+  potion_table_put(P, PN_NIL, p5_csubs, name, PN_TRUE); /* by name: the sub may be defined later (it uses a file lexical) */
+  return PN_NIL;
+}
+static PN p5_ctypecheck(Potion *P, PN cl, PN self, PN type, PN args, PN idx, PN field, PN cls) {
+  char tb[32], msg[256];
+  const char *vt, *t;
+  PN v;
+  int ok;
+  if (!PN_IS_TUPLE(args) || !PN_IS_INT(idx) || PN_INT(idx) >= (long)PN_TUPLE_LEN(args)) return PN_NIL;
+  v = PN_TUPLE_AT(args, PN_INT(idx));
+  snprintf(tb, sizeof tb, "%s", PN_IS_STR(type) ? PN_STR_PTR(type) : "");
+  t = tb;
+  vt = p5_cvaltype(v);
+  if (!strcasecmp(t, "int") || !strcasecmp(t, "uint") || !strncmp(t, "int", 3) || !strncmp(t, "uint", 4) || !strcmp(t, "long") || !strcmp(t, "short") || !strcmp(t, "char") || !strcmp(t, "size_t"))
+    ok = !strcmp(vt, "Int") && (!(t[0] == 'u' || t[0] == 'U') || PN_INT(v) >= 0);
+  else if (!strcasecmp(t, "num") || !strcmp(t, "double") || !strcmp(t, "float") || !strcmp(t, "Numeric"))
+    ok = !strcmp(vt, "Int") || !strcmp(vt, "Num");
+  else if (!strcasecmp(t, "str")) ok = !strcmp(vt, "Str") || !strcmp(vt, "Int") || !strcmp(vt, "Num");
+  else ok = 1; /* a class type: not checked */
+  if (ok || v == PN_NIL) return PN_NIL;
+  snprintf(msg, sizeof msg, "Type of arg %s to %s should be %s (not %s)\n", PN_IS_STR(field) ? PN_STR_PTR(field) : "?",
+           PN_IS_STR(cls) ? PN_STR_PTR(cls) : "?", t, vt);
+  return p5_die_msg(P, potion_str(P, msg));
+}
+
 void p5_oo_init(Potion *P) {
   p5_ovl = potion_table_empty(P); potion_gc_root(P, &p5_ovl);
   potion_method(P->lobby, "p5overload", p5_overload, "pkg=o,list=o");
@@ -1467,6 +1521,9 @@ void p5_oo_init(Potion *P) {
   potion_method(P->lobby, "p5attrvar", p5_attr_var, "type=o,pkg=o,at=o,attrs=o");
   potion_method(P->lobby, "p5attrimport", p5_attr_import, "at=o,args=o");
   potion_method(P->lobby, "attributes::get", p5_attr_get, "ref=o");
+  potion_method(P->lobby, "p5ctypecheck", p5_ctypecheck, "type=o,args=o,idx=o,field=o,cls=o");
+  p5_csubs = potion_table_empty(P); potion_gc_root(P, &p5_csubs);
+  potion_method(P->lobby, "p5csub", p5_csub, "name=o");
   p5_globsubs = potion_table_empty(P); potion_gc_root(P, &p5_globsubs);
   p5_isa = potion_table_empty(P);     potion_gc_root(P, &p5_isa);
   p5_pkgs = potion_table_empty(P);    potion_gc_root(P, &p5_pkgs);

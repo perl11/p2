@@ -770,8 +770,9 @@ test.p6: bin/p2${EXE} libs ${P6_NCTEST}
 # *.expected file (full-stdout comparison via run_p5_test.sh), and
 # marker-based *.t files whose '#=> expected' comments are compared
 # against stdout by runtests.sh -p5 (same convention as test/*.pl).
+# test/cperl/*.t (with *.expected) are cross-checked against cperl (CPERL), not perl.
 test.p5: bin/p2${EXE} libs
-	@rc=0; marker=; for f in test/p5/*.t; do \
+	@rc=0; marker=; for f in test/p5/*.t test/cperl/*.t; do \
 	  case $$f in *-unix.t) if test "${WIN32}" = 1; then continue; fi;; esac; \
 	  if test -f $${f%.t}.expected; then \
 	    test/run_p5_test.sh $$f || rc=1; \

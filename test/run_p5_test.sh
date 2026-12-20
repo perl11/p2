@@ -13,6 +13,18 @@
 testfile="$1"
 P2=${P2:-./bin/p2}
 PERL=${PERL-perl}
+# the cperl features (test/cperl/*.t: classes, roles, method combinations, multi dispatch, native types and classes)
+# are checked against cperl, not perl5: CPERL, default the build in ~/Perl/cperl (method combinations and multi
+# dispatch are newer than the releases), else the installed cperl5.32.0; CPERL= disables
+cperl_lib=
+case $testfile in
+  */cperl/*)
+    if [ -z "${CPERL+x}" ] && [ -x "$HOME/Perl/cperl/perl" ]; then
+      CPERL=$HOME/Perl/cperl/perl; cperl_lib=-I$HOME/Perl/cperl/lib   # the cperl source tree: the newest features
+    fi
+    PERL=${CPERL-cperl5.32.0}; refname=cperl ;;
+  *) refname=perl ;;
+esac
 expected="${testfile%.t}.expected"
 
 if [ ! -f "$expected" ]; then
@@ -41,8 +53,8 @@ check() { # name, command...
 # the p2 libraries (libp2, libsyntax-p6, ..) are found without an rpath too, but not for raku/perl
 check p2 env LD_LIBRARY_PATH="lib:$LD_LIBRARY_PATH" "$P2" "$testfile"
 if [ -n "$PERL" ] && command -v "$PERL" >/dev/null 2>&1; then
-  check perl "$PERL" -Mfeature=say "$testfile"
+  if [ "$refname" = cperl ]; then check cperl "$PERL" $cperl_lib "$testfile"; else check perl "$PERL" -Mfeature=say "$testfile"; fi
 else
-  echo "# $testfile: no perl found, skipping cross-compare"
+  echo "# $testfile: no $refname found, skipping cross-compare"
 fi
 exit $rc

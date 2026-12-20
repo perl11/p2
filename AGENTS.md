@@ -530,6 +530,17 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   an iterator (`p5_glob`, `lib/p5/p5file.c`: state per pattern string in the rooted
   `p5_glob_tab`, undef at exhaustion then restart — perl keeps the state per source location,
   a documented divergence); list contexts call `p5globall` (`p5_listctx` renames the message). `"$#{EXPR}"` and `qq{$#a}` interpolate the last index in every string form: the plain-text rules (`c2`, `qq-*-c`) stop at `$#` followed by a name, `$` or `{`.
+- **cperl classes** (perlclass; `p5_cclass_begin`/`p5_cclass_end`/`p5_cmethod_item`/`p5_cfield_rewrite` in syn/syntax-p5.y): without
+  `use feature 'class'` in the source (`p5_class538`, sticky for eval STRING) `class NAME [is P].. [does R].. { has [TYPE] $x [= D];
+  method m [(SIG)] {..}; multi method ..; sub f {..} }` and `role NAME {..}` are cperl's. An object is a blessed array (parent fields,
+  role fields, own fields); a method is the sub NAME::m with `my $self = shift` (or $self in front of the signature); the class's OWN
+  field names in its method bodies become the hidden accessor `$self->__cf_x` (cperl: composed role fields are no lexicals there).
+  `new` (positional, defaults from the default TEXT of the class block, `p5ctypecheck` for typed fields), the accessors (`$o->x = v` is
+  `$o->x(v)`: `p5_meth_lvalue`), `fields`, `our @ISA = (.., 'Mu'); use mro 'c3'`, role method aliases and the
+  `__invalid_m` stubs (Class::m(..) as a sub dies) are Perl text parsed in place (P2_CCLASS_DEBUG=1 prints it); `p5csub` marks the
+  plain subs (a method call of one dies). Tests: test/cperl/*.t, cross-checked against cperl (run_p5_test.sh: CPERL, default the
+  build in ~/Perl/cperl, else cperl5.32.0). Open: method combinations, multi dispatch (multi method is a plain method), :native/repr
+  classes, typed lexicals, native/shaped arrays (cperl t/op/{method-combinations,multi,native*,classnative,aelem_u}.t).
 - **perl 5.38+ `class` feature (`use v5.42; use feature 'class'`) is p2's object syntax**:
   `class NAME [VERSION] [:isa(PARENT)] {..}` / `class NAME;`, `field $x|@a|%h [:param[(name)]]
   [:reader[(name)]] [= | //= | ||= EXPR]`, `method name [(sig)] {..}`, `ADJUST {..}`, `$self`,
