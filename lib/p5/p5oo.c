@@ -1648,6 +1648,8 @@ static PN p5_multi_stub(Potion *P, PN cl, PN self, PN a0, PN a1, PN a2, PN a3, P
   char dn[192], sn[128], pk[128];
   snprintf(dn, sizeof dn, "%s", PN_STR_PTR(disp));
   { const char *e = strrchr(dn, ':'); snprintf(sn, sizeof sn, "%s", e ? e + 1 : dn); snprintf(pk, sizeof pk, "%.*s", e ? (int)(e - 1 - dn) : 4, e ? dn : "main"); }
+  { PN cur = potion_table_at(P, PN_NIL, p5_subs, disp); /* undef &name: the dispatcher went too */
+    if (p5_is_undef_stub(cur)) return p5_undef_stub(P, cur, PN_NIL); }
   while (n < 12 && a[n] != PN_P5NOARG) n++;
   if (n == 12 && PN_IS_TUPLE(a[11]) && PN_TUPLE_LEN(a[11]) >= 1 && PN_TUPLE_AT(a[11], 0) == PN_P5REST) {
     for (i = 0; i < 11; i++) args = PN_PUSH(args, a[i]);

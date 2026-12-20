@@ -551,8 +551,7 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   Str for strings and "" overloaded objects, class distance in the argument's MRO, Mu/untyped last), ties: the closer class,
   fewer optionals. Method candidates merge along the C3 order of the dispatcher's class, role candidates by p5multicompose.
   The dispatcher names are noted like XSUBs (spread calls go through p5subref) and pad call sites (`p5_note_args`); a
-  duplicate candidate is defined as `m(T)#dup` so the first survives. Open: undef &proto, tied
-  args, multi.t's Deparse/threads.
+  duplicate candidate is defined as `m(T)#dup` so the first survives; `undef &m` reaches the dispatcher (p5_undef_stub). Open: multi.t's Deparse/threads.
   Native lexicals `my int|uint|num|str $x` (`p5_native_decl`/`p5_native_walk` in syn/syntax-p5.y, `p5nint`.. in
   lib/p5/p5number.c): names scoped by block (`p5_local_blockend` drops them); every assignment to one is converted, `+ - *` of
   int lexicals and integer constants wrap (`p5iwrap`), `%` is C's (`p5imod`). p2's native int is 62 bits (-2**61..2**61-1,

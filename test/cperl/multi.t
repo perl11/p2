@@ -30,3 +30,6 @@ multi ov1 (Str $x) { "Str:$x" } multi ov1 (Int $x) { "Int" } my $o = Stringy->ne
 multi lr1 (Int $x, Str $y) { "IS" } multi lr1 (Num $x, Int $y) { "NI" } print lr1(1, "s"), " ", lr1(1, 1), "\n";
 multi gt1 (Int $x) { "goto-Int" } multi gt1 (Str $x) { "goto-Str" } sub relay { goto &gt1 } print relay(42), " ", relay("s"), "\n";
 my @two = (1, 2); my @one = (7); print mf(@two), " ", mf(@one), " ", ov1(Stringy->new), "\n";
+eval 'multi nobody (Int $x);'; print $@ =~ /syntax error|Missing body/ ? "ok body\n" : "not ok $@\n";
+multi un1 (Int $x) { "un1" } print un1(1), "\n"; undef &un1;
+{ my $i = 1; eval { un1($i) }; } print $@ =~ /^Undefined subroutine &main::un1 called/ ? "ok undef\n" : "not ok $@\n";

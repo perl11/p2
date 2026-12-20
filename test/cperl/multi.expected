@@ -17,3 +17,6 @@ Str:stringy
 IS NI
 goto-Int goto-Str
 AnyAny Int Str:stringy
+ok body
+un1
+ok undef

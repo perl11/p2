@@ -11587,6 +11587,9 @@ stmt = dataend
     | classdecl
     | "extern" !utfw - "sub" !utfw - n:qid - es:extsig - ea:extattrs sep?   # cperl: extern sub NAME (Type $a, ..) :RET [:symbol("s")];
         { $$ = p5_extern_def(P, n, es, ea) }
+    | MULTI ("sub" !utfw -)? n:qid - list-start (!list-end .)* list-end - &(semi | !.)   # multi NAME (SIG); a declaration without a body
+        { char mb[160]; snprintf(mb, sizeof mb, "Missing body for multi sub %s", PN_STR_PTR(n)); /* (a copy: GC strings move) */
+          potion_syntax_error(P, PN_SRC(PN_AST(MSG, n)), "%s", mb); $$ = PN_NIL; }
     | MULTI ("sub" !utfw -)? n:qid { p5_set_cursub(n); p5_subnest_in(); } - l:p5-siglist b:lbblock   # multi [sub] NAME (SIG) BODY
         { $$ = p5_multi_def(P, G->lineno, P->line, n, l, b) }
     # use sql { STMTS }: run the SQL statements here (sqlite3; parameters :x / $x are the variables)
