@@ -10431,7 +10431,23 @@ static PN p5_sig_proto(Potion *P, long lineno, PN line, PN sig, PN body) {
     PN x = PN_TUPLE_AT(e, i);
     if (PN_IS_STR(x) && (PN_STR_PTR(x)[0] == '@' || PN_STR_PTR(x)[0] == '%')) slurpy = 1;
   }
-  if (!slurpy) return CS2(PROTO, sig, body);
+  if (!slurpy) {
+    PN caps[PN_AST_CAPS], pat = potion_source(P, AST_MSG, PN_STR("@_"), potion_ast_wild(P, -1), potion_ast_wild(P, -1), 0, PN_NIL);
+    if (potion_ast_find(P, pat, body, caps, PN_AST_NOPROTO)) { /* goto &f, &f; in a signature sub: @_ is the parameters */
+      PN items = PN_TUP0(), nb;
+      for (i = 0; i < n; i++) {
+        PN nm = PN_TUPLE_AT(e, i);
+        if (!PN_IS_STR(nm)) continue;
+        if (i + 2 < n && PN_TUPLE_AT(e, i + 1) == PN_NUM(':')) i += 2;
+        items = PN_PUSH(items, CS1(MSG, nm));
+      }
+      nb = PN_TUP(CS2(ASSIGN, CMSG("@_"), CS1(LIST, items)));
+      old = PN_S(body, 0);
+      for (i = 0; PN_IS_TUPLE(old) && i < (long)PN_TUPLE_LEN(old); i++) nb = PN_PUSH(nb, PN_TUPLE_AT(old, i));
+      body = CS1(BLOCK, nb);
+    }
+    return CS2(PROTO, sig, body);
+  }
   for (i = 0; i < n; i++) {
     PN nm = PN_TUPLE_AT(e, i), def = PN_NONE, args;
     char s;

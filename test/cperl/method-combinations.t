@@ -46,3 +46,7 @@ class CY { method m { return (1, 2, 3) }
   method m :around { my @r = $self->next::method; my $n = $self->next::method; (@r, "n=$n") } }
 print join(",", CY->new->m), "\n"; { my $s = CY->new->m; print "$s\n"; }
 eval q{ class E2 { multi method m (Int $x) :around { 1 } } }; print $@ =~ /^A multi method cannot have the :around attribute/ ? "ok\n" : "not ok $@\n";
+class CL { method m { "CL::m" } method m :before { push @main::cl2, "b" } }
+print ref(CL->can("m")), " ", CL->can("m")->(CL->new), " @main::cl2\n";
+class GA { method m ($x) { "GA($x)" } method m ($x) :before { push @main::ga, "b" } method g ($x) { goto &m } }
+print GA->new->g(5), " [@main::ga]\n";

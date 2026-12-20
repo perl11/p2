@@ -17,3 +17,5 @@ list scalar void void
 1,2,3,n=3
 n=3
 ok
+CODE CL::m b
+GA(5) []

@@ -46,6 +46,8 @@ static PN p5_attrtab; /* (see p5_attrs_apply) */
 static long p5_csubs_n;
 static PN p5_combs;
 static PN p5_comb_run(Potion *P, PN cls, const char *name, PN inv, PN args, int *done);
+static PN p5_comb_code(Potion *P, PN cls, PN name, PN prim);
+static PN p5_multi_sig;
 static PN p5_csubs;   /* the plain subs of cperl classes ("Pkg::name" => true): no method calls */
 /* bless REF, CLASS */
 PN p5_overload_str(Potion *P, PN obj);
@@ -835,6 +837,8 @@ static PN p5_meth(Potion *P, PN cl, PN self, PN name, PN args) {
     if (!strcmp(nm, "can")) {
       PN want = PN_IS_TUPLE(args) ? PN_TUPLE_AT(args, 0) : args, f = want == PN_NIL ? PN_NIL : p5_find(P, cls, p5_tostr(P, want), 0);
       if (f == PN_NIL && want != PN_NIL) f = p5_universal(P, p5_tostr(P, want));
+      if (f != PN_NIL && p5_combs && potion_table_at(P, PN_NIL, p5_combs, p5_tostr(P, want)) != PN_NIL)
+        return p5_comb_code(P, cls, p5_tostr(P, want), f); /* the effective method: calling it applies the combinations */
       return f != PN_NIL ? f : PN_STR0;
     }
     if (!strcmp(nm, "isa") || !strcmp(nm, "DOES")) {
@@ -1117,6 +1121,30 @@ static PN p5_comb_run(Potion *P, PN cls, const char *name, PN inv, PN args, int 
   r = p5_comb_call(P, fr, inv, args);
   { PN ns = PN_TUP0(); PN_SIZE q; for (q = 0; q + 1 < PN_TUPLE_LEN(p5_combstk); q++) ns = PN_PUSH(ns, PN_TUPLE_AT(p5_combstk, q)); p5_combstk = ns; }
   return r;
+}
+/* CLASS->can(NAME) of a method with combinations: a code ref that runs the effective method */
+static PN p5_comb_tramp(Potion *P, PN cl, PN self, PN a0, PN a1, PN a2, PN a3, PN a4, PN a5, PN a6, PN a7, PN a8, PN a9, PN a10, PN a11) {
+  PN a[12] = { a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11 }, args = PN_TUP0(), c = potion_fwd(cl), r;
+  PN cls = PN_CLOSURE(c)->data[0], name = PN_CLOSURE(c)->data[1], prim = PN_CLOSURE(c)->data[2];
+  char nb[128];
+  int n = 0, i, done = 0;
+  while (n < 12 && a[n] != PN_P5NOARG) n++;
+  if (n == 12 && !P->p5args) { n = 8; while (n > 0 && a[n - 1] == PN_NIL) n--; }
+  if (n == 0) return p5_invoke(P, prim, PN_NIL, args);
+  for (i = 1; i < n; i++) args = PN_PUSH(args, a[i]);
+  snprintf(nb, sizeof nb, "%s", PN_STR_PTR(name));
+  r = p5_comb_run(P, cls, nb, a[0], args, &done);
+  return done ? r : p5_invoke(P, prim, a[0], args);
+}
+static PN p5_comb_code(Potion *P, PN cls, PN name, PN prim) {
+  PN d;
+  if (p5_multi_sig == PN_NIL) { long k; potion_gc_root(P, &p5_multi_sig); p5_multi_sig = PN_PUSH(PN_TUP0(), PN_NUM('|'));
+    for (k = 0; k < 12; k++) { char nm[8]; snprintf(nm, sizeof nm, "a%ld", k);
+      p5_multi_sig = PN_PUSH(PN_PUSH(PN_PUSH(p5_multi_sig, potion_str(P, nm)), PN_NUM(':')), PN_P5NOARG); } }
+  d = potion_closure_new(P, (PN_F)p5_comb_tramp, p5_multi_sig, 3);
+  PN_CLOSURE(potion_fwd(d))->data[0] = cls; PN_CLOSURE(potion_fwd(d))->data[1] = name; PN_CLOSURE(potion_fwd(d))->data[2] = prim;
+  PN_TOUCH(d);
+  return d;
 }
 static PN p5_comb(Potion *P, PN cl, PN self, PN name) {
   potion_table_put(P, PN_NIL, p5_combs, name, PN_TRUE);
@@ -1613,7 +1641,6 @@ static PN p5_typesstrict(Potion *P, PN cl, PN self, PN on) { p5_types_strict = P
  * native closure under the short name, which picks the candidate by the run-time types of the arguments, left to right
  * without backtracking: the smallest type distance of the first argument, then of the second, .. ; ties: the closer class
  * of a method, the fewer optional parameters, the first declared. */
-static PN p5_multi_sig;
 static PN p5_multi_stub(Potion *P, PN cl, PN self, PN a0, PN a1, PN a2, PN a3, PN a4, PN a5, PN a6, PN a7, PN a8, PN a9, PN a10, PN a11);
 static int p5_mdisp(PN m) { return PN_IS_PTR(m) && PN_TYPE(m) == PN_TCLOSURE && PN_CLOSURE(potion_fwd(m))->method == (PN_F)p5_multi_stub; }
 static const char *p5_mt_argtype(Potion *P, PN v, char *b, size_t n) {
