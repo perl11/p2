@@ -133,7 +133,19 @@ static PN p5_numeq(Potion *P, PN cl, PN self, PN a, PN b) {
 
 /* operand as an integer: doubles truncate (use integer) */
 static intptr_t p5_iv(PN n) {
-  return PN_IS_INT(n) ? PN_INT(n) : (intptr_t)p5_nv(n);
+  uint64_t u;
+  double d;
+  if (PN_IS_INT(n)) return PN_INT(n);
+  if (PN_IS_BIG(n) && potion_big_to_u64(n, &u)) return (intptr_t)(int64_t)u; /* an UV beyond IV_MAX: its bits */
+  d = p5_nv(n);
+  if (d != d) return 0;
+  if (d >= 9223372036854775808.0) return d >= 18446744073709551616.0 ? -1 : (intptr_t)(int64_t)(uint64_t)d; /* perl: (IV)(UV)nv */
+  if (d < -9223372036854775808.0) return INTPTR_MIN;
+  return (intptr_t)d;
+}
+/* a 64 bit integer result (use integer): tagged when it fits, else a bigint */
+static PN p5_ivres(Potion *P, int64_t v) {
+  return (v >= -((int64_t)1 << 62) && v < ((int64_t)1 << 62)) ? PN_NUM(v) : potion_big_from_i64(P, v);
 }
 
 static PN p5_die(Potion *P, const char *msg) {
@@ -262,10 +274,12 @@ static PN name(Potion *P, PN cl, PN self, PN num) { \
     intptr_t r; \
     if (!builtin(PN_INT(self), PN_INT(num), &r) && r >= -(INTPTR_MAX >> 1) - 1 && r <= (INTPTR_MAX >> 1)) return PN_NUM(r); \
     if (!p5_use_integer) return p5_bigres(P, bigfn(P, self, num)); /* an integer overflow: a bigint */ \
-    return potion_double(P, (double)PN_INT(self) op (double)PN_INT(num)); \
   } \
   if (!p5_use_integer && (PN_IS_INT(self) || PN_IS_BIG(self)) && (PN_IS_INT(num) || PN_IS_BIG(num))) return p5_bigres(P, bigfn(P, self, num)); \
-  if (p5_use_integer) return PN_NUM(p5_iv(self) op p5_iv(num)); \
+  if (p5_use_integer) { /* 64 bit, wrapping */ \
+    if (PN_IS_STR(self)) self = p5_numify(P, self); \
+    if (PN_IS_STR(num)) num = p5_numify(P, num); \
+    return p5_ivres(P, (int64_t)((uint64_t)p5_iv(self) op (uint64_t)p5_iv(num))); } \
   return potion_double(P, p5_nv(self) op p5_nv(num)); \
 }
 P5_ARITH(p5_add, +, __builtin_add_overflow, potion_big_add)
@@ -371,7 +385,9 @@ static PN p5_numify(Potion *P, PN n) {
     v = strtoll(str, &e, 10);
     if (e != str && *e != '.' && *e != 'e' && *e != 'E') {
       if (errno == ERANGE && *str != '-') { /* up to 2**64-1 an integer like perl's UV, else a double */
-        unsigned long long u = strtoull(str, NULL, 10);
+        unsigned long long u;
+        errno = 0; /* (still ERANGE from strtoll) */
+        u = strtoull(str, NULL, 10);
         if (errno != ERANGE) return potion_big_from_u64(P, (uint64_t)u);
       } else if (errno != ERANGE) return potion_big_from_i64(P, (int64_t)v);
       return potion_double(P, strtod(str, NULL));
@@ -515,13 +531,18 @@ static PN p5_bitres(Potion *P, uintptr_t r) {
   if (p5_use_integer) return potion_big_from_i64(P, (int64_t)r);
   return potion_big_from_u64(P, (uint64_t)r); /* an integer, or a bigint beyond the tagged range */
 }
+static PN p5_numify(Potion *P, PN n);
+static Potion *p5_uv_P; /* (p5_uv has no interpreter argument: the one of p5_number_init) */
 static uintptr_t p5_uv(PN n) {
   double d;
+  if (PN_IS_STR(n) && p5_uv_P) n = p5_numify(p5_uv_P, n); /* "9797979797979797979": exact, an UV */
   if (PN_IS_INT(n)) return (uintptr_t)PN_INT(n);
   if (PN_IS_BIG(n)) { uint64_t u; if (potion_big_to_u64(n, &u)) return (uintptr_t)u; return UINTPTR_MAX; }
   d = p5_nv(n);
   if (d >= 18446744073709551615.0) return UINTPTR_MAX;
   if (d >= 18446744073709551615.0) return UINTPTR_MAX; /* ~0 is the double 2**64: all ones */
+  if (d != d) return 0;
+  if (d < -9223372036854775808.0) return (uintptr_t)INTPTR_MIN; /* perl: (UV)(IV)nv, IV_MIN */
   return d < 0 ? (uintptr_t)(intptr_t)d : (uintptr_t)d;
 }
 /* perl's string bitwise ops (both operands strings, else the numeric path): byte-wise,
@@ -953,6 +974,7 @@ static PN p5_nshape(Potion *P, PN cl, PN self, PN n, PN type) {
 
 static PN p5_numlength(Potion *P, PN cl, PN self) { return potion_send(p5_tostr(P, self), PN_STR("length")); }
 void p5_number_init(Potion *P) {
+  p5_uv_P = P;
   potion_method(P->lobby, "p5nshape", p5_nshape, "n=o,t=o");
   potion_method(P->lobby, "p5nalist", p5_nalist, "l=o,k=o");
   potion_method(P->lobby, "p5nafill", p5_nafill, "v=o,a=o,k=o");

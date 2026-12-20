@@ -8,6 +8,7 @@
 #include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
+#include <errno.h>
 #include <math.h>
 #include "p5.h"
 
@@ -232,7 +233,10 @@ static PN p5_joins(Potion *P, PN cl, PN self, PN sep) {
 static unsigned long long p5_fmt_uv(PN v) {
   uint64_t u;
   if (PN_IS_INT(v)) return (unsigned long long)(long long)PN_INT(v);
-  if (PN_IS_BIG(v)) return potion_big_to_u64(v, &u) ? (unsigned long long)u : ~0ULL;
+  if (PN_IS_BIG(v)) {
+    if (!potion_big_to_u64(v, &u)) return potion_big_cmp(v, PN_ZERO) > 0 ? ~0ULL : (unsigned long long)INT64_MIN;
+    return (unsigned long long)u;
+  }
   if (PN_IS_NUM(v)) {
     double d = PN_DBL(v);
     if (d >= 18446744073709551615.0) return ~0ULL;
@@ -249,7 +253,14 @@ static int p5_fmt_str_num(PN v, long long *iv, double *dv) {
   *dv = strtod(h, &e);
   if (e == h) { *iv = 0; *dv = 0; return 1; }
   if (!memchr(h, '.', e - h) && !memchr(h, 'e', e - h) && !memchr(h, 'E', e - h) && !(e - h > 2 && (h[1] == 'x' || h[1] == 'X' || h[2] == 'x' || h[2] == 'X'))) {
+    errno = 0;
     *iv = strtoll(h, NULL, 10);
+    if (errno == ERANGE && *h != '-') { /* an UV: up to 2**64-1 exact, beyond ~0 */
+      unsigned long long u;
+      errno = 0;
+      u = strtoull(h, NULL, 10);
+      *iv = (long long)(errno == ERANGE ? ~0ULL : u);
+    }
     return 1;
   }
   *iv = (long long)*dv;
@@ -260,7 +271,7 @@ static double p5_fmt_dbl(Potion *P, PN v) {
   if (PN_IS_DBL(v)) return PN_DBL(v);
   if (PN_IS_INT(v)) return (double)PN_INT(v);
   if (v == PN_TRUE) return 1.0;
-  if (PN_IS_BIG(v)) return (double)(long long)p5_fmt_uv(v);
+  if (PN_IS_BIG(v)) return potion_big_cmp(v, PN_ZERO) > 0 ? (double)p5_fmt_uv(v) : (double)(long long)p5_fmt_uv(v); /* an UV is positive */
   if (PN_IS_STR(v)) { p5_fmt_str_num(v, &iv, &d); return d; }
   return PN_IS_NUM(v) ? PN_DBL(v) : 0.0;
 }
