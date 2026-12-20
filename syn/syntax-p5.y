@@ -7738,7 +7738,7 @@ static PN p5_use_module(Potion *P, long lineno, PN line, PN name, const char *lt
   memcpy(mod, PN_STR_PTR(name), PN_STR_LEN(name) + 1);
   if (p5_native_module(mod)) { /* use: nothing to load; require: true (threads: dies) */
     PN st = p5_modname_stmt(P, lineno, line, name, 0);
-    if (import && !strcmp(mod, "types") && lt && ll >= 6 && memmem(lt, ll, "strict", 6)) /* use types 'strict': type errors die */
+    if (import && !strcmp(mod, "types") && lt && ll >= 6 && p5_memfind(lt, ll, "strict", 6)) /* use types 'strict': type errors die */
       return PN_TUP(potion_source(P, AST_MSG, PN_STR("p5typesstrict"), potion_source(P, AST_LIST, PN_TUP(potion_source(P, AST_VALUE, PN_NUM(1),
                     PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line));
     if (import && !strcmp(mod, "vars") && p5_pkg[0]) { /* use vars qw($x @a): the package variables, as `our` (File/Path.pm's @EXPORT_OK) */
