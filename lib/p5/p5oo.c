@@ -94,8 +94,19 @@ static PN p5_subnames(Potion *P, PN cl, PN self) { return p5_keys(P, p5_subs); }
 static PN p5_pkgnames(Potion *P, PN cl, PN self) { return p5_keys(P, p5_pkgs); }
 
 /* sub Pkg::name {..}: the registered closure is the value of the definition */
+static int p5_mdisp(PN m);
+static PN p5_die_msg(Potion *P, PN msg);
+static PN p5_multis;
 static PN p5_defsub(Potion *P, PN cl, PN self, PN name, PN closure, PN proto) {
   const char *n, *c;
+  if (p5_multis && PN_IS_STR(name) && !p5_mdisp(closure)) { /* sub NAME of a multi dispatcher */
+    PN cur = potion_table_at(P, PN_NIL, p5_subs, name);
+    if (p5_mdisp(cur)) {
+      char eb[256];
+      snprintf(eb, sizeof eb, "Cannot redefine the multi subroutine %s%s as non-multi\n", strstr(PN_STR_PTR(name), "::") ? "" : "main::", PN_STR_PTR(name));
+      return p5_die_msg(P, potion_str(P, eb));
+    }
+  }
   PN rk = potion_str(P, "$P2::repl");
   if (PN_IS_STR(proto)) { /* sub NAME (PROTO): prototype(\&f) */
     PN tab = potion_send(P->lobby, PN_STR("%P5::PROTO"));
@@ -1428,11 +1439,6 @@ static PN p5_attrs_apply(Potion *P, PN key, PN pkg, const char *type, PN ref, PN
                begin ? atb : "", begin ? ".\n" : "");
       return p5_die_msg(P, potion_str(P, ab));
     }
-    if (!strcmp(type, "CODE") && (!strcmp(ab, "before") || !strcmp(ab, "after") || !strcmp(ab, "around"))) {
-      char eb[200]; /* method combinations are for the methods of cperl classes */
-      snprintf(eb, sizeof eb, "The :%s attribute is only allowed for named methods in a class or role at %s.\n", ab, atb);
-      return p5_die_msg(P, potion_str(P, eb));
-    }
     if (!p5_attr_builtin(type, ab)) {
       rest = PN_PUSH(rest, a);
       continue;
@@ -1476,6 +1482,13 @@ static PN p5_attrs_apply(Potion *P, PN key, PN pkg, const char *type, PN ref, PN
     char msg[1024];
     size_t l;
     for (i = 0; i < PN_TUPLE_LEN(bad); i++) strs = PN_PUSH(strs, p5_tostr(P, PN_TUPLE_AT(bad, i)));
+    for (i = 0; !strcmp(type, "CODE") && i < PN_TUPLE_LEN(strs); i++) { /* a method combination nobody took: cperl's message */
+      const char *b = PN_STR_PTR(PN_TUPLE_AT(strs, i));
+      if (!strcmp(b, "before") || !strcmp(b, "after") || !strcmp(b, "around")) {
+        snprintf(msg, sizeof msg, "The :%s attribute is only allowed for named methods in a class or role at %s.\n", b, atb);
+        return p5_die_msg(P, potion_str(P, msg));
+      }
+    }
     l = (size_t)snprintf(msg, sizeof msg, "Invalid %s attribute%s: ", type, PN_TUPLE_LEN(strs) == 1 ? "" : "s");
     for (i = 0; i < PN_TUPLE_LEN(strs) && l < sizeof msg; i++)
       l += (size_t)snprintf(msg + l, sizeof msg - l, "%s%s", i ? " : " : "", PN_STR_PTR(PN_TUPLE_AT(strs, i)));
@@ -1588,6 +1601,196 @@ static PN p5_ctypecheck(Potion *P, PN cl, PN self, PN type, PN args, PN idx, PN 
   return p5_die_msg(P, potion_str(P, msg));
 }
 
+/* ---- multi dispatch: p5multi(DISPATCHER, CANDIDATE, TYPES, MIN, MAX, ISMETHOD) (the parser's p5_multi_reg) ----
+ * p5_multis: "Pkg::name" => tuple of candidates (name, types tuple, min, max (-1: slurpy), ismethod); the dispatcher is a
+ * native closure under the short name, which picks the candidate by the run-time types of the arguments, left to right
+ * without backtracking: the smallest type distance of the first argument, then of the second, .. ; ties: the closer class
+ * of a method, the fewer optional parameters, the first declared. */
+static PN p5_multi_sig;
+static PN p5_multi_stub(Potion *P, PN cl, PN self, PN a0, PN a1, PN a2, PN a3, PN a4, PN a5, PN a6, PN a7, PN a8, PN a9, PN a10, PN a11);
+static int p5_mdisp(PN m) { return PN_IS_PTR(m) && PN_TYPE(m) == PN_TCLOSURE && PN_CLOSURE(potion_fwd(m))->method == (PN_F)p5_multi_stub; }
+static const char *p5_mt_argtype(Potion *P, PN v, char *b, size_t n) {
+  PN cls = p5_class_of(P, v);
+  if (cls != PN_NIL) { snprintf(b, n, "%s", PN_STR_PTR(cls)); return b; }
+  if (v == PN_NIL || v == PN_P5NOARG) return "Undef";
+  if (PN_IS_INT(v) || (PN_IS_PTR(v) && PN_TYPE(v) == PN_TBIGINT)) return "Int";
+  if (PN_IS_DBL(v)) return "Num";
+  if (PN_IS_STR(v)) return "Str";
+  if (*p5_reftype(v)) return p5_reftype(v);
+  return "SCALAR";
+}
+static int p5_mt_dist(Potion *P, const char *t, PN v) {
+  PN cls = p5_class_of(P, v);
+  int isint = PN_IS_INT(v) || (PN_IS_PTR(v) && PN_TYPE(v) == PN_TBIGINT);
+  if (!*t || !strcmp(t, "Any")) return 1000;
+  if (!strcmp(t, "Mu")) return 999;
+  if (!strcmp(t, "Int")) return isint && cls == PN_NIL ? 0 : -1;
+  if (!strcmp(t, "UInt")) return isint && cls == PN_NIL && (!PN_IS_INT(v) || PN_INT(v) >= 0) ? 1 : -1; /* (cperl: Int is closer) */
+  if (!strcmp(t, "Num") || !strcmp(t, "Numeric")) return cls != PN_NIL ? -1 : isint ? 2 : PN_IS_DBL(v) ? 0 : -1;
+  if (!strcmp(t, "Str")) return cls != PN_NIL ? (p5_overload_find(P, v, "\"\"") != PN_NIL ? 1 : -1) : PN_IS_STR(v) ? 0 : -1;
+  if (!strcmp(t, "Scalar")) return cls == PN_NIL && !PN_IS_TUPLE(v) && !PN_IS_TABLE(v) ? 50 : -1;
+  if (cls != PN_NIL) {
+    PN lin[P5_MAXLIN];
+    int n = p5_mro(P, cls, lin), k;
+    for (k = 0; k < n; k++) if (!strcmp(PN_STR_PTR(lin[k]), t)) return k;
+  }
+  if (!strcmp(t, p5_reftype(v))) return 0; /* ARRAY, HASH, CODE */
+  return -1;
+}
+static PN p5_multi_stub(Potion *P, PN cl, PN self, PN a0, PN a1, PN a2, PN a3, PN a4, PN a5, PN a6, PN a7, PN a8, PN a9, PN a10, PN a11) {
+  PN a[12] = { a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11 };
+  PN disp = PN_CLOSURE(potion_fwd(cl))->data[0], args = PN_TUP0(), cands = PN_TUP0(), corder = PN_TUP0(), best = PN_NIL;
+  long n = 0, i, nc, k, j;
+  int ismeth = 0;
+  char dn[192], sn[128], pk[128];
+  snprintf(dn, sizeof dn, "%s", PN_STR_PTR(disp));
+  { const char *e = strrchr(dn, ':'); snprintf(sn, sizeof sn, "%s", e ? e + 1 : dn); snprintf(pk, sizeof pk, "%.*s", e ? (int)(e - 1 - dn) : 4, e ? dn : "main"); }
+  while (n < 12 && a[n] != PN_P5NOARG) n++;
+  if (n == 12 && PN_IS_TUPLE(a[11]) && PN_TUPLE_LEN(a[11]) >= 1 && PN_TUPLE_AT(a[11], 0) == PN_P5REST) {
+    for (i = 0; i < 11; i++) args = PN_PUSH(args, a[i]);
+    for (i = 1; i < (long)PN_TUPLE_LEN(a[11]); i++) args = PN_PUSH(args, PN_TUPLE_AT(a[11], i));
+  } else {
+    if (n == 12 && !P->p5args) { n = 8; while (n > 0 && a[n - 1] == PN_NIL) n--; }
+    for (i = 0; i < n; i++) args = PN_PUSH(args, a[i]);
+  }
+  { PN own = potion_table_at(P, PN_NIL, p5_multis, disp);
+    ismeth = PN_IS_TUPLE(own) && PN_TUPLE_LEN(own) && PN_TUPLE_AT(PN_TUPLE_AT(own, 0), 4) == PN_NUM(1); }
+  if (ismeth) { /* the candidates along the C3 order of the dispatcher's class */
+    PN lin[P5_MAXLIN];
+    int nl = potion_c3_linearize(P, potion_str(P, pk), p5_parents, NULL, lin);
+    if (nl < 0) nl = p5_mro(P, potion_str(P, pk), lin);
+    for (k = 0; k < nl; k++) {
+      char kb[256];
+      PN cs;
+      snprintf(kb, sizeof kb, "%s::%s", PN_STR_PTR(lin[k]), sn);
+      cs = potion_table_at(P, PN_NIL, p5_multis, potion_str(P, kb));
+      if (PN_IS_TUPLE(cs)) for (j = 0; j < (long)PN_TUPLE_LEN(cs); j++) { cands = PN_PUSH(cands, PN_TUPLE_AT(cs, j)); corder = PN_PUSH(corder, PN_NUM(k)); }
+    }
+  } else {
+    PN cs = potion_table_at(P, PN_NIL, p5_multis, disp);
+    if (PN_IS_TUPLE(cs)) for (j = 0; j < (long)PN_TUPLE_LEN(cs); j++) { cands = PN_PUSH(cands, PN_TUPLE_AT(cs, j)); corder = PN_PUSH(corder, PN_NUM(0)); }
+  }
+  nc = (long)PN_TUPLE_LEN(cands);
+  { long off = ismeth ? 1 : 0, na = (long)PN_TUPLE_LEN(args) - off, bi = -1;
+    int dist[64][16], ok[64];
+    for (k = 0; k < nc && k < 64; k++) { /* applicable: the arity, every typed argument */
+      PN c = PN_TUPLE_AT(cands, k), ty = PN_TUPLE_AT(c, 1);
+      long mn = PN_INT(PN_TUPLE_AT(c, 2)), mx = PN_INT(PN_TUPLE_AT(c, 3));
+      ok[k] = na >= mn && (mx < 0 || na <= mx);
+      for (i = 0; ok[k] && i < na && i < 16; i++) {
+        char tb[64];
+        snprintf(tb, sizeof tb, "%s", i < (long)PN_TUPLE_LEN(ty) ? PN_STR_PTR(PN_TUPLE_AT(ty, i)) : "Any");
+        dist[k][i] = p5_mt_dist(P, tb, PN_TUPLE_AT(args, off + i));
+        if (dist[k][i] < 0) ok[k] = 0;
+      }
+    }
+    for (k = 0; k < nc && k < 64; k++) { /* left to right: a smaller distance of an earlier argument decides */
+      int better = 0;
+      if (!ok[k]) continue;
+      if (bi < 0) better = 1;
+      else {
+        for (i = 0; i < na && i < 16 && !better; i++) {
+          if (dist[k][i] < dist[bi][i]) better = 1;
+          else if (dist[k][i] > dist[bi][i]) break;
+        }
+        if (!better && i >= na) { /* equal: the closer class, the fewer optional parameters */
+          long ok_ = PN_INT(PN_TUPLE_AT(corder, k)), ob = PN_INT(PN_TUPLE_AT(corder, bi));
+          long mk = PN_INT(PN_TUPLE_AT(PN_TUPLE_AT(cands, k), 3)), mb = PN_INT(PN_TUPLE_AT(PN_TUPLE_AT(cands, bi), 3));
+          if (ok_ < ob || (ok_ == ob && mk >= 0 && (mb < 0 || mk < mb))) better = 1;
+        }
+      }
+      if (better) bi = k;
+    }
+    if (bi >= 0) best = PN_TUPLE_AT(cands, bi);
+    if (getenv("P2_MULTI_DEBUG")) {
+      fprintf(stderr, "multi %s: %ld args, %ld candidates\n", dn, na, nc);
+      for (k = 0; k < nc && k < 64; k++) { PN c = PN_TUPLE_AT(cands, k); fprintf(stderr, "  %s min %ld max %ld ok %d ntypes %ld\n", PN_STR_PTR(PN_TUPLE_AT(c, 0)),
+        PN_INT(PN_TUPLE_AT(c, 2)), PN_INT(PN_TUPLE_AT(c, 3)), ok[k], (long)PN_TUPLE_LEN(PN_TUPLE_AT(c, 1))); }
+    }
+  }
+  if (best == PN_NIL) {
+    char msg[512], tb[64];
+    long l;
+    l = snprintf(msg, sizeof msg, "No matching multi %s for %s(", ismeth ? "method" : "subroutine", dn);
+    for (i = 0; i < (long)PN_TUPLE_LEN(args) && l < (long)sizeof msg - 80; i++)
+      l += snprintf(msg + l, sizeof msg - l, "%s%s", i ? ", " : "", p5_mt_argtype(P, PN_TUPLE_AT(args, i), tb, sizeof tb));
+    snprintf(msg + l, sizeof msg - l, ")\n");
+    return p5_die_msg(P, potion_str(P, msg));
+  }
+  { PN m = p5_sub_ref(P, cl, self, PN_NIL, PN_TUPLE_AT(best, 0));
+    if (m == PN_NIL) return p5_die_msg(P, PN_STRCAT("Undefined multi candidate ", PN_STR_PTR(PN_TUPLE_AT(best, 0))));
+    return potion_send(m, PN_STR("p5callv"), args); }
+}
+static PN p5_multi(Potion *P, PN cl, PN self, PN disp, PN cand, PN types, PN mn, PN mx, PN ismeth, PN unused) {
+  PN cs, ty = PN_TUP0(), cur, c;
+  const char *t = PN_STR_PTR(types);
+  long i, b = 0, len = PN_STR_LEN(types);
+  char key[192], tb[512];
+  snprintf(key, sizeof key, "%s%s", strstr(PN_STR_PTR(disp), "::") ? "" : "main::", PN_STR_PTR(disp)); /* main's subs: main::name */
+  snprintf(tb, sizeof tb, "%s", t);
+  for (i = 0; i <= len; i++)
+    if (i == len || tb[i] == '\001') { if (i > b) ty = PN_PUSH(ty, potion_str2(P, tb + b, i - b)); b = i + 1; }
+  cs = potion_table_at(P, PN_NIL, p5_multis, potion_str(P, key));
+  cur = potion_table_at(P, PN_NIL, p5_subs, potion_str(P, key));
+  if (cur != PN_NIL && !p5_mdisp(cur) && !PN_IS_TUPLE(cs)) {
+    char eb[300], cn[160];
+    const char *e = strrchr(PN_STR_PTR(cand), ':');
+    snprintf(cn, sizeof cn, "%s", e ? e + 1 : PN_STR_PTR(cand));
+    snprintf(eb, sizeof eb, "Cannot add multi candidate %s to the non-multi subroutine %s\n", cn, key);
+    return p5_die_msg(P, potion_str(P, eb));
+  }
+  if (!PN_IS_TUPLE(cs)) cs = PN_TUP0();
+  for (i = 0; i < (long)PN_TUPLE_LEN(cs); i++)
+    if (!strcmp(PN_STR_PTR(PN_TUPLE_AT(PN_TUPLE_AT(cs, i), 0)), PN_STR_PTR(cand))) {
+      char eb[300], cn[160];
+      const char *e = strrchr(PN_STR_PTR(cand), ':');
+      snprintf(cn, sizeof cn, "%s", e ? e + 1 : PN_STR_PTR(cand));
+      snprintf(eb, sizeof eb, "Duplicate multi candidate %s\n", cn);
+      return p5_die_msg(P, potion_str(P, eb));
+    }
+  c = PN_PUSH(PN_PUSH(PN_PUSH(PN_PUSH(PN_PUSH(PN_TUP0(), cand), ty), mn), mx), ismeth);
+  cs = PN_PUSH(cs, c);
+  potion_table_put(P, PN_NIL, p5_multis, potion_str(P, key), cs);
+  if (cur == PN_NIL || !p5_mdisp(cur)) {
+    PN d;
+    if (p5_multi_sig == PN_NIL) { long k; potion_gc_root(P, &p5_multi_sig); p5_multi_sig = PN_PUSH(PN_TUP0(), PN_NUM('|'));
+      for (k = 0; k < 12; k++) { char nm[8]; snprintf(nm, sizeof nm, "a%ld", k);
+        p5_multi_sig = PN_PUSH(PN_PUSH(PN_PUSH(p5_multi_sig, potion_str(P, nm)), PN_NUM(':')), PN_P5NOARG); } }
+    d = potion_closure_new(P, (PN_F)p5_multi_stub, p5_multi_sig, 1);
+    PN_CLOSURE(potion_fwd(d))->data[0] = potion_str(P, key); PN_TOUCH(d);
+    p5_defsub(P, PN_NIL, PN_NIL, potion_str(P, key), d, PN_NIL);
+  }
+  return PN_NIL;
+}
+/* p5multicompose(CLASS, ROLE): the multi candidates of ROLE are CLASS's too */
+static PN p5_multi_compose(Potion *P, PN cl, PN self, PN cls, PN role) {
+  struct PNTable *t = (struct PNTable *)potion_fwd(p5_multis);
+  PN keys = PN_TUP0();
+  unsigned k;
+  PN_SIZE i, j;
+  char pfx[160];
+  snprintf(pfx, sizeof pfx, "%s::", PN_STR_PTR(role));
+  for (k = kh_begin(t); k != kh_end(t); k++)
+    if (kh_exist(PN, t, k) && PN_IS_STR(kh_key(PN, t, k)) && !strncmp(PN_STR_PTR(kh_key(PN, t, k)), pfx, strlen(pfx)))
+      keys = PN_PUSH(keys, kh_key(PN, t, k));
+  for (i = 0; i < PN_TUPLE_LEN(keys); i++) {
+    PN cs = potion_table_at(P, PN_NIL, p5_multis, PN_TUPLE_AT(keys, i));
+    char dk[192];
+    snprintf(dk, sizeof dk, "%s::%s", PN_STR_PTR(cls), PN_STR_PTR(PN_TUPLE_AT(keys, i)) + strlen(pfx));
+    for (j = 0; PN_IS_TUPLE(cs) && j < PN_TUPLE_LEN(cs); j++) {
+      PN c = PN_TUPLE_AT(cs, j), ty = PN_TUPLE_AT(c, 1), tj;
+      PN_SIZE q;
+      char tb[512];
+      long l = 0;
+      tb[0] = 0;
+      for (q = 0; q < PN_TUPLE_LEN(ty) && l < (long)sizeof tb - 64; q++) l += snprintf(tb + l, sizeof tb - l, "%s%s", q ? "\001" : "", PN_STR_PTR(PN_TUPLE_AT(ty, q)));
+      tj = potion_str(P, tb);
+      p5_multi(P, cl, self, potion_str(P, dk), PN_TUPLE_AT(c, 0), tj, PN_TUPLE_AT(c, 2), PN_TUPLE_AT(c, 3), PN_TUPLE_AT(c, 4), PN_NIL);
+    }
+  }
+  return PN_NIL;
+}
+
 void p5_oo_init(Potion *P) {
   p5_ovl = potion_table_empty(P); potion_gc_root(P, &p5_ovl);
   potion_method(P->lobby, "p5overload", p5_overload, "pkg=o,list=o");
@@ -1623,6 +1826,9 @@ void p5_oo_init(Potion *P) {
   p5_combs = potion_table_empty(P); potion_gc_root(P, &p5_combs);
   p5_combstk = PN_TUP0(); potion_gc_root(P, &p5_combstk);
   potion_method(P->lobby, "p5comb", p5_comb, "name=o");
+  p5_multis = potion_table_empty(P); potion_gc_root(P, &p5_multis);
+  potion_method(P->lobby, "p5multi", p5_multi, "disp=o,cand=o,types=o,mn=o,mx=o,ismeth=o,x=o");
+  potion_method(P->lobby, "p5multicompose", p5_multi_compose, "cls=o,role=o");
   p5_globsubs = potion_table_empty(P); potion_gc_root(P, &p5_globsubs);
   p5_isa = potion_table_empty(P);     potion_gc_root(P, &p5_isa);
   p5_pkgs = potion_table_empty(P);    potion_gc_root(P, &p5_pkgs);

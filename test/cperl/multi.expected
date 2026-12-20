@@ -1,0 +1,18 @@
+Int Str Num AnyAny
+Int Str Num
+proto Int
+Int Str
+Num
+Int Int
+one two slurpy
+ok
+ok
+ok
+ok
+MA::m(Int) MA::m(Str) MB::m(Int) MB::m(Num) MA::m(Str) MB::m(Int)
+ok
+t(MB) t(MA) t(Mu)
+MR::r(Int) MR::r(Str) MD::r(Num)
+Str:stringy
+IS NI
+goto-Int goto-Str

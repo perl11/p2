@@ -543,7 +543,15 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   (`p5comb` marks the name; `p5_comb_run` in lib/p5/p5oo.c computes the effective method over the C3 order: arounds, befores,
   the first primary, afters reversed; a frame on `p5_combstk` lets next::method/next::can of an around continue, the parser
   sets `p5_cursub` to `m:around` (`p5_cursub_comb`)). Open there: wantarray of the parts, `can` returning the effective
-  method, goto &m. Open: multi dispatch (multi method is a plain method), :native/repr
+  method, goto &m. Other method attributes (:lvalue, handler attributes) go through p5attrcode after the class; a
+  :before/:after/:around a MODIFY_CODE_ATTRIBUTES handler does not take is the cperl error (not before the handler ran).
+  Multi dispatch (`p5_multi_def`/`p5_multi_reg` in syn/syntax-p5.y, `p5_multi`/`p5_multi_stub` in lib/p5/p5oo.c): the candidate is
+  the sub `name(Int, Str)`, p5multi registers it with the parameter type names (`p5_sigtype_note` records them, p5_sig_class keeps
+  only a class) and makes `name` a native dispatcher: left to right the smallest type distance (Int 0, UInt 1 for an Int, Num 2,
+  Str for strings and "" overloaded objects, class distance in the argument's MRO, Mu/untyped last), ties: the closer class,
+  fewer optionals. Method candidates merge along the C3 order of the dispatcher's class, role candidates by p5multicompose.
+  Open: `mf(@a)` / `f(g())` (spread calls through p5callv reach the native dispatcher without arguments), undef &proto, tied
+  args, multi.t's Deparse/threads. Open: :native/repr
   classes, typed lexicals, native/shaped arrays (cperl t/op/{method-combinations,multi,native*,classnative,aelem_u}.t).
 - **perl 5.38+ `class` feature (`use v5.42; use feature 'class'`) is p2's object syntax**:
   `class NAME [VERSION] [:isa(PARENT)] {..}` / `class NAME;`, `field $x|@a|%h [:param[(name)]]

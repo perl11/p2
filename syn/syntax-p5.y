@@ -2942,16 +2942,27 @@ static int p5_word_set(const char *set, const char *key, int kl) { /* KEY is one
 }
 /* the class of a typed signature parameter: a class name, or perltypes' native words int, uint, num, str and bool
  * for the core classes Int, Num, Str, Bool (sub f(int $a) gave "Invalid signature type") */
+/* the type names of the parameters of a signature (p5_sig_class keeps only a class): multi dispatch */
+static PN p5_sigtype_last, p5_sigtypes, p5_sigtype_tab;
+static void p5_sigtypes_begin(Potion *P) {
+  if (!p5_sigtype_tab) { p5_sigtype_tab = potion_table_empty(P); potion_gc_root(P, &p5_sigtype_tab); potion_gc_root(P, &p5_sigtypes);
+                         potion_gc_root(P, &p5_sigtype_last); }
+  p5_sigtypes = PN_TUP0();
+}
+static void p5_sigtype_note(Potion *P, int typed) {
+  if (p5_sigtypes) p5_sigtypes = PN_PUSH(p5_sigtypes, typed && PN_IS_STR(p5_sigtype_last) ? p5_sigtype_last : PN_STR(""));
+}
+static void p5_sigtypes_end(Potion *P, PN sig) { if (p5_sigtypes) potion_table_put(P, PN_NIL, p5_sigtype_tab, sig, p5_sigtypes); }
+static PN p5_sig_types(Potion *P, PN sig) { return p5_sigtype_tab ? potion_table_at(P, PN_NIL, p5_sigtype_tab, sig) : PN_NIL; }
 static int p5_ccls_known(const char *n);
 static PN p5_sig_class(Potion *P, PN name) {
   static const char *const nat[][2] = { {"int","Int"}, {"uint","Int"}, {"num","Num"}, {"str","Str"}, {"bool","Bool"} };
   PN c = potion_class_find(P, name);
   size_t i;
   if (c != PN_NIL || !PN_IS_STR(name)) return c;
-  if (p5_ccls_known(PN_STR_PTR(name)) || !strcmp(PN_STR_PTR(name), "UInt") || !strcmp(PN_STR_PTR(name), "Numeric")
-      || !strcmp(PN_STR_PTR(name), "Any") || !strcmp(PN_STR_PTR(name), "Scalar"))
-    return potion_class_find(P, PN_STR("Num")) != PN_NIL ? potion_class_find(P, PN_STR("Num")) : potion_class_find(P, PN_STR("Int")); /* a class
-                                                     of perlclass or a coretype: (the VM checks no parameter types) */
+  if (p5_ccls_known(PN_STR_PTR(name)) || isupper((unsigned char)PN_STR_PTR(name)[0])) /* a class (also one declared later), Mu, UInt, Any .. */
+    return potion_class_find(P, PN_STR("Num")) != PN_NIL ? potion_class_find(P, PN_STR("Num")) : potion_class_find(P, PN_STR("Int"));
+    /* (the VM checks no parameter types; multi dispatch uses the names, p5_sigtype_note) */
   for (i = 0; i < sizeof nat / sizeof nat[0]; i++)
     if (!strcmp(PN_STR_PTR(name), nat[i][0])) return potion_class_find(P, PN_STR(nat[i][1]));
   return PN_NIL;
@@ -3323,8 +3334,9 @@ static int p5_is_builtin_func(const char *n) {
   return 0;
 }
 static int p5_cmeth_qualified(const char *qn, char *out, size_t on);
+static int p5_coderef_name; /* \&Class::method is the method, no call of it */
 static PN p5_qualify_call(Potion *P, PN m) {
-  if (PN_S(m, 1) == PN_NIL && PN_IS_STR(PN_S(m, 0)) && strstr(PN_STR_PTR(PN_S(m, 0)), "::")) { /* Class::method(..) of a cperl class */
+  if (!p5_coderef_name && PN_S(m, 1) == PN_NIL && PN_IS_STR(PN_S(m, 0)) && strstr(PN_STR_PTR(PN_S(m, 0)), "::")) { /* Class::method(..) of a cperl class */
     char inv[160];
     if (p5_cmeth_qualified(PN_STR_PTR(PN_S(m, 0)), inv, sizeof inv)) { PN nn = potion_str(P, inv); PN_SRC(m)->a[0] = PN_SRC(nn); PN_TOUCH(m); return m; }
   }
@@ -6510,7 +6522,10 @@ static void p5_prescan_use_xs(Potion *P, const char *mod) {
  * assigns a local of that sub), an XSUB or a sub that is a lobby global (a bare message send would call it)
  * are found by name too */
 static PN p5_code_ref(Potion *P, long lineno, PN line, PN name) {
-  PN m = p5_qualify_call(P, potion_source(P, AST_MSG, name, PN_NIL, PN_NIL, lineno, line));
+  PN m;
+  p5_coderef_name = 1;
+  m = p5_qualify_call(P, potion_source(P, AST_MSG, name, PN_NIL, PN_NIL, lineno, line));
+  p5_coderef_name = 0;
   p5_autoload_call(P, m); /* \&f of a name no sub has, with a sub AUTOLOAD: a reference to the stub */
   return potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5subref"),
            potion_source(P, AST_LIST, PN_PUSH(PN_TUP(p5_str_value(P, potion_str(P, p5_pkg[0] ? p5_pkg : "main"))), p5_str_value(P, PN_S(m, 0))),
@@ -10901,10 +10916,70 @@ static void p5_cclass_begin(Potion *P, PN name, int role) {
 static PN p5_cfield_item(Potion *P, PN var, PN type, PN def) {
   return PN_PUSH(PN_PUSH(PN_PUSH(PN_PUSH(PN_TUP(PN_NUM(1)), var), type), def == PN_NIL ? PN_NIL : PN_TUPLE_AT(def, 1)), PN_NIL);
 }
+
+/* ---- multi dispatch (perlclass MULTI): `multi [sub] NAME (SIG) BODY`, `multi method NAME (SIG) BODY` ----
+ * A candidate is the sub "NAME(Int, Str)"; p5multi (lib/p5/p5oo.c) registers it with its parameter types and arity, and makes
+ * NAME the dispatcher (a native), which picks the candidate by the run-time types of the arguments, left to right. */
+static PN p5_multi_reg(Potion *P, long lineno, PN line, PN disp, PN cand, PN sig, int skipself, int ismeth) {
+  PN types = p5_sig_types(P, sig), e = sig != PN_NIL ? PN_S(sig, 0) : PN_NIL;
+  char tb[512];
+  long i, n = 0, mn = 0, mx = 0, k = 0, t = 0;
+  int slurpy = 0;
+  tb[0] = 0;
+  if (PN_IS_TUPLE(e)) n = (long)PN_TUPLE_LEN(e);
+  for (i = 0; i < n; i++) {
+    PN x = PN_TUPLE_AT(e, i);
+    if (!PN_IS_STR(x)) continue;
+    if (skipself && t == 0 && !strcmp(PN_STR_PTR(x), "$self")) { t++; continue; }
+    if (PN_STR_PTR(x)[0] == '@' || PN_STR_PTR(x)[0] == '%') { slurpy = 1; t++; continue; }
+    if (i + 1 < n && PN_TUPLE_AT(e, i + 1) == PN_NUM(':')) mx++; else { mn++; mx++; }
+    k += snprintf(tb + k, sizeof tb - k, "%s%s", k ? "\001" : "",
+                  PN_IS_TUPLE(types) && t < (long)PN_TUPLE_LEN(types) && PN_STR_LEN(PN_TUPLE_AT(types, t)) ? PN_STR_PTR(PN_TUPLE_AT(types, t)) : "Any");
+    t++;
+    if (k >= (long)sizeof tb) break;
+  }
+  return CS1(EXPR, PN_TUP(CS2(MSG, PN_STR("p5multi"), CS1(LIST, PN_PUSH(PN_PUSH(PN_PUSH(PN_PUSH(PN_PUSH(PN_PUSH(PN_TUP(
+           CS1(VALUE, disp)), CS1(VALUE, cand)), CS1(VALUE, potion_str(P, tb))), CS1(VALUE, PN_NUM(mn))),
+           CS1(VALUE, PN_NUM(slurpy ? -1 : mx))), CS1(VALUE, PN_NUM(ismeth))), CS1(VALUE, potion_str(P, "")))))));
+}
+/* the long name NAME(T1, T2) of a candidate */
+static PN p5_multi_longname(Potion *P, PN name, PN sig, int skipself) {
+  PN types = p5_sig_types(P, sig), e = sig != PN_NIL ? PN_S(sig, 0) : PN_NIL;
+  char b[256];
+  long i, k, t = 0;
+  k = snprintf(b, sizeof b, "%s(", PN_STR_PTR(name));
+  for (i = 0; PN_IS_TUPLE(e) && i < (long)PN_TUPLE_LEN(e) && k < (long)sizeof b - 8; i++) {
+    PN x = PN_TUPLE_AT(e, i);
+    if (!PN_IS_STR(x)) continue;
+    if (skipself && t == 0 && !strcmp(PN_STR_PTR(x), "$self")) { t++; continue; }
+    k += snprintf(b + k, sizeof b - k, "%s%s", b[k - 1] == '(' ? "" : ", ",
+                  PN_IS_TUPLE(types) && t < (long)PN_TUPLE_LEN(types) && PN_STR_LEN(PN_TUPLE_AT(types, t)) ? PN_STR_PTR(PN_TUPLE_AT(types, t))
+                  : PN_STR_PTR(x)[0] == '@' ? "@" : PN_STR_PTR(x)[0] == '%' ? "%" : "Any");
+    t++;
+  }
+  if (k < (long)sizeof b - 1) { b[k++] = ')'; b[k] = 0; }
+  return potion_str(P, b);
+}
+static void p5_attr_queue(Potion *P, PN st);
+/* multi [sub] NAME (SIG) BODY: the candidate sub and its registration */
+static PN p5_multi_def(Potion *P, long lineno, PN line, PN name, PN sig, PN body) {
+  PN ln = p5_multi_longname(P, name, sig, 0), qn = p5_qname(P, name), qc = p5_qname(P, ln), def;
+  p5_note_subc(PN_STR_PTR(qn), PN_STR_LEN(qn));
+  if (!p5_pkg[0]) p5_note_subc(PN_STR_PTR(name), PN_STR_LEN(name));
+  def = p5_subnest_out(P, lineno, line, p5_sub_def(P, lineno, line, ln, p5_cf_proto(P, lineno, line,
+          p5_sig_proto(P, lineno, line, sig, p5_cursub_named(P, lineno, line, body)))), 1);
+  p5_attr_queue(P, p5_multi_reg(P, lineno, line, PN_STR_LEN(qn) > 6 && !strncmp(PN_STR_PTR(qn), "main::", 6) ? qn : qn, qc, sig, 0, 0));
+  return def;
+}
 /* method NAME [(SIG)] [:ATTRS] BODY: the sub NAME of the class package; (2, name, stmt, body) */
-static PN p5_cmethod_item(Potion *P, long lineno, PN line, PN name, PN sig, PN attrs, PN body) {
-  PN stmts, nb, proto, def;
+static PN p5_cmethod_item(Potion *P, long lineno, PN line, PN name, PN sig, PN attrs, PN body, int multi) {
+  PN stmts, nb, proto, def, mreg = PN_NIL;
   long i;
+  if (multi && sig != PN_NIL) { /* multi method m (SIG): the candidate m(T..), registered after the class (p5_attr_queue) */
+    PN ln = p5_multi_longname(P, name, sig, 1), qd = p5_qname(P, name);
+    mreg = p5_multi_reg(P, lineno, line, qd, p5_qname(P, ln), sig, 1, 1);
+    name = ln;
+  }
   if (PN_IS_STR(attrs)) { /* method m :before / :after / :around: the combination __before_m (p5combs, lib/p5/p5oo.c) */
     static const char *const kinds[] = { "before", "after", "around", NULL };
     char ab[256], nb2[128];
@@ -10936,11 +11011,28 @@ static PN p5_cmethod_item(Potion *P, long lineno, PN line, PN name, PN sig, PN a
     PN_SRC(body)->a[0] = PN_SRC(nb); PN_TOUCH(body);
     sig = PN_NIL;
   }
-  (void)attrs;
   body = p5_cursub_named(P, lineno, line, body);
   proto = sig != PN_NIL ? p5_sig_proto(P, lineno, line, sig, body) : p5_sub_proto(P, lineno, line, body);
   def = p5_subnest_out(P, lineno, line, p5_sub_def(P, lineno, line, name, p5_cf_proto(P, lineno, line, proto)), 1);
-  return PN_PUSH(PN_PUSH(PN_PUSH(PN_TUP(PN_NUM(2)), name), def), body);
+  if (PN_IS_STR(attrs)) { /* the other attributes (:lvalue, :method, a MODIFY_CODE_ATTRIBUTES handler's ..): applied as for a sub */
+    char ab[512], out[512];
+    long b = 0, i2, o = 0, len;
+    snprintf(ab, sizeof ab, "%s", PN_STR_PTR(attrs));
+    len = (long)strlen(ab);
+    for (i2 = 0; i2 <= len; i2++)
+      if (i2 == len || ab[i2] == '\001') {
+        ab[i2] = 0;
+        if (i2 > b && strcmp(ab + b, "before") && strcmp(ab + b, "after") && strcmp(ab + b, "around") && o < (long)sizeof out - 2)
+          o += snprintf(out + o, sizeof out - o, "%s%s", o ? "\001" : "", ab + b);
+        b = i2 + 1;
+      }
+    if (o) {
+      PN st = p5_attr_call(P, lineno, line, "p5attrcode", CS1(VALUE, p5_qname(P, name)), potion_str(P, out), NULL);
+      mreg = mreg == PN_NIL ? PN_TUP(st) : PN_PUSH(PN_TUP(mreg), st);
+    }
+  }
+  /* the registrations go after the class (p5_cclass_end): queued, the statements of the next method body would take them */
+  return PN_PUSH(PN_PUSH(PN_PUSH(PN_PUSH(PN_TUP(PN_NUM(2)), name), def), body), mreg);
 }
 static void p5_cdefault_set(p5_cclass_t *c, const char *v, const char *def) {
   if (c->dn < 32) { snprintf(c->dv[c->dn], 48, "%s", v); c->def[c->dn] = strdup(def); c->dn++; }
@@ -11097,7 +11189,9 @@ static PN p5_cclass_end(Potion *P, long lineno, PN line, PN name, PN heads, PN i
   }
   for (j = 0; j < c->nr; j++) { /* the methods of the roles that the class does not define itself */
     p5_cclass_t *r = p5_ccls_find(c->roles[j]);
-    int m;
+    int m, hasmulti = 0;
+    for (m = 0; r && m < r->nm; m++) if (strchr(r->meth[m], '(')) hasmulti = 1;
+    if (hasmulti) P5CT("p5multicompose('%s', '%s');", c->name, r->name); /* the role's multi candidates are the class's too */
     for (m = 0; r && m < r->nm; m++)
       if (!p5_ccls_hasmeth(c, r->meth[m])) { P5CT("*{'%s::%s'} = \\&{'%s::%s'};", c->name, r->meth[m], r->name, r->meth[m]); if (c->nm < 64) strcpy(c->meth[c->nm++], r->meth[m]); }
   }
@@ -11124,7 +11218,7 @@ static PN p5_cclass_end(Potion *P, long lineno, PN line, PN name, PN heads, PN i
   }
   for (j = 0; j < c->nm; j++) /* the method names with combinations (m:before, m:after, m:around) */
     if (strchr(c->meth[j], ':')) P5CT("p5comb('%.*s');", (int)(strchr(c->meth[j], ':') - c->meth[j]), c->meth[j]);
-  for (j = 0; !c->role && j < c->nm; j++) if (!strchr(c->meth[j], ':'))
+  for (j = 0; !c->role && j < c->nm; j++) if (!strchr(c->meth[j], ':') && !strchr(c->meth[j], '('))
     P5CT("sub __invalid_%s { die \"Invalid subroutine call of method %s::%s\\n\" }", c->meth[j], c->name, c->meth[j]);
   for (i = 0; i < nit; i++) { /* the plain subs of a class are no methods: p5csub notes them for p5meth */
     PN it = PN_TUPLE_AT(items, i), st = PN_TUPLE_AT(it, 0) == PN_NUM(4) ? PN_TUPLE_AT(it, 1) : PN_NIL, nm = PN_NIL;
@@ -11152,6 +11246,12 @@ static PN p5_cclass_end(Potion *P, long lineno, PN line, PN name, PN heads, PN i
     else continue;
     if (PN_IS_TUPLE(st)) { long q; for (q = 0; q < (long)PN_TUPLE_LEN(st); q++) stmts = PN_PUSH(stmts, PN_TUPLE_AT(st, q)); }
     else if (st != PN_NIL) stmts = PN_PUSH(stmts, st);
+  }
+  for (i = 0; i < nit; i++) { /* the multi candidates, after the subs are defined */
+    PN it = PN_TUPLE_AT(items, i);
+    PN r4 = PN_TUPLE_AT(it, 0) == PN_NUM(2) && PN_TUPLE_LEN(it) > 4 ? PN_TUPLE_AT(it, 4) : PN_NIL;
+    if (PN_IS_TUPLE(r4)) { long q; for (q = 0; q < (long)PN_TUPLE_LEN(r4); q++) stmts = PN_PUSH(stmts, PN_TUPLE_AT(r4, q)); }
+    else if (r4 != PN_NIL) stmts = PN_PUSH(stmts, r4);
   }
   (void)own0;
   snprintf(p5_pkg, sizeof p5_pkg, "%s", p5_ccls_prevpkg);
@@ -11252,6 +11352,8 @@ stmt = dataend
     | macrodecl
     | cclassdecl
     | classdecl
+    | MULTI ("sub" !utfw -)? n:qid { p5_set_cursub(n); p5_subnest_in(); } - l:p5-siglist b:lbblock   # multi [sub] NAME (SIG) BODY
+        { $$ = p5_multi_def(P, G->lineno, P->line, n, l, b) }
     # use sql { STMTS }: run the SQL statements here (sqlite3; parameters :x / $x are the variables)
     | USE "sql" !utfw - b:syntax-block --
         { $$ = PN_AST2(MSG, PN_STR("__sqlrun"), PN_AST(VALUE, b)) }
@@ -11565,7 +11667,7 @@ FOR     = "for" !utfw -
 FOREACH = "foreach" !utfw -
 RETURN  = "return" !utfw -
 
-p5-siglist = list-start args2* list-end { $$ = PN_AST(LIST, P->source); P->source = PN_NIL }
+p5-siglist = list-start { p5_sigtypes_begin(P); } args2* list-end { $$ = PN_AST(LIST, P->source); P->source = PN_NIL; p5_sigtypes_end(P, $$); }
 #TODO: store name globally
 # sub f ($$;@) {...}: a prototype is only sigils, so it is parsed and ignored
 p5proto = '(' < [$@%&*;\\ \t_+\[\]]* > ')' - { $$ = PN_STRN(yytext, yyleng) }   # the prototype text: prototype(\&f)
@@ -11719,10 +11821,12 @@ cclassitems = i1:cclassitem { $$ = i1 = PN_TUP(i1) } ( -- i2:cclassitem { $$ = i
             | -- { $$ = PN_NIL }
 cclassitem = HAS t:cfieldtype - v:cfieldvar - d:cfielddef sep? { $$ = p5_cfield_item(P, v, t, d) }
            | HAS v:cfieldvar - d:cfielddef sep?                 { $$ = p5_cfield_item(P, v, PN_NIL, d) }
-           | MULTI? METHOD n:id { p5_set_cursub(n); p5_subnest_in(); } - l:p5-siglist a:subattrs { p5_cursub_comb(a); } b:lbblock
-               { $$ = p5_cmethod_item(P, G->lineno, P->line, n, l, a, b) }
+           | MULTI METHOD n:id { p5_set_cursub(n); p5_subnest_in(); } - l:p5-siglist a:subattrs { p5_cursub_comb(a); } b:lbblock
+               { $$ = p5_cmethod_item(P, G->lineno, P->line, n, l, a, b, 1) }
+           | METHOD n:id { p5_set_cursub(n); p5_subnest_in(); } - l:p5-siglist a:subattrs { p5_cursub_comb(a); } b:lbblock
+               { $$ = p5_cmethod_item(P, G->lineno, P->line, n, l, a, b, 0) }
            | MULTI? METHOD n:id { p5_set_cursub(n); p5_subnest_in(); } - a:subattrs { p5_cursub_comb(a); } b:lbblock
-               { $$ = p5_cmethod_item(P, G->lineno, P->line, n, PN_NIL, a, b) }
+               { $$ = p5_cmethod_item(P, G->lineno, P->line, n, PN_NIL, a, b, 0) }
            | s:stmt { $$ = PN_PUSH(PN_TUP(PN_NUM(4)), s) }
 cfieldtype = !'$' !'@' !'%' < IDFIRST utfw* ('::' IDFIRST utfw*)* > !utfw { $$ = PN_STRN(yytext, yyleng) }
 cfieldvar = < [$@%] IDFIRST utfw* > { $$ = PN_STRN(yytext, yyleng) }
@@ -14264,13 +14368,14 @@ arg2-set = arg2 (comma - arg2)*
 arg2-sigil = < [$@%] >          { $$ = PN_STRN(yytext, yyleng) }
 arg2-name = s:arg2-sigil i:id - { p5_decl_note(s, i); $$ = potion_str_add(P, 0, s, i) }
 # types are classes
-arg2-type = !'$' i:id space+  { $$ = p5_sig_class(P, i); if (!$$) yyerror(G,"Invalid signature type") }
-arg2 = !arg2-sigil t:arg2-type m:arg-modifier n:arg2-name { SRC_TPL3(n,t,m) }
-     | !arg2-sigil t:arg2-type n:arg2-name 		{ SRC_TPL2(n,t) }
-     | m:arg-modifier n:arg2-name 		 	{ SRC_TPL3(n,PN_ZERO,m) }
-     | n:arg2-name '?' -				{ SRC_TPL3(n,PN_NUM(':'), PN_NIL) }
-     | n:arg2-name - assign d:value			{ SRC_TPL3(n,PN_NUM(':'), PN_S(d,0)) }
-     | n:arg2-name					{ SRC_TPL1(n) }
+arg2-type = !'$' i:id space+  { p5_sigtype_last = i; $$ = p5_sig_class(P, i); if (!$$) yyerror(G,"Invalid signature type") }
+arg2 = !arg2-sigil t:arg2-type m:arg-modifier n:arg2-name { SRC_TPL3(n,t,m); p5_sigtype_note(P, 1) }
+     | !arg2-sigil t:arg2-type n:arg2-name '?' -	{ SRC_TPL3(n,PN_NUM(':'), PN_NIL); p5_sigtype_note(P, 1) }   # Int $y?: optional
+     | !arg2-sigil t:arg2-type n:arg2-name 		{ SRC_TPL2(n,t); p5_sigtype_note(P, 1) }
+     | m:arg-modifier n:arg2-name 		 	{ SRC_TPL3(n,PN_ZERO,m); p5_sigtype_note(P, 0) }
+     | n:arg2-name '?' -				{ SRC_TPL3(n,PN_NUM(':'), PN_NIL); p5_sigtype_note(P, 0) }
+     | n:arg2-name - assign d:value			{ SRC_TPL3(n,PN_NUM(':'), PN_S(d,0)); p5_sigtype_note(P, 0) }
+     | n:arg2-name					{ SRC_TPL1(n); p5_sigtype_note(P, 0) }
 
 
 %%
