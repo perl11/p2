@@ -1,7 +1,9 @@
 #!/usr/bin/env perl
 # Pass rates of the spec test corpora test/roast5 (perl 5) and test/roast6 (Raku), as in README.md.
 #
-# usage: perl test/roast-rates.pl [-j N] [-t SECS] [-p BIN] [5] [6]
+# usage: perl test/roast-rates.pl [-j N] [-t SECS] [-p BIN] [-o FILE] [5] [6]
+#
+# -o FILE: the scores of each file ("rc plan ok notok full file", sorted), to diff two runs for regressions.
 #
 # Runs every .t file once (roast5 from inside test/roast5 with the test.pl links of
 # test/roast5.sh, roast6 with -6) and prints a markdown table per corpus: files that exit 0,
@@ -16,7 +18,7 @@ use Getopt::Std;
 use POSIX ();
 
 my %o;
-getopts('j:t:p:', \%o) or die "usage: $0 [-j N] [-t SECS] [-p BIN] [5] [6]\n";
+getopts('j:t:p:o:', \%o) or die "usage: $0 [-j N] [-t SECS] [-p BIN] [-o FILE] [5] [6]\n";
 my $jobs = $o{j} || 8;
 my $secs = $o{t} || 30;
 my $root = getcwd;
@@ -91,7 +93,7 @@ for my $corpus (@corpora) {
     my $pid = fork // die "fork: $!\n";
     if (!$pid) {
       close $r;
-      for (my $i = $w; $i < @files; $i += $jobs) { print $wr score($corpus, $files[$i]), "\n" }
+      for (my $i = $w; $i < @files; $i += $jobs) { print $wr score($corpus, $files[$i]), " $files[$i]\n" }
       close $wr;
       POSIX::_exit(0); # not exit: END would remove the links of the parent
     }
@@ -99,8 +101,10 @@ for my $corpus (@corpora) {
     push @pipes, $r;
   }
   my ($n, $ex0, $full, $plan, $ok) = (scalar @files, 0, 0, 0, 0);
+  my @lines;
   for my $r (@pipes) {
     while (<$r>) {
+      push @lines, $_;
       my ($rc, $p, $k, undef, $f) = split;
       $ex0++ if $rc == 0;
       $full += $f;
@@ -110,6 +114,11 @@ for my $corpus (@corpora) {
     close $r;
   }
   1 while wait != -1;
+  if ($o{o}) {
+    open my $out, '>', $o{o} . (@corpora > 1 ? ".$corpus" : '') or die "$o{o}: $!\n";
+    print $out sort { (split ' ', $a)[5] cmp (split ' ', $b)[5] } @lines;
+    close $out;
+  }
   my $name = $corpus == 5 ? 'roast5 (perl 5)' : 'roast6 (Raku)';
   printf "| %s | %d | %d (%s) | %d (%s) | %d / %d (%s) |\n",
     $name, $n, $ex0, pct($ex0, $n), $full, pct($full, $n), $ok, $plan, pct($ok, $plan);
