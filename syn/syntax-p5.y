@@ -11976,7 +11976,7 @@ rangeset = a:sets ( - d:dots - b:eqs
           { a = p5_range_note(P, PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5range"), PN_AST(LIST, PN_PUSH(PN_TUP(a), b))))), d) } )? { $$ = a }
 
 listexprs = e1:listitem      { $$ = e1 = PN_IS_TUPLE(e1) ? e1 : PN_TUP(e1) }
-        ( - (comma|fatcomma) ( - (comma|fatcomma) )* - e2:listitem   { $$ = e1 = PN_PUSH(e1, e2) } )*   # (1,,2), ('a', => 'b')
+        ( - (comma|fatcomma) ( - (comma|fatcomma) )* - !((IF | UNLESS | WHILE | UNTIL | FOR | FOREACH) !"=>") e2:listitem   { $$ = e1 = PN_PUSH(e1, e2) } )*   # (1,,2), ('a', => 'b'); f 1, if C: a statement modifier
         ( - comma - )*   # trailing commas (and the space after them: `ok f(), "x", || diag`; unicore/UCD.pl ends a list with `,\n,`)
 # listexprs + named args: $x=1 (i.e. assignment)
 callexprs = e1:callitem      { $$ = e1 = PN_IS_TUPLE(e1) ? e1 : PN_TUP(e1) }
