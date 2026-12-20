@@ -2061,6 +2061,10 @@ static void p5_set_pkg(PN name) {
 /* `state $n = 0;`: a variable that lives as long as the program: the global $__st_N_n, which the name $n
  * is mapped to until the end of the enclosing block (p5_vn consults the map) */
 static void p5_viv_add(const char *name);
+/* the lexicals declared inside the BEGIN block being parsed: no main globals (p5_bg_globname) */
+static char p5_bg_my[64][64];
+static int p5_bg_myn, p5_begin_depth;
+static void p5_bg_mynote(const char *nm) { if (p5_begin_depth > 0 && p5_bg_myn < 64 && strlen(nm) < 64) strcpy(p5_bg_my[p5_bg_myn++], nm); }
 static char p5_state_keys[32][48], p5_state_globals[32][64];
 static int p5_state_n, p5_state_marks[16], p5_state_ctr;
 /* %^H and $^H are scoped by the enclosing block / file at parse (action) time, see p5hhpush in lib/p5/p5number.c */
@@ -3042,6 +3046,7 @@ static PN p5_vn(Potion *P, const char *sigil, PN name) {
         snprintf(p5_lex_alias[k], sizeof p5_lex_alias[0], "%s\002%d", p5_lex_names[k], ++p5_lex_aliasn);
       p5_lex_pend[k] = in_my != 3; /* for my $x: visible in the body at once */
       p5_lex_depth[p5_lex_n++] = dep;
+      p5_bg_mynote(p5_lex_names[k]);
     } else k = li;
     if (in_my != 3 && p5_declp_n < 16) snprintf(p5_declp[p5_declp_n++], sizeof p5_declp[0], "%s", p5_lex_name(k));
     if (p5_lex_alias[k][0]) { if (p5_subnest > 0) p5_sublex_add("", p5_lex_alias[k]); return potion_str(P, p5_lex_alias[k]); } /* the declared variable itself */
@@ -3767,6 +3772,7 @@ static int p5_valparse; /* the parse of an eval STRING or a run-time do FILE: it
 static int p5_caller_used; /* the source mentions caller: statements record (pkg, file, line, frame), subs push a frame */
 static int p5_want_used;
 static PN p5_want_call(Potion *P, long lineno, PN line, int ctx);
+static PN p5_bg_globs; /* (p5_begin_run) */
 static PN p5_viv_prologue(Potion *P, PN stmts) {
   PN pre = PN_TUP0(), mv_refs = PN_TUP0();
   int mainvars = p5_eval_used && p5_mainparse && p5_mainvars_n > 0 && p5_parse_depth == 1 && !p5_repl && p5_viv_depth == 1;
@@ -3785,6 +3791,16 @@ static PN p5_viv_prologue(Potion *P, PN stmts) {
     pre = PN_PUSH(pre, potion_source(P, AST_ASSIGN, lhs, init, PN_NIL, 1, P->line));
   }
   p5_viv_n = base;
+  if (p5_bg_globs != PN_NIL && PN_TUPLE_LEN(p5_bg_globs)) { /* BEGIN { $::n = 4 }: the value from the start */
+    PN_SIZE g;
+    PN rest = PN_TUP0();
+    for (g = 0; g < PN_TUPLE_LEN(p5_bg_globs); g++) {
+      PN e = PN_TUPLE_AT(p5_bg_globs, g), nm = PN_TUPLE_AT(e, 0);
+      if (PN_TUPLE_AT(e, 2) != PN_NUM(p5_parse_depth)) { rest = PN_PUSH(rest, e); continue; } /* of an enclosing parse */
+      pre = PN_PUSH(pre, potion_source(P, AST_ASSIGN, potion_source(P, AST_MSG, nm, PN_NIL, PN_NIL, 1, P->line), PN_TUPLE_AT(e, 1), PN_NIL, 1, P->line));
+    }
+    p5_bg_globs = rest;
+  }
   if (mainvars) { /* p5evglobals("$x @a ..", (\$x, @a, ..)): eval STRING binds them (lib/p5/p5eval.c) */
     char *names = malloc((size_t)p5_mainvars_n * 65 + 1);
     size_t nl = 0;
@@ -5157,8 +5173,9 @@ static PN p5_require(Potion *P, long lineno, PN line, const char *name, long len
  * definitions would be lost in the throwaway eval scope): it stays in the
  * program and runs in order. begin-mark / the BEGIN action bracket the block
  * and compare the number of requires seen (the thunks run in source order). */
-static int p5_begin_marks[16], p5_begin_depth;
+static int p5_begin_marks[16];
 static void p5_begin_start(void) {
+  if (p5_begin_depth == 0) p5_bg_myn = 0;
   if (p5_begin_depth < 16) p5_begin_marks[p5_begin_depth] = p5_require_seen;
   p5_begin_depth++;
 }
@@ -5171,7 +5188,30 @@ static int p5_begin_end(void) {
  * visible lexicals it mentions become the globals $REPL::__bg_x (core/compile.c stores $REPL:: names with OP_GLOBAL)
  * and the BEGIN's place in the program gets `$x = p5begcopy($x, $REPL::__bg_x)` for each: the BEGIN value, unless
  * the variable has a value already (perl: a `my $x = 5` before the block runs later, at run time, and wins). */
-struct p5_bgst { int n; char names[64][64]; };
+struct p5_bgst { int n; char names[64][64]; char glob[64]; int na; char assigned[64][64]; };
+static void p5_bg_asg_cb(Potion *P, PN t, void *ud) { /* the variables a BEGIN block assigns (only those become main globals) */
+  struct p5_bgst *bg = ud;
+  PN l;
+  if (PN_PART(t) != AST_ASSIGN && PN_PART(t) != AST_INC) return;
+  l = PN_S(t, 0);
+  while (PN_IS_PTR(l) && PN_VTYPE(l) == PN_TSOURCE && PN_PART(l) == AST_EXPR && PN_IS_TUPLE(PN_S(l, 0)) && PN_TUPLE_LEN(PN_S(l, 0)) == 1) l = PN_TUPLE_AT(PN_S(l, 0), 0);
+  if (PN_IS_PTR(l) && PN_VTYPE(l) == PN_TSOURCE && PN_PART(l) == AST_MSG && PN_IS_STR(PN_S(l, 0)) && PN_STR_LEN(PN_S(l, 0)) < 64 && bg->na < 64)
+    strcpy(bg->assigned[bg->na++], PN_STR_PTR(PN_S(l, 0)));
+}
+/* the package variables of main a BEGIN block set (`BEGIN { $::n = 4 }`, perl's globals): the values go to the start of
+ * the program (p5_viv_prologue), where a use before the block in the source sees them too */
+static PN p5_bg_globs; /* tuple of (name, value ast) */
+static int p5_bg_globname(const char *nm) {
+  const char *q = nm + 1;
+  int lower = 0;
+  int i;
+  if (!(nm[0] == '$' || nm[0] == '@' || nm[0] == '%') || p5_pkg[0]) return 0;
+  for (i = 0; i < p5_bg_myn; i++) if (!strcmp(p5_bg_my[i], nm)) return 0; /* a my of the block itself */
+  if (!isalpha((unsigned char)*q)) return 0; /* (also the parser's own $__a0 .. $__cf) */
+  if (!strcmp(nm, "$_") || !strcmp(nm, "$a") || !strcmp(nm, "$b")) return 0;
+  for (; *q; q++) { if (!(isalnum((unsigned char)*q) || *q == '_')) return 0; if (islower((unsigned char)*q)) lower = 1; }
+  return lower; /* ALLCAPS names are perl's special variables (@INC, %ENV, @ARGV, $VERSION ..): lobby globals already */
+}
 static void p5_bg_cb(Potion *P, PN t, void *ud) {
   struct p5_bgst *bg = ud;
   const char *nm;
@@ -5181,9 +5221,14 @@ static void p5_bg_cb(Potion *P, PN t, void *ud) {
   nm = PN_STR_PTR(PN_S(t, 0));
   if (!(nm[0] == '$' || nm[0] == '@' || nm[0] == '%')) return;
   for (i = p5_lex_n - 1; i >= 0 && strcmp(p5_lex_name(i), nm); i--) ;
-  if (i < 0) return;
+  if (i < 0) {
+    int a;
+    if (!p5_bg_globname(nm)) return;
+    for (a = 0; a < bg->na && strcmp(bg->assigned[a], nm); a++) ;
+    if (a == bg->na) return; /* only read (a -s switch variable, ..): the global itself */
+  }
   for (j = 0; j < bg->n && strcmp(bg->names[j], nm); j++) ;
-  if (j == bg->n) { if (bg->n >= 64) return; strcpy(bg->names[bg->n++], nm); }
+  if (j == bg->n) { if (bg->n >= 64 || strlen(nm) >= 64) return; bg->glob[bg->n] = i < 0; strcpy(bg->names[bg->n++], nm); }
   snprintf(full, sizeof full, "%cREPL::__bg_%s", nm[0], nm + 1);
   PN_SRC(t)->a[0] = PN_SRC(potion_str(P, full)); /* nm is not used after this allocation */
   PN_TOUCH(t);
@@ -5207,9 +5252,10 @@ static PN p5_begin_run(Potion *P, long lineno, PN line, PN b) {
   struct p5_bgst bg;
   PN out = PN_TUP0();
   int i;
-  bg.n = 0;
+  bg.n = 0; bg.na = 0;
   p5_top_args(P, b); /* a bare shift in BEGIN is @ARGV */
-  if (p5_lex_n) potion_ast_walk(P, b, 0, p5_bg_cb, &bg);
+  potion_ast_walk(P, b, 0, p5_bg_asg_cb, &bg);
+  potion_ast_walk(P, b, 0, p5_bg_cb, &bg);
   for (i = 0; i < bg.n; i++) {
     char full[80];
     snprintf(full, sizeof full, "%cREPL::__bg_%s", bg.names[i][0], bg.names[i] + 1);
@@ -5257,6 +5303,11 @@ static PN p5_begin_run(Potion *P, long lineno, PN line, PN b) {
     /* a scalar value is a constant of the program, so a compiled program (.b, -c) has it too */
     src = bg.names[i][0] == '$' && (v == PN_NIL || PN_IS_INT(v) || PN_IS_STR(v) || PN_IS_DBL(v))
       ? potion_source(P, AST_VALUE, v, PN_NIL, PN_NIL, lineno, line) : potion_source(P, AST_MSG, k, PN_NIL, PN_NIL, lineno, line);
+    if (bg.glob[i]) { /* a global: set at the start of the program */
+      if (p5_bg_globs == PN_NIL) { potion_gc_root(P, &p5_bg_globs); p5_bg_globs = PN_TUP0(); }
+      p5_bg_globs = PN_PUSH(p5_bg_globs, PN_PUSH(PN_PUSH(PN_TUP(potion_str(P, bg.names[i])), src), PN_NUM(p5_parse_depth))); /* the parse it belongs to */
+      continue;
+    }
     out = PN_PUSH(out, potion_source(P, AST_ASSIGN, potion_source(P, AST_MSG, potion_str(P, bg.names[i]), PN_NIL, PN_NIL, lineno, line),
             potion_source(P, AST_MSG, PN_STR("p5begcopy"), potion_source(P, AST_LIST,
               PN_PUSH(PN_TUP(potion_source(P, AST_MSG, potion_str(P, bg.names[i]), PN_NIL, PN_NIL, lineno, line)), src),
@@ -10433,7 +10484,9 @@ static PN p5_sig_proto(Potion *P, long lineno, PN line, PN sig, PN body) {
   }
   if (!slurpy) {
     PN caps[PN_AST_CAPS], pat = potion_source(P, AST_MSG, PN_STR("@_"), potion_ast_wild(P, -1), potion_ast_wild(P, -1), 0, PN_NIL);
-    if (potion_ast_find(P, pat, body, caps, PN_AST_NOPROTO)) { /* goto &f, &f; in a signature sub: @_ is the parameters */
+    PN f0 = PN_TUPLE_AT(e, 0);
+    if (!(PN_IS_STR(f0) && !strncmp(PN_STR_PTR(f0), "$__", 3)) /* (not the hidden @_ parameters of a plain sub) */
+        && potion_ast_find(P, pat, body, caps, PN_AST_NOPROTO)) { /* goto &f, &f; in a signature sub: @_ is the parameters */
       PN items = PN_TUP0(), nb;
       for (i = 0; i < n; i++) {
         PN nm = PN_TUPLE_AT(e, i);
@@ -11219,7 +11272,7 @@ static void p5_cclass_native(Potion *P, p5_cclass_t *c, PN heads) {
 static PN p5_extern_def(Potion *P, PN name, PN sig, PN attrs) {
   char t[2048], ab[256], sb[512], sym[128], ret[64], *a, *e;
   PN stmts = PN_TUP0(), code;
-  long i;
+  PN_SIZE i;
   snprintf(ab, sizeof ab, "%s", PN_STR_PTR(attrs));
   snprintf(sb, sizeof sb, "%s", PN_STR_PTR(sig));
   { const char *nm = PN_STR_PTR(name), *c = strrchr(nm, ':'); snprintf(sym, sizeof sym, "%s", c ? c + 1 : nm); }
@@ -11243,7 +11296,7 @@ static PN p5_extern_def(Potion *P, PN name, PN sig, PN attrs) {
   snprintf(t, sizeof t, "sub %s { p5extern('%s', '%s', '%s', '%s', [@_]) } 1;", PN_STR_PTR(name), PN_STR_PTR(name), sym, ret, sb);
   code = p2_parse(P, potion_str(P, t), "-");
   if (code && PN_IS_PTR(code) && potion_ptr_type(code) == PN_TSOURCE && PN_IS_TUPLE(PN_S(code, 0)))
-    for (i = 0; i < (long)PN_TUPLE_LEN(PN_S(code, 0)); i++) stmts = PN_PUSH(stmts, PN_TUPLE_AT(PN_S(code, 0), i));
+    for (i = 0; i < PN_TUPLE_LEN(PN_S(code, 0)); i++) stmts = PN_PUSH(stmts, PN_TUPLE_AT(PN_S(code, 0), i));
   return stmts;
 }
 static PN p5_cclass_end(Potion *P, long lineno, PN line, PN name, PN heads, PN items) {
@@ -11299,7 +11352,6 @@ static PN p5_cclass_end(Potion *P, long lineno, PN line, PN name, PN heads, PN i
   if (c->repr) { /* the C layout, for ffi::sizeof / ffi::offsetof */
     P5CT("p5ffilayout('%s', '%c', '", c->name, c->repr);
     for (j = 0; j < c->n; j++) {
-      p5_cclass_t *fc = p5_ccls_find(c->t[j]);
       P5CT("%s%s %s", j ? "," : "", c->f[j], c->t[j]); /* a CPointer class field: the class name, an address */
     }
     P5CT("');");
@@ -11401,7 +11453,6 @@ static int p5_native_type(const char *n) {
 static void p5_native_decl(Potion *P, PN t, PN v) {
   const char *tn, *vn;
   char k = 0;
-  int i;
   if (PN_IS_PTR(t) && PN_VTYPE(t) == PN_TSOURCE && PN_PART(t) == AST_MSG) t = PN_S(t, 0);
   while (PN_IS_PTR(v) && PN_VTYPE(v) == PN_TSOURCE && PN_PART(v) == AST_EXPR && PN_IS_TUPLE(PN_S(v, 0)) && PN_TUPLE_LEN(PN_S(v, 0)) == 1) v = PN_TUPLE_AT(PN_S(v, 0), 0);
   if (t == PN_NIL) t = PN_STR(""); /* an untyped declaration shadows a native one */

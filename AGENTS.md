@@ -1297,7 +1297,9 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   ended, not the program's `$x` (`eval q{sub { $::w = 5 }}`, also `$main::x` in Benchmark code strings); a `my $x` in the string shadows the site's
   `$x` for the whole string, not only its block. BEGIN blocks see the file's lexicals the same way
   (`p5_begin_lexicals`: `$REPL::__bg_x` globals, copied back by `p5begcopy` unless the run time declaration gave a
-  value).
+  value). A main package
+  variable a BEGIN block assigns (`BEGIN { $::n = 4 }`, not the block's own `my`s, not ALLCAPS ones) gets the value at the
+  start of its program (`p5_bg_globs`, emitted by the viv prologue of the same parse depth), so a use above the block sees it.
 - **`eval`/`die`:** `eval { BLOCK }` (setjmp frame in `potion_p5_eval`,
   `core/objmodel.c`) returns the block value; `die`/`warn` are lobby
   methods, `$@` is a lobby global; an uncaught `die` exits with `$!` (errno), else `$? >> 8`, else 255, like perl (`p5_ival`). `die`/`warn` without a trailing newline say ` at FILE line N.` (the line of the statement: a statement that mentions them
