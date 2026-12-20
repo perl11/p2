@@ -951,6 +951,7 @@ static PN p5_nshape(Potion *P, PN cl, PN self, PN n, PN type) {
   return r;
 }
 
+static PN p5_numlength(Potion *P, PN cl, PN self) { return potion_send(p5_tostr(P, self), PN_STR("length")); }
 void p5_number_init(Potion *P) {
   potion_method(P->lobby, "p5nshape", p5_nshape, "n=o,t=o");
   potion_method(P->lobby, "p5nalist", p5_nalist, "l=o,k=o");
@@ -1016,6 +1017,7 @@ void p5_number_init(Potion *P) {
     PN bv[4] = { PN_VTABLE(PN_TNUMBER), PN_VTABLE(PN_TINTEGER), PN_VTABLE(PN_TDOUBLE), PN_VTABLE(PN_TBIGINT) };
     int bi;
     for (bi = 0; bi < 4; bi++) {
+      potion_method(bv[bi], "length", p5_numlength, 0); /* length(12345) is 5: the length of the string */
       potion_method(bv[bi], "~", p5_bnot, 0);
       potion_method(bv[bi], "<<", p5_bshl, "value=o");
       potion_method(bv[bi], ">>", p5_bshr, "value=o");
