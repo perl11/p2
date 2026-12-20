@@ -1869,8 +1869,13 @@ static PN p5_aasign(Potion *P, long lineno, PN line, PN lhs, PN r) {
           value = p5_tmp_elem(P, lineno, line, nb, nn, i, nt, v);
         else if (i == slurpy)
           value = p5_tmp_elem(P, lineno, line, nb, nn, i, i + 1, v);
-        else
-          value = potion_source(P, AST_VALUE, PN_NIL, PN_NIL, PN_NIL, lineno, line);
+        else { /* after the slurpy target: undef, an array or hash is empty (a later push or store must work) */
+          int sg = p5_slurpy_sigil(P, v);
+          value = sg == '@' ? potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_LIST, PN_TUP0(), PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line)
+                : sg == '%' ? potion_source(P, AST_EXPR, PN_PUSH(PN_TUP(potion_source(P, AST_LIST, PN_TUP0(), PN_NIL, PN_NIL, lineno, line)),
+                                potion_source(P, AST_MSG, PN_STR("table"), PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line)
+                : potion_source(P, AST_VALUE, PN_NIL, PN_NIL, PN_NIL, lineno, line);
+        }
         s1 = PN_PUSH(s1, p5_aa_asg(P, lineno, line, v, value));
       }
       return potion_source(P, AST_EXPR, s1, PN_NIL, PN_NIL, lineno, line);
