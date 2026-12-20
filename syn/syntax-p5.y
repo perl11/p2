@@ -10951,7 +10951,9 @@ static PN p5_multi_reg(Potion *P, long lineno, PN line, PN disp, PN cand, PN sig
            CS1(VALUE, PN_NUM(slurpy ? -1 : mx))), CS1(VALUE, PN_NUM(ismeth))), CS1(VALUE, potion_str(P, "")))))));
 }
 /* the long name NAME(T1, T2) of a candidate */
+static void p5_note_args(Potion *P);
 static PN p5_multi_longname(Potion *P, PN name, PN sig, int skipself) {
+  p5_note_args(P); /* the dispatcher is a native counting its 12 hidden arguments up to the sentinel: call sites must pad */
   PN types = p5_sig_types(P, sig), e = sig != PN_NIL ? PN_S(sig, 0) : PN_NIL;
   char b[256];
   long i, k, t = 0;
@@ -10970,10 +10972,21 @@ static PN p5_multi_longname(Potion *P, PN name, PN sig, int skipself) {
 }
 static void p5_attr_queue(Potion *P, PN st);
 /* multi [sub] NAME (SIG) BODY: the candidate sub and its registration */
+/* a candidate long name already defined in this process: the duplicate is defined under another name, so that its
+   registration dies ("Duplicate multi candidate") without replacing the first candidate */
+static int p5_multi_dup(PN qc) {
+  static char seen[256][128];
+  static int n;
+  int i;
+  for (i = 0; i < n; i++) if (!strcmp(seen[i], PN_STR_PTR(qc))) return 1;
+  if (n < 256 && PN_STR_LEN(qc) < 128) strcpy(seen[n++], PN_STR_PTR(qc));
+  return 0;
+}
 static PN p5_multi_def(Potion *P, long lineno, PN line, PN name, PN sig, PN body) {
   PN ln = p5_multi_longname(P, name, sig, 0), qn = p5_qname(P, name), qc = p5_qname(P, ln), def;
-  p5_note_subc(PN_STR_PTR(qn), PN_STR_LEN(qn));
-  if (!p5_pkg[0]) p5_note_subc(PN_STR_PTR(name), PN_STR_LEN(name));
+  if (p5_multi_dup(qc)) ln = potion_str2(P, PN_STR_PTR(PN_STRCAT(PN_STR_PTR(ln), "#dup")), PN_STR_LEN(ln) + 4);
+  p5_xs_note(P, p5_pkg[0] ? PN_TUP(qn) : PN_PUSH(PN_TUP(qn), name)); /* the dispatcher is a native lobby global, as an XSUB:
+                                         f(@a) goes through p5subref (a bare message would call it) */
   def = p5_subnest_out(P, lineno, line, p5_sub_def(P, lineno, line, ln, p5_cf_proto(P, lineno, line,
           p5_sig_proto(P, lineno, line, sig, p5_cursub_named(P, lineno, line, body)))), 1);
   p5_attr_queue(P, p5_multi_reg(P, lineno, line, PN_STR_LEN(qn) > 6 && !strncmp(PN_STR_PTR(qn), "main::", 6) ? qn : qn, qc, sig, 0, 0));

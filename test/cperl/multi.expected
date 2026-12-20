@@ -16,3 +16,4 @@ MR::r(Int) MR::r(Str) MD::r(Num)
 Str:stringy
 IS NI
 goto-Int goto-Str
+AnyAny Int Str:stringy
