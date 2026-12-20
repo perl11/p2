@@ -1404,7 +1404,7 @@ static int p5_attr_builtin(const char *type, const char *a) {
   if (*a == '-') a++;
   if (!strcmp(type, "CODE"))
     return !strcmp(a, "lvalue") || !strcmp(a, "method") || !strcmp(a, "const") || !strncmp(a, "prototype(", 10);
-  return !strcmp(a, "shared");
+  return !strcmp(a, "shared") || !strcmp(a, "const"); /* (cperl: my @a :const; read-only is not enforced) */
 }
 /* the attribute list of the parser: the names separated by \001 */
 static PN p5_attr_split(Potion *P, PN attrs) {

@@ -916,7 +916,45 @@ static PN p5_imod(Potion *P, PN cl, PN self, PN a, PN b) {
   return p5_i64(P, x % y);
 }
 
+/* native arrays (my int @a, my uint @a, my num @a): p5nalist(LIST, KIND) converts the elements (undef is 0),
+ * p5nafill(V, @a, KIND) fills the undef gap a store past the end left with zeros and returns V */
+static PN p5_nconv(Potion *P, PN v, char k) {
+  if (v == PN_NIL) return k == 'n' ? potion_double(P, 0.0) : PN_ZERO;
+  return k == 'i' ? p5_nint(P, PN_NIL, PN_NIL, v) : k == 'u' ? p5_nuint(P, PN_NIL, PN_NIL, v) : p5_nnum(P, PN_NIL, PN_NIL, v);
+}
+static PN p5_nalist(Potion *P, PN cl, PN self, PN l, PN kind) {
+  char k = PN_IS_STR(kind) ? PN_STR_PTR(kind)[0] : 'i';
+  PN r = PN_TUP0();
+  PN_SIZE i;
+  if (!PN_IS_TUPLE(l)) return PN_PUSH(r, p5_nconv(P, l, k));
+  for (i = 0; i < PN_TUPLE_LEN(l); i++) r = PN_PUSH(r, p5_nconv(P, PN_TUPLE_AT(l, i), k));
+  return r;
+}
+static PN p5_nafill(Potion *P, PN cl, PN self, PN v, PN a, PN kind) {
+  char k = PN_IS_STR(kind) ? PN_STR_PTR(kind)[0] : 'i';
+  PN_SIZE i;
+  if (PN_IS_TUPLE(a))
+    for (i = 0; i < PN_TUPLE_LEN(a); i++)
+      if (PN_TUPLE_AT(a, i) == PN_NIL) { PN z = p5_nconv(P, PN_NIL, k); PN_TUPLE_AT(a, i) = z; PN_TOUCH(a); }
+  return v;
+}
+
+/* p5nshape(N, TYPE): the elements of a shaped array my TYPE @a[N] */
+static PN p5_nshape(Potion *P, PN cl, PN self, PN n, PN type) {
+  const char *t = PN_IS_STR(type) ? PN_STR_PTR(type) : "";
+  PN r = PN_TUP0(), v = PN_NIL;
+  long i, c = PN_IS_INT(n) ? PN_INT(n) : 0;
+  if (!strcmp(t, "int") || !strcmp(t, "uint") || !strcmp(t, "Int") || !strcmp(t, "UInt")) v = PN_ZERO;
+  else if (!strcmp(t, "num") || !strcmp(t, "Num")) v = potion_double(P, 0.0);
+  else if (!strcmp(t, "str") || !strcmp(t, "Str")) v = PN_STR("");
+  for (i = 0; i < c; i++) r = PN_PUSH(r, v);
+  return r;
+}
+
 void p5_number_init(Potion *P) {
+  potion_method(P->lobby, "p5nshape", p5_nshape, "n=o,t=o");
+  potion_method(P->lobby, "p5nalist", p5_nalist, "l=o,k=o");
+  potion_method(P->lobby, "p5nafill", p5_nafill, "v=o,a=o,k=o");
   potion_method(P->lobby, "p5nint", p5_nint, "v=o");
   potion_method(P->lobby, "p5nuint", p5_nuint, "v=o");
   potion_method(P->lobby, "p5nnum", p5_nnum, "v=o");

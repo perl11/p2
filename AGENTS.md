@@ -555,8 +555,11 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   Native lexicals `my int|uint|num|str $x` (`p5_native_decl`/`p5_native_walk` in syn/syntax-p5.y, `p5nint`.. in
   lib/p5/p5number.c): names scoped by block (`p5_local_blockend` drops them); every assignment to one is converted, `+ - *` of
   int lexicals and integer constants wrap (`p5iwrap`), `%` is C's (`p5imod`). p2's native int is 62 bits (-2**61..2**61-1,
-  always a tagged int, never a bigint), so cperl's 64-bit wrap tests (native.t 20-22) differ by design. Open: native arrays
-  (`my int @a`, shaped `@a[N]`), str undef warnings, typed signature boxing. Open: :native/repr
+  always a tagged int, never a bigint), so cperl's 64-bit wrap tests (native.t 20-22) differ by design. Native arrays
+  `my int|uint|num @a` are plain tuples whose stores the parser converts (`@a = LIST` and push/unshift/splice items through
+  `p5nalist`, `$a[i] = v` through `p5nafill`, which zero fills the gap); shaped `my [Type] @a[N]` (`p5nshape`) and `my @a[] = LIST`.
+  An untyped declaration of the name shadows the native one. Open: `$a[i]++`, slices, bounds checks (`Array index out of
+  bounds`), `$#a = N` zero fill, str undef warnings, typed signature boxing, B introspection (`native_type`, op names). Open: :native/repr
   classes, typed lexicals, native/shaped arrays (cperl t/op/{method-combinations,multi,native*,classnative,aelem_u}.t).
 - **perl 5.38+ `class` feature (`use v5.42; use feature 'class'`) is p2's object syntax**:
   `class NAME [VERSION] [:isa(PARENT)] {..}` / `class NAME;`, `field $x|@a|%h [:param[(name)]]
