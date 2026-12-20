@@ -639,6 +639,9 @@ PN p5_swap_locpkg(Potion *P, PN pkg) {
   p5_locpkg = pkg;
   return old;
 }
+/* the caller frame around a call made by a native (method combinations): the called sub's frame does not stay */
+PN p5_frame_get(void) { return p5_curframe; }
+void p5_frame_set(PN f) { p5_curframe = f; }
 static PN p5_callerenter(Potion *P, PN cl, PN self, PN name) {
   PN f;
   p5_frame_root(P);

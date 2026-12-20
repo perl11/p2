@@ -1,0 +1,15 @@
+A1 A:before(1) A::m(1) A:after(1)
+[A2] B:around> B:before(2) A:before(2) A::m(2) A:after(2) B:around<
+[CA3] B:around> B:before(3) A:before(3) C::m A::m(3) A:after(3) B:around<
+DD,DB,DC,DA,Mu DCDA DB:r DB:b DA:b DC DA DA:a DD:a
+died: before died
+
+short []
+CODE:nc
+6 3 2 1 0
+RC R:b RC R:a
+5 x:b
+ok
+ok
+ok
+ok

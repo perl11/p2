@@ -539,7 +539,11 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   `$o->x(v)`: `p5_meth_lvalue`), `fields`, `our @ISA = (.., 'Mu'); use mro 'c3'`, role method aliases and the
   `__invalid_m` stubs (Class::m(..) as a sub dies) are Perl text parsed in place (P2_CCLASS_DEBUG=1 prints it); `p5csub` marks the
   plain subs (a method call of one dies). Tests: test/cperl/*.t, cross-checked against cperl (run_p5_test.sh: CPERL, default the
-  build in ~/Perl/cperl, else cperl5.32.0). Open: method combinations, multi dispatch (multi method is a plain method), :native/repr
+  build in ~/Perl/cperl, else cperl5.32.0). Method combinations: `method m :before/:after/:around` are the subs `m:before` ..
+  (`p5comb` marks the name; `p5_comb_run` in lib/p5/p5oo.c computes the effective method over the C3 order: arounds, befores,
+  the first primary, afters reversed; a frame on `p5_combstk` lets next::method/next::can of an around continue, the parser
+  sets `p5_cursub` to `m:around` (`p5_cursub_comb`)). Open there: wantarray of the parts, `can` returning the effective
+  method, goto &m. Open: multi dispatch (multi method is a plain method), :native/repr
   classes, typed lexicals, native/shaped arrays (cperl t/op/{method-combinations,multi,native*,classnative,aelem_u}.t).
 - **perl 5.38+ `class` feature (`use v5.42; use feature 'class'`) is p2's object syntax**:
   `class NAME [VERSION] [:isa(PARENT)] {..}` / `class NAME;`, `field $x|@a|%h [:param[(name)]]

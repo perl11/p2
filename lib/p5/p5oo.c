@@ -44,6 +44,8 @@ PN p5_class_of(Potion *P, PN v) {
 
 static PN p5_attrtab; /* (see p5_attrs_apply) */
 static long p5_csubs_n;
+static PN p5_combs;
+static PN p5_comb_run(Potion *P, PN cls, const char *name, PN inv, PN args, int *done);
 static PN p5_csubs;   /* the plain subs of cperl classes ("Pkg::name" => true): no method calls */
 /* bless REF, CLASS */
 PN p5_overload_str(Potion *P, PN obj);
@@ -791,6 +793,11 @@ static PN p5_meth(Potion *P, PN cl, PN self, PN name, PN args) {
         return r;
       }
     }
+    if (p5_combs && potion_table_at(P, PN_NIL, p5_combs, name) != PN_NIL) { /* a method with combinations */
+      int done;
+      PN r = p5_comb_run(P, cls, nm, self, args, &done);
+      if (done) return r;
+    }
     m = p5_find(P, cls, name, 0);
     if (m != PN_NIL && p5_csubs && p5_csubs_n) { /* a plain sub of a cperl class: no method */
       PN lin[P5_MAXLIN];
@@ -1037,7 +1044,91 @@ static PN p5_is_universal(Potion *P, PN cl, PN self, PN pkg) {
 
 /* $self->next::method(ARGS) written in sub NAME of package PKG: the next sub NAME after PKG in the
  * method resolution order of the invocant's class; KIND is "method", "can" or "maybe" */
+/* ---- method combinations of cperl classes: method m :before / :after / :around (the subs __before_m ..) ----
+ * The effective method of a class: its arounds (C3 order, the first outermost), then the befores (C3 order), the first
+ * primary m, the afters (reverse C3 order). next::method in an around continues with the next around, then the core. */
+/* p5_combs: method name => true: some class has a combination for it */
+static PN p5_combstk;   /* the running effective methods: (arounds, befores, primary, afters, index) */
+static PN p5_comb_call(Potion *P, PN fr, PN inv, PN args) {
+  PN ar = PN_TUPLE_AT(fr, 0), r;
+  long i = PN_INT(PN_TUPLE_AT(fr, 4));
+  PN_SIZE k;
+  if (i < (long)PN_TUPLE_LEN(ar)) {
+    PN_TUPLE_AT(fr, 4) = PN_NUM(i + 1);
+    PN_TUPLE_AT(fr, 5) = PN_NUM(1); /* an around runs: its next::method is the next around or the core */
+    r = p5_invoke(P, PN_TUPLE_AT(ar, i), inv, args);
+    PN_TUPLE_AT(fr, 4) = PN_NUM(i);
+    PN_TUPLE_AT(fr, 5) = PN_NUM(1);
+    return r;
+  }
+  PN_TUPLE_AT(fr, 5) = PN_NUM(0); /* the core: next::method of a primary is the next primary */
+  { volatile PN cf = p5_frame_get(); /* each method is called from the caller's frame */
+    for (k = 0; k < PN_TUPLE_LEN(PN_TUPLE_AT(fr, 1)); k++) { p5_invoke(P, PN_TUPLE_AT(PN_TUPLE_AT(fr, 1), k), inv, args); p5_frame_set(cf); }
+    r = PN_TUPLE_AT(fr, 2) != PN_NIL ? p5_invoke(P, PN_TUPLE_AT(fr, 2), inv, args) : PN_NIL;
+    p5_frame_set(cf);
+    for (k = 0; k < PN_TUPLE_LEN(PN_TUPLE_AT(fr, 3)); k++) { p5_invoke(P, PN_TUPLE_AT(PN_TUPLE_AT(fr, 3), k), inv, args); p5_frame_set(cf); } }
+  return r;
+}
+/* the effective method NAME of class CLS, run; nil (in *done 0) when no class of the MRO has a combination */
+static PN p5_comb_run(Potion *P, PN cls, const char *name, PN inv, PN args, int *done) {
+  PN lin[P5_MAXLIN], ar = PN_TUP0(), be = PN_TUP0(), af = PN_TUP0(), pr = PN_NIL, fr, r;
+  int n = potion_c3_linearize(P, cls, p5_parents, NULL, lin), k;
+  char kb[192];
+  *done = 0;
+  if (n < 0) n = p5_mro(P, cls, lin);
+  for (k = 0; k < n; k++) {
+    PN m;
+    snprintf(kb, sizeof kb, "%s::%s:around", PN_STR_PTR(lin[k]), name);
+    if ((m = potion_table_at(P, PN_NIL, p5_subs, potion_str(P, kb))) != PN_NIL) ar = PN_PUSH(ar, m);
+    snprintf(kb, sizeof kb, "%s::%s:before", PN_STR_PTR(lin[k]), name);
+    if ((m = potion_table_at(P, PN_NIL, p5_subs, potion_str(P, kb))) != PN_NIL) be = PN_PUSH(be, m);
+    snprintf(kb, sizeof kb, "%s::%s", PN_STR_PTR(lin[k]), name);
+    if (pr == PN_NIL) pr = potion_table_at(P, PN_NIL, p5_subs, potion_str(P, kb));
+  }
+  for (k = n - 1; k >= 0; k--) {
+    PN m;
+    snprintf(kb, sizeof kb, "%s::%s:after", PN_STR_PTR(lin[k]), name);
+    if ((m = potion_table_at(P, PN_NIL, p5_subs, potion_str(P, kb))) != PN_NIL) af = PN_PUSH(af, m);
+  }
+  if (!PN_TUPLE_LEN(ar) && !PN_TUPLE_LEN(be) && !PN_TUPLE_LEN(af)) return PN_NIL;
+  *done = 1;
+  if (pr == PN_NIL) {
+    char eb[256];
+    snprintf(eb, sizeof eb, "Can't locate object method \"%s\" via package \"%s\"\n", name, PN_STR_PTR(cls));
+    return p5_die_msg(P, potion_str(P, eb));
+  }
+  fr = PN_PUSH(PN_PUSH(PN_PUSH(PN_PUSH(PN_PUSH(PN_PUSH(PN_PUSH(PN_TUP0(), ar), be), pr), af), PN_NUM(0)), PN_NUM(0)), potion_str(P, name));
+  p5_combstk = PN_PUSH(p5_combstk, fr);
+  r = p5_comb_call(P, fr, inv, args);
+  { PN ns = PN_TUP0(); PN_SIZE q; for (q = 0; q + 1 < PN_TUPLE_LEN(p5_combstk); q++) ns = PN_PUSH(ns, PN_TUPLE_AT(p5_combstk, q)); p5_combstk = ns; }
+  return r;
+}
+static PN p5_comb(Potion *P, PN cl, PN self, PN name) {
+  potion_table_put(P, PN_NIL, p5_combs, name, PN_TRUE);
+  return PN_NIL;
+}
 static PN p5_next(Potion *P, PN cl, PN self, PN pkg, PN subname, PN kind, PN inv, PN args) {
+  if (PN_IS_STR(subname) && strchr(PN_STR_PTR(subname), ':') && strcmp(strchr(PN_STR_PTR(subname), ':'), ":around")) {
+    char eb[256]; /* m:before / m:after */
+    snprintf(eb, sizeof eb, "next::method cannot be called from the :%s method %s::%s\n", strchr(PN_STR_PTR(subname), ':') + 1,
+             PN_STR_PTR(pkg), PN_STR_PTR(subname));
+    return p5_die_msg(P, potion_str(P, eb));
+  }
+  if (PN_IS_STR(subname) && PN_TUPLE_LEN(p5_combstk)) { /* in an around: the next one, or the core */
+    PN fr = PN_TUPLE_AT(p5_combstk, PN_TUPLE_LEN(p5_combstk) - 1);
+    size_t fl = PN_STR_LEN(PN_TUPLE_AT(fr, 6));
+    if (PN_TUPLE_AT(fr, 5) == PN_NUM(1) && !strncmp(PN_STR_PTR(PN_TUPLE_AT(fr, 6)), PN_STR_PTR(subname), fl) &&
+        !strcmp(PN_STR_PTR(subname) + fl, ":around")) {
+      PN r;
+      if (!strcmp(PN_STR_PTR(kind), "can")) { /* next::can: the next around, else the primary method */
+        long i = PN_INT(PN_TUPLE_AT(fr, 4));
+        return i < (long)PN_TUPLE_LEN(PN_TUPLE_AT(fr, 0)) ? PN_TUPLE_AT(PN_TUPLE_AT(fr, 0), i) : PN_TUPLE_AT(fr, 2);
+      }
+      r = p5_comb_call(P, fr, inv, args);
+      PN_TUPLE_AT(fr, 5) = PN_NUM(1);
+      return r;
+    }
+  }
   PN cls = p5_class_of(P, inv), lin[P5_MAXLIN], m = PN_NIL;
   int n, k;
   if (cls == PN_NIL && PN_IS_STR(inv)) cls = inv;
@@ -1337,6 +1428,11 @@ static PN p5_attrs_apply(Potion *P, PN key, PN pkg, const char *type, PN ref, PN
                begin ? atb : "", begin ? ".\n" : "");
       return p5_die_msg(P, potion_str(P, ab));
     }
+    if (!strcmp(type, "CODE") && (!strcmp(ab, "before") || !strcmp(ab, "after") || !strcmp(ab, "around"))) {
+      char eb[200]; /* method combinations are for the methods of cperl classes */
+      snprintf(eb, sizeof eb, "The :%s attribute is only allowed for named methods in a class or role at %s.\n", ab, atb);
+      return p5_die_msg(P, potion_str(P, eb));
+    }
     if (!p5_attr_builtin(type, ab)) {
       rest = PN_PUSH(rest, a);
       continue;
@@ -1524,6 +1620,9 @@ void p5_oo_init(Potion *P) {
   potion_method(P->lobby, "p5ctypecheck", p5_ctypecheck, "type=o,args=o,idx=o,field=o,cls=o");
   p5_csubs = potion_table_empty(P); potion_gc_root(P, &p5_csubs);
   potion_method(P->lobby, "p5csub", p5_csub, "name=o");
+  p5_combs = potion_table_empty(P); potion_gc_root(P, &p5_combs);
+  p5_combstk = PN_TUP0(); potion_gc_root(P, &p5_combstk);
+  potion_method(P->lobby, "p5comb", p5_comb, "name=o");
   p5_globsubs = potion_table_empty(P); potion_gc_root(P, &p5_globsubs);
   p5_isa = potion_table_empty(P);     potion_gc_root(P, &p5_isa);
   p5_pkgs = potion_table_empty(P);    potion_gc_root(P, &p5_pkgs);

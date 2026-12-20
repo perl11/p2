@@ -2042,6 +2042,18 @@ static void p5_set_cursub(PN name) {
   if (c) n = c + 1;
   if (strlen(n) < 64) strcpy(p5_cursub, n);
 }
+/* method m :before: next::method in the body knows it is m:before (an error), m:around (the next around) */
+static void p5_cursub_comb(PN attrs) {
+  static const char *const kinds[] = { "before", "after", "around", NULL };
+  char ab[256], k[16];
+  int q;
+  if (!PN_IS_STR(attrs)) return;
+  snprintf(ab, sizeof ab, "\001%s\001", PN_STR_PTR(attrs));
+  for (q = 0; kinds[q]; q++) {
+    snprintf(k, sizeof k, "\001%s\001", kinds[q]);
+    if (strstr(ab, k) && strlen(p5_cursub) + strlen(kinds[q]) + 2 < sizeof p5_cursub) { strcat(p5_cursub, ":"); strcat(p5_cursub, kinds[q]); return; }
+  }
+}
 static void p5_set_pkg(PN name) {
   if (PN_STR_LEN(name) == 4 && !memcmp(PN_STR_PTR(name), "main", 4)) p5_pkg[0] = 0; /* main is the unqualified package */
   else if (PN_STR_LEN(name) < 64) { memcpy(p5_pkg, PN_STR_PTR(name), PN_STR_LEN(name)); p5_pkg[PN_STR_LEN(name)] = 0; }
@@ -10893,6 +10905,24 @@ static PN p5_cfield_item(Potion *P, PN var, PN type, PN def) {
 static PN p5_cmethod_item(Potion *P, long lineno, PN line, PN name, PN sig, PN attrs, PN body) {
   PN stmts, nb, proto, def;
   long i;
+  if (PN_IS_STR(attrs)) { /* method m :before / :after / :around: the combination __before_m (p5combs, lib/p5/p5oo.c) */
+    static const char *const kinds[] = { "before", "after", "around", NULL };
+    char ab[256], nb2[128];
+    int q;
+    snprintf(ab, sizeof ab, "\001%s\001", PN_STR_PTR(attrs));
+    int nk = 0;
+    for (q = 0; kinds[q]; q++) { char k[16]; snprintf(k, sizeof k, "\001%s\001", kinds[q]); if (strstr(ab, k)) nk++; }
+    if (nk > 1) {
+      char eb[160];
+      snprintf(eb, sizeof eb, "Too many method combination attributes for %s::%s", p5_pkg, PN_STR_PTR(name));
+      potion_syntax_error(P, PN_SRC(CMSG("method")), "%s", eb);
+    }
+    for (q = 0; kinds[q]; q++) {
+      char k[16];
+      snprintf(k, sizeof k, "\001%s\001", kinds[q]);
+      if (strstr(ab, k)) { snprintf(nb2, sizeof nb2, "%s:%s", PN_STR_PTR(name), kinds[q]); name = potion_str(P, nb2); break; }
+    }
+  }
   if (p5_ccls_cur && p5_ccls_cur->nm < 64) snprintf(p5_ccls_cur->meth[p5_ccls_cur->nm++], 64, "%s", PN_STR_PTR(name));
   if (sig != PN_NIL && PN_IS_TUPLE(PN_S(sig, 0)) && !(PN_TUPLE_LEN(PN_S(sig, 0)) && PN_IS_STR(PN_TUPLE_AT(PN_S(sig, 0), 0))
                                                      && !strcmp(PN_STR_PTR(PN_TUPLE_AT(PN_S(sig, 0), 0)), "$self"))) {
@@ -11069,7 +11099,7 @@ static PN p5_cclass_end(Potion *P, long lineno, PN line, PN name, PN heads, PN i
     p5_cclass_t *r = p5_ccls_find(c->roles[j]);
     int m;
     for (m = 0; r && m < r->nm; m++)
-      if (!p5_ccls_hasmeth(c, r->meth[m])) { P5CT("*%s::%s = \\&%s::%s;", c->name, r->meth[m], r->name, r->meth[m]); if (c->nm < 64) strcpy(c->meth[c->nm++], r->meth[m]); }
+      if (!p5_ccls_hasmeth(c, r->meth[m])) { P5CT("*{'%s::%s'} = \\&{'%s::%s'};", c->name, r->meth[m], r->name, r->meth[m]); if (c->nm < 64) strcpy(c->meth[c->nm++], r->meth[m]); }
   }
   if (!c->role && !hasnew) { /* Mu::new: positional arguments in field order, else the defaults */
     P5CT("sub new { my $c = shift; $c = ref($c) || $c; die \"Too many arguments for method %s::new\\n\" if @_ > %d; my @o;", c->name, c->n);
@@ -11092,7 +11122,9 @@ static PN p5_cclass_end(Potion *P, long lineno, PN line, PN name, PN heads, PN i
     PN it = PN_TUPLE_AT(items, i);
     (void)it;
   }
-  for (j = 0; !c->role && j < c->nm; j++)
+  for (j = 0; j < c->nm; j++) /* the method names with combinations (m:before, m:after, m:around) */
+    if (strchr(c->meth[j], ':')) P5CT("p5comb('%.*s');", (int)(strchr(c->meth[j], ':') - c->meth[j]), c->meth[j]);
+  for (j = 0; !c->role && j < c->nm; j++) if (!strchr(c->meth[j], ':'))
     P5CT("sub __invalid_%s { die \"Invalid subroutine call of method %s::%s\\n\" }", c->meth[j], c->name, c->meth[j]);
   for (i = 0; i < nit; i++) { /* the plain subs of a class are no methods: p5csub notes them for p5meth */
     PN it = PN_TUPLE_AT(items, i), st = PN_TUPLE_AT(it, 0) == PN_NUM(4) ? PN_TUPLE_AT(it, 1) : PN_NIL, nm = PN_NIL;
@@ -11687,9 +11719,9 @@ cclassitems = i1:cclassitem { $$ = i1 = PN_TUP(i1) } ( -- i2:cclassitem { $$ = i
             | -- { $$ = PN_NIL }
 cclassitem = HAS t:cfieldtype - v:cfieldvar - d:cfielddef sep? { $$ = p5_cfield_item(P, v, t, d) }
            | HAS v:cfieldvar - d:cfielddef sep?                 { $$ = p5_cfield_item(P, v, PN_NIL, d) }
-           | MULTI? METHOD n:id { p5_set_cursub(n); p5_subnest_in(); } - l:p5-siglist a:subattrs b:lbblock
+           | MULTI? METHOD n:id { p5_set_cursub(n); p5_subnest_in(); } - l:p5-siglist a:subattrs { p5_cursub_comb(a); } b:lbblock
                { $$ = p5_cmethod_item(P, G->lineno, P->line, n, l, a, b) }
-           | MULTI? METHOD n:id { p5_set_cursub(n); p5_subnest_in(); } - a:subattrs b:lbblock
+           | MULTI? METHOD n:id { p5_set_cursub(n); p5_subnest_in(); } - a:subattrs { p5_cursub_comb(a); } b:lbblock
                { $$ = p5_cmethod_item(P, G->lineno, P->line, n, PN_NIL, a, b) }
            | s:stmt { $$ = PN_PUSH(PN_TUP(PN_NUM(4)), s) }
 cfieldtype = !'$' !'@' !'%' < IDFIRST utfw* ('::' IDFIRST utfw*)* > !utfw { $$ = PN_STRN(yytext, yyleng) }
