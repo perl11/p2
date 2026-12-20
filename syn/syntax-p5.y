@@ -12029,6 +12029,9 @@ subrout = SUB n:qid { p5_set_cursub(n); p5_subnest_in(); } - pr:p5proto a:subatt
           { p5_attr_sub(P, G->lineno, P->line, n, a); $$ = p5_subnest_out(P, G->lineno, P->line, p5_sub_def(P, G->lineno, P->line, n, p5_cf_proto(P, G->lineno, P->line, p5_sig_proto(P, G->lineno, P->line, l, p5_cursub_named(P, G->lineno, P->line, b)))), 1) }
         | SUB n:qid { p5_set_cursub(n); p5_subnest_in(); } - a:subattrs b:lbblock
           { p5_attr_sub(P, G->lineno, P->line, n, a); $$ = p5_subnest_out(P, G->lineno, P->line, p5_sub_def(P, G->lineno, P->line, n, p5_cf_proto(P, G->lineno, P->line, p5_sub_proto(P, G->lineno, P->line, p5_cursub_named(P, G->lineno, P->line, b)))), 1) }
+        | n:specialsub { p5_set_cursub(n); p5_subnest_in(); } - b:lbblock   # DESTROY { .. } / AUTOLOAD { .. }: sub DESTROY { .. }
+          { $$ = p5_subnest_out(P, G->lineno, P->line, p5_sub_def(P, G->lineno, P->line, n, p5_cf_proto(P, G->lineno, P->line, p5_sub_proto(P, G->lineno, P->line, p5_cursub_named(P, G->lineno, P->line, b)))), 1) }
+specialsub = < ( "DESTROY" | "AUTOLOAD" ) > !utfw &(- '{') { $$ = PN_STRN(yytext, yyleng) }
 # macro NAME [:infix|:prefix|:postfix|:circumfix|:postcircumfix] [(sig)] BLOCK; NAME may be a
 # quoted operator. The optional parts have explicit empty alternatives (stale greg slots).
 macroname = !keyword m:qid { $$ = m }
