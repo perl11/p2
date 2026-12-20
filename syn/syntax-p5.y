@@ -7672,6 +7672,7 @@ static int p5_native_module(const char *m) {
     "Exporter::Heavy", "XSLoader", "DynaLoader", "UNIVERSAL",
     /* $obj->NEXT::m (p5_meth); the handle methods of p2's file handles (seek tell eof binmode getline fileno, lib/p5/p5file.c):
        a method p2 does not have (FileHandle->new) dies at its call */
+    "ffi", /* cperl's ffi: ffi::sizeof, ffi::offsetof (lib/p5/p5oo.c) */
     "types", "coretypes", /* cperl's type pragmas: p2 checks the types it knows (p5ctypecheck), no compile time type errors */
     "NEXT", "IO::Handle", "IO::Seekable", "IO::File", "FileHandle", NULL };
   int i;
@@ -7737,6 +7738,9 @@ static PN p5_use_module(Potion *P, long lineno, PN line, PN name, const char *lt
   memcpy(mod, PN_STR_PTR(name), PN_STR_LEN(name) + 1);
   if (p5_native_module(mod)) { /* use: nothing to load; require: true (threads: dies) */
     PN st = p5_modname_stmt(P, lineno, line, name, 0);
+    if (import && !strcmp(mod, "types") && lt && ll >= 6 && memmem(lt, ll, "strict", 6)) /* use types 'strict': type errors die */
+      return PN_TUP(potion_source(P, AST_MSG, PN_STR("p5typesstrict"), potion_source(P, AST_LIST, PN_TUP(potion_source(P, AST_VALUE, PN_NUM(1),
+                    PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line));
     if (import && !strcmp(mod, "vars") && p5_pkg[0]) { /* use vars qw($x @a): the package variables, as `our` (File/Path.pm's @EXPORT_OK) */
       long i = 0;
       while (i < ll) {
@@ -10874,6 +10878,7 @@ typedef struct {
   int nm, own0; char meth[64][64]; /* own0: the first own field (the method bodies see only the own fields as lexicals) */
   char *def[32]; /* the default text of the own fields (malloc'ed), by the index of dn */
   int dn; char dv[32][48];
+  char repr; /* the native representation: 's' CStruct (also :native), 'u' CUnion, 'p' CPointer, 0 a plain class */
 } p5_cclass_t;
 static p5_cclass_t p5_ccls[P5_MAXCC];
 static int p5_nccls, p5_class538;
@@ -11127,6 +11132,70 @@ static int p5_ctype_known(const char *t) {
   for (i = 0; core[i]; i++) if (!strcmp(core[i], t)) return 1;
   return p5_ccls_find(t) != NULL;
 }
+/* class :native / is repr(CStruct|CUnion|CPointer): the representation and its compile time errors (cperl's messages) */
+static void p5_cclass_native(Potion *P, p5_cclass_t *c, PN heads) {
+  long lineno = 0;
+  PN line = PN_NIL;
+  char eb[256];
+  long i;
+  int j, native = 0, nrepr = 0;
+  const char *rp = NULL;
+  for (i = 0; PN_IS_TUPLE(heads) && i < (long)PN_TUPLE_LEN(heads); i++) {
+    PN h = PN_TUPLE_AT(heads, i);
+    const char *kd = PN_STR_PTR(PN_TUPLE_AT(h, 0)), *v = PN_STR_PTR(PN_TUPLE_AT(h, 1));
+    if (!strcmp(kd, ":") && !strcmp(v, "native")) native = 1;
+    else if (!strcmp(kd, "repr")) { rp = v; nrepr++; }
+  }
+  eb[0] = 0;
+  if (!native && !rp) return;
+  if ((native && rp) || nrepr > 1) snprintf(eb, sizeof eb, "Conflicting class representation in class %s", c->name);
+  else if (rp && strcmp(rp, "CStruct") && strcmp(rp, "CUnion") && strcmp(rp, "CPointer")) snprintf(eb, sizeof eb, "Invalid class repr %s", rp);
+  else {
+    c->repr = native || !strcmp(rp, "CStruct") ? 's' : !strcmp(rp, "CUnion") ? 'u' : 'p';
+    if (c->repr == 'p' && c->n) snprintf(eb, sizeof eb, "repr(CPointer) class %s cannot have fields", c->name);
+    else if (c->repr != 'p' && !c->n) snprintf(eb, sizeof eb, "Native class %s has no fields", c->name);
+    for (j = 0; !eb[0] && j < c->n; j++) {
+      p5_cclass_t *fc;
+      if (c->f[j][0] != '$') snprintf(eb, sizeof eb, "Invalid native field %s in class %s, must be a scalar", c->f[j], c->name);
+      else if (!c->t[j][0]) snprintf(eb, sizeof eb, "Missing type for native field %s in class %s", c->f[j], c->name);
+      else if ((fc = p5_ccls_find(c->t[j])) ? fc->repr != 'p'
+               : (isupper((unsigned char)c->t[j][0]) || !strcmp(c->t[j], "bool")))
+        snprintf(eb, sizeof eb, "Invalid type %s for native field %s in class %s", c->t[j], c->f[j], c->name);
+    }
+  }
+  if (eb[0]) potion_syntax_error(P, PN_SRC(CMSG("class")), "%s", eb);
+}
+/* extern sub NAME (SIG) ATTRS: a sub that calls the C function (p5extern in lib/p5/p5oo.c) */
+static PN p5_extern_def(Potion *P, PN name, PN sig, PN attrs) {
+  char t[2048], ab[256], sb[512], sym[128], ret[64], *a, *e;
+  PN stmts = PN_TUP0(), code;
+  long i;
+  snprintf(ab, sizeof ab, "%s", PN_STR_PTR(attrs));
+  snprintf(sb, sizeof sb, "%s", PN_STR_PTR(sig));
+  { const char *nm = PN_STR_PTR(name), *c = strrchr(nm, ':'); snprintf(sym, sizeof sym, "%s", c ? c + 1 : nm); }
+  snprintf(ret, sizeof ret, "void");
+  for (a = ab; (a = strchr(a, ':')); ) {
+    a++;
+    while (*a == ' ') a++;
+    if (!strncmp(a, "symbol(", 7)) {
+      char *q = a + 7;
+      while (*q == '"' || *q == '\'' || *q == ' ') q++;
+      for (e = q; *e && *e != '"' && *e != '\'' && *e != ')'; e++) ;
+      snprintf(sym, sizeof sym, "%.*s", (int)(e - q), q);
+      a = e;
+    } else {
+      for (e = a; *e && (isalnum((unsigned char)*e) || *e == '_' || *e == ':') && !(e[0] == ':' && e[1] != ':'); e++) if (*e == ':') e++;
+      if (e > a) snprintf(ret, sizeof ret, "%.*s", (int)(e - a), a);
+      a = e;
+    }
+  }
+  for (e = sb; *e; e++) if (*e == '\'' || *e == '\n' || *e == '\t') *e = ' ';
+  snprintf(t, sizeof t, "sub %s { p5extern('%s', '%s', '%s', '%s', [@_]) } 1;", PN_STR_PTR(name), PN_STR_PTR(name), sym, ret, sb);
+  code = p2_parse(P, potion_str(P, t), "-");
+  if (code && PN_IS_PTR(code) && potion_ptr_type(code) == PN_TSOURCE && PN_IS_TUPLE(PN_S(code, 0)))
+    for (i = 0; i < (long)PN_TUPLE_LEN(PN_S(code, 0)); i++) stmts = PN_PUSH(stmts, PN_TUPLE_AT(PN_S(code, 0), i));
+  return stmts;
+}
 static PN p5_cclass_end(Potion *P, long lineno, PN line, PN name, PN heads, PN items) {
   p5_cclass_t *c = p5_ccls_find(PN_STR_PTR(name));
   PN stmts = PN_TUP0(), code;
@@ -11163,6 +11232,7 @@ static PN p5_cclass_end(Potion *P, long lineno, PN line, PN name, PN heads, PN i
       }
     }
   }
+  p5_cclass_native(P, c, heads);
   /* the Perl text: package, @ISA, the constructor, accessors, fields, the role methods */
   cap = 8192;
   t = malloc(cap);
@@ -11176,6 +11246,14 @@ static PN p5_cclass_end(Potion *P, long lineno, PN line, PN name, PN heads, PN i
     P5CT("'Mu'); use mro 'c3';");
   }
   hasnew = p5_ccls_hasmeth(c, "new");
+  if (c->repr) { /* the C layout, for ffi::sizeof / ffi::offsetof */
+    P5CT("p5ffilayout('%s', '%c', '", c->name, c->repr);
+    for (j = 0; j < c->n; j++) {
+      p5_cclass_t *fc = p5_ccls_find(c->t[j]);
+      P5CT("%s%s %s", j ? "," : "", c->f[j], c->t[j]); /* a CPointer class field: the class name, an address */
+    }
+    P5CT("');");
+  }
   for (j = 0; j < c->n; j++) { /* the accessors: __cf_x for the method bodies, x for everybody */
     const char *v = c->f[j];
     if (v[0] == '$') P5CT("sub __cf_%s { $#_ ? ($_[0]->[%d] = $_[1]) : $_[0]->[%d] }", v + 1, j, j);
@@ -11494,6 +11572,8 @@ stmt = dataend
     | macrodecl
     | cclassdecl
     | classdecl
+    | "extern" !utfw - "sub" !utfw - n:qid - es:extsig - ea:extattrs sep?   # cperl: extern sub NAME (Type $a, ..) :RET [:symbol("s")];
+        { $$ = p5_extern_def(P, n, es, ea) }
     | MULTI ("sub" !utfw -)? n:qid { p5_set_cursub(n); p5_subnest_in(); } - l:p5-siglist b:lbblock   # multi [sub] NAME (SIG) BODY
         { $$ = p5_multi_def(P, G->lineno, P->line, n, l, b) }
     # use sql { STMTS }: run the SQL statements here (sqlite3; parameters :x / $x are the variables)
@@ -11948,6 +12028,8 @@ fielddecl = FIELD v:plainscalar a:fieldattrs d:fielddef-s &(- (semi | '}' | !.))
 ROLE   = "role" space+
 HAS    = "has" !utfw -
 MULTI  = "multi" !utfw -
+extsig = '(' < (!')' .)* > ')' { $$ = PN_STRN(yytext, yyleng) }
+extattrs = < (!(';' | '\n' | '}') .)* > { $$ = PN_STRN(yytext, yyleng) }
 cclassdecl = &{ !p5_class538 } CLASS n:qid - h:cclassheads '{' { p5_cclass_begin(P, n, 0); } - ci:cclassitems - '}' -
                { $$ = p5_cclass_end(P, G->lineno, P->line, n, h, ci) }
            | ROLE n:qid - h:cclassheads '{' { p5_cclass_begin(P, n, 1); } - ci:cclassitems - '}' -

@@ -1054,7 +1054,7 @@ static void p5_config_init(Potion *P) {
 #else
     "byteorder", "12345678",
 #endif
-    "useperlio", "define", "intsize", "4", "longsize", "8", "ivsize", "8", "uvsize", "8", "shortsize", "2", "ptrsize", "8", "nvsize", "8",
+    "useperlio", "define", "doublesize", "8", "useffi", "define", /* cperl: extern sub, ffi:: */ "intsize", "4", "longsize", "8", "ivsize", "8", "uvsize", "8", "shortsize", "2", "ptrsize", "8", "nvsize", "8",
     "cc", "cc", "ccflags", "-DPERL_DISABLE_PMC", "extensions", "Fcntl File/Glob IO ", /* the extensions p2 provides natively */
     "osvers", "", "myuname", "", "d_truncate", "define", "d_ftruncate", "define",
     "version", "5.42.0", "PERL_VERSION", "42", "PERL_REVISION", "5", "perl_patchlevel", "", "sig_name", "ZERO HUP INT QUIT ILL TRAP ABRT BUS FPE KILL USR1 SEGV USR2 PIPE ALRM TERM",

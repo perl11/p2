@@ -1,0 +1,14 @@
+8 0 4 undef 8 16 24 8 8 8 8
+Mu Mu 3
+Missing type for native field $x
+Invalid native field @x
+Invalid type Point for native field $x
+repr(CPointer) class E4 cannot have fields
+Native class E5 has no fields
+Invalid class repr CArray
+Conflicting class representation
+0,0
+7,9 Point 7,9 0
+Type of arg $p to memset must be Point (not Mixed)
+Handle undef
+abc3 0

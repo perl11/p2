@@ -1579,6 +1579,7 @@ static PN p5_csub(Potion *P, PN cl, PN self, PN name) {
   potion_table_put(P, PN_NIL, p5_csubs, name, PN_TRUE); /* by name: the sub may be defined later (it uses a file lexical) */
   return PN_NIL;
 }
+static int p5_types_strict; /* use types 'strict' was run: Mu::new type errors die */
 static PN p5_ctypecheck(Potion *P, PN cl, PN self, PN type, PN args, PN idx, PN field, PN cls) {
   char tb[32], msg[256];
   const char *vt, *t;
@@ -1598,8 +1599,10 @@ static PN p5_ctypecheck(Potion *P, PN cl, PN self, PN type, PN args, PN idx, PN 
   if (ok || v == PN_NIL) return PN_NIL;
   snprintf(msg, sizeof msg, "Type of arg %s to %s should be %s (not %s)\n", PN_IS_STR(field) ? PN_STR_PTR(field) : "?",
            PN_IS_STR(cls) ? PN_STR_PTR(cls) : "?", t, vt);
+  if (!p5_types_strict) return potion_send(P->lobby, PN_STR("warn"), potion_str(P, msg)), PN_NIL; /* cperl: a warning */
   return p5_die_msg(P, potion_str(P, msg));
 }
+static PN p5_typesstrict(Potion *P, PN cl, PN self, PN on) { p5_types_strict = PN_TEST(on); return PN_NIL; }
 
 /* ---- multi dispatch: p5multi(DISPATCHER, CANDIDATE, TYPES, MIN, MAX, ISMETHOD) (the parser's p5_multi_reg) ----
  * p5_multis: "Pkg::name" => tuple of candidates (name, types tuple, min, max (-1: slurpy), ismethod); the dispatcher is a
@@ -1791,7 +1794,244 @@ static PN p5_multi_compose(Potion *P, PN cl, PN self, PN cls, PN role) {
   return PN_NIL;
 }
 
+/* ---- cperl ffi: the C layout of native classes (class :native, is repr(CStruct|CUnion|CPointer)) ----
+ * p5ffilayout(CLASS, KIND, "$x int,$y int") is emitted by the parser (p5_cclass_end); ffi::sizeof(CLASS|OBJ) and
+ * ffi::offsetof(CLASS, FIELD) read it. x86-64/AArch64 sizes, the alignment of a field is its size. */
+static PN p5_ffi_layouts; /* class name -> (size, (field, offset)..) */
+static char p5_ffi_tchar(const char *t) { /* the core/ffi.c type character of a native type name; 0 a class */
+  static const char *const m[] = { "char", "c", "int8", "c", "uint8", "C", "bool", "b", "short", "s", "int16", "s", "uint16", "S",
+    "int", "i", "int32", "i", "uint", "I", "uint32", "I", "long", "l", "int64", "l", "uint64", "L", "size_t", "L", "float", "f",
+    "double", "d", "num", "d", "ptr", "p", "str", "z", "void", "v", NULL };
+  int i;
+  for (i = 0; m[i]; i += 2) if (!strcmp(m[i], t)) return m[i + 1][0];
+  return 0;
+}
+static long p5_ffi_tsize(const char *t) {
+  if (!strcmp(t, "char") || !strcmp(t, "int8") || !strcmp(t, "uint8") || !strcmp(t, "bool")) return 1;
+  if (!strcmp(t, "short") || !strcmp(t, "int16") || !strcmp(t, "uint16")) return 2;
+  if (!strcmp(t, "int") || !strcmp(t, "uint") || !strcmp(t, "int32") || !strcmp(t, "uint32") || !strcmp(t, "float")) return 4;
+  return 8; /* long int64 uint64 size_t double num ptr str, CPointer classes */
+}
+static PN p5_ffi_layout(Potion *P, PN cl, PN self, PN name, PN kind, PN spec) {
+  char sb[2048], *f, *save = NULL;
+  long off = 0, size = 0, align = 1;
+  int k = PN_IS_STR(kind) ? PN_STR_PTR(kind)[0] : 's';
+  PN fields = PN_TUP0();
+  snprintf(sb, sizeof sb, "%s", PN_IS_STR(spec) ? PN_STR_PTR(spec) : "");
+  for (f = strtok_r(sb, ",", &save); f; f = strtok_r(NULL, ",", &save)) {
+    char *sp = strchr(f, ' ');
+    long sz;
+    if (!sp) continue;
+    *sp = 0;
+    sz = p5_ffi_tsize(sp + 1);
+    if (sz > align) align = sz;
+    if (k == 'u') {
+      fields = PN_PUSH(PN_PUSH(PN_PUSH(PN_PUSH(fields, potion_str(P, f)), PN_NUM(0)), PN_NUM(p5_ffi_tchar(sp + 1))), potion_str(P, sp + 1));
+      if (sz > size) size = sz;
+      continue;
+    }
+    off = (off + sz - 1) / sz * sz;
+    fields = PN_PUSH(PN_PUSH(PN_PUSH(PN_PUSH(fields, potion_str(P, f)), PN_NUM(off)), PN_NUM(p5_ffi_tchar(sp + 1))), potion_str(P, sp + 1));
+    off += sz;
+  }
+  if (k == 's') size = off;
+  if (k == 'p') size = 8;
+  size = (size + align - 1) / align * align;
+  if (!p5_ffi_layouts) { p5_ffi_layouts = potion_table_empty(P); potion_gc_root(P, &p5_ffi_layouts); }
+  potion_table_put(P, PN_NIL, p5_ffi_layouts, name, PN_PUSH(PN_PUSH(PN_TUP0(), PN_NUM(size)), fields));
+  return PN_NIL;
+}
+static PN p5_ffi_find(Potion *P, PN x) {
+  PN n = x;
+  if (!p5_ffi_layouts) return PN_NIL;
+  if (!PN_IS_STR(n)) { n = p5_class_of(P, x); if (!PN_IS_STR(n)) return PN_NIL; }
+  return potion_table_at(P, PN_NIL, p5_ffi_layouts, n);
+}
+static PN p5_ffi_sizeof(Potion *P, PN cl, PN self, PN x) {
+  PN l = p5_ffi_find(P, x);
+  return PN_IS_TUPLE(l) ? PN_TUPLE_AT(l, 0) : PN_NIL;
+}
+static PN p5_ffi_offsetof(Potion *P, PN cl, PN self, PN x, PN field) {
+  PN l = p5_ffi_find(P, x), fs;
+  char fb[64];
+  PN_SIZE i;
+  if (!PN_IS_TUPLE(l) || !PN_IS_STR(field)) return PN_NIL;
+  snprintf(fb, sizeof fb, "%s%s", PN_STR_PTR(field)[0] == '$' ? "" : "$", PN_STR_PTR(field));
+  fs = PN_TUPLE_AT(l, 1);
+  for (i = 0; i + 3 < PN_TUPLE_LEN(fs); i += 4)
+    if (!strcmp(PN_STR_PTR(PN_TUPLE_AT(fs, i)), fb)) return PN_TUPLE_AT(fs, i + 1);
+  return PN_NIL;
+}
+/* ---- extern sub NAME (Type $a, ..) :RET [:symbol("sym")]; (the parser makes it a sub calling p5extern) ----
+ * Native type arguments convert as core/ffi.c does; an object of a CStruct/CUnion class is passed as a pointer to a C copy
+ * of its fields, which is copied back after the call; a repr(CPointer) object is its address (slot 0); undef is NULL. A
+ * returned pointer of a class type is a new object (NULL is undef). */
+static PN p5_ffi_num(Potion *P, PN v) {
+  if (PN_IS_NUM(v)) return v;
+  if (v == PN_NIL || v == PN_FALSE) return PN_ZERO;
+  if (PN_IS_STR(v)) { const char *q = PN_STR_PTR(v); char *e; double d = strtod(q, &e);
+    return strchr(q, '.') || strchr(q, 'e') ? potion_double(P, d) : PN_NUM((int64_t)strtoll(q, NULL, 10)); }
+  return PN_ZERO;
+}
+static PN p5_ffi_die(Potion *P, const char *m) { return potion_send(P->lobby, PN_STR("die"), potion_str(P, m)); }
+static int p5_ffi_isnum(PN v) {
+  const char *s;
+  if (!PN_IS_STR(v)) return 1;
+  s = PN_STR_PTR(v);
+  while (*s == ' ') s++;
+  if (*s == '-' || *s == '+') s++;
+  return *s >= '0' && *s <= '9';
+}
+/* the fields of obj into buf (NULL: only the checks); strs collects the strdup'ed strings */
+static const char *p5_ffi_put(Potion *P, PN obj, PN cls, PN lay, char *buf, char **strs, int *ns, char *eb, size_t en) {
+  PN fs = PN_TUPLE_AT(lay, 1);
+  PN_SIZE i;
+  for (i = 0; i + 3 < PN_TUPLE_LEN(fs); i += 4) {
+    long j = i / 4, off = PN_INT(PN_TUPLE_AT(fs, i + 1));
+    char tc = (char)PN_INT(PN_TUPLE_AT(fs, i + 2));
+    PN v = PN_IS_TUPLE(obj) && j < (long)PN_TUPLE_LEN(obj) ? PN_TUPLE_AT(obj, j) : PN_NIL;
+    char *at = buf + off;
+    if (tc && tc != 'z' && tc != 'p' && !p5_ffi_isnum(v)) {
+      snprintf(eb, en, "Type of field %s in %s must be a number (not str)", PN_STR_PTR(PN_TUPLE_AT(fs, i)), PN_STR_PTR(cls));
+      return eb;
+    }
+    if (!buf) continue;
+    if (tc == 0 || tc == 'p') { /* a CPointer object field: its address */
+      PN a = tc == 0 && PN_IS_TUPLE(v) && PN_TUPLE_LEN(v) ? PN_TUPLE_AT(v, 0) : v;
+      uint64_t u = 0;
+      if (a != PN_NIL) potion_big_to_u64(PN_IS_INT(a) || PN_IS_BIG(a) ? a : p5_ffi_num(P, a), &u);
+      memcpy(at, &u, 8);
+    } else if (tc == 'z') {
+      char *sv = NULL;
+      if (v != PN_NIL) { sv = strdup(PN_STR_PTR(p5_tostr(P, v))); if (*ns < 32) strs[(*ns)++] = sv; }
+      memcpy(at, &sv, sizeof sv);
+    } else if (tc == 'f' || tc == 'd') {
+      PN nv = p5_ffi_num(P, v == PN_NIL ? PN_ZERO : v);
+      double d = PN_IS_DBL(nv) ? PN_DBL(nv) : (double)PN_INT(nv);
+      if (tc == 'f') { float fl = (float)d; memcpy(at, &fl, 4); } else memcpy(at, &d, 8);
+    } else {
+      PN nv = p5_ffi_num(P, v == PN_NIL ? PN_ZERO : v);
+      int64_t x = PN_IS_INT(nv) ? PN_INT(nv) : PN_IS_DBL(nv) ? (int64_t)PN_DBL(nv) : 0;
+      uint64_t u;
+      if (PN_IS_BIG(nv) && potion_big_to_u64(nv, &u)) x = (int64_t)u;
+      memcpy(at, &x, potion_ffi_size(tc)); /* little endian: the low bytes */
+    }
+  }
+  return NULL;
+}
+static PN p5_ffi_newptr(Potion *P, PN cls, uint64_t addr) {
+  if (!addr) return PN_NIL;
+  return p5_bless(P, PN_NIL, PN_NIL, PN_PUSH(PN_TUP0(), potion_big_from_u64(P, addr)), cls);
+}
+/* the fields read from buf into a tuple (a new object's or obj's own) */
+static PN p5_ffi_get(Potion *P, PN obj, PN lay, const char *buf) {
+  PN fs = PN_TUPLE_AT(lay, 1);
+  PN_SIZE i;
+  for (i = 0; i + 3 < PN_TUPLE_LEN(fs); i += 4) {
+    long j = i / 4, off = PN_INT(PN_TUPLE_AT(fs, i + 1));
+    char tc = (char)PN_INT(PN_TUPLE_AT(fs, i + 2));
+    const char *at = buf + off;
+    PN v;
+    if (tc == 0) { uint64_t u; memcpy(&u, at, 8); v = p5_ffi_newptr(P, PN_TUPLE_AT(fs, i + 3), u); }
+    else if (tc == 'z') { const char *sv; memcpy(&sv, at, sizeof sv); v = sv ? potion_str(P, sv) : PN_NIL; }
+    else if (tc == 'd') { double d; memcpy(&d, at, 8); v = potion_double(P, d); }
+    else if (tc == 'f') { float fl; memcpy(&fl, at, 4); v = potion_double(P, fl); }
+    else {
+      int64_t x = 0;
+      switch (tc) {
+        case 'c': x = *(const int8_t *)at; break;
+        case 'C': case 'b': x = *(const uint8_t *)at; break;
+        case 's': { int16_t h; memcpy(&h, at, 2); x = h; break; }
+        case 'S': { uint16_t h; memcpy(&h, at, 2); x = h; break; }
+        case 'i': { int32_t w; memcpy(&w, at, 4); x = w; break; }
+        case 'I': { uint32_t w; memcpy(&w, at, 4); x = w; break; }
+        default: memcpy(&x, at, 8);
+      }
+      v = (x >= -((int64_t)1 << 61) && x < ((int64_t)1 << 61)) ? PN_NUM(x) : potion_big_from_i64(P, x);
+    }
+    while (PN_TUPLE_LEN(obj) <= (PN_SIZE)j) obj = PN_PUSH(obj, PN_NIL);
+    PN_TUPLE_AT(obj, j) = v;
+    PN_TOUCH(obj);
+  }
+  return obj;
+}
+static PN p5_extern(Potion *P, PN cl, PN self, PN name, PN sym, PN ret, PN sig, PN args) {
+  char sb[1024], types[32], eb[256], *f, *save = NULL, *strs[32], *bufs[16], fname[128], rname[64];
+  char pnames[16][48], ptypes[16][48];
+  PN argv[16], bobj[16], blay[16], r, rlay = PN_NIL;
+  int n = 0, ns = 0, nb = 0, k;
+  void *fn;
+  char rt;
+  snprintf(fname, sizeof fname, "%s", PN_STR_PTR(name));
+  snprintf(rname, sizeof rname, "%s", PN_IS_STR(ret) ? PN_STR_PTR(ret) : "void");
+  snprintf(sb, sizeof sb, "%s", PN_IS_STR(sig) ? PN_STR_PTR(sig) : "");
+  for (f = strtok_r(sb, ",", &save); f && n < 15; f = strtok_r(NULL, ",", &save)) {
+    char *sp;
+    while (*f == ' ') f++;
+    sp = strrchr(f, ' ');
+    if (!sp) { snprintf(ptypes[n], 48, "%s", f); pnames[n][0] = 0; }
+    else { *sp = 0; snprintf(ptypes[n], 48, "%s", f); snprintf(pnames[n], 48, "%s", sp + 1); }
+    n++;
+  }
+  fn = potion_ffi_sym(potion_ffi_open(NULL), PN_STR_PTR(sym));
+  if (!fn) { snprintf(eb, sizeof eb, "Undefined extern symbol %s for %s\n", PN_STR_PTR(sym), fname); return p5_ffi_die(P, eb); }
+  rt = p5_ffi_tchar(rname);
+  if (!rt) { rlay = p5_ffi_find(P, potion_str(P, rname)); rt = 'p'; }
+  types[0] = rt;
+  for (k = 0; k < n; k++) {
+    PN v = PN_IS_TUPLE(args) && k < (long)PN_TUPLE_LEN(args) ? PN_TUPLE_AT(args, k) : PN_NIL;
+    char tc = p5_ffi_tchar(ptypes[k]);
+    if (!tc) { /* a class */
+      PN lay = p5_ffi_find(P, potion_str(P, ptypes[k])), vc;
+      tc = 'p';
+      if (v == PN_NIL) { argv[k] = PN_ZERO; types[k + 1] = tc; continue; }
+      vc = p5_class_of(P, v);
+      if (!PN_IS_STR(vc) || strcmp(PN_STR_PTR(vc), ptypes[k])) {
+        snprintf(eb, sizeof eb, "Type of arg %s to %s must be %s (not %s)", pnames[k], fname, ptypes[k],
+                 PN_IS_STR(vc) ? PN_STR_PTR(vc) : "unblessed");
+        goto fail;
+      }
+      if (!PN_IS_TUPLE(lay)) { snprintf(eb, sizeof eb, "%s is no native class\n", ptypes[k]); goto fail; }
+      if (PN_INT(PN_TUPLE_AT(lay, 0)) == 8 && PN_TUPLE_LEN(PN_TUPLE_AT(lay, 1)) == 0) { /* CPointer: the address */
+        argv[k] = PN_IS_TUPLE(v) && PN_TUPLE_LEN(v) ? PN_TUPLE_AT(v, 0) : PN_ZERO;
+      } else {
+        const char *e = p5_ffi_put(P, v, potion_str(P, ptypes[k]), lay, NULL, strs, &ns, eb, sizeof eb);
+        char *b;
+        if (e) goto fail;
+        b = calloc(1, (size_t)PN_INT(PN_TUPLE_AT(lay, 0)) + 8);
+        p5_ffi_put(P, v, potion_str(P, ptypes[k]), lay, b, strs, &ns, eb, sizeof eb);
+        bufs[nb] = b; bobj[nb] = v; blay[nb] = lay; nb++;
+        argv[k] = potion_big_from_u64(P, (uint64_t)(uintptr_t)b);
+      }
+    } else argv[k] = v;
+    types[k + 1] = tc;
+  }
+  types[n + 1] = 0;
+  r = potion_ffi_call(P, fn, types, n, argv, eb, sizeof eb);
+  if (eb[0]) { strncat(eb, "\n", sizeof eb - strlen(eb) - 1); goto fail; }
+  if (PN_IS_TUPLE(rlay)) { /* a pointer to a struct (or a CPointer handle) */
+    uint64_t u = 0;
+    if (r != PN_NIL) potion_big_to_u64(r, &u);
+    if (!u) r = PN_NIL;
+    else if (PN_INT(PN_TUPLE_AT(rlay, 0)) == 8 && PN_TUPLE_LEN(PN_TUPLE_AT(rlay, 1)) == 0) r = p5_ffi_newptr(P, potion_str(P, rname), u);
+    else r = p5_bless(P, PN_NIL, PN_NIL, p5_ffi_get(P, PN_TUP0(), rlay, (const char *)(uintptr_t)u), potion_str(P, rname));
+  } else if (rt == 'p' && r == PN_NIL) r = PN_ZERO;
+  for (k = 0; k < nb; k++) p5_ffi_get(P, bobj[k], blay[k], bufs[k]); /* copied back into the objects */
+  for (k = 0; k < nb; k++) free(bufs[k]);
+  for (k = 0; k < ns; k++) free(strs[k]);
+  return r;
+fail:
+  for (k = 0; k < nb; k++) free(bufs[k]);
+  for (k = 0; k < ns; k++) free(strs[k]);
+  return p5_ffi_die(P, eb);
+}
+
 void p5_oo_init(Potion *P) {
+  potion_method(P->lobby, "p5ffilayout", p5_ffi_layout, "n=o,k=o,s=o");
+  potion_method(P->lobby, "ffi::sizeof", p5_ffi_sizeof, "x=o");
+  potion_method(P->lobby, "ffi::offsetof", p5_ffi_offsetof, "x=o,f=o");
+  potion_method(P->lobby, "p5extern", p5_extern, "n=o,s=o,r=o,g=o,a=o");
+  potion_method(P->lobby, "p5typesstrict", p5_typesstrict, "on=o");
   p5_ovl = potion_table_empty(P); potion_gc_root(P, &p5_ovl);
   potion_method(P->lobby, "p5overload", p5_overload, "pkg=o,list=o");
   potion_method(P->lobby, "p5str", p5_str_m, 0);

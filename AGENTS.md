@@ -559,7 +559,14 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   `my int|uint|num @a` are plain tuples whose stores the parser converts (`@a = LIST` and push/unshift/splice items through
   `p5nalist`, `$a[i] = v` through `p5nafill`, which zero fills the gap); shaped `my [Type] @a[N]` (`p5nshape`) and `my @a[] = LIST`.
   An untyped declaration of the name shadows the native one. Open: `$a[i]++`, slices, bounds checks (`Array index out of
-  bounds`), `$#a = N` zero fill, str undef warnings, typed signature boxing, B introspection (`native_type`, op names). Open: :native/repr
+  bounds`), `$#a = N` zero fill, str undef warnings, typed signature boxing, B introspection (`native_type`, op names).
+  Native classes (`p5_cclass_native` in syn/syntax-p5.y: `class :native` = repr(CStruct), `is repr(CStruct|CUnion|CPointer)`,
+  cperl's compile time errors): `p5ffilayout` registers the C layout (x86-64 sizes, alignment = size), read by `ffi::sizeof`
+  and `ffi::offsetof` (lib/p5/p5oo.c). `extern sub NAME (Type $a, ..) :RET [:symbol("s")];` (`p5_extern_def`) is a sub calling
+  `p5extern`: core/ffi.c's potion_ffi_call; a struct object is passed as a malloc'ed C copy of its fields, copied back after
+  the call; a repr(CPointer) object is a blessed [address]; a class return type makes a new object, NULL is undef. Mu::new type
+  errors warn, `use types 'strict'` makes them die (`p5typesstrict`). Open: arrays of structs, nested structs, callbacks,
+  libraries other than the process (`:native("lib")`), the die line of a native in a statement without `die`. Open:
   classes, typed lexicals, native/shaped arrays (cperl t/op/{method-combinations,multi,native*,classnative,aelem_u}.t).
 - **perl 5.38+ `class` feature (`use v5.42; use feature 'class'`) is p2's object syntax**:
   `class NAME [VERSION] [:isa(PARENT)] {..}` / `class NAME;`, `field $x|@a|%h [:param[(name)]]
