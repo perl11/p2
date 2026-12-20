@@ -3862,7 +3862,7 @@ static int p5_is_callish(PN e) {
   }
   if (PN_STR_PTR(PN_S(e, 0))[0] == '$') /* $code->(..): the variable called */
     return PN_IS_PTR(PN_S(e, 1)) && PN_VTYPE(PN_S(e, 1)) == PN_TSOURCE && PN_PART(PN_S(e, 1)) == AST_LIST;
-  return !strcmp(PN_STR_PTR(PN_S(e, 0)), "p5meth") || !strcmp(PN_STR_PTR(PN_S(e, 0)), "p5callv") ||
+  return !strcmp(PN_STR_PTR(PN_S(e, 0)), "p5meth") || !strcmp(PN_STR_PTR(PN_S(e, 0)), "p5callv") || !strcmp(PN_STR_PTR(PN_S(e, 0)), "p5next") || !strcmp(PN_STR_PTR(PN_S(e, 0)), "p5super") ||
          !strcmp(PN_STR_PTR(PN_S(e, 0)), "p5evalstr") || !strcmp(PN_STR_PTR(PN_S(e, 0)), "p5evalstrh") ||   /* eval STRING, do FILE: their wantarray */
          (!strcmp(PN_STR_PTR(PN_S(e, 0)), "do") && PN_S(e, 1) != PN_NIL) ||
          p5_is_subname(PN_STR_PTR(PN_S(e, 0)), PN_STR_LEN(PN_S(e, 0))) || p5_is_presub(PN_STR_PTR(PN_S(e, 0)), PN_STR_LEN(PN_S(e, 0)));
@@ -5897,6 +5897,7 @@ static int p5_listret_branches0(Potion *P, long lineno, PN line, PN e) {
   }
   return any;
 }
+static PN p5_return_items(Potion *P, long lineno, PN line, PN items);
 static PN p5_listret_last(Potion *P, long lineno, PN line, PN body) {
   PN st = PN_S(body, 0), last;
   if (!PN_IS_TUPLE(st) || PN_TUPLE_LEN(st) == 0) return body;
@@ -5909,7 +5910,14 @@ static PN p5_listret_last(Potion *P, long lineno, PN line, PN body) {
     return potion_source(P, AST_BLOCK, nb, PN_NIL, PN_NIL, lineno, line);
   }
   if (PN_IS_PTR(last) && PN_VTYPE(last) == PN_TSOURCE && PN_PART(last) == AST_EXPR && (p5_arrayish(P, last) || p5_do_arrayish(P, last))) {
-    PN nb = PN_TUP0(); PN_SIZE i;
+    PN nb = PN_TUP0(), w = last; PN_SIZE i;
+    while (PN_IS_PTR(w) && PN_VTYPE(w) == PN_TSOURCE && PN_PART(w) == AST_EXPR && PN_IS_TUPLE(PN_S(w, 0)) && PN_TUPLE_LEN(PN_S(w, 0)) == 1) w = PN_TUPLE_AT(PN_S(w, 0), 0);
+    if (PN_IS_PTR(w) && PN_VTYPE(w) == PN_TSOURCE && PN_PART(w) == AST_LIST && PN_IS_TUPLE(PN_S(w, 0)) && PN_TUPLE_LEN(PN_S(w, 0)) >= 1) {
+      PN ri = p5_return_items(P, lineno, line, PN_S(w, 0)); /* { ..; (@a, "x") }: flattened like return (@a, "x") */
+      for (i = 0; i + 1 < PN_TUPLE_LEN(st); i++) nb = PN_PUSH(nb, PN_TUPLE_AT(st, i));
+      nb = PN_PUSH(nb, PN_TUPLE_AT(ri, 0));
+      return potion_source(P, AST_BLOCK, nb, PN_NIL, PN_NIL, lineno, line);
+    }
     for (i = 0; i + 1 < PN_TUPLE_LEN(st); i++) nb = PN_PUSH(nb, PN_TUPLE_AT(st, i));
     if (PN_IS_TUPLE(PN_S(last, 0)) && PN_TUPLE_LEN(PN_S(last, 0)) >= 2) { /* sub { reverse LIST }: a string in scalar context */
       PN m = PN_TUPLE_AT(PN_S(last, 0), PN_TUPLE_LEN(PN_S(last, 0)) - 1);
@@ -10996,6 +11004,19 @@ static PN p5_multi_def(Potion *P, long lineno, PN line, PN name, PN sig, PN body
 static PN p5_cmethod_item(Potion *P, long lineno, PN line, PN name, PN sig, PN attrs, PN body, int multi) {
   PN stmts, nb, proto, def, mreg = PN_NIL;
   long i;
+  if (multi && PN_IS_STR(attrs)) { /* cperl: no method combinations of multi methods */
+    const char *ks[] = { "before", "after", "around" };
+    int q;
+    for (q = 0; q < 3; q++) {
+      const char *a = PN_STR_PTR(attrs), *f = strstr(a, ks[q]);
+      size_t kl = strlen(ks[q]);
+      if (f && (f == a || f[-1] == '\001') && (f[kl] == 0 || f[kl] == '\001')) {
+        char mb[96];
+        snprintf(mb, sizeof mb, "A multi method cannot have the :%s attribute", ks[q]);
+        potion_syntax_error(P, PN_SRC(CMSG("method")), "%s", mb);
+      }
+    }
+  }
   if (multi && sig != PN_NIL) { /* multi method m (SIG): the candidate m(T..), registered after the class (p5_attr_queue) */
     PN ln = p5_multi_longname(P, name, sig, 1), qd = p5_qname(P, name);
     mreg = p5_multi_reg(P, lineno, line, qd, p5_qname(P, ln), sig, 1, 1);

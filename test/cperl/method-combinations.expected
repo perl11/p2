@@ -13,3 +13,7 @@ ok
 ok
 ok
 ok
+list scalar void void
+1,2,3,n=3
+n=3
+ok

@@ -47,7 +47,8 @@ PN p5_overload_find(Potion *P, PN obj, const char *key); /* the code of use over
 PN p5_overload_str(Potion *P, PN obj); /* "$obj" through an overloaded "", or nil */ /* the package a reference is blessed into, or nil */
 PN p5_table_pairs(Potion *P, PN tbl); /* %h in list context: key, value, ... */
 int p5_is_listret(PN v); /* a sub's list result (lib/p5/p5table.c) */
-int p5_want_ctx(void); /* the wantarray context set by the call site (lib/p5/p5eval.c) */
+int p5_want_ctx(void);
+void p5_want_put(int w); /* the wantarray context set by the call site (lib/p5/p5eval.c) */
 PN p5_flatlist(Potion *P, PN t); /* T with the list results among its elements spliced in */
 PN p5_frame_get(void);
 void p5_frame_set(PN f);

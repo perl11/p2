@@ -36,3 +36,13 @@ eval { class NP { method nn :before { 1 } } NP->new->nn; 1 }; print $@ =~ /^Can'
 eval { class NB { method m { 1 } method m :before { $self->next::method } } NB->new->m }; print $@ =~ /^next::method cannot be called from the :before method NB::m:before/ ? "ok\n" : "not ok $@\n";
 eval q{ sub foo :before { 1 } }; print $@ =~ /^The :before attribute is only allowed for named methods in a class or role/ ? "ok\n" : "not ok $@\n";
 eval q{ class E1 { method m :before :after { 1 } } }; print $@ =~ /^Too many method combination attributes for E1::m/ ? "ok\n" : "not ok $@\n";
+# contexts: the primary and around see the caller's, before/after methods are void
+class CX {
+  method m { wantarray ? "list" : defined(wantarray) ? "scalar" : "void" }
+  method m :before { push @main::clog, defined(wantarray) ? "def" : "void" }
+}
+{ my @l = CX->new->m; my $s = CX->new->m; print "@l $s @main::clog\n"; }
+class CY { method m { return (1, 2, 3) }
+  method m :around { my @r = $self->next::method; my $n = $self->next::method; (@r, "n=$n") } }
+print join(",", CY->new->m), "\n"; { my $s = CY->new->m; print "$s\n"; }
+eval q{ class E2 { multi method m (Int $x) :around { 1 } } }; print $@ =~ /^A multi method cannot have the :around attribute/ ? "ok\n" : "not ok $@\n";

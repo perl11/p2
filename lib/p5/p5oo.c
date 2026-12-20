@@ -1063,10 +1063,12 @@ static PN p5_combstk;   /* the running effective methods: (arounds, befores, pri
 static PN p5_comb_call(Potion *P, PN fr, PN inv, PN args) {
   PN ar = PN_TUPLE_AT(fr, 0), r;
   long i = PN_INT(PN_TUPLE_AT(fr, 4));
+  volatile long w = p5_want_ctx(); /* the context of the call (the method call or the around's next::method) */
   PN_SIZE k;
   if (i < (long)PN_TUPLE_LEN(ar)) {
     PN_TUPLE_AT(fr, 4) = PN_NUM(i + 1);
     PN_TUPLE_AT(fr, 5) = PN_NUM(1); /* an around runs: its next::method is the next around or the core */
+    p5_want_put((int)w);
     r = p5_invoke(P, PN_TUPLE_AT(ar, i), inv, args);
     PN_TUPLE_AT(fr, 4) = PN_NUM(i);
     PN_TUPLE_AT(fr, 5) = PN_NUM(1);
@@ -1074,10 +1076,12 @@ static PN p5_comb_call(Potion *P, PN fr, PN inv, PN args) {
   }
   PN_TUPLE_AT(fr, 5) = PN_NUM(0); /* the core: next::method of a primary is the next primary */
   { volatile PN cf = p5_frame_get(); /* each method is called from the caller's frame */
-    for (k = 0; k < PN_TUPLE_LEN(PN_TUPLE_AT(fr, 1)); k++) { p5_invoke(P, PN_TUPLE_AT(PN_TUPLE_AT(fr, 1), k), inv, args); p5_frame_set(cf); }
+    for (k = 0; k < PN_TUPLE_LEN(PN_TUPLE_AT(fr, 1)); k++) { p5_want_put(2); p5_invoke(P, PN_TUPLE_AT(PN_TUPLE_AT(fr, 1), k), inv, args); p5_frame_set(cf); }
+    p5_want_put((int)w);
     r = PN_TUPLE_AT(fr, 2) != PN_NIL ? p5_invoke(P, PN_TUPLE_AT(fr, 2), inv, args) : PN_NIL;
     p5_frame_set(cf);
-    for (k = 0; k < PN_TUPLE_LEN(PN_TUPLE_AT(fr, 3)); k++) { p5_invoke(P, PN_TUPLE_AT(PN_TUPLE_AT(fr, 3), k), inv, args); p5_frame_set(cf); } }
+    for (k = 0; k < PN_TUPLE_LEN(PN_TUPLE_AT(fr, 3)); k++) { p5_want_put(2); p5_invoke(P, PN_TUPLE_AT(PN_TUPLE_AT(fr, 3), k), inv, args); p5_frame_set(cf); }
+    p5_want_put(1); }
   return r;
 }
 /* the effective method NAME of class CLS, run; nil (in *done 0) when no class of the MRO has a combination */

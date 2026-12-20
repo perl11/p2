@@ -542,8 +542,8 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   build in ~/Perl/cperl, else cperl5.32.0). Method combinations: `method m :before/:after/:around` are the subs `m:before` ..
   (`p5comb` marks the name; `p5_comb_run` in lib/p5/p5oo.c computes the effective method over the C3 order: arounds, befores,
   the first primary, afters reversed; a frame on `p5_combstk` lets next::method/next::can of an around continue, the parser
-  sets `p5_cursub` to `m:around` (`p5_cursub_comb`)). Open there: wantarray of the parts, `can` returning the effective
-  method, goto &m. Other method attributes (:lvalue, handler attributes) go through p5attrcode after the class; a
+  sets `p5_cursub` to `m:around` (`p5_cursub_comb`)). The primary and arounds get the caller's context, befores/afters
+  void (`p5_want_put`). Open there: `can` returning the effective method, goto &m. Other method attributes (:lvalue, handler attributes) go through p5attrcode after the class; a
   :before/:after/:around a MODIFY_CODE_ATTRIBUTES handler does not take is the cperl error (not before the handler ran).
   Multi dispatch (`p5_multi_def`/`p5_multi_reg` in syn/syntax-p5.y, `p5_multi`/`p5_multi_stub` in lib/p5/p5oo.c): the candidate is
   the sub `name(Int, Str)`, p5multi registers it with the parameter type names (`p5_sigtype_note` records them, p5_sig_class keeps
