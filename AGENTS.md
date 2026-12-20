@@ -1092,28 +1092,18 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   The `-` after the `;` is required — statements don't skip leading space, so
   without it `{ ; 1` failed while `{;1` parsed. (`-` also skipping a trailing
   `#` comment is correct here: after a `;` perl treats `#` as a comment.)
-- **Attributes (p5):** declaration attributes are parsed and DROPPED (no
-  MODIFY_*_ATTRIBUTES runtime; p2 has no refcounts anyway). `declattrs`
-  (`syn/syntax-p5.y` after `subattrs`) = a `:name`/`:name(args)` list plus an
-  optional trailing bare `:` (the empty list of `my $x : = 0;`). Wired into
-  the EXISTING aasign rules (bare-decl alternatives in assigndecl0,
-  `myassign`/`mylassign`, `l:lexglobal d:declattrs assign e:sets`,
-  `MY? l:list d:declattrs assign e:eqs`, sub attrs via `subattrs`): never
-  add a NEW `MY l:scalar d:declattrs assign e:eqs -` alternative for this —
-  it silently steals the aasign-chain and `() = EXPR =~ /re/` matches
-  (LALR conflict resolution, local-chain.t/match-paren.t/regex-forms.t).
-  `my $x := 0;` (no space) compiles here as a plain assignment; perl says
-  "Use of := for an empty attribute list is not allowed" — accepted
-  divergence (attrs.t rc=0). `_ :;` / `_: }` is parsed as label + EMPTY
-  statement (`lb:label &(semi | '}') sep?` in the stmt rule), which sidesteps
-  the unsolvable LALR conflict between a statement-level attr and a label.
-  Statement-level attrs after a general expression (`print 1 :foo;`) are NOT
-  implemented (label-vs-attr-colon shift/shift conflict; the corpus only
-  needs the `_:` form). `&::is(...)` calls work: a `name` alternative
-  `& < '::' IDFIRST ... >` maps `::name` to the plain name (main-package
-  subs are registered unqualified); `qid` has no leading `::`.
-  op/attrs.t: 31 ok / 86 not ok, rc=0 (the not-oks are the dropped
-  MODIFY_* hooks, `use attributes`, `:=` and `-lvalue` warnings).
+- **Attributes (p5):** `sub f :lvalue :Foo(x)`, `sub :method {..}`, `my $x :shared`, `my ($a, @b) :Bar`, `state $x :A`, `my Class $x :A`
+  (`p5_attr_scan`/`p5_attr_list`/`p5_attr_decl` in syn/syntax-p5.y, runtime `p5_attrs_apply` in lib/p5/p5oo.c). The scanner follows
+  toke.c and raises perl's compile errors itself ("Unterminated attribute parameter", "Invalid separator character", "Use of := for an
+  empty attribute list is not allowed"). A declaration queues `p5attrcode`/`p5attrvar` (`p5_attr_pending`), the statement that contains
+  it appends the call after itself (`p5_attr_flush`; named subs are hoisted, their attributes run in place); `sub :A {..}` is
+  `p5attranon(CLOSURE, ..)`. Built-ins (CODE lvalue method const prototype(..), vars shared; `-x` removes) are recorded in `p5_attrtab`
+  (keyed by the object; `bless` moves the entry, the uniq changes); the rest go to PKG->MODIFY_<TYPE>_ATTRIBUTES (also via UNIVERSAL's
+  @ISA), what it returns or all of them without a handler die "Invalid TYPE attribute(s): a : b". `attributes::get`, `use attributes
+  PKG, REF, LIST` (`p5attrimport`, the lvalue warnings). eval STRING compiles in the package of its site (`p5evalpkg`, `$P5::EVALPKG`).
+  Open: a variable's handler gets undef instead of the reference (op/attrs.t Tloop tie), the attributes of a declared but undefined sub
+  (`\&undefined` is undef in p2), the reserved-word warning, Attribute::Handlers (needs `%{"Pkg::"}` stash globs: op/attrhand.t),
+  perl 5.44 drops `locked`/`unique` (op/attrs.t expects the old "deprecated").
 - **Comma lists and ranges as statements** (switch.t): a multi-element
   comma list may end a BARE block without a semicolon (`{ 1; 2, 3 }`): the
   stmt alternative `k:sets (comma b:sets)+ &(- '}')` mirrors the

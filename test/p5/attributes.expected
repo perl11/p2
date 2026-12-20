@@ -1,0 +1,21 @@
+1 Invalid CODE attribute: plugh
+2 Invalid CODE attributes: plugh(0,0) : xyzzy
+3 Unterminated attribute parameter in attribute list
+4 Invalid separator character '+' in attribute list
+5 Invalid SCALAR attribute: plugh
+6 Invalid SCALAR attribute: plugh
+7 Invalid SCALAR attributes: switch(10,foo(7,3)) : expensive
+8 Invalid separator character ':' in attribute list
+9 Use of := for an empty attribute list is not allowed
+11 method
+12 lvalue
+13 $$
+14 3
+15 [] lvalue,method
+16 Invalid CODE attribute: bogus
+17 A variable may not be unshared
+18 Z method Z
+19 Ok Ok Bad | Invalid CODE attribute: Bad
+20 jibber jabber joo
+21 ok
+22 X

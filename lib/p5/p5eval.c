@@ -530,7 +530,12 @@ static PN p5_corerequire(Potion *P, PN cl, PN self, PN x) {
  * at AT ("FILE line N", the position of the statement) */
 /* "FILE line N" of a parse position (the format allocates: a copy, no GC string pointer); "<eval> line N" is the code
    of eval STRING N: "(eval N) line N" */
-static void p5_at_text(char *atb, size_t n, PN at) {
+/* p5evalpkg(CODE, PKG): eval STRING compiles CODE in the package of its site (p5_viv_begin reads $P5::EVALPKG) */
+static PN p5_evalpkg(Potion *P, PN cl, PN self, PN code, PN pkg) {
+  potion_define_global(P, PN_STR("$P5::EVALPKG"), pkg);
+  return code;
+}
+void p5_at_text(char *atb, size_t n, PN at) {
   snprintf(atb, n, "%s", PN_IS_STR(at) ? PN_STR_PTR(at) : "-");
   if (p5_eval_cur > 0 && !strncmp(atb, "<eval> ", 7)) {
     char rest[512];
@@ -1138,6 +1143,7 @@ void p5_eval_init(Potion *P) {
   potion_method(P->lobby, "p5corerequire", p5_corerequire, "x=o");
   potion_method(P->lobby, "p5endstatus", p5_endstatus, "x=o");
   potion_method(P->lobby, "p5requiresoft", p5_requiresoft, "file=o,at=o");
+  potion_method(P->lobby, "p5evalpkg", p5_evalpkg, "code=o,pkg=o");
   potion_method(P->lobby, "p5beginfail", p5_beginfail, "err=o,at=o");
   potion_method(P->lobby, "p5requirestatic", p5_requirestatic, "file=o");
   potion_method(P->lobby, "caller", p5_caller, "|n=o");

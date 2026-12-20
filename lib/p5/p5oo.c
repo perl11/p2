@@ -42,6 +42,7 @@ PN p5_class_of(Potion *P, PN v) {
                          PN_NUM((intptr_t)((struct PNObject *)potion_fwd(v))->uniq));
 }
 
+static PN p5_attrtab; /* (see p5_attrs_apply) */
 /* bless REF, CLASS */
 PN p5_overload_str(Potion *P, PN obj);
 static PN p5_bless(Potion *P, PN cl, PN self, PN ref, PN cls) {
@@ -54,7 +55,12 @@ static PN p5_bless(Potion *P, PN cl, PN self, PN ref, PN cls) {
   if (PN_IS_STR(name) && PN_STR_LEN(name) == 0) name = PN_STR("main"); /* bless REF, "": main */
   if (!PN_IS_PTR(ref) || PN_IS_STR(ref)) return ref;
   o = (struct PNObject *)potion_fwd(ref);
-  if (p5_class_of(P, ref) == PN_NIL) o->uniq = (PNUniq)(++p5_bless_n);
+  if (p5_class_of(P, ref) == PN_NIL) {
+    PN at = p5_attrtab ? potion_table_at(P, PN_NIL, p5_attrtab, ref) : PN_NIL; /* the attributes are keyed by the identity */
+    o = (struct PNObject *)potion_fwd(ref);
+    o->uniq = (PNUniq)(++p5_bless_n);
+    if (at != PN_NIL) potion_table_put(P, PN_NIL, p5_attrtab, ref, at);
+  }
   potion_table_set(P, p5_blessed, PN_NUM((intptr_t)o->uniq), name);
   return ref;
 }
@@ -1253,6 +1259,185 @@ static PN p5_obj_lc(Potion *P, PN cl, PN self) { return potion_send(p5_obj_text(
 static PN p5_obj_ucfirst(Potion *P, PN cl, PN self) { return potion_send(p5_obj_text(P, self), PN_STR("ucfirst")); }
 static PN p5_obj_lcfirst(Potion *P, PN cl, PN self) { return potion_send(p5_obj_text(P, self), PN_STR("lcfirst")); }
 
+/* ---- attributes: sub f :lvalue / my $x :shared / sub :method {..}, MODIFY_<TYPE>_ATTRIBUTES, attributes::get ----
+ * The parser checks the syntax of an attribute list (perl's errors) and emits a call for every declaration that has
+ * one: the built-in attributes are recorded (attributes::get), the others go to PKG->MODIFY_<TYPE>_ATTRIBUTES(REF,
+ * ATTRS); what it returns, or all of them when the package has no such method, dies "Invalid TYPE attribute(s)". */
+/* p5_attrtab: a code/container object (or a sub name without a sub) => tuple of its built-in attributes */
+static PN p5_pkg_meth(Potion *P, PN pkg, const char *name) {
+  PN m, nm = potion_str(P, name);
+  if (!PN_IS_STR(pkg) || !PN_STR_LEN(pkg)) pkg = PN_STR("main");
+  m = p5_find(P, pkg, nm, 0);
+  if (m == PN_NIL && !strcmp(PN_STR_PTR(pkg), "main")) m = potion_table_at(P, PN_NIL, p5_subs, nm); /* main's subs: plain names */
+  if (m == PN_NIL) m = p5_find(P, PN_STR("UNIVERSAL"), nm, 0); /* UNIVERSAL and its @ISA (Attribute::Handlers) */
+  return m;
+}
+/* the registry name ("Pkg::f", or "f" for main) of the named sub REF, nil if it has none */
+static PN p5_sub_regname(Potion *P, PN ref) {
+  struct PNTable *t = (struct PNTable *)potion_fwd(p5_subs);
+  unsigned k;
+  if (!PN_IS_CLOSURE(ref)) return PN_NIL;
+  for (k = kh_begin(t); k != kh_end(t); k++)
+    if (kh_exist(PN, t, k) && kh_val(PN, t, k) == ref) return kh_key(PN, t, k);
+  return PN_NIL;
+}
+static int p5_attr_builtin(const char *type, const char *a) {
+  if (*a == '-') a++;
+  if (!strcmp(type, "CODE"))
+    return !strcmp(a, "lvalue") || !strcmp(a, "method") || !strcmp(a, "const") || !strncmp(a, "prototype(", 10);
+  return !strcmp(a, "shared");
+}
+/* the attribute list of the parser: the names separated by \001 */
+static PN p5_attr_split(Potion *P, PN attrs) {
+  PN out = PN_TUP0();
+  long i = 0, b = 0, n;
+  if (PN_IS_TUPLE(attrs)) return attrs;
+  if (!PN_IS_STR(attrs)) return out;
+  n = PN_STR_LEN(attrs);
+  for (i = 0; i <= n; i++)
+    if (i == n || PN_STR_PTR(attrs)[i] == '\001') {
+      if (i > b) out = PN_PUSH(out, potion_str2(P, PN_STR_PTR(attrs) + b, i - b)); /* (the pointer is re-read: the string moves) */
+      b = i + 1;
+    }
+  return out;
+}
+/* WARN: use attributes (warns about lvalue on a defined sub); BEGIN: the error of a compile time application adds
+   perl's "BEGIN failed--compilation aborted" */
+static PN p5_attrs_apply(Potion *P, PN key, PN pkg, const char *type, PN ref, PN at, PN attrs, int warn, int begin) {
+  PN cur, rest = PN_TUP0(), bad, m;
+  PN_SIZE i, j;
+  char ab[256], atb[256];
+  p5_at_text(atb, sizeof atb, at);
+  attrs = p5_attr_split(P, attrs);
+  cur = key == PN_NIL ? PN_NIL : potion_table_at(P, PN_NIL, p5_attrtab, key);
+  if (!PN_IS_TUPLE(cur)) cur = PN_TUP0();
+  for (i = 0; i < PN_TUPLE_LEN(attrs); i++) {
+    PN a = PN_TUPLE_AT(attrs, i);
+    int have = -1;
+    snprintf(ab, sizeof ab, "%s", PN_IS_STR(a) ? PN_STR_PTR(a) : "");
+    if (strcmp(type, "CODE") && !strcmp(ab, "-shared")) {
+      snprintf(ab, sizeof ab, "A variable may not be unshared at %s.\n%s%s%s", atb, begin ? "BEGIN failed--compilation aborted at " : "",
+               begin ? atb : "", begin ? ".\n" : "");
+      return p5_die_msg(P, potion_str(P, ab));
+    }
+    if (!p5_attr_builtin(type, ab)) {
+      rest = PN_PUSH(rest, a);
+      continue;
+    }
+    if (!strncmp(ab, "prototype(", 10)) { /* sub f :prototype($$): prototype(\&f) */
+      PN tab = potion_send(P->lobby, PN_STR("%P5::PROTO")), nm;
+      size_t l = strlen(ab);
+      if (!PN_IS_TABLE(tab)) { tab = potion_table_empty(P); potion_define_global(P, PN_STR("%P5::PROTO"), tab); }
+      nm = PN_IS_STR(key) ? key : p5_sub_regname(P, ref); /* prototype(\&f) looks the sub up by its registry name */
+      if (PN_IS_STR(nm)) potion_table_put(P, PN_NIL, tab, nm, potion_str2(P, ab + 10, l > 11 ? (long)l - 11 : 0));
+      continue;
+    }
+    for (j = 0; j < PN_TUPLE_LEN(cur); j++)
+      if (PN_IS_STR(PN_TUPLE_AT(cur, j)) && !strcmp(PN_STR_PTR(PN_TUPLE_AT(cur, j)), ab + (ab[0] == '-'))) have = (int)j;
+    if (warn && !strcmp(ab + (ab[0] == '-'), "lvalue") && PN_IS_CLOSURE(ref) && (ab[0] == '-' ? have >= 0 : have < 0)) {
+      char wb[320]; /* use attributes PKG, \&defined_sub, "lvalue" */
+      snprintf(wb, sizeof wb, "lvalue attribute %s already-defined subroutine at %s.\n", ab[0] == '-' ? "removed from" : "applied to", atb);
+      potion_send(P->lobby, PN_STR("warn"), potion_str(P, wb));
+    }
+    if (ab[0] == '-') {
+      if (have >= 0) {
+        PN nc = PN_TUP0();
+        for (j = 0; j < PN_TUPLE_LEN(cur); j++) if ((int)j != have) nc = PN_PUSH(nc, PN_TUPLE_AT(cur, j));
+        cur = nc;
+      }
+    } else if (have < 0) cur = PN_PUSH(cur, potion_str(P, ab));
+  }
+  if (key != PN_NIL) potion_table_put(P, PN_NIL, p5_attrtab, key, cur);
+  if (!PN_TUPLE_LEN(rest)) return ref;
+  snprintf(ab, sizeof ab, "MODIFY_%s_ATTRIBUTES", type);
+  m = p5_pkg_meth(P, pkg, ab);
+  if (m != PN_NIL) {
+    PN args = PN_TUP(ref);
+    for (i = 0; i < PN_TUPLE_LEN(rest); i++) args = PN_PUSH(args, PN_TUPLE_AT(rest, i));
+    bad = p5_invoke(P, m, PN_IS_STR(pkg) && PN_STR_LEN(pkg) ? pkg : PN_STR("main"), args);
+    if (bad == PN_NIL || bad == PN_P5NOARG) bad = PN_TUP0();
+    else if (!PN_IS_TUPLE(bad)) bad = PN_TUP(bad);
+  } else bad = rest;
+  if (PN_TUPLE_LEN(bad)) {
+    PN strs = PN_TUP0();
+    char msg[1024];
+    size_t l;
+    for (i = 0; i < PN_TUPLE_LEN(bad); i++) strs = PN_PUSH(strs, p5_tostr(P, PN_TUPLE_AT(bad, i)));
+    l = (size_t)snprintf(msg, sizeof msg, "Invalid %s attribute%s: ", type, PN_TUPLE_LEN(strs) == 1 ? "" : "s");
+    for (i = 0; i < PN_TUPLE_LEN(strs) && l < sizeof msg; i++)
+      l += (size_t)snprintf(msg + l, sizeof msg - l, "%s%s", i ? " : " : "", PN_STR_PTR(PN_TUPLE_AT(strs, i)));
+    if (l < sizeof msg) l += (size_t)snprintf(msg + l, sizeof msg - l, " at %s.\n", atb);
+    if (begin && l < sizeof msg) snprintf(msg + l, sizeof msg - l, "BEGIN failed--compilation aborted at %s.\n", atb);
+    return p5_die_msg(P, potion_str(P, msg));
+  }
+  return ref;
+}
+/* p5attrcode(NAME, PKG, AT, ATTRS): the attributes of the named sub NAME (after its definition, or a declaration) */
+static PN p5_attr_code(Potion *P, PN cl, PN self, PN name, PN pkg, PN at, PN attrs) {
+  PN ref = p5_sub_ref(P, cl, self, pkg, name), hpkg = pkg;
+  if (PN_IS_STR(name) && strstr(PN_STR_PTR(name), "::")) { /* sub Other::f :attr: Other's handler */
+    const char *s = PN_STR_PTR(name), *e = s + PN_STR_LEN(name);
+    while (e > s + 1 && !(e[-1] == ':' && e[-2] == ':')) e--;
+    hpkg = potion_str2(P, PN_STR_PTR(name), (e - 2) - PN_STR_PTR(name));
+  }
+  return p5_attrs_apply(P, ref != PN_NIL ? ref : name, hpkg, "CODE", ref, at, attrs, 0, 1);
+}
+/* p5attranon(CODE, PKG, AT, ATTRS): sub :attr {..}, every time the closure is made; the value is the closure */
+static PN p5_attr_anon(Potion *P, PN cl, PN self, PN code, PN pkg, PN at, PN attrs) {
+  p5_attrs_apply(P, code, pkg, "CODE", code, at, attrs, 0, 0);
+  return code;
+}
+/* p5attrvar(TYPE, PKG, AT, ATTRS): my $x :attr (the variable itself is not passed: the handler gets undef) */
+static PN p5_attr_var(Potion *P, PN cl, PN self, PN type, PN pkg, PN at, PN attrs) {
+  char tb[16];
+  snprintf(tb, sizeof tb, "%s", PN_IS_STR(type) ? PN_STR_PTR(type) : "SCALAR");
+  return p5_attrs_apply(P, PN_NIL, pkg, tb, PN_NIL, at, attrs, 0, 0);
+}
+static const char *p5_attr_type(Potion *P, PN ref) {
+  const char *t = p5_reftype(ref);
+  if (!*t && PN_IS_PTR(ref) && !PN_IS_STR(ref)) {
+    PN r = potion_send(ref, PN_STR("ref"));
+    if (PN_IS_STR(r) && (!strcmp(PN_STR_PTR(r), "SCALAR") || !strcmp(PN_STR_PTR(r), "REF"))) t = "SCALAR";
+  }
+  return *t ? t : "SCALAR";
+}
+/* use attributes PKG, REF, ATTRS: p5attrimport(AT, [PKG, REF, ATTRS]) */
+static PN p5_attr_import(Potion *P, PN cl, PN self, PN at, PN args) {
+  PN pkg, ref, attrs = PN_TUP0();
+  PN_SIZE i;
+  if (!PN_IS_TUPLE(args) || PN_TUPLE_LEN(args) < 2) return PN_NIL;
+  pkg = p5_tostr(P, PN_TUPLE_AT(args, 0));
+  ref = PN_TUPLE_AT(args, 1);
+  for (i = 2; i < PN_TUPLE_LEN(args); i++) attrs = PN_PUSH(attrs, p5_tostr(P, PN_TUPLE_AT(args, i)));
+  return p5_attrs_apply(P, PN_IS_PTR(ref) && !PN_IS_STR(ref) ? ref : PN_NIL, pkg, p5_attr_type(P, ref), ref, at, attrs, 1, 1);
+}
+/* attributes::get(REF): the built-in attributes, then those of PKG->FETCH_<TYPE>_ATTRIBUTES(REF) */
+static PN p5_attr_get(Potion *P, PN cl, PN self, PN ref) {
+  PN out = PN_TUP0(), cur, stash, m;
+  PN_SIZE i;
+  char mb[64];
+  if (!PN_IS_PTR(ref) || PN_IS_STR(ref)) return out;
+  cur = potion_table_at(P, PN_NIL, p5_attrtab, ref);
+  if (PN_IS_TUPLE(cur)) for (i = 0; i < PN_TUPLE_LEN(cur); i++) out = PN_PUSH(out, PN_TUPLE_AT(cur, i));
+  stash = p5_class_of(P, ref);
+  if (stash == PN_NIL && PN_IS_STR(p5_sub_regname(P, ref)) && strstr(PN_STR_PTR(p5_sub_regname(P, ref)), "::")) {
+    PN nm = p5_sub_regname(P, ref);
+    const char *s = PN_STR_PTR(nm), *e = s + PN_STR_LEN(nm);
+    while (e > s + 1 && !(e[-1] == ':' && e[-2] == ':')) e--;
+    stash = potion_str2(P, PN_STR_PTR(nm), (e - 2) - PN_STR_PTR(nm));
+  }
+  snprintf(mb, sizeof mb, "FETCH_%s_ATTRIBUTES", p5_attr_type(P, ref));
+  m = p5_pkg_meth(P, stash, mb);
+  if (m != PN_NIL) {
+    PN r = p5_invoke(P, m, ref, PN_NIL);
+    if (PN_IS_TUPLE(r)) { for (i = 0; i < PN_TUPLE_LEN(r); i++) out = PN_PUSH(out, PN_TUPLE_AT(r, i)); }
+    else if (r != PN_NIL) out = PN_PUSH(out, r);
+  }
+  /* a list result (P5_LISTUNIQ): join/print/args splice it; an empty one is undef in scalar context (P5_LISTUNIQ_C) */
+  ((struct PNObject *)potion_fwd(out))->uniq = PN_TUPLE_LEN(out) ? 0xFFFFFFFEu : 0xFFFFFFFFu;
+  return out;
+}
+
 void p5_oo_init(Potion *P) {
   p5_ovl = potion_table_empty(P); potion_gc_root(P, &p5_ovl);
   potion_method(P->lobby, "p5overload", p5_overload, "pkg=o,list=o");
@@ -1276,6 +1461,12 @@ void p5_oo_init(Potion *P) {
   potion_method(P->lobby, "p5next", p5_next, "pkg=o,sub=o,kind=o,inv=o,args=o");
   p5_blessed = potion_table_empty(P); potion_gc_root(P, &p5_blessed);
   p5_subs = potion_table_empty(P);    potion_gc_root(P, &p5_subs);
+  p5_attrtab = potion_table_empty(P); potion_gc_root(P, &p5_attrtab);
+  potion_method(P->lobby, "p5attrcode", p5_attr_code, "name=o,pkg=o,at=o,attrs=o");
+  potion_method(P->lobby, "p5attranon", p5_attr_anon, "code=o,pkg=o,at=o,attrs=o");
+  potion_method(P->lobby, "p5attrvar", p5_attr_var, "type=o,pkg=o,at=o,attrs=o");
+  potion_method(P->lobby, "p5attrimport", p5_attr_import, "at=o,args=o");
+  potion_method(P->lobby, "attributes::get", p5_attr_get, "ref=o");
   p5_globsubs = potion_table_empty(P); potion_gc_root(P, &p5_globsubs);
   p5_isa = potion_table_empty(P);     potion_gc_root(P, &p5_isa);
   p5_pkgs = potion_table_empty(P);    potion_gc_root(P, &p5_pkgs);

@@ -2129,6 +2129,10 @@ static PN p5_evalstr_ast(Potion *P, long lineno, PN line, PN e) {
             PN_PUSH(PN_PUSH(PN_TUP(potion_source(P, AST_VALUE, idx, PN_NIL, PN_NIL, lineno, line)), PN_TUPLE_AT(args, 0)), PN_TUPLE_AT(args, 1)),
             PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line);
   else msg = potion_source(P, AST_MSG, PN_STR("p5evalstr"), potion_source(P, AST_LIST, args, PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line);
+  /* the string is compiled in the package of this site: p5evalpkg(CODE, PKG) notes it */
+  e = potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5evalpkg"), potion_source(P, AST_LIST,
+        PN_PUSH(PN_TUP(e), potion_source(P, AST_VALUE, potion_str(P, p5_pkg[0] ? p5_pkg : "main"), PN_NIL, PN_NIL, lineno, line)),
+        PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
   return potion_source(P, AST_EXPR, PN_PUSH(PN_TUPIF(e), msg), PN_NIL, PN_NIL, lineno, line);
 }
 /* is NAME localized in the current block (`local *_; tie $_, ..`: the tie ends with the block) */
@@ -3686,6 +3690,10 @@ static void p5_viv_begin(Potion *P, const char *fn) {
   p5_pkg_save(); p5_hh_save(P, 1);
   if (!(fn && fn[0] == '<' && strcmp(fn, "<eval>") && strcmp(fn, "<stdin>"))) p5_pkg[0] = 0; /* a file starts in main; the code of
                                                     (?{ }), "@{[ ]}" and s///e is in the package of its place */
+  if (fn && !strcmp(fn, "<eval>")) { /* eval STRING: the package of the eval (p5evalpkg at its site) */
+    PN ep = potion_bind(P, P->lobby, PN_STR("$P5::EVALPKG")) != PN_NIL ? potion_send(P->lobby, PN_STR("$P5::EVALPKG")) : PN_NIL;
+    if (PN_IS_STR(ep) && PN_STR_LEN(ep) < (long)sizeof p5_pkg && strcmp(PN_STR_PTR(ep), "main")) snprintf(p5_pkg, sizeof p5_pkg, "%s", PN_STR_PTR(ep));
+  }
   if (p5_viv_depth < 16) { p5_viv_subs[p5_viv_depth] = p5_sub_defs; p5_viv_base[p5_viv_depth++] = p5_viv_n; } }
 /* `%h = {}` / `@a = ()` statements for the containers first mentioned by an element assignment
  * in this parse, in front of the program */
@@ -10710,6 +10718,77 @@ static void p5_line_dir(int *lineno, char **filename, const char *num, const cha
   if (file) { char *f = malloc(flen + 1); if (f) { memcpy(f, file, flen); f[flen] = 0; *filename = f; p5_cur_filename = f; } }
 }
 
+/* ---- attribute lists: `sub f :lvalue :method`, `my $x :shared`, `sub :Foo(1) {..}` (perl's toke.c rules) ----
+ * p5_attr_scan (a predicate at the position after the sub name/prototype or the declared variable) finds the end of the
+ * list in p5_attr_end; a malformed list is perl's compile error, raised here (:= after a declaration, an unterminated
+ * parameter, a separator other than ':' and white space). The rule action makes the list (p5_attr_list), the
+ * declaration's action queues the run-time call of lib/p5/p5oo.c (p5_attr_pending), which the statement that contains
+ * it appends after itself (p5_attr_flush): a named sub is defined at the program start, its attributes are applied in
+ * place. */
+static int p5_attr_end;
+static PN p5_attr_pending; /* (rooted) the queued p5attrcode/p5attrvar statements */
+static int p5_attr_idch(unsigned char c) { return isalnum(c) || c == '_' || c >= 0x80; }
+static int p5_attr_scan(struct _GREG *G, int decl);
+static void p5_attr_decl(Potion *P, struct _GREG *G, long lineno, PN line, int begin, PN attrs);
+/* the attributes of the text TEXT (a scanned list), separated by \001; nil if there are none */
+static PN p5_attr_list(Potion *P, const char *t, long n) {
+  char out[1024];
+  long i = 0, o = 0;
+  while (i < n && (isspace((unsigned char)t[i]) || t[i] == ':')) i++;
+  while (i < n && o < (long)sizeof out - 2) {
+    long st = i;
+    if (!(isalpha((unsigned char)t[i]) || t[i] == '_' || ((unsigned char)t[i] & 0x80))) break;
+    while (i < n && p5_attr_idch((unsigned char)t[i])) i++;
+    if (i < n && t[i] == '(') {
+      int d = 0;
+      for (; i < n; i++) {
+        if (t[i] == '\\' && i + 1 < n) { i++; continue; }
+        if (t[i] == '(') d++;
+        else if (t[i] == ')' && --d == 0) { i++; break; }
+      }
+    }
+    if (o) out[o++] = '\001';
+    if (o + (i - st) >= (long)sizeof out - 1) break;
+    memcpy(out + o, t + st, i - st);
+    o += i - st;
+    while (i < n && (isspace((unsigned char)t[i]) || t[i] == ':')) i++;
+  }
+  return o ? potion_str2(P, out, o) : PN_NIL;
+}
+static PN p5_attr_call(Potion *P, long lineno, PN line, const char *fn, PN a0, PN attrs, const char *pkg) {
+  char at[300];
+  snprintf(at, sizeof at, "%s line %ld", p5_cur_filename ? p5_cur_filename : "-", lineno);
+  return potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, potion_str(P, fn), potion_source(P, AST_LIST,
+           PN_PUSH(PN_PUSH(PN_PUSH(PN_TUP(a0), potion_source(P, AST_VALUE, potion_str(P, pkg ? pkg : p5_pkg[0] ? p5_pkg : "main"), PN_NIL, PN_NIL, lineno, line)),
+                           potion_source(P, AST_VALUE, potion_str(P, at), PN_NIL, PN_NIL, lineno, line)),
+                   potion_source(P, AST_VALUE, attrs, PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line)),
+           PN_NIL, PN_NIL, lineno, line);
+}
+static void p5_attr_queue(Potion *P, PN st) {
+  if (!p5_attr_pending) { p5_attr_pending = PN_TUP0(); potion_gc_root(P, &p5_attr_pending); }
+  p5_attr_pending = PN_PUSH(p5_attr_pending, st);
+}
+/* sub NAME :ATTRS (a definition or a declaration) */
+static void p5_attr_sub(Potion *P, long lineno, PN line, PN name, PN attrs) {
+  if (attrs == PN_NIL || !PN_IS_STR(name)) return;
+  p5_attr_queue(P, p5_attr_call(P, lineno, line, "p5attrcode", potion_source(P, AST_VALUE, name, PN_NIL, PN_NIL, lineno, line), attrs, NULL));
+}
+/* sub :ATTRS {..}: the closure goes through p5attranon */
+static PN p5_attr_anonsub(Potion *P, long lineno, PN line, PN code, PN attrs) {
+  if (attrs == PN_NIL) return code;
+  return p5_attr_call(P, lineno, line, "p5attranon", code, attrs, NULL);
+}
+/* my VAR :ATTRS / my (VARS) :ATTRS: the variables are the text before the list (BEGIN is its offset in the buffer) */
+/* the statement tuple T with the queued attribute calls after it */
+static PN p5_attr_flush(Potion *P, PN t) {
+  PN_SIZE i;
+  if (!p5_attr_pending || !PN_TUPLE_LEN(p5_attr_pending)) return t;
+  if (!PN_IS_TUPLE(t)) t = t == PN_NIL ? PN_TUP0() : PN_TUP(t);
+  for (i = 0; i < PN_TUPLE_LEN(p5_attr_pending); i++) t = PN_PUSH(t, PN_TUPLE_AT(p5_attr_pending, i));
+  p5_attr_pending = PN_TUP0();
+  return t;
+}
+
 static int p5_synfail(Potion *P, int line, const char *msg, const char *file, int eof) {
   if (p5_soft_parse && p5_soft_parse == p5_parse_depth) { p5_soft_failed = 1; return 1; } /* a module of use/require: p5_use_module drops it */
   return potion_send(P->lobby, potion_str(P, "p5synfail"), potion_str(P, msg), PN_NUM(line),
@@ -10744,8 +10823,8 @@ perl5 = vivstart -- repl-mark s:statements end-of-file
 
 stmt-line = '' { $$ = PN_NUM(G->lineno) }
 statements =
-    l1:stmt-line s1:stmt    { s1 = p5_decl_mark(P, s1); $$ = s1 = PN_IS_TUPLE(s1) ? p5_alias_stmts(P, PN_INT(l1), s1) : p5_with_loc(P, G->filename, PN_INT(l1), p5_alias_stmt(P, PN_INT(l1), p5_voidctx(P, s1))) }
-        (sep? l2:stmt-line s2:stmt { PN w; s2 = p5_decl_mark(P, s2); w = PN_IS_TUPLE(s2) ? p5_alias_stmts(P, PN_INT(l2), s2) : p5_with_loc(P, G->filename, PN_INT(l2), p5_alias_stmt(P, PN_INT(l2), p5_voidctx(P, s2))); PN_SIZE wi; for (wi = 0; wi < PN_TUPLE_LEN(w); wi++) s1 = PN_PUSH(s1, PN_TUPLE_AT(w, wi)); $$ = s1 } )* sep?
+    l1:stmt-line s1:stmt    { s1 = p5_decl_mark(P, s1); $$ = s1 = p5_attr_flush(P, PN_IS_TUPLE(s1) ? p5_alias_stmts(P, PN_INT(l1), s1) : p5_with_loc(P, G->filename, PN_INT(l1), p5_alias_stmt(P, PN_INT(l1), p5_voidctx(P, s1)))) }
+        (sep? l2:stmt-line s2:stmt { PN w; s2 = p5_decl_mark(P, s2); w = p5_attr_flush(P, PN_IS_TUPLE(s2) ? p5_alias_stmts(P, PN_INT(l2), s2) : p5_with_loc(P, G->filename, PN_INT(l2), p5_alias_stmt(P, PN_INT(l2), p5_voidctx(P, s2)))); PN_SIZE wi; for (wi = 0; wi < PN_TUPLE_LEN(w); wi++) s1 = PN_PUSH(s1, PN_TUPLE_AT(w, wi)); $$ = s1 } )* sep?
     | ''              { $$ = PN_NIL }
 begin-mark = '' { p5_begin_start(); }
 vivstart = '' { p5_viv_begin(P, G->filename); }
@@ -10755,7 +10834,7 @@ dataend = "CORE::"? ("__END__" | "__DATA__") !utfw [ \t]* '\r'? '\n'? < .* >
     { if (!p5_data_text) { p5_data_text = PN_NIL; potion_gc_root(P, &p5_data_text); }
       p5_data_text = PN_STRN(yytext, yyleng); $$ = PN_TUP0() }
 stmt = dataend
-    | STATE '$' n:gid - assign e:eqs - sep?
+    | STATE '$' n:gid - d:declattrs assign e:eqs - sep?
         { $$ = p5_state_decl(P, G->lineno, P->line, "$", n, p5_unparen(P, e)) }
     | STATE '$' n:gid - "++" - sep?   # state $x++: the p5inc magic, the value is the old one
         { PN decl = p5_state_decl(P, G->lineno, P->line, "$", n, PN_NIL);
@@ -10766,11 +10845,11 @@ stmt = dataend
         { PN decl = p5_state_decl(P, G->lineno, P->line, "$", n, PN_NIL);
           PN gv = PN_AST(MSG, p5_vn(P, "$", n));
           $$ = PN_AST(EXPR, PN_TUP(PN_AST(BLOCK, PN_PUSH(PN_TUP(decl), PN_AST2(ASSIGN, gv, p5_defor(P, G->lineno, P->line, PN_AST(MSG, p5_vn(P, "$", n)), e)))))) }
-    | STATE '$' n:gid - sep?
+    | STATE '$' n:gid - d:declattrs sep?
         { $$ = p5_state_decl(P, G->lineno, P->line, "$", n, PN_NIL) }
-    | STATE '@' n:gid - sep?
+    | STATE '@' n:gid - d:declattrs sep?
         { $$ = p5_state_decl(P, G->lineno, P->line, "@", n, PN_NIL) }
-    | STATE '%' n:gid - sep?
+    | STATE '%' n:gid - d:declattrs sep?
         { $$ = p5_state_decl(P, G->lineno, P->line, "%", n, PN_NIL) }
     | pkgdecl
     | BEGIN begin-mark b:block  { if (p5_begin_end()) $$ = b;
@@ -10779,7 +10858,7 @@ stmt = dataend
     | "CHECK" !utfw - b:block   { p5_check_add(P, b); $$ = PN_TUP0(); }
     | "INIT" !utfw - b:block    { p5_init_add(P, b); $$ = PN_TUP0(); }
     | lb:label s:stmt         { $$ = p5_label_stmt(P, G->lineno, P->line, lb, s) }
-    | lb:label &(semi | '}') sep? { $$ = p5_label_stmt(P, G->lineno, P->line, lb, PN_TUP0()) }   # a label on an empty statement: `FOO: ;` / `_: }` (attrs.t)
+    | lb:label &(semi | '}') sep? { $$ = p5_label_stmt(P, G->lineno, P->line, lb, PN_TUP(PN_AST(LIST, PN_NIL))) }   # a label on an empty statement: `FOO: ;` / `_: }` (attrs.t); its value is the empty list
     | semi - sep? { $$ = PN_TUP0() }   # a bare ';' is an empty statement (perl allows it; re/pat.t)
     | "require" !utfw - < ( 'v' [0-9]+ ('.' [0-9_]+)* | [0-9]+ ('.' [0-9_]+)* ) > !utfw - &(semi | '}' | !.) sep?   # require 5.006 / v5.10 / 5.10.1
         { int dots = 0, di; for (di = 0; di < yyleng; di++) if (yytext[di] == '.') dots++;
@@ -10814,6 +10893,10 @@ stmt = dataend
         { $$ = p5_use_overload(P, G->lineno, P->line, l) }
     | USE "overload" !utfw - l:listexprs - sep?
         { $$ = p5_use_overload(P, G->lineno, P->line, l) }
+    | USE "attributes" !utfw - l:listexprs - sep?   # use attributes PKG, REF, ATTRS: applied in place (perl: at compile time)
+        { char at[300]; snprintf(at, sizeof at, "%s line %ld", p5_cur_filename ? p5_cur_filename : "-", (long)G->lineno);
+          $$ = PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5attrimport"), PN_AST(LIST, PN_PUSH(PN_TUP(PN_AST(VALUE, potion_str(P, at))),
+                 PN_AST(EXPR, PN_PUSH(PN_TUP(PN_AST(LIST, l)), PN_AST(MSG, PN_STR("clone"))))))))) }
     | USE "mro" !utfw - l:listexprs - sep?
         { $$ = p5_use_mro(P, G->lineno, P->line, l) }
     | USE ("parent" | "base") !utfw - l:listexprs - sep?
@@ -11115,21 +11198,21 @@ p5-siglist = list-start args2* list-end { $$ = PN_AST(LIST, P->source); P->sourc
 p5proto = '(' < [$@%&*;\\ \t_+\[\]]* > ')' - { $$ = PN_STRN(yytext, yyleng) }   # the prototype text: prototype(\&f)
         | '(' [^)$@%\n]* ')' - { $$ = PN_NIL }   # an illegal prototype (`sub (x)`): perl warns and ignores it; no sigils, so no signature
 # sub attributes (:lvalue, :method, :Name(args)) are parsed and ignored
-subattrs = ( ':' - !':' IDFIRST utfw* ( '(' [^)]* ')' )? - )*
+subattrs = &{ p5_attr_scan(G, 0) } < ( &{ G->pos < p5_attr_end } . )* > { $$ = p5_attr_list(P, yytext, yyleng) }
 # declaration attributes (my/our/state): `my $x :attr(args) ...`, the optional trailing
 # bare ':' is the empty list of `my $x : = 0;` / `my $x : ;` (a `:=` without the space is
 # the defassign token, so it stays a parse error, like perl's "Use of := for an empty
 # attribute list is not allowed"). The names are dropped: MODIFY_VARIABLE is not run.
-declattrs = ( ':' - !':' ( [0-9] | IDFIRST ) utfw* ( '(' [^)]* ')' )? - )*
-            ( ':' - !':' )?
+declattrs = &{ p5_attr_scan(G, 1) } < ( &{ G->pos < p5_attr_end } . )* >
+            { $$ = p5_attr_list(P, yytext, yyleng); p5_attr_decl(P, G, G->lineno, P->line, thunk->begin, $$) }
 # a forward declaration: sub name; / sub name($$);
-subdecl = SUB qid - ( p5proto )? subattrs ';' - { $$ = PN_TUP0() }
-subrout = SUB n:qid { p5_set_cursub(n); p5_subnest_in(); } - pr:p5proto subattrs b:lbblock
-          { p5_proto_record(P, n, pr); $$ = p5_subnest_out(P, G->lineno, P->line, p5_sub_def(P, G->lineno, P->line, n, p5_cf_proto(P, G->lineno, P->line, p5_sub_proto(P, G->lineno, P->line, p5_cursub_named(P, G->lineno, P->line, b)))), 1) }
-        | SUB n:qid { p5_set_cursub(n); p5_subnest_in(); } - l:p5-siglist subattrs b:lbblock
-          { $$ = p5_subnest_out(P, G->lineno, P->line, p5_sub_def(P, G->lineno, P->line, n, p5_cf_proto(P, G->lineno, P->line, p5_sig_proto(P, G->lineno, P->line, l, p5_cursub_named(P, G->lineno, P->line, b)))), 1) }
-        | SUB n:qid { p5_set_cursub(n); p5_subnest_in(); } - subattrs b:lbblock
-          { $$ = p5_subnest_out(P, G->lineno, P->line, p5_sub_def(P, G->lineno, P->line, n, p5_cf_proto(P, G->lineno, P->line, p5_sub_proto(P, G->lineno, P->line, p5_cursub_named(P, G->lineno, P->line, b)))), 1) }
+subdecl = SUB n:qid - ( p5proto )? a:subattrs (';' - | &'}' | !.) { p5_attr_sub(P, G->lineno, P->line, n, a); $$ = PN_TUP0() }
+subrout = SUB n:qid { p5_set_cursub(n); p5_subnest_in(); } - pr:p5proto a:subattrs b:lbblock
+          { p5_attr_sub(P, G->lineno, P->line, n, a); p5_proto_record(P, n, pr); $$ = p5_subnest_out(P, G->lineno, P->line, p5_sub_def(P, G->lineno, P->line, n, p5_cf_proto(P, G->lineno, P->line, p5_sub_proto(P, G->lineno, P->line, p5_cursub_named(P, G->lineno, P->line, b)))), 1) }
+        | SUB n:qid { p5_set_cursub(n); p5_subnest_in(); } - l:p5-siglist a:subattrs b:lbblock
+          { p5_attr_sub(P, G->lineno, P->line, n, a); $$ = p5_subnest_out(P, G->lineno, P->line, p5_sub_def(P, G->lineno, P->line, n, p5_cf_proto(P, G->lineno, P->line, p5_sig_proto(P, G->lineno, P->line, l, p5_cursub_named(P, G->lineno, P->line, b)))), 1) }
+        | SUB n:qid { p5_set_cursub(n); p5_subnest_in(); } - a:subattrs b:lbblock
+          { p5_attr_sub(P, G->lineno, P->line, n, a); $$ = p5_subnest_out(P, G->lineno, P->line, p5_sub_def(P, G->lineno, P->line, n, p5_cf_proto(P, G->lineno, P->line, p5_sub_proto(P, G->lineno, P->line, p5_cursub_named(P, G->lineno, P->line, b)))), 1) }
 # macro NAME [:infix|:prefix|:postfix|:circumfix|:postcircumfix] [(sig)] BLOCK; NAME may be a
 # quoted operator. The optional parts have explicit empty alternatives (stale greg slots).
 macroname = !keyword m:qid { $$ = m }
@@ -11153,12 +11236,12 @@ sqlblock = USE "sql" !utfw - b:syntax-block
         { $$ = PN_AST2(MSG, PN_STR("__sql"), PN_AST(VALUE, b)) }
 # no optional 'l:p5-siglist?' here: when the siglist is absent greg leaves
 # the previous anonsub's stale 'l' in the slot (segfault in sig_compile).
-anonsub = SUB { p5_subnest_in(); } p5proto subattrs b:lbblock
-        { $$ = p5_subnest_out(P, G->lineno, P->line, p5_cursub_anon(P, G->lineno, P->line, p5_cf_proto_anon(P, G->lineno, P->line, p5_sub_proto(P, G->lineno, P->line, b))), 0) }
+anonsub = SUB { p5_subnest_in(); } p5proto a:subattrs b:lbblock
+        { $$ = p5_attr_anonsub(P, G->lineno, P->line, p5_subnest_out(P, G->lineno, P->line, p5_cursub_anon(P, G->lineno, P->line, p5_cf_proto_anon(P, G->lineno, P->line, p5_sub_proto(P, G->lineno, P->line, b))), 0), a) }
         | SUB { p5_subnest_in(); } l:p5-siglist b:lbblock
         { $$ = p5_subnest_out(P, G->lineno, P->line, p5_cursub_anon(P, G->lineno, P->line, p5_cf_proto_anon(P, G->lineno, P->line, p5_sig_proto(P, G->lineno, P->line, l, b))), 0) }
-        | SUB { p5_subnest_in(); } subattrs b:lbblock
-        { $$ = p5_subnest_out(P, G->lineno, P->line, p5_cursub_anon(P, G->lineno, P->line, p5_cf_proto_anon(P, G->lineno, P->line, p5_sub_proto(P, G->lineno, P->line, b))), 0) }
+        | SUB { p5_subnest_in(); } a:subattrs b:lbblock
+        { $$ = p5_attr_anonsub(P, G->lineno, P->line, p5_subnest_out(P, G->lineno, P->line, p5_cursub_anon(P, G->lineno, P->line, p5_cf_proto_anon(P, G->lineno, P->line, p5_sub_proto(P, G->lineno, P->line, b))), 0), a) }
 # so far no difference in global or lex assignment
 #subrout = SUB n:id - l:p5-siglist? a:subattrlist? b:block
 #lexsubrout = MY - SUB n:subname p:proto? a:subattrlist? b:subbody
@@ -11333,6 +11416,8 @@ assigndecl0 =
           { if (p5_top_decl(P, l)) $$ = PN_AST(EXPR, PN_TUP(PN_AST(VALUE, PN_NIL))); else $$ = PN_AST2(ASSIGN, l, PN_AST(EXPR, PN_PUSH(PN_TUP(PN_AST(LIST, PN_NIL)),
                                                          PN_AST(MSG, PN_STR("table"))))) }
       | MY l:scalar d:declattrs &(- (semi | '}' | !.))   # my $x :attr; a real variable (undef), so that closures and eval blocks capture it
+          { $$ = PN_AST2(ASSIGN, l, PN_AST(VALUE, PN_NIL)) }
+      | MY name - l:scalar d:declattrs &(- (semi | '}' | !.))   # my Class $x :attr; (Class's MODIFY_SCALAR_ATTRIBUTES)
           { $$ = PN_AST2(ASSIGN, l, PN_AST(VALUE, PN_NIL)) }
       | myopassign
       | MY l:list d:declattrs &(- (semi | '}' | !.))   # my ($a, @b) :attr; the arrays and hashes start out empty
@@ -12136,6 +12221,8 @@ expr = e:sqlblock                { $$ = PN_AST(EXPR, PN_TUP(e)) }   # use sql { 
         { $$ = PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5globslot"), PN_AST(LIST, PN_PUSH(PN_PUSH(PN_TUP(p5_str_value(P, p5_qname(P, n))), p5_str_value(P, PN_STR(""))), p5_str_value(P, sl)))))) }
     | '*{' - e:eqs - '}' '{' - sl:id - '}' -   # *{$fh}{IO}, *{"name"}{CODE}: a slot of the glob whose name (or handle) is computed
         { $$ = PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5globslot"), PN_AST(LIST, PN_PUSH(PN_PUSH(PN_TUP(p5_unparen(P, e)), p5_str_value(P, PN_STR(""))), p5_str_value(P, sl)))))) }
+    | '*{' - e:eqs - '}' '{' - k:eqs - '}' -   # *{$sym}{ref $r}: a computed slot name
+        { $$ = PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5globslot"), PN_AST(LIST, PN_PUSH(PN_PUSH(PN_TUP(p5_unparen(P, e)), p5_str_value(P, PN_STR(""))), p5_unparen(P, k)))))) }
     | '*{' - e:eqs - '}' - !(assign)   # *{"name"}: the glob object of a computed name (assignments to it are handled by assigndecl)
         { $$ = PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5glob"), PN_AST(LIST, PN_PUSH(PN_TUP(p5_unparen(P, e)), p5_str_value(P, PN_STR(""))))))) }
     | '*' s:plainscalar '{' - sl:id - '}' -   # *$sym{IO}, *$_{CODE}: the slot of the glob whose name (or handle) is in $s
@@ -14021,11 +14108,14 @@ PN p2_parse(Potion *P, PN code, char *filename) {
   P->fileno = PN_PUT(pn_filenames, PN_STR(filename));
   p5_parse_depth++;
   p5_bm_reset(G);
+  volatile PN old_attrs = p5_attr_pending; /* a nested parse (require, eval STRING at parse time) has its own queue of attribute calls */
+  if (old_attrs) p5_attr_pending = PN_TUP0();
   if (!YY_NAME(parse)(G)) {
     YY_ERROR("** Syntax error");
     if (!p5_soft_failed) fprintf(stderr, "%s", PN_STR_PTR(code));
   }
   p5_parse_depth--;
+  if (old_attrs) p5_attr_pending = old_attrs;
   if (p5_mainparse) p5_main_done = 1;
   p5_cur_filename = old_cur_filename;
   P->parse_roots = root.prev;
@@ -14187,6 +14277,83 @@ static int p5_rxad_open(struct _GREG *G) {
   return 1;
 }
 static int p5_rxad_at(struct _GREG *G) { return G->pos < G->limit && G->buf[G->pos] == p5_rxad; }
+static int p5_attr_scan(struct _GREG *G, int decl) {
+  Potion *P = G->data;
+  const char *b = G->buf;
+  int n = G->limit, i = G->pos, any = 0;
+  while (i < n && isspace((unsigned char)b[i])) i++;
+  if (i >= n || b[i] != ':' || (i + 1 < n && b[i + 1] == ':')) { p5_attr_end = G->pos; return 1; }
+  if (decl && i + 1 < n && b[i + 1] == '=') { YY_ERROR("** Use of := for an empty attribute list is not allowed"); return 0; }
+  i++;
+  for (;;) {
+    while (i < n && isspace((unsigned char)b[i])) i++;
+    if (i >= n || !(isalpha((unsigned char)b[i]) || b[i] == '_' || ((unsigned char)b[i] & 0x80))) break;
+    while (i < n && p5_attr_idch((unsigned char)b[i])) i++;
+    any = 1;
+    if (i < n && b[i] == '(') { /* a parameter: balanced parentheses, a backslash escapes */
+      int d = 0;
+      for (; i < n; i++) {
+        if (b[i] == '\\' && i + 1 < n) { i++; continue; }
+        if (b[i] == '(') d++;
+        else if (b[i] == ')' && --d == 0) { i++; break; }
+      }
+      if (d > 0) { YY_ERROR("** Unterminated attribute parameter in attribute list"); return 0; }
+    }
+    while (i < n && isspace((unsigned char)b[i])) i++;
+    if (i < n && b[i] == ':' && !(i + 1 < n && b[i + 1] == ':')) i++; /* the separator: ':' or white space */
+  }
+  if (i < n) {
+    int ok = strchr(decl ? ";=)},]" : ";{}()", b[i]) != NULL;
+    if (!ok && decl) { /* my $x :shared ||= 1: an op-assignment */
+      int j = i;
+      while (j < n && strchr("|&/+-*.^%<>x", b[j])) j++;
+      ok = j > i && j < n && b[j] == '=';
+    }
+    if (!ok) {
+      char m[96];
+      if (!any || !isprint((unsigned char)b[i])) snprintf(m, sizeof m, "** Syntax error");
+      else snprintf(m, sizeof m, "** Invalid separator character '%c' in attribute list", b[i]);
+      YY_ERROR(m);
+      return 0;
+    }
+  }
+  p5_attr_end = i;
+  return 1;
+}
+static void p5_attr_decl(Potion *P, struct _GREG *G, long lineno, PN line, int begin, PN attrs) {
+  const char *b = G->buf;
+  int j = begin - 1, k, e, w;
+  char tpkg[64];
+  const char *pkg = NULL;
+  if (attrs == PN_NIL) return;
+  while (j > 0 && isspace((unsigned char)b[j])) j--;
+  if (b[j] == ')') { /* my ($a, @b, %c) */
+    int d = 0;
+    e = j;
+    for (; j > 0; j--) { if (b[j] == ')') d++; else if (b[j] == '(' && --d == 0) break; }
+  } else {
+    e = -1;
+    while (j > 0 && (p5_attr_idch((unsigned char)b[j]) || b[j] == ':')) j--;
+  }
+  /* my Class $x :attr: Class's MODIFY_<TYPE>_ATTRIBUTES */
+  k = j - 1;
+  while (k > 0 && isspace((unsigned char)b[k])) k--;
+  w = k;
+  while (k >= 0 && (p5_attr_idch((unsigned char)b[k]) || b[k] == ':')) k--;
+  if (w > k && w - k < (int)sizeof tpkg) {
+    memcpy(tpkg, b + k + 1, w - k); tpkg[w - k] = 0;
+    if (strcmp(tpkg, "my") && strcmp(tpkg, "our") && strcmp(tpkg, "state") && strcmp(tpkg, "local") && isupper((unsigned char)tpkg[0])) pkg = tpkg;
+  }
+  if (e >= 0) {
+    for (k = j; k < e; k++)
+      if ((b[k] == '$' || b[k] == '@' || b[k] == '%') && k + 1 < e && (p5_attr_idch((unsigned char)b[k + 1]) || b[k + 1] == ':'))
+        p5_attr_queue(P, p5_attr_call(P, lineno, line, "p5attrvar", potion_source(P, AST_VALUE,
+          PN_STR(b[k] == '$' ? "SCALAR" : b[k] == '@' ? "ARRAY" : "HASH"), PN_NIL, PN_NIL, lineno, line), attrs, pkg));
+    return;
+  }
+  p5_attr_queue(P, p5_attr_call(P, lineno, line, "p5attrvar", potion_source(P, AST_VALUE,
+    PN_STR(b[j] == '@' ? "ARRAY" : b[j] == '%' ? "HASH" : "SCALAR"), PN_NIL, PN_NIL, lineno, line), attrs, pkg));
+}
 /* indirect object syntax `method $obj (ARGS)` / `new Class ARGS`: NAME is no sub the parser knows, no
    builtin and no native of the lobby */
 static int p5_indir_ok(struct _GREG *G, const char *nm) {
