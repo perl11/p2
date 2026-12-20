@@ -13441,6 +13441,7 @@ tvar = < '$' i:gid > -  { p5_tie_kind = 0; $$ = PN_AST(MSG, p5_vn(P, "$", i)) }
      | '@{' - '$' i:gid - '}' - { p5_tie_kind = '@'; $$ = PN_AST(MSG, p5_vn(P, "$", i)) }
      | v:listvar { p5_tie_kind = 0; $$ = v }
      | v:hashvar { p5_tie_kind = 0; $$ = v }
+     | '(' - v:tvar ')' - { $$ = v }   # tie my($x), ..
 tiedel = v:listel { $$ = v } | v:hashel { $$ = v }   # tied $a[0] / tied $h{k}: the element has no tie of its own, so undef
 p5tie = "tie" !utfw - '(' - MY? v:tvar - (comma | fatcomma) - (cls:fatkey - fatcomma | cls:eqs - comma) - a:listexprs - ')' -
         { $$ = p5_tie_ast(P, G->lineno, P->line, v, cls, a) }
