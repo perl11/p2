@@ -11463,6 +11463,15 @@ static PN p5_native_walk(Potion *P, PN n) {
     PN o = PN_S(n, i), r = p5_native_walk(P, o);
     if (r != o) { PN_SRC(n)->a[i] = PN_SRC(r); PN_TOUCH(n); }
   }
+  if (PN_PART(n) == AST_EXPR && PN_IS_TUPLE(PN_S(n, 0)) && PN_TUPLE_LEN(PN_S(n, 0)) == 2) { /* length($s) of a native str: "" for undef */
+    PN a = p5_nat_peel(PN_TUPLE_AT(PN_S(n, 0), 0)), m = PN_TUPLE_AT(PN_S(n, 0), 1);
+    if (PN_IS_PTR(a) && PN_VTYPE(a) == PN_TSOURCE && PN_PART(a) == AST_MSG && PN_S(a, 1) == PN_NIL && PN_IS_STR(PN_S(a, 0)) &&
+        PN_STR_PTR(PN_S(a, 0))[0] == '$' && p5_native_type(PN_STR_PTR(PN_S(a, 0))) == 's' &&
+        PN_IS_PTR(m) && PN_VTYPE(m) == PN_TSOURCE && PN_PART(m) == AST_MSG && PN_IS_STR(PN_S(m, 0)) && !strcmp(PN_STR_PTR(PN_S(m, 0)), "length")) {
+      PN_TUPLE_AT(PN_S(n, 0), 0) = p5_nat_wrap(P, "p5nstr", a, PN_NONE); PN_TOUCH(PN_S(n, 0));
+      return n;
+    }
+  }
   if (PN_PART(n) == AST_EXPR && PN_IS_TUPLE(PN_S(n, 0)) && PN_TUPLE_LEN(PN_S(n, 0)) >= 2) { /* @a.p5pushall(LIST)[.length] .. */
     PN a = PN_TUPLE_AT(PN_S(n, 0), 0), m = PN_TUPLE_AT(PN_S(n, 0), 1);
     int t = PN_IS_PTR(a) && PN_VTYPE(a) == PN_TSOURCE && PN_PART(a) == AST_MSG && PN_S(a, 1) == PN_NIL && PN_IS_STR(PN_S(a, 0))
@@ -11510,6 +11519,7 @@ static PN p5_native_walk(Potion *P, PN n) {
     }
     if (PN_IS_PTR(lhs) && PN_VTYPE(lhs) == PN_TSOURCE && PN_PART(lhs) == AST_MSG && PN_S(lhs, 1) == PN_NIL && PN_IS_STR(PN_S(lhs, 0))) {
       int t = p5_native_type(PN_STR_PTR(PN_S(lhs, 0)));
+      if (p5_nat_call(PN_S(n, 1), "p5iwrap")) t = 0; /* my T $x; (p5iwrap(undef): stays undef) */
       if (t) {
         PN r = p5_nat_wrap(P, t == 'i' ? "p5nint" : t == 'u' ? "p5nuint" : t == 'n' ? "p5nnum" : "p5nstr", PN_S(n, 1), PN_NONE);
         PN_SRC(n)->a[1] = PN_SRC(r); PN_TOUCH(n);

@@ -9,3 +9,5 @@ my str $e = undef; print defined $e ? "def" : "undef", "\n";
 my int $s2 = 0; for (my int $k = 0; $k < 10; $k++) { $s2 += $k } print "$s2\n";
 $s2 += 2.75; print "$s2\n";
 eval { my int $z = 0; my int $r = $b % $z; }; print $@ =~ /^Illegal modulus zero/ ? "ok\n" : "not ok $@\n";
+{ my str $d; print defined $d ? "def" : "undef", " ", length($d), " ", length(12345), "\n"; }
+sub nstr_len (str $s) { length $s } print nstr_len(12345), "\n";
