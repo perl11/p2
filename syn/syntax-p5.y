@@ -5248,6 +5248,23 @@ static long p5_end_line1(const char *buf, int pos, long lineno) {
   }
   return lineno;
 }
+/* a BEGIN block that requires a file stays in the program (p5_begin_end); a later BEGIN block that calls a sub such a
+ * file defines (skip_all_without_config of test.pl) does too, at parse time the sub does not exist yet */
+static int p5_bg_deferred;
+static void p5_bg_unk_cb(Potion *P, PN t, void *ud) {
+  const char *nm;
+  if (PN_PART(t) != AST_MSG || !PN_IS_STR(PN_S(t, 0)) || PN_S(t, 1) == PN_NIL) return;
+  nm = PN_STR_PTR(PN_S(t, 0));
+  if (!isalpha((unsigned char)nm[0]) && nm[0] != '_') return;
+  if (!p5_is_subname(nm, PN_STR_LEN(PN_S(t, 0)))) return; /* a builtin, a method name */
+  if (potion_bind(P, P->lobby, PN_S(t, 0)) != PN_NIL) return; /* defined already */
+  *(int *)ud = 1; /* a sub the program defines, not yet at parse time */
+}
+static int p5_bg_unknown_call(Potion *P, PN b) {
+  int unk = 0;
+  potion_ast_walk(P, b, PN_AST_NOPROTO, p5_bg_unk_cb, &unk);
+  return unk;
+}
 /* run BEGIN block B at parse time; the statements for its place in the program */
 static int p5_soft_parse, p5_soft_failed; /* (see p5_use_module) */
 static int p5_bind_kind; /* the kind of the right side of a =~ of powerb: 1 s///, 2 tr///, 3 m// */
@@ -11660,7 +11677,7 @@ stmt = dataend
     | STATE '%' n:gid - d:declattrs sep?
         { $$ = p5_state_decl(P, G->lineno, P->line, "%", n, PN_NIL) }
     | pkgdecl
-    | BEGIN begin-mark b:block  { if (p5_begin_end()) $$ = b;
+    | BEGIN begin-mark b:block  { if (p5_begin_end() || (p5_bg_deferred && p5_bg_unknown_call(P, b))) { p5_bg_deferred = 1; $$ = b; }
                                   else { $$ = p5_begin_run(P, p5_end_line(G), P->line, b); } }
     | END b:block               { p5_end_add(P, b); $$ = PN_TUP0(); }
     | "CHECK" !utfw - b:block   { p5_check_add(P, b); $$ = PN_TUP0(); }

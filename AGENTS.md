@@ -814,9 +814,9 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   turns the labeled bare block into a one-shot loop, `p5_label_stmt`
   labels it, and `p5_skip_walk` appends `last SKIP` after every skip
   statement (incl. the `X or skip(..)` form) — the `skip` sub itself only
-  prints the `# skip` lines. GOTCHA: a sub is NOT visible from a BEGIN
-  block unless the `require` that defines it is in the SAME BEGIN block
-  (cross-BEGIN calls are silent no-ops — op/getpid.t's
+  prints the `# skip` lines. A BEGIN block that calls a sub the program knows but
+  has not defined at parse time (after a BEGIN with a `require`, which stays in the program) stays in the program
+  too (`p5_bg_unknown_call`), so test.pl's helpers work in a second BEGIN (formerly: silent no-ops — op/getpid.t's
   `skip_all_without_config` in a second BEGIN runs the tests instead of
   skipping; the rc=0 metric is unaffected). `skip_all_without_config`
   skips UNCONDITIONALLY (not a `%Config` read) and `skip_all_if_miniperl`
