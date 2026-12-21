@@ -570,6 +570,8 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   the call; a repr(CPointer) object is a blessed [address]; a class return type makes a new object, NULL is undef. Mu::new type
   errors warn, `use types 'strict'` makes them die (`p5typesstrict`). `sub NAME(SIG) :native [:RET] [:symbol("s")];` and `:native("lib")` (dlopen `libNAME.so` / `.so.6`) work;
   scalar extern args type errors match cperl (`Type of arg $x to f must be int (not str)`, `str (not undef/Class)`).
+  Constant calls also check arity and literal string types in the parser (`p5_extern_callcheck`: `Not enough arguments
+  for extern call f. Missing $x`, `Too many arguments for extern call f exceeding max N args`, `(not Str)`).
   Open: arrays of structs, nested structs, callbacks, true lexical `my extern sub` (defined in the package), the die line
   of a native in a statement without `die`. Open:
   classes, typed lexicals, native/shaped arrays (cperl t/op/{method-combinations,multi,native*,classnative,aelem_u}.t).

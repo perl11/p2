@@ -15,3 +15,7 @@ print strchr(bless({}, "StrOvl"), ord "c"), "\n";
 my $nan = "abc"; eval { labs2($nan) }; print $@ =~ /^(Type of arg \$i to labs2 must be int \(not str\))/ ? "$1\n" : "not ok $@\n";
 my $undef; eval { strchr($undef, 1) }; print $@ =~ /^(Type of arg \$s to strchr must be str \(not undef\))/ ? "$1\n" : "not ok $@\n";
 eval { strchr(bless({}, "NoOvl"), 1) }; print $@ =~ /^(Type of arg \$s to strchr must be str \(not NoOvl\))/ ? "$1\n" : "not ok $@\n";
+for ("labs2(\"0\")", "labs2()", "labs2(0,1,2)", "labs2(-1)") {
+  my $r = eval $_;
+  print "[$r] [", ($@ =~ /^(.*?)(?: at |$)/ ? $1 : ""), "]\n";
+}

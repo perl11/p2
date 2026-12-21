@@ -5,3 +5,7 @@ cd
 Type of arg $i to labs2 must be int (not str)
 Type of arg $s to strchr must be str (not undef)
 Type of arg $s to strchr must be str (not NoOvl)
+[] [Type of arg $i to labs2 must be int (not Str)]
+[] [Not enough arguments for extern call labs2. Missing $i]
+[] [Too many arguments for extern call labs2 exceeding max 1 args]
+[1] []

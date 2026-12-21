@@ -4743,13 +4743,16 @@ static int p5_is_ampcall(PN m) {
   for (i = PN_TUPLE_LEN(p5_ampcalls); i > 0; i--) if (PN_TUPLE_AT(p5_ampcalls, i - 1) == m) return 1;
   return 0;
 }
+static PN p5_extern_callcheck(Potion *P, long lineno, PN line, PN m, PN items);
 /* f(1) for `sub f ()` / f(1, 2, 3) for `sub f ($$)`: perl's compile error "Too many arguments for main::f" (here when
    the call runs); arrays among the arguments are not counted */
 static PN p5_toomany(Potion *P, long lineno, PN line, PN m, PN items) {
   const char *nm, *pr;
   long nl, max = 0, i;
   char msg[200];
-  if (!PN_IS_TUPLE(items) || !PN_IS_STR(PN_S(m, 0)) || PN_TUPLE_LEN(items) == 0) return PN_NIL;
+  if (!PN_IS_TUPLE(items) || !PN_IS_STR(PN_S(m, 0))) return PN_NIL;
+  { PN ec = p5_extern_callcheck(P, lineno, line, m, items);
+    if (ec != PN_NIL) return ec; }
   nm = PN_STR_PTR(PN_S(m, 0)); nl = PN_STR_LEN(PN_S(m, 0));
   if ((pr = p5_proto_of(nm, nl))) {
     for (; *pr; pr++) {
@@ -4864,6 +4867,12 @@ static PN p5_unary_call(Potion *P, long lineno, PN line, PN c, PN e) {
   if (sc != PN_NIL) return potion_source(P, AST_EXPR, sc, PN_NIL, PN_NIL, lineno, line);
   PN_SRC(fm)->a[1] = PN_SRC(potion_source(P, AST_LIST, p5_pad_args(P, fm, la), PN_NIL, PN_NIL, lineno, line)); PN_TOUCH(fm);
   return potion_source(P, AST_EXPR, c, PN_NIL, PN_NIL, lineno, line);
+}
+static PN p5_empty_call(Potion *P, long lineno, PN line, PN m) {
+  PN tm = p5_toomany(P, lineno, line, m, PN_TUP0());
+  if (tm != PN_NIL) return tm;
+  if (!p5_macro_call(P, lineno, line, m, PN_NIL)) { PN_SRC(m)->a[1] = PN_SRC(potion_source(P, AST_LIST, p5_pad_args(P, m, PN_NIL), PN_NIL, PN_NIL, lineno, line)); PN_TOUCH(m); }
+  return m;
 }
 static PN p5_pad_args(Potion *P, PN name, PN items) {
   static const struct { const char *n; int max; } pads[] = {
@@ -11433,6 +11442,60 @@ static PN p5_extern_subdecl(Potion *P, long lineno, PN line, PN name, PN sig, PN
   return out;
 }
 /* extern sub NAME (SIG) ATTRS: a sub that calls the C function (p5extern in lib/p5/p5oo.c) */
+static char p5_ext_names[128][96], p5_ext_sigs[128][256];
+static int p5_ext_n;
+/* a NAME() call: the arity check, or a macro call, else the call with padded arguments */
+static PN p5_empty_call(Potion *P, long lineno, PN line, PN m);
+/* a constant call of an extern sub: cperl's compile time arity and literal string type checks */
+static PN p5_extern_callcheck(Potion *P, long lineno, PN line, PN m, PN items) {
+  const char *nm = PN_STR_PTR(PN_S(m, 0));
+  char qn[128], msg[256];
+  int i, j, np = 0, na;
+  PN types[16], names[16], r;
+  if (p5_pkg[0] && !strchr(nm, ':')) snprintf(qn, sizeof qn, "%s::%s", p5_pkg, nm);
+  else snprintf(qn, sizeof qn, "%s", nm);
+  for (j = 0; j < p5_ext_n; j++) if (!strcmp(p5_ext_names[j], qn) || (!strncmp(p5_ext_names[j], "main::", 6) && !strcmp(p5_ext_names[j] + 6, qn)) || (!strncmp(qn, "main::", 6) && !strcmp(p5_ext_names[j], qn + 6))) break;
+  if (j == p5_ext_n) return PN_NIL;
+  for (i = 0; i < 16; i++) { types[i] = PN_NIL; names[i] = PN_NIL; }
+  { char sb[256], *f, *save = NULL;
+    snprintf(sb, sizeof sb, "%s", p5_ext_sigs[j]);
+    for (f = strtok_r(sb, ",", &save); f && np < 16; f = strtok_r(NULL, ",", &save)) {
+      char *sp;
+      while (*f == ' ') f++;
+      sp = strrchr(f, ' ');
+      if (!sp) break;
+      *sp = 0;
+      types[np] = potion_str(P, f); names[np] = potion_str(P, sp + 1); np++;
+    }
+  }
+  na = 0;
+  for (i = 0; i < (long)PN_TUPLE_LEN(items); i++) {
+    PN it = p5_unparen(P, PN_TUPLE_AT(items, i));
+    while (PN_IS_PTR(it) && PN_VTYPE(it) == PN_TSOURCE && PN_PART(it) == AST_EXPR && PN_IS_TUPLE(PN_S(it, 0)) && PN_TUPLE_LEN(PN_S(it, 0)) == 1) it = PN_TUPLE_AT(PN_S(it, 0), 0);
+    if (p5_arrayish(P, it)) return PN_NIL; /* a spliced array: unknown count */
+    na++;
+  }
+  if (na < np) snprintf(msg, sizeof msg, "Not enough arguments for extern call %s. Missing %s", nm, PN_STR_PTR(names[na]));
+  else if (na > np) snprintf(msg, sizeof msg, "Too many arguments for extern call %s exceeding max %d args", nm, np);
+  else {
+    for (i = 0; i < na; i++) {
+      PN it = p5_unparen(P, PN_TUPLE_AT(items, i));
+      const char *t = PN_STR_PTR(types[i]);
+      while (PN_IS_PTR(it) && PN_VTYPE(it) == PN_TSOURCE && PN_PART(it) == AST_EXPR && PN_IS_TUPLE(PN_S(it, 0)) && PN_TUPLE_LEN(PN_S(it, 0)) == 1) it = PN_TUPLE_AT(PN_S(it, 0), 0);
+      if (PN_IS_PTR(it) && PN_VTYPE(it) == PN_TSOURCE && PN_PART(it) == AST_VALUE && PN_IS_STR(PN_S(it, 0)) &&
+          (!strncmp(t, "int", 3) || !strncmp(t, "uint", 4) || !strcmp(t, "long") || !strcmp(t, "longlong") || !strcmp(t, "short") ||
+           !strcmp(t, "char") || !strcmp(t, "size_t") || !strcmp(t, "float") || !strcmp(t, "double") || !strcmp(t, "num"))) {
+        snprintf(msg, sizeof msg, "Type of arg %s to %s must be %s (not Str)", PN_STR_PTR(names[i]), nm, t);
+        break;
+      }
+    }
+  }
+  if (i == na && na >= np && na <= np) return PN_NIL;
+  r = potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("die"),
+          potion_source(P, AST_LIST, PN_TUP(potion_source(P, AST_VALUE, potion_str(P, msg), PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line),
+          PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
+  return r;
+}
 static PN p5_extern_def(Potion *P, PN name, PN sig, PN attrs) {
   char t[2048], ab[256], sb[512], sym[128], ret[64], lib[64] = "", *a, *e;
   PN stmts = PN_TUP0(), code;
@@ -11466,6 +11529,15 @@ static PN p5_extern_def(Potion *P, PN name, PN sig, PN attrs) {
     }
   }
   p5_proto_forget(name);
+  { char qn[128];
+    if (p5_pkg[0] && !strchr(PN_STR_PTR(name), ':')) snprintf(qn, sizeof qn, "%s::%s", p5_pkg, PN_STR_PTR(name));
+    else snprintf(qn, sizeof qn, "%s", PN_STR_PTR(name));
+    if (p5_ext_n < 128 && strlen(qn) < 96 && strlen(sb) < 256) {
+      strcpy(p5_ext_names[p5_ext_n], qn);
+      strcpy(p5_ext_sigs[p5_ext_n], sb);
+      p5_ext_n++;
+    }
+  }
   for (e = sb; *e; e++) if (*e == '\'' || *e == '\n' || *e == '\t') *e = ' ';
   snprintf(t, sizeof t, "sub %s { p5extern('%s', '%s', '%s', '%s', '%s', [@_]) } 1;", PN_STR_PTR(name), PN_STR_PTR(name), lib, sym, ret, sb);
   code = p2_parse(P, potion_str(P, t), "-");
@@ -13528,9 +13600,7 @@ calllist = &(("shift" | "pop") !utfw) u:p5unary - list-start - list-end -   # sh
          | &'&' m:name - &ampbinop   # &name eq 3: a call without arguments, the operator is not one
            { p5_qualify_call(P, m); PN_SRC(m)->a[1] = PN_SRC(PN_AST(LIST, PN_NIL)); PN_TOUCH(m); $$ = PN_TUP(m) }
          | m:name - list-start - list-end
-           { p5_qualify_call(P, m); p5_autoload_call(P, m);
-             if (!p5_macro_call(P, G->lineno, P->line, m, PN_NIL)) { PN_SRC(m)->a[1] = PN_SRC(PN_AST(LIST, p5_pad_args(P, m, PN_NIL))); PN_TOUCH(m); }
-             $$ = PN_TUP(m) }
+           { p5_qualify_call(P, m); p5_autoload_call(P, m); $$ = PN_TUP(p5_empty_call(P, G->lineno, P->line, m)) }
          | m:name - l:list -
            { PN sc = (p5_qualify_call(P, m), p5_autoload_call(P, m), PN_NIL), tm = p5_toomany(P, G->lineno, P->line, m, PN_S(l, 0));   /* f(1) for sub f (): a die */
              PN pa = tm != PN_NIL ? PN_S(l, 0) : p5_proto_ctx(P, G->lineno, P->line, m, p5_call_assigns(P, m, PN_S(l, 0)));   /* f($x = 5): an assignment argument, no named one */
