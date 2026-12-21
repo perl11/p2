@@ -387,6 +387,27 @@ static PN pvip_send(Potion *P, PVIPNode *node, PN obj, PN method, PN args) {
 /* NODE in boolean context (if/while/unless/until/!/?? conditions): an array or hash is true when it has
  * elements (a tuple or table value is always true for the VM), so `@a` becomes `@a.Bool`; `&&`, `||` and
  * `!` pass the context on to their operands */
+/* ---- junctions: only a program that mentions any/all/none/one/Junction or uses | & as junction operators pays for them:
+ * its conditions collapse a junction to a Bool (p6_jb) and its binary operators thread over junction operands
+ * (p6_jt2: the operator is a closure over two parameters, called per eigenstate) ---- */
+static int p6_junc_used;
+static int p6_junc_word(const char *s, size_t n) {
+  return (n == 3 && (!memcmp(s, "any", 3) || !memcmp(s, "all", 3) || !memcmp(s, "one", 3)))
+      || (n == 4 && !memcmp(s, "none", 4)) || (n == 8 && !memcmp(s, "Junction", 8));
+}
+static int p6_tree_junction(PVIPNode *n) {
+  int i;
+  if (!n) return 0;
+  if (n->type == PVIP_NODE_JUNCTIVE_OR || n->type == PVIP_NODE_JUNCTIVE_AND || n->type == PVIP_NODE_JUNCTIVE_SAND || n->type == PVIP_NODE_JUNCTIVE_XOR) return 1;
+  if (PVIP_node_category(n->type) == PVIP_CATEGORY_STRING)
+    return n->type == PVIP_NODE_IDENT && n->pv && p6_junc_word(n->pv->buf, n->pv->len);
+  if (PVIP_node_category(n->type) != PVIP_CATEGORY_CHILDREN) return 0;
+  for (i = 0; i < (int)n->children.size; i++) if (p6_tree_junction(n->children.nodes[i])) return 1;
+  return 0;
+}
+static PN p6_jwrap(Potion *P, PVIPNode *node, PN c) {
+  return p6_junc_used ? CALL(PN_STRN("p6_jb", 5), LIST(PN_TUP(c))) : c;
+}
 static PN p6_cond(Potion *P, PVIPNode *node) {
   if (node->type == PVIP_NODE_VARIABLE && node->pv && node->pv->len > 1 && (node->pv->buf[0] == '@' || node->pv->buf[0] == '%'))
     return pvip_send(P, node, pvip_to_pn(P, node), PN_STR("Bool"), PN_NIL);
@@ -396,7 +417,7 @@ static PN p6_cond(Potion *P, PVIPNode *node) {
     return SRC2(OR, p6_cond(P, node->children.nodes[0]), p6_cond(P, node->children.nodes[1]));
   if (node->type == PVIP_NODE_NOT && NC == 1)
     return SRC(NOT, p6_cond(P, node->children.nodes[0]));
-  return pvip_to_pn(P, node);
+  return p6_jwrap(P, node, pvip_to_pn(P, node));
 }
 #define COND(i) p6_cond(P, node->children.nodes[i])
 
@@ -1804,6 +1825,44 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
     return r;
   }
   if (!node) return PN_NIL;
+  if (p6_junc_used && !p6_wc_in && NC == 2) {
+    int t = node->type, smart = 0, ok = 0;
+    PVIPNode **ls = NULL, **rs = NULL;
+    if (t == PVIP_NODE_ADD || t == PVIP_NODE_SUB || t == PVIP_NODE_MUL || t == PVIP_NODE_DIV || t == PVIP_NODE_MOD
+        || t == PVIP_NODE_POW || t == PVIP_NODE_STRING_CONCAT || t == PVIP_NODE_EQ || t == PVIP_NODE_NE || t == PVIP_NODE_LT
+        || t == PVIP_NODE_LE || t == PVIP_NODE_GT || t == PVIP_NODE_GE || t == PVIP_NODE_STREQ || t == PVIP_NODE_STRNE
+        || t == PVIP_NODE_STRLT || t == PVIP_NODE_STRLE || t == PVIP_NODE_STRGT || t == PVIP_NODE_STRGE
+        || t == PVIP_NODE_CMP || t == PVIP_NODE_NUM_CMP || t == PVIP_NODE_SMART_MATCH || t == PVIP_NODE_IS_DIVISIBLE_BY) {
+      ls = &node->children.nodes[0]; rs = &node->children.nodes[1]; smart = t == PVIP_NODE_SMART_MATCH; ok = 1;
+    } else if (t == PVIP_NODE_CHAIN && PVIP_node_category(node->children.nodes[1]->type) == PVIP_CATEGORY_CHILDREN
+               && node->children.nodes[1]->children.size == 1) { /* a == b is CHAIN[a, EQ(b)] */
+      PVIPNode *op = node->children.nodes[1];
+      int o = op->type;
+      if (o == PVIP_NODE_EQ || o == PVIP_NODE_NE || o == PVIP_NODE_LT || o == PVIP_NODE_LE || o == PVIP_NODE_GT || o == PVIP_NODE_GE
+          || o == PVIP_NODE_STREQ || o == PVIP_NODE_STRNE || o == PVIP_NODE_STRLT || o == PVIP_NODE_STRLE || o == PVIP_NODE_STRGT
+          || o == PVIP_NODE_STRGE || o == PVIP_NODE_CMP || o == PVIP_NODE_NUM_CMP
+          || (o == PVIP_NODE_SMART_MATCH && op->children.nodes[0]->type != PVIP_NODE_SUBST && op->children.nodes[0]->type != PVIP_NODE_IDENT)) {
+        ls = &node->children.nodes[0]; rs = &op->children.nodes[0]; smart = o == PVIP_NODE_SMART_MATCH; ok = 1;
+      }
+    }
+    if (ok && (*ls)->type != PVIP_NODE_WHATEVER && (*rs)->type != PVIP_NODE_WHATEVER) {
+      static PVIPString sa = { (char *)"$__ja", 5, 6 }, sb = { (char *)"$__jb", 5, 6 };
+      static PVIPNode va, vb;
+      PVIPNode *l = *ls, *r = *rs;
+      if (l != &va) { /* not the operator we are threading right now */
+        PN a, b, op, f;
+        va.type = vb.type = PVIP_NODE_VARIABLE;
+        va.pv = &sa; vb.pv = &sb;
+        a = pvip_to_pn(P, l);
+        b = pvip_to_pn(P, r);
+        *ls = &va; *rs = &vb;
+        op = pvip_to_pn(P, node);
+        *ls = l; *rs = r;
+        f = SRC2(PROTO, LIST(TUP2(PN_STRN("$__ja", 5), PN_STRN("$__jb", 5))), SRC(BLOCK, PN_TUP(op)));
+        return CALL(PN_STRN(smart ? "p6_jt2c" : "p6_jt2", smart ? 7 : 6), LIST(PN_PUSH(TUP2(a, b), f)));
+      }
+    }
+  }
   if (p6_catchd && (node->type == PVIP_NODE_FUNC || node->type == PVIP_NODE_LAMBDA || node->type == PVIP_NODE_METHOD
                     || node->type == PVIP_NODE_SUBMETHOD || node->type == PVIP_NODE_CLASS)) {
     int saved = p6_catchd; /* a routine's own `return` leaves the routine: not boxed for an enclosing CATCH body */
@@ -2189,6 +2248,11 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
       return pvip_send(P, node, pvip_to_pn(P, argn->children.nodes[0]), PN_STRN(fn->pv->buf, fn->pv->len), PN_NIL);
     PN fname = PN_STRN(fn->pv->buf, fn->pv->len);
     int i;
+    if (p6_junc_used && p6_junc_word(fn->pv->buf, fn->pv->len) && fn->pv->len < 8 && !p6_class_find(fn->pv->buf, fn->pv->len)) {
+      PN jargs = PN_TUP0(); /* any(1, 2): the junction of the (flattened) arguments */
+      for (i = 0; i < argc; i++) jargs = PN_PUSH(jargs, pvip_to_pn(P, argn->children.nodes[i]));
+      return CALL(PN_STRN("p6_junction", 11), LIST(TUP2(SRC(VALUE, PN_STRN(fn->pv->buf, fn->pv->len)), EXPR(SRC(LIST, jargs)))));
+    }
     {
       PN mcl = p6_macro_find(fn->pv->buf, fn->pv->len);
       if (mcl != PN_NIL) { /* a macro call: expanded now */
@@ -2540,9 +2604,12 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
   case PVIP_NODE_IF: {
     PN result = SRC3(MSG, PN_if, LIST(PN_TUP(COND(0))), CHILD(1));
     int i;
-    for (i = 2; i < NC; i++)
-      PN_PUSH(PN_TUPIF(result), CHILD(i));
-    return result;
+    if (NC == 2) return result;
+    /* if / elsif.. / else: one EXPR of the message tuple (as p5's ifstmt and the ternary), so that the else branch
+     * runs and the value of the statement is the value of the branch taken */
+    result = PN_TUP(result);
+    for (i = 2; i < NC; i++) result = PN_PUSH(result, CHILD(i));
+    return SRC(EXPR, result);
   }
   case PVIP_NODE_ELSIF:
     return SRC3(MSG, PN_elsif, LIST(PN_TUP(COND(0))), CHILD(1));
@@ -3240,6 +3307,16 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
   case PVIP_NODE_UNARY_UPTO:           return p6_call(P, node, "p6_upto");
   case PVIP_NODE_UNARY_FLATTEN_OBJECT: return p6_call(P, node, "p6_flatten");
 
+  case PVIP_NODE_JUNCTIVE_XOR:  return p6_call(P, node, "p6_junc_xor");
+  case PVIP_NODE_DO_EXPR: { /* do { .. }: the block as a closure, called at once (a return/next inside belongs to the closure) */
+    int saved_loopd = p6_loopd;
+    PN body;
+    p6_loopd = 0;
+    body = CHILD(0);
+    p6_loopd = saved_loopd;
+    if (!(p6_is_src(body) && PN_PART(body) == AST_BLOCK)) body = SRC(BLOCK, PN_TUP(body));
+    return CALL(PN_STRN("p6_do", 5), LIST(PN_TUP(SRC2(PROTO, LIST(PN_NIL), body))));
+  }
   case PVIP_NODE_JUNCTIVE_AND:  return p6_call(P, node, "p6_junc_and");
   case PVIP_NODE_JUNCTIVE_OR:   return p6_call(P, node, "p6_junc_or");
   case PVIP_NODE_JUNCTIVE_SAND: return p6_call(P, node, "p6_junc_sand");
@@ -3591,6 +3668,7 @@ PN syntax_parse(Potion *P, PN src, const char *filename) {
     return PN_NIL;
   }
   if (getenv("P2_PVIP_DUMP")) PVIP_node_dump_sexp(tree); /* the parse tree, for translator work */
+  if (p6_tree_junction(tree)) p6_junc_used = 1;
   result = pvip_to_pn(P, tree);
   /* top-level must be AST_CODE/AST_BLOCK (potion_source_compile rejects
    * anything else, returning PN_NIL, which then crashes potion_jit_proto on

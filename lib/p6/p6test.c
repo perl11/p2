@@ -68,8 +68,9 @@ PN p6t_done_testing(Potion *P, PN cl, PN self, PN n) {
   fflush(stdout);
   return PN_NIL;
 }
-PN p6t_ok(Potion *P, PN cl, PN self, PN cond, PN desc) { int t = p6t_true(cond); p6t_report(t, desc); return t ? PN_TRUE : PN_FALSE; }
-PN p6t_nok(Potion *P, PN cl, PN self, PN cond, PN desc) { int t = p6t_true(cond); p6t_report(!t, desc); return t ? PN_FALSE : PN_TRUE; }
+PN p6_jb(Potion *P, PN cl, PN self, PN a);
+PN p6t_ok(Potion *P, PN cl, PN self, PN cond, PN desc) { int t = p6t_true(p6_jb(P, cl, self, cond)); p6t_report(t, desc); return t ? PN_TRUE : PN_FALSE; }
+PN p6t_nok(Potion *P, PN cl, PN self, PN cond, PN desc) { int t = p6t_true(p6_jb(P, cl, self, cond)); p6t_report(!t, desc); return t ? PN_FALSE : PN_TRUE; }
 PN p6t_pass(Potion *P, PN cl, PN self, PN desc) { p6t_report(1, desc); return PN_TRUE; }
 PN p6t_flunk(Potion *P, PN cl, PN self, PN desc) { p6t_report(0, desc); return PN_FALSE; }
 
@@ -85,9 +86,30 @@ static void p6t_strs(Potion *P, PN x, PN y, char **a, char **b) {
   *b = strdup(p6t_str(P, y, by, sizeof by));
   if (!*a || !*b) potion_allocation_error();
 }
+/* is $got, "a"|"b": the string comparison threads over the states of a junction (any all none one) */
+static int p6t_jmatch(Potion *P, PN got, PN exp) {
+  int k = p6_jkind(exp);
+  char *a, *b;
+  int ok;
+  if (k) {
+    PN_SIZE i, n = PN_TUPLE_LEN(exp), t = 0;
+    for (i = 0; i < n; i++) t += p6t_jmatch(P, got, PN_TUPLE_AT(exp, i));
+    return k == (int)P6_JANY ? t > 0 : k == (int)P6_JALL ? t == (int)n : k == (int)P6_JNONE ? t == 0 : t == 1;
+  }
+  p6t_strs(P, got, exp, &a, &b);
+  ok = strcmp(a, b) == 0;
+  free(a); free(b);
+  return ok;
+}
 PN p6t_is(Potion *P, PN cl, PN self, PN got, PN expected, PN desc) {
   char *a, *b;
   int ok;
+  if (p6_jkind(expected)) {
+    ok = p6t_jmatch(P, got, expected);
+    p6t_report(ok, desc);
+    if (!ok) { p6t_strs(P, got, p6_gist(P, expected, 0), &a, &b); p6t_diag_got(P, a, b, 0); free(a); free(b); }
+    return ok ? PN_TRUE : PN_FALSE;
+  }
   p6t_strs(P, got, expected, &a, &b);
   ok = strcmp(a, b) == 0;
   p6t_report(ok, desc);

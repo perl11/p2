@@ -753,6 +753,7 @@ junctive_or_expr =
     a:junctive_and_expr (
         - (
             '|' ![|] - b:junctive_and_expr { a = PVIP_node_new_children2(&(G->data), PVIP_NODE_JUNCTIVE_OR, a, b); }
+            | '^' ![.^=] - b:junctive_and_expr { a = PVIP_node_new_children2(&(G->data), PVIP_NODE_JUNCTIVE_XOR, a, b); } # one(a, b); not ^.. ^^ ^=
         )
     )* { $$ = a; }
 
@@ -1008,6 +1009,15 @@ privname = '!' < [a-zA-Z_] [a-zA-Z0-9_]* ( '-' [a-zA-Z_] [a-zA-Z0-9_]* )* > {
 term = 
     '{{{' - e:expr - '}}}' { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_UNQUOTE, e); }
     | 'quasi' ![-a-zA-Z0-9_] - b:block { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_QUASI, b); }
+    # do BLOCK / do if COND { .. } else { .. } / do unless ..: the value of the block, or of the statement
+    | 'do' ![-a-zA-Z0-9_] - b:block { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_DO_EXPR, b); }
+    | 'do' ![-a-zA-Z0-9_] - b:if_stmt { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_DO_EXPR, PVIP_node_new_children1(&(G->data), PVIP_NODE_BLOCK, PVIP_node_new_children1(&(G->data), PVIP_NODE_STATEMENTS, b))); }
+    | '(' - b:if_stmt - ')' { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_DO_EXPR, PVIP_node_new_children1(&(G->data), PVIP_NODE_BLOCK, PVIP_node_new_children1(&(G->data), PVIP_NODE_STATEMENTS, b))); } # (if C { .. }) as a value
+    | '(' - b:unless_stmt - ')' { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_DO_EXPR, PVIP_node_new_children1(&(G->data), PVIP_NODE_BLOCK, PVIP_node_new_children1(&(G->data), PVIP_NODE_STATEMENTS, b))); }
+    | 'do' ![-a-zA-Z0-9_] - b:for_stmt { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_DO_EXPR, PVIP_node_new_children1(&(G->data), PVIP_NODE_BLOCK, PVIP_node_new_children1(&(G->data), PVIP_NODE_STATEMENTS, b))); }
+    | 'do' ![-a-zA-Z0-9_] - b:given_stmt { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_DO_EXPR, PVIP_node_new_children1(&(G->data), PVIP_NODE_BLOCK, PVIP_node_new_children1(&(G->data), PVIP_NODE_STATEMENTS, b))); }
+    | 'do' ![-a-zA-Z0-9_] - b:while_stmt { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_DO_EXPR, PVIP_node_new_children1(&(G->data), PVIP_NODE_BLOCK, PVIP_node_new_children1(&(G->data), PVIP_NODE_STATEMENTS, b))); }
+    | 'do' ![-a-zA-Z0-9_] - b:unless_stmt { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_DO_EXPR, PVIP_node_new_children1(&(G->data), PVIP_NODE_BLOCK, PVIP_node_new_children1(&(G->data), PVIP_NODE_STATEMENTS, b))); }
     | complex
     | integer
     | path
@@ -1111,7 +1121,7 @@ twvars =
     | '@*' v:varname { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_VARIABLE, yytext, yyleng); }
     | '%*' v:varname { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_VARIABLE, yytext, yyleng); }
 
-reserved = ( 'loop' | 'quasi' | 'macro' | 'True' | 'False' | 'pi' | 'my' | 'our' | 'until' | 'while' | 'unless' | 'if' | 'elsif' | 'else' | 'role' | 'class' | 'grammar' | 'token' | 'rule' | 'regex' | 'try' | 'has' | 'sub' | 'cmp' | 'enum' | 'e' | 'time' | 'now' | 'rand' | 'END' | 'BEGIN' | 'Z' | 'so' | 'not' | 'andthen' | 'with' | 'without' | 'and' | 'orelse' | 'or' | 'xor' ) ![-A-Za-z0-9_]
+reserved = ( 'loop' | 'do' | 'quasi' | 'macro' | 'True' | 'False' | 'pi' | 'my' | 'our' | 'until' | 'while' | 'unless' | 'if' | 'elsif' | 'else' | 'role' | 'class' | 'grammar' | 'token' | 'rule' | 'regex' | 'try' | 'has' | 'sub' | 'cmp' | 'enum' | 'e' | 'time' | 'now' | 'rand' | 'END' | 'BEGIN' | 'Z' | 'so' | 'not' | 'andthen' | 'with' | 'without' | 'and' | 'orelse' | 'or' | 'xor' ) ![-A-Za-z0-9_]
 
 grammar_stmt =
     'grammar' ws+ n:ident ws+ 'is' ws+ p:ident - '{' - r:grammar_rules - '}' {

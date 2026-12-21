@@ -48,6 +48,8 @@ const char* PVIP_node_name(PVIP_node_type_t t) {
     case PVIP_NODE_CONDITIONAL: return "conditional";
     case PVIP_NODE_IF_EXPR: return "if_expr";
     case PVIP_NODE_WITH_EXPR: return "with_expr";
+    case PVIP_NODE_DO_EXPR: return "do_expr";
+    case PVIP_NODE_JUNCTIVE_XOR: return "junctive_xor";
     case PVIP_NODE_WITHOUT_EXPR: return "without_expr";
     case PVIP_NODE_UNLESS_EXPR: return "unless_expr";
     case PVIP_NODE_NOP: return "nop";

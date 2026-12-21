@@ -1652,7 +1652,21 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
 - GOTCHA (greg): a literal `'""'` is emitted as the C string `""""` (empty), which matches without consuming: an
   infinite loop; write `'"' '"'`.
 
-- **OPEN p6 gaps found by the doc audit**: junctions (`1|2`, `any`, `all`) and `minmax` (only the minimum).
+- **p6 junctions** (`p6_junction`, `p6_jt2`, `p6_jb` in `lib/p6/libp6.c` section 23, `p6_junc_used` in `syn/pvip_to_pn.c`): a Junction is the
+  tuple of its eigenstates, the kind is its uniq (`P6_JANY..P6_JONE`, 0xFFFFFFF6..F9); `any/all/none/one(..)`, `|` `&` `^`,
+  `@list.any/.all/.none/.one`, gist `any(1, 2)`, `.WHAT` Junction, `~~` with a junction, `ok`/`is`/`so`/`?` collapse it. A pre-pass
+  over the parse tree (`p6_tree_junction`) switches the feature on only for a program that mentions any/all/none/one/Junction or a
+  junctive operator: then every binary operator (and `a OP b` comparison, a CHAIN node) becomes `p6_jt2(a, b, closure)` that
+  threads over junction operands, and every condition (`p6_cond`) is wrapped in `p6_jb` (collapse to a Bool); other programs pay
+  nothing. Open: autothreading of sub calls (`-> Any $x` given a junction: S03-junctions/associative.t), prefix ops, `Junction`
+  type checks (`~~ Junction`), `@a.any` on a junction, junctions as hash keys/in list assignments, `Mu` parameters. Also done in
+  this area: `do BLOCK` / `do if|unless|for|given|while` and `(if C {..})` as values (`PVIP_NODE_DO_EXPR`, an immediately called
+  closure: a `return`/`next` inside belongs to it), and the infix `^`. GOTCHA: an if/elsif/else statement used to drop its
+  else/elsif branches (`PN_PUSH(PN_TUPIF(result), ..)` pushed onto a throw-away tuple); it is `EXPR(tuple of the MSGs)` now, as
+  p5's ifstmt, so the value of the branch taken is the value of the statement. GOTCHA: the enum of `syn/pvip.h` is not a make
+  dependency of the objects that switch on it: after inserting a node type `touch syn/pvip_node.c syn/pvip_node_name.c`.
+  Still open (doc audit): `minmax` (only the minimum).
+
   `use p6; .. no p6;` in a p6 file: `no p6` does not switch back to p5 (it is no statement at all).
 
 ## Process notes for whoever continues this

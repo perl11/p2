@@ -306,7 +306,32 @@ PN p6_matchstr(Potion *P, PN cl, PN self, PN a) {
 
 /* the string value: a grammar match (a table with "$text") is the matched text */
 #define P6_PAIRUNIQ 0xFFFFFFFCu /* the uniq of a Pair tuple (p6_pair) */
+/* a Junction is the tuple of its eigenstates, the kind is the uniq: any, all, none, one */
+#define P6_JANY  0xFFFFFFF6u
+#define P6_JALL  0xFFFFFFF7u
+#define P6_JNONE 0xFFFFFFF8u
+#define P6_JONE  0xFFFFFFF9u
+static int p6_jkind(PN v) {
+  unsigned int u;
+  if (!PN_IS_TUPLE(v)) return 0;
+  u = ((struct PNObject *)potion_fwd(v))->uniq;
+  return u >= P6_JANY && u <= P6_JONE ? (int)u : 0;
+}
+static const char *p6_jname(int k) { return k == (int)P6_JANY ? "any" : k == (int)P6_JALL ? "all" : k == (int)P6_JNONE ? "none" : "one"; }
+static PN p6_jmake(PN elems, int kind) { ((struct PNObject *)potion_fwd(elems))->uniq = (unsigned int)kind; return elems; }
+PN p6_bool(Potion *P, PN cl, PN self, PN a);
+/* the truth of a junction: any element true, all, none, exactly one (nested junctions collapse first) */
+static int p6_jtruth(Potion *P, PN j) {
+  int k = p6_jkind(j);
+  PN_SIZE i, n = PN_TUPLE_LEN(j), t = 0;
+  for (i = 0; i < n; i++) {
+    PN e = PN_TUPLE_AT(j, i);
+    t += p6_jkind(e) ? p6_jtruth(P, e) : p6_bool(P, PN_NIL, PN_NIL, e) == PN_TRUE;
+  }
+  return k == (int)P6_JANY ? t > 0 : k == (int)P6_JALL ? t == n : k == (int)P6_JNONE ? t == 0 : t == 1;
+}
 static PN p6_strval(Potion *P, PN a);
+static PN p6_gist(Potion *P, PN v, int arr);
 static int p6_keys_cmp(const void *a, const void *b) {
   return strcmp(PN_STR_PTR(*(const PN *)a), PN_STR_PTR(*(const PN *)b));
 }
@@ -332,6 +357,7 @@ static PN p6_strval(Potion *P, PN a) {
     PN r = potion_strcat(P, PN_STR_PTR(k), "\t");
     return potion_strcat(P, PN_STR_PTR(r), PN_STR_PTR(v));
   }
+  if (p6_jkind(a)) return p6_gist(P, a, 0);
   if (PN_IS_TUPLE(a)) { /* Str of a List: the items joined by a space */
     PN r = PN_STR(""), sp = PN_STR(" ");
     PN_SIZE i;
@@ -433,6 +459,7 @@ static PN p6_bool_str(Potion *P, PN cl, PN self) { return PN_STR(self == PN_TRUE
 
 /* ? / so prefix: boolean coercion; an array or hash is true when it has elements */
 PN p6_bool(Potion *P, PN cl, PN self, PN a) {
+  if (p6_jkind(a)) return p6_jtruth(P, a) ? PN_TRUE : PN_FALSE;
   if (PN_IS_TUPLE(a)) return PN_TUPLE_LEN(a) ? PN_TRUE : PN_FALSE;
   if (PN_IS_TABLE(a)) return p6_table_bool(P, cl, a);
   return PN_TEST(a) ? PN_TRUE : PN_FALSE;
@@ -536,6 +563,15 @@ static int p6_sm_true(PN r);
 
 PN p6_smartmatch(Potion *P, PN cl, PN self, PN a, PN b) {
   /* ~~ smartmatch: table-driven; basic fallback is eqv */
+  { int ja = p6_jkind(a), jb = p6_jkind(b);
+    if (ja || jb) { /* a junction on either side threads, the result collapses to a Bool */
+      int k = ja ? ja : jb;
+      PN j = ja ? a : b;
+      PN_SIZE i, n = PN_TUPLE_LEN(j), t = 0;
+      for (i = 0; i < n; i++)
+        t += p6_sm_true(ja ? p6_smartmatch(P, cl, self, PN_TUPLE_AT(a, i), b) : p6_smartmatch(P, cl, self, a, PN_TUPLE_AT(b, i)));
+      return (k == (int)P6_JANY ? t > 0 : k == (int)P6_JALL ? t == n : k == (int)P6_JNONE ? t == 0 : t == 1) ? PN_TRUE : PN_FALSE;
+    } }
   if (PN_IS_NUM(b)) {
     /* Numeric: match by value (a string only when it is a number) */
     if (PN_IS_STR(a)) {
@@ -2183,7 +2219,7 @@ PN p6_meta(Potion *P, PN cl, PN self, PN a, PN b) {
   if (PN_IS_DBL(a)) return PN_STR("Num");
   if (a == PN_TRUE || a == PN_FALSE) return PN_STR("Bool");
   if (PN_IS_STR(a)) return PN_STR("Str");
-  if (PN_IS_TUPLE(a)) return PN_STR(((struct PNObject *)potion_fwd(a))->uniq == P6_PAIRUNIQ ? "Pair" : "List");
+  if (PN_IS_TUPLE(a)) return PN_STR(p6_jkind(a) ? "Junction" : ((struct PNObject *)potion_fwd(a))->uniq == P6_PAIRUNIQ ? "Pair" : "List");
   if (PN_IS_TABLE(a)) return PN_STR("Hash");
   if (PN_IS_CLOSURE(a)) return PN_STR("Sub");
   if (p6_is_iopath(P, a)) return PN_STR("IO::Path");
@@ -2214,6 +2250,15 @@ static PN p6_gist(Potion *P, PN v, int arr) {
   if (PN_IS_TUPLE(v)) {
     PN r;
     PN_SIZE i;
+    if (p6_jkind(v)) { /* any(1, 2) */
+      r = potion_strcat(P, p6_jname(p6_jkind(v)), "(");
+      for (i = 0; i < PN_TUPLE_LEN(v); i++) {
+        PN g = p6_gist(P, PN_TUPLE_AT(v, i), 0);
+        if (i) r = potion_strcat(P, PN_STR_PTR(r), ", ");
+        r = potion_strcat(P, PN_STR_PTR(r), PN_STR_PTR(g));
+      }
+      return potion_strcat(P, PN_STR_PTR(r), ")");
+    }
     if (((struct PNObject *)potion_fwd(v))->uniq == P6_PAIRUNIQ && PN_TUPLE_LEN(v) == 2) {
       PN k = p6_gist(P, PN_TUPLE_AT(v, 0), 0), val = p6_gist(P, PN_TUPLE_AT(v, 1), 0);
       r = potion_strcat(P, PN_STR_PTR(k), " => ");
@@ -2309,6 +2354,15 @@ static PN p6_raku(Potion *P, PN v, int arr) {
     PN_SIZE i, n = PN_TUPLE_LEN(v);
     if (((struct PNObject *)potion_fwd(v))->uniq == P6_PAIRUNIQ && n == 2)
       return p6_raku_pair(P, PN_TUPLE_AT(v, 0), PN_TUPLE_AT(v, 1));
+    if (p6_jkind(v)) {
+      r = potion_strcat(P, p6_jname(p6_jkind(v)), "(");
+      for (i = 0; i < n; i++) {
+        PN g = p6_raku(P, PN_TUPLE_AT(v, i), 0);
+        if (i) r = potion_strcat(P, PN_STR_PTR(r), ", ");
+        r = potion_strcat(P, PN_STR_PTR(r), PN_STR_PTR(g));
+      }
+      return potion_strcat(P, PN_STR_PTR(r), ")");
+    }
     r = PN_STR(arr ? "[" : "(");
     for (i = 0; i < n; i++) {
       PN g = p6_raku(P, PN_TUPLE_AT(v, i), 0);
@@ -2435,18 +2489,89 @@ PN p6_param(Potion *P, PN cl, PN self, PN a, PN b) {
 }
 
 /* ------------------------------------------------------------------ */
-/* 23. Junctions - stubs for now */
+/* 23. Junctions: any all none one, | & (the infix ops), the autothreading of the operators (p6_jt2) */
 
-PN p6_junc_and(Potion *P, PN cl, PN self, PN a, PN b) {
-  P6_STUB("junction &");
+/* the elements of the arguments, one level of lists flattened (any(@a) is the elements of @a) */
+static PN p6_jflat(Potion *P, PN args, int into_kind) {
+  PN r = PN_TUP0(), x;
+  PN_SIZE i, k;
+  if (!PN_IS_TUPLE(args)) return PN_PUSH(r, args);
+  for (i = 0; i < PN_TUPLE_LEN(args); i++) {
+    x = PN_TUPLE_AT(args, i);
+    if (PN_IS_TUPLE(x) && ((struct PNObject *)potion_fwd(x))->uniq != P6_PAIRUNIQ && (!p6_jkind(x) || p6_jkind(x) == into_kind)) {
+      for (k = 0; k < PN_TUPLE_LEN(x); k++) r = PN_PUSH(r, PN_TUPLE_AT(x, k));
+    } else r = PN_PUSH(r, x);
+  }
+  return r;
 }
-
-PN p6_junc_or(Potion *P, PN cl, PN self, PN a, PN b) {
-  P6_STUB("junction |");
+PN p6_junction(Potion *P, PN cl, PN self, PN kind, PN args) {
+  const char *k = PN_STR_PTR(kind);
+  int kd = !strcmp(k, "any") ? (int)P6_JANY : !strcmp(k, "all") ? (int)P6_JALL : !strcmp(k, "none") ? (int)P6_JNONE : (int)P6_JONE;
+  return p6_jmake(p6_jflat(P, args, 0), kd);
 }
-
+PN p6_junc_and(Potion *P, PN cl, PN self, PN a, PN b) { /* a & b */
+  PN l = PN_PUSH(PN_TUP0(), a);
+  return p6_jmake(p6_jflat(P, PN_PUSH(l, b), (int)P6_JALL), (int)P6_JALL);
+}
+PN p6_junc_or(Potion *P, PN cl, PN self, PN a, PN b) { /* a | b */
+  PN l = PN_PUSH(PN_TUP0(), a);
+  return p6_jmake(p6_jflat(P, PN_PUSH(l, b), (int)P6_JANY), (int)P6_JANY);
+}
+PN p6_junc_xor(Potion *P, PN cl, PN self, PN a, PN b) { /* a ^ b */
+  PN l = PN_PUSH(PN_TUP0(), a);
+  return p6_jmake(p6_jflat(P, PN_PUSH(l, b), (int)P6_JONE), (int)P6_JONE);
+}
+/* do BLOCK: the value of the block */
+PN p6_do(Potion *P, PN cl, PN self, PN f) {
+  PN argv[2];
+  if (!PN_IS_CLOSURE(f)) return f;
+  argv[0] = f; argv[1] = PN_NIL;
+  return potion_call(P, f, 1, argv);
+}
 PN p6_junc_sand(Potion *P, PN cl, PN self, PN a, PN b) {
   P6_STUB("junction & (short-circuit)");
+}
+/* a junction in a condition: its truth; any other value as it is */
+PN p6_jb(Potion *P, PN cl, PN self, PN a) { return p6_jkind(a) ? (p6_jtruth(P, a) ? PN_TRUE : PN_FALSE) : a; }
+/* A OP B with a junction on either side: the op runs on every eigenstate (the left one outermost), the result is a
+ * junction of the same kind. F is the closure of the operator over two parameters; p6_jt2c collapses the result
+ * (the smartmatch) */
+static PN p6_jthread(Potion *P, PN a, PN b, PN f) {
+  int ka = p6_jkind(a), kb = ka ? 0 : p6_jkind(b);
+  if (ka || kb) {
+    PN j = ka ? a : b, r = PN_TUP0();
+    PN_SIZE i, n = PN_TUPLE_LEN(j);
+    for (i = 0; i < n; i++) {
+      PN e = PN_TUPLE_AT(j, i);
+      r = PN_PUSH(r, ka ? p6_jthread(P, e, b, f) : p6_jthread(P, a, e, f));
+    }
+    return p6_jmake(r, ka ? ka : kb);
+  }
+  { PN argv[3]; argv[0] = f; argv[1] = a; argv[2] = b; return potion_call(P, f, 3, argv); }
+}
+PN p6_jt2(Potion *P, PN cl, PN self, PN a, PN b, PN f) { return p6_jthread(P, a, b, f); }
+PN p6_jt2c(Potion *P, PN cl, PN self, PN a, PN b, PN f) {
+  PN r = p6_jthread(P, a, b, f);
+  return p6_jkind(r) ? (p6_jtruth(P, r) ? PN_TRUE : PN_FALSE) : r;
+}
+/* @list.any / .all / .none / .one, $junction.eigenstates */
+static PN p6_jfrom(Potion *P, PN self, int kind) {
+  PN r = PN_TUP0();
+  PN_SIZE i;
+  if (!PN_IS_TUPLE(self)) return p6_jmake(PN_PUSH(r, self), kind);
+  for (i = 0; i < PN_TUPLE_LEN(self); i++) r = PN_PUSH(r, PN_TUPLE_AT(self, i));
+  return p6_jmake(r, kind);
+}
+static PN p6_m_any(Potion *P, PN cl, PN self)  { return p6_jfrom(P, self, (int)P6_JANY); }
+static PN p6_m_all(Potion *P, PN cl, PN self)  { return p6_jfrom(P, self, (int)P6_JALL); }
+static PN p6_m_none(Potion *P, PN cl, PN self) { return p6_jfrom(P, self, (int)P6_JNONE); }
+static PN p6_m_one(Potion *P, PN cl, PN self)  { return p6_jfrom(P, self, (int)P6_JONE); }
+static PN p6_m_eigenstates(Potion *P, PN cl, PN self) {
+  PN r = PN_TUP0();
+  PN_SIZE i;
+  if (!PN_IS_TUPLE(self)) return PN_PUSH(r, self);
+  for (i = 0; i < PN_TUPLE_LEN(self); i++) r = PN_PUSH(r, PN_TUPLE_AT(self, i));
+  return r;
 }
 
 /* ================================================================== */
@@ -3000,6 +3125,11 @@ void Potion_Init_libp6(Potion *P) {
   potion_method(PN_VTABLE(PN_TTUPLE), "min", p6_list_min, 0);
   potion_method(PN_VTABLE(PN_TTUPLE), "unique", p6_list_unique, 0);
   potion_method(PN_VTABLE(PN_TTUPLE), "key", p6_pair_key, 0);
+  potion_method(PN_VTABLE(PN_TTUPLE), "any", p6_m_any, 0);
+  potion_method(PN_VTABLE(PN_TTUPLE), "all", p6_m_all, 0);
+  potion_method(PN_VTABLE(PN_TTUPLE), "none", p6_m_none, 0);
+  potion_method(PN_VTABLE(PN_TTUPLE), "one", p6_m_one, 0);
+  potion_method(PN_VTABLE(PN_TTUPLE), "eigenstates", p6_m_eigenstates, 0);
   potion_method(PN_VTABLE(PN_TTUPLE), "value", p6_pair_value, 0);
   potion_method(PN_VTABLE(PN_TTUPLE), "pick", p6_list_pick, "n=o");
   potion_method(PN_VTABLE(PN_TVTABLE), "new", p6_class_new, "|a=o,b=o,c=o,d=o,e=o,f=o,g=o,h=o");
@@ -3108,6 +3238,12 @@ void Potion_Init_libp6(Potion *P) {
   P6_METHOD(p6_param,    "a=o,b=o");
 
   /* 19. Junctions */
+  P6_METHOD(p6_junction,  "kind=o,args=o");
+  P6_METHOD(p6_jb,        "a=o");
+  P6_METHOD(p6_jt2,       "a=o,b=o,f=o");
+  P6_METHOD(p6_jt2c,      "a=o,b=o,f=o");
+  P6_METHOD(p6_junc_xor,  "a=o,b=o");
+  P6_METHOD(p6_do,        "f=o");
   P6_METHOD(p6_junc_and,  "a=o,b=o");
   P6_METHOD(p6_junc_or,   "a=o,b=o");
   P6_METHOD(p6_junc_sand, "a=o,b=o");
