@@ -1,0 +1,9 @@
+version 1.00 veq
+1.02_03 1.020300 gt 110 v1.2.0 v1.2.0 eq v1.2
+Invalid version format (fractional part required)
+Invalid version format (non-numeric data)
+Invalid version format (underscores before decimal)
+Invalid version format (no leading zeros)
+Invalid version format (dotted-decimal versions must begin with 'v')
+Invalid version format (0 before decimal required)
+Invalid version format (dotted-decimal versions require at least three parts)

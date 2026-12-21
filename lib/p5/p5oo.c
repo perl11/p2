@@ -2059,7 +2059,34 @@ fail:
   return p5_ffi_die(P, eb);
 }
 
+/* p5strop(OP, A, B): eq ne lt gt le ge cmp of a program that overloads one of them or cmp (the parser emits it then,
+ * p5_strcmp_ovl): the operator's own overload, else cmp's (swapped for the right operand), else the strings */
+static PN p5_strop(Potion *P, PN cl, PN self, PN op, PN a, PN b) {
+  char o[8];
+  PN m, r;
+  long c;
+  int swap = 0;
+  snprintf(o, sizeof o, "%s", PN_IS_STR(op) ? PN_STR_PTR(op) : "eq");
+  if ((m = p5_overload_find(P, a, o)) == PN_NIL && (m = p5_overload_find(P, b, o)) != PN_NIL) swap = 1;
+  if (m != PN_NIL) return potion_send(m, PN_STR("p5callv"), PN_PUSH(PN_PUSH(PN_TUP(swap ? b : a), swap ? a : b), swap ? PN_NUM(1) : PN_STR0));
+  swap = 0;
+  if ((m = p5_overload_find(P, a, "cmp")) == PN_NIL && (m = p5_overload_find(P, b, "cmp")) != PN_NIL) swap = 1;
+  if (m != PN_NIL) {
+    r = potion_send(m, PN_STR("p5callv"), PN_PUSH(PN_PUSH(PN_TUP(swap ? b : a), swap ? a : b), swap ? PN_NUM(1) : PN_STR0));
+    c = PN_IS_INT(r) ? PN_INT(r) : PN_IS_DBL(r) ? (PN_DBL(r) > 0) - (PN_DBL(r) < 0) : PN_TEST(r) ? 1 : 0;
+  } else {
+    PN sa = p5_tostr(P, a), sb = p5_tostr(P, b);
+    size_t la = PN_STR_LEN(sa), lb = PN_STR_LEN(sb);
+    int k = memcmp(PN_STR_PTR(sa), PN_STR_PTR(sb), la < lb ? la : lb);
+    c = k ? (k > 0) - (k < 0) : (la > lb) - (la < lb);
+  }
+  if (!strcmp(o, "cmp")) return PN_NUM(c);
+  return PN_BOOL(!strcmp(o, "eq") ? c == 0 : !strcmp(o, "ne") ? c != 0 : !strcmp(o, "lt") ? c < 0 : !strcmp(o, "gt") ? c > 0
+                 : !strcmp(o, "le") ? c <= 0 : c >= 0);
+}
+
 void p5_oo_init(Potion *P) {
+  potion_method(P->lobby, "p5strop", p5_strop, "op=o,a=o,b=o");
   potion_method(P->lobby, "p5ffilayout", p5_ffi_layout, "n=o,k=o,s=o");
   potion_method(P->lobby, "ffi::sizeof", p5_ffi_sizeof, "x=o");
   potion_method(P->lobby, "ffi::offsetof", p5_ffi_offsetof, "x=o,f=o");

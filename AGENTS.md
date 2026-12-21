@@ -1034,9 +1034,10 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   source sees undef, unlike perl's compile-time set); the `pkgver = version | '' { $$ = PN_NIL }`
   rule is REQUIRED, not `v:version?` — the optional leaves a STALE slot when no version matches,
   and building the assignment from it corrupts the AST (repro: `use utf8` + a unicode-named sub +
-  a later `package X;` drops the sub's args). Open: the `version` module (`is_strict`/`is_lax`/
-  `new`, version objects) — op/packagev.t's `1.00 eq $VERSION` needs version-object dualvar; and
-  `package NAME VERSION { }` works (`pkgver` skips the space before the block).
+  a later `package X;` drops the sub's args). The `version` module is p2's own (`p5_builtin_mods`: hashes with
+  overloads; validation `p5verscan`, lib/p5/p5version.c, perl's prescan_version); `package NAME VERSION` checks a strict
+  version (`p5_pkg_vercheck`) and makes `$VERSION` a version object when the module is loaded (else the text). A program
+  whose `use overload` names cmp/eq/ne compiles `eq ne cmp` through `p5strop` (`p5_strcmp_ovl`).
   `$o->m(args)` is `$o.p5meth("m", (args))`:
   a blessed value or a registered package name resolves `m` depth first along `@ISA`
   (`our @ISA = ..`, `push @ISA`, `use parent/base` call `p5setisa`/`p5isapush`), anything else is

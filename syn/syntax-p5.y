@@ -2066,6 +2066,7 @@ static void p5_set_pkg(PN name) {
 /* `state $n = 0;`: a variable that lives as long as the program: the global $__st_N_n, which the name $n
  * is mapped to until the end of the enclosing block (p5_vn consults the map) */
 static void p5_viv_add(const char *name);
+static int p5_strcmp_ovl; /* a use overload of the program overloads cmp/eq/ne: eq ne cmp go through p5strop (lib/p5/p5oo.c) */
 /* the lexicals declared inside the BEGIN block being parsed: no main globals (p5_bg_globname) */
 static char p5_bg_my[64][64];
 static int p5_bg_myn, p5_begin_depth;
@@ -2898,14 +2899,32 @@ static PN p5_bare_call(Potion *P, long lineno, PN line, PN c) {
 }
 /* package NAME { ... }: the block registers the package first */
 /* `package NAME VERSION` sets $NAME::VERSION to the version (perl semantics) */
+/* package NAME VERSION: VERSION must be a strict version (p5verscan of lib/p5/p5version.c), else perl's syntax error */
+static PN p5_pkg_vercheck(Potion *P, PN v) {
+  PN e = potion_send(P->lobby, PN_STR("p5verscan"), v, PN_TRUE);
+  if (PN_IS_STR(e) && PN_STR_LEN(e)) {
+    char eb[160];
+    snprintf(eb, sizeof eb, "%s", PN_STR_PTR(e)); /* (a copy: GC strings move) */
+    potion_syntax_error(P, PN_SRC(potion_source(P, AST_MSG, PN_STR("package"), PN_NIL, PN_NIL, 0, PN_NIL)), "%s", eb);
+  }
+  return v;
+}
+/* package NAME VERSION: $NAME::VERSION is a version object when the version module is loaded (perl's always: "1" eq
+   $VERSION is a version comparison, its string is the declared text), else the declared text */
 static PN p5_pkg_version(Potion *P, long lineno, PN line, PN name, PN ver) {
-  char buf[192];
+  char buf[192], vb[96];
   int len = snprintf(buf, sizeof buf, "$%s::VERSION", PN_STR_PTR(name));
-  PN lhsname = potion_str2(P, buf, len);
+  PN lhsname = potion_str2(P, buf, len), code, rhs, asg, out = PN_TUP0();
   PN lhs = potion_source(P, AST_MSG, lhsname, PN_NIL, PN_NIL, lineno, line);
-  PN rhs = potion_source(P, AST_VALUE, ver, PN_NIL, PN_NIL, lineno, line);
-  PN asg = potion_source(P, AST_ASSIGN, lhs, rhs, PN_NIL, lineno, line);
-  return potion_source(P, AST_EXPR, PN_TUP(asg), PN_NIL, PN_NIL, lineno, line);
+  snprintf(vb, sizeof vb, "%s", PN_IS_STR(ver) ? PN_STR_PTR(ver) : "0");
+  snprintf(buf, sizeof buf, "defined(&version::new) ? version->new('%s') : '%s'", vb, vb);
+  code = p2_parse(P, potion_str(P, buf), "-");
+  rhs = code && PN_IS_PTR(code) && potion_ptr_type(code) == PN_TSOURCE && PN_IS_TUPLE(PN_S(code, 0)) && PN_TUPLE_LEN(PN_S(code, 0))
+    ? PN_TUPLE_AT(PN_S(code, 0), PN_TUPLE_LEN(PN_S(code, 0)) - 1) /* (the last statement: p5setloc may come first) */
+    : potion_source(P, AST_VALUE, ver, PN_NIL, PN_NIL, lineno, line);
+  asg = potion_source(P, AST_ASSIGN, lhs, rhs, PN_NIL, lineno, line);
+  out = PN_PUSH(out, asg);
+  return potion_source(P, AST_EXPR, out, PN_NIL, PN_NIL, lineno, line);
 }
 static PN p5_pkg_block(Potion *P, long lineno, PN line, PN name, PN block, PN ver) {
   PN stmts = PN_S(block, 0), ns, reg;
@@ -3620,8 +3639,15 @@ static PN p5_list_opassign(Potion *P, long lineno, PN line, PN l, int op, PN s) 
   return potion_source(P, AST_EXPR, out, PN_NIL, PN_NIL, lineno, line);
 }
 /* use overload KEY => CODE, ...: the operator table of the current package */
+static void p5_ovl_cmp_cb(Potion *P, PN t, void *ud) { /* a key 'cmp' / 'eq' / 'ne' */
+  const char *k;
+  if (PN_PART(t) != AST_VALUE || !PN_IS_STR(PN_S(t, 0))) return;
+  k = PN_STR_PTR(PN_S(t, 0));
+  if (!strcmp(k, "cmp") || !strcmp(k, "eq") || !strcmp(k, "ne")) *(int *)ud = 1;
+}
 static PN p5_use_overload(Potion *P, long lineno, PN line, PN items) {
   PN lst = potion_source(P, AST_LIST, items, PN_NIL, PN_NIL, lineno, line);
+  { int f = 0; potion_ast_walk(P, lst, PN_AST_NOPROTO, p5_ovl_cmp_cb, &f); if (f) p5_strcmp_ovl = 1; } /* string comparisons through p5strop from now on */
   return potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5overload"),
            potion_source(P, AST_LIST, PN_PUSH(PN_TUP(p5_str_value(P, potion_str(P, p5_pkg[0] ? p5_pkg : "main"))),
                            potion_source(P, AST_EXPR, PN_TUP(lst), PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line),
@@ -6625,6 +6651,69 @@ static PN p5_code_ref(Potion *P, long lineno, PN line, PN name) {
    which p2 cannot parse yet; the output follows Test::More: "#   Failed test" diagnostics, the exit status is the number
    of failures) */
 static const struct { const char *rel, *src; } p5_builtin_mods[] = {
+  { "version.pm",
+    "package version;\n"
+    "# p2's version module: the validation is perl's (p5verscan, lib/p5/p5version.c), objects are hashes\n"
+    "our $VERSION = '0.9929';\n"
+    "our $CLASS = 'version';\n"
+    "our $STRICT = qr/(?:v(?:0|[1-9][0-9]*)(?:\\.[0-9]{1,3}){2,}|(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?)/;\n"
+    "our $LAX = qr/(?:v[0-9]+(?:(?:\\.[0-9]+)+(?:_[0-9]+)?)?|[0-9]+(?:\\.[0-9]+){2,}(?:_[0-9]+)?|[0-9]*\\.[0-9]+(?:_[0-9]+)?|[0-9]+\\.?(?:_[0-9]+)?|undef)/;\n"
+    "use overload '\"\"' => \\&stringify, '0+' => \\&numify, 'cmp' => \\&vcmp, '<=>' => \\&vcmp, 'bool' => \\&vbool, fallback => 1;\n"
+    "sub import {\n"
+    "  my $pkg = caller;\n"
+    "  no strict 'refs';\n"
+    "  *{\"${pkg}::qv\"} = \\&qv unless defined &{\"${pkg}::qv\"};\n"
+    "}\n"
+    "sub is_strict { defined $_[0] && p5verscan($_[0], 1) eq '' }\n"
+    "sub is_lax { defined $_[0] && ($_[0] eq 'undef' || p5verscan($_[0], 0) eq '') }\n"
+    "sub _vstr { my $s = shift; return $s if $s =~ /\\A[\\x20-\\x7e]*\\z/; 'v' . join('.', map { ord } split //, $s) }\n"
+    "sub new {\n"
+    "  my ($class, $v) = @_;\n"
+    "  $class = ref($class) || $class;\n"
+    "  $v = 'undef' if @_ > 1 && !defined $v;\n"
+    "  return bless { original => '0', version => [0] }, $class if @_ < 2;\n"
+    "  my $s = _vstr(\"$v\");\n"
+    "  $s =~ s/\\A\\s+//; $s =~ s/\\s+\\z//;\n"
+    "  return bless { original => $s, version => [0] }, $class if $s eq 'undef' || $s eq '';\n"
+    "  my $e = p5verscan($s, 0);\n"
+    "  if ($e ne '') { my (undef, $f, $l) = caller(0); die \"$e at $f line $l.\\n\" }\n"
+    "  my $self = bless { original => $s }, $class;\n"
+    "  my $t = $s;\n"
+    "  $self->{alpha} = 1 if $t =~ /_/;\n"
+    "  $t =~ s/_//g;\n"
+    "  if ($t =~ /\\Av/ || ($t =~ tr/.//) > 1) {\n"
+    "    $t =~ s/\\Av//;\n"
+    "    $self->{qv} = 1;\n"
+    "    $self->{version} = [ map { 0 + $_ } split /\\./, $t ];\n"
+    "    push @{$self->{version}}, 0 while @{$self->{version}} < 3;\n"
+    "  } else {\n"
+    "    my ($i, $f) = split /\\./, $t, 2;\n"
+    "    $f = '' unless defined $f;\n"
+    "    my @v = (0 + ($i eq '' ? 0 : $i));\n"
+    "    while (length $f) { my $g = substr($f, 0, 3); $f = length($f) > 3 ? substr($f, 3) : ''; $g .= '0' x (3 - length $g); push @v, 0 + $g }\n"
+    "    $self->{version} = \\@v;\n"
+    "  }\n"
+    "  $self;\n"
+    "}\n"
+    "sub parse { my $class = shift; $class->new(@_) }\n"
+    "sub declare { my $class = shift; $class = ref($class) || $class; my $v = qv(@_); bless $v, $class }\n"
+    "sub qv { my $v = shift; $v = shift if @_ && (ref($v) || $v eq 'version'); my $o = version->new($v); return $o if $o->{qv};\n"
+    "  my $s = \"$v\"; $s = \"v$s\" unless $s =~ /\\Av/; version->new($s) }\n"
+    "sub is_qv { $_[0]{qv} ? 1 : 0 }\n"
+    "sub is_alpha { $_[0]{alpha} ? 1 : 0 }\n"
+    "sub stringify { my $s = shift; exists $s->{original} ? $s->{original} : $s->{qv} ? $s->normal : $s->numify }\n"
+    "sub numify { my $s = shift; my @v = @{$s->{version}}; my $n = shift(@v) . '.'; $n .= sprintf('%03d', $_) for @v; $n .= '000' unless @v; $n }\n"
+    "sub normal { my $s = shift; my @v = @{$s->{version}}; push @v, 0 while @v < 3; 'v' . join('.', @v) }\n"
+    "sub vbool { my $s = shift; grep { $_ } @{$s->{version}} }\n"
+    "sub vcmp {\n"
+    "  my ($l, $r, $swap) = @_;\n"
+    "  $r = ref($l)->new($r) unless ref($r) && eval { $r->isa('version') };\n"
+    "  my @a = @{$l->{version}}; my @b = @{$r->{version}};\n"
+    "  my $c = 0;\n"
+    "  for my $i (0 .. ($#a > $#b ? $#a : $#b)) { $c = ($a[$i] || 0) <=> ($b[$i] || 0); last if $c }\n"
+    "  $swap ? -$c : $c;\n"
+    "}\n"
+    "1;\n" },
   { "File/Spec.pm",
     "package File::Spec;\n"
     "sub devnull { return $^O eq 'MSWin32' ? 'nul' : '/dev/null'; }\n"
@@ -7748,7 +7837,7 @@ static const char *p5_builtin_module(const char *rel) {
 static int p5_native_module(const char *m) {
   static const char *const l[] = { "strict", "warnings", "warnings::register", "utf8", "feature", "vars", "integer",
     "overload", "overloading", "mro", "parent", "base", "lib", "constant", "bytes", "open", "re", "locale", "charnames",
-    "encoding", "if", "vmsish", "sigtrap", "fields", "experimental", "attributes", "version", "less", "sort", "subs",
+    "encoding", "if", "vmsish", "sigtrap", "fields", "experimental", "attributes", "less", "sort", "subs",
     "diagnostics", "filetest", "deprecate", "builtin", "threads", "threads::shared", "Config", "Exporter",
     "Exporter::Heavy", "XSLoader", "DynaLoader", "UNIVERSAL",
     /* $obj->NEXT::m (p5_meth); the handle methods of p2's file handles (seek tell eof binmode getline fileno, lib/p5/p5file.c):
@@ -9139,6 +9228,12 @@ static PN p5_when(Potion *P, long lineno, PN line, PN cond_list, PN block) {
  * the existing AST_EQ/AST_NEQ, matching Perl's eq/ne coercion rule.
  * String literals are interned, so two different values that
  * stringify to the same text still compare equal afterwards. */
+/* (p5_strcmp_ovl: see p5_use_module) */
+static PN p5_strop_call(Potion *P, long lineno, PN line, const char *op, PN a, PN b) {
+  return potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5strop"), potion_source(P, AST_LIST,
+           PN_PUSH(PN_PUSH(PN_TUP(potion_source(P, AST_VALUE, PN_STR(op), PN_NIL, PN_NIL, lineno, line)), a), b), PN_NIL, PN_NIL, lineno, line),
+           PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
+}
 static PN p5_strval(Potion *P, long lineno, PN line, PN v) {
   PN m = potion_source(P, AST_MSG, PN_STR("p5str"), PN_NIL, PN_NIL, lineno, line); /* p5_tostr: overloaded "" */
   return potion_source(P, AST_EXPR, PN_PUSH(PN_TUP(v), m), PN_NIL, PN_NIL, lineno, line);
@@ -11984,13 +12079,13 @@ dots = "..." { $$ = PN_NUM(3) } | ".." !'.' { $$ = PN_NUM(2) }
 empty-tuple = '' { $$ = PN_TUP0() }   # an accumulator variable for a rule
 range = a:eqs - d:dots - b:eqs
           { $$ = p5_range_note(P, PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5range"),
-                    PN_AST(LIST, PN_PUSH(PN_TUP(a), b))))), d) }
+                    PN_AST(LIST, PN_PUSH(PN_TUP(p5_unparen(P, a)), p5_unparen(P, b)))))), d) }
 
 # a..b or any other term: parsed once (trying `range` and then `sets` parsed the term twice, exponential in the nesting of anonymous subs)
 rangeonly = a:sets - d:dots - b:eqs
-          { $$ = p5_range_note(P, PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5range"), PN_AST(LIST, PN_PUSH(PN_TUP(a), b))))), d) }
+          { $$ = p5_range_note(P, PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5range"), PN_AST(LIST, PN_PUSH(PN_TUP(p5_unparen(P, a)), p5_unparen(P, b)))))), d) }
 rangeset = a:sets ( - d:dots - b:eqs
-          { a = p5_range_note(P, PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5range"), PN_AST(LIST, PN_PUSH(PN_TUP(a), b))))), d) } )? { $$ = a }
+          { a = p5_range_note(P, PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5range"), PN_AST(LIST, PN_PUSH(PN_TUP(p5_unparen(P, a)), p5_unparen(P, b)))))), d) } )? { $$ = a }
 
 listexprs = e1:listitem      { $$ = e1 = PN_IS_TUPLE(e1) ? e1 : PN_TUP(e1) }
         ( - (comma|fatcomma) ( - (comma|fatcomma) )* - !((IF | UNLESS | WHILE | UNTIL | FOR | FOREACH) !"=>") e2:listitem   { $$ = e1 = PN_PUSH(e1, e2) } )*   # (1,,2), ('a', => 'b'); f 1, if C: a statement modifier
@@ -12199,7 +12294,8 @@ cfieldtext = ( cfieldbal | !(semi | '}') . )+
 cfieldbal = '(' ( cfieldbal | cfieldq | !')' . )* ')' | '[' ( cfieldbal | cfieldq | !']' . )* ']' | '{' ( cfieldbal | cfieldq | !'}' . )* '}' | cfieldq
 cfieldq = '"' ( '\\' . | !'"' . )* '"' | "'" ( '\\' . | !"'" . )* "'"
 # version? leaves a stale slot when it does not match (greg gotcha); pkgver pins it to PN_NIL
-pkgver = v:version - { $$ = v } | '' { $$ = PN_NIL }
+pkgver = &(!(';' | '{' | '}')) < (!(';' | '{' | '}' | [ \t\r\n]) .)+ > - { $$ = p5_pkg_vercheck(P, PN_STRN(yytext, yyleng)) }   # package NAME VERSION: a strict version (perl's errors)
+       | '' { $$ = PN_NIL }
 pkgdecl = PACKAGE n:pkgname v:pkgver sep
           { p5_set_pkg(n); PN tup = PN_TUP(PN_AST2(MSG, PN_STR("p5pkg"), PN_AST(LIST, PN_TUP(PN_AST(VALUE, n))))); if (v != PN_NIL) tup = PN_PUSH(tup, p5_pkg_version(P, G->lineno, P->line, n, v)); $$ = PN_AST(EXPR, tup) }
         | PACKAGE n:pkgname v:pkgver { p5_pkg_save(); p5_set_pkg(n); } b:block
@@ -12546,13 +12642,13 @@ sets = v:vecasg { $$ = v }
 
 eqterm = c:cmps
       ( numcmp x:cmps       { c = p5_bitop(P, G->lineno, P->line, "p5ncmp", P5N(c), P5N(x)) } # numify strings, use overload '<=>' 
-      | strcmpop x:cmps     { c = p5_unparen(P, c); x = p5_unparen(P, x); c = PN_OP(AST_CMP, p5_strval(P, G->lineno, P->line, c), p5_strval(P, G->lineno, P->line, x)) }
+      | strcmpop x:cmps     { c = p5_unparen(P, c); x = p5_unparen(P, x); c = p5_strcmp_ovl ? p5_strop_call(P, G->lineno, P->line, "cmp", c, x) : PN_OP(AST_CMP, p5_strval(P, G->lineno, P->line, c), p5_strval(P, G->lineno, P->line, x)) }
       | numeq x:cmps        { c = p5_opmacro(P, G->lineno, P->line, "==", c, x, p5_numeq(P, G->lineno, P->line, P5N(c), P5N(x))) }
-      | streq x:cmps        { c = P5N(c); x = P5N(x); c = PN_OP(AST_EQ, p5_strval(P, G->lineno, P->line, c),
+      | streq x:cmps        { c = P5N(c); x = P5N(x); c = p5_strcmp_ovl ? p5_strop_call(P, G->lineno, P->line, "eq", c, x) : PN_OP(AST_EQ, p5_strval(P, G->lineno, P->line, c),
                                               p5_strval(P, G->lineno, P->line, x)) }
       | numneq x:cmps       { c = P5N(c); x = P5N(x); c = PN_AST(NOT, p5_numeq(P, G->lineno, P->line, c, x)) }
       | smartmatch x:cmps   { c = p5_opmacro(P, G->lineno, P->line, "~~", c, x, PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5smartmatch"), PN_AST(LIST, PN_PUSH(PN_TUP(c), x)))))) }
-      | strneq x:cmps       { c = P5N(c); x = P5N(x); c = PN_OP(AST_NEQ, p5_strval(P, G->lineno, P->line, c),
+      | strneq x:cmps       { c = P5N(c); x = P5N(x); c = p5_strcmp_ovl ? p5_strop_call(P, G->lineno, P->line, "ne", c, x) : PN_OP(AST_NEQ, p5_strval(P, G->lineno, P->line, c),
                                                p5_strval(P, G->lineno, P->line, x)) }
       # `$s =~ s/x/y/g > 1`: =~ binds tighter than the relational operators; after a cmps operand they were
       # consumed by cmps already, so these only follow a binding

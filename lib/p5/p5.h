@@ -27,6 +27,7 @@ void p5_tie_init(Potion *P);
 void p5_pack_init(Potion *P);
 void p5_xs_init(Potion *P); /* XSLoader::load, DynaLoader::bootstrap (lib/p5/p5xs.c) */
 void p5_format_init(Potion *P); /* format, write, formline (lib/p5/p5format.c) */
+void p5_version_init(Potion *P); /* p5verscan: version strings (lib/p5/p5version.c) */
 PN p5_format_slot(Potion *P, PN qn); /* *NAME{FORMAT} (lib/p5/p5format.c) */
 int p5_format_assign(Potion *P, PN qn, PN v); /* *NAME = *OTHER{FORMAT}: 1 if V is a format */
 long p5_ival(Potion *P, PN v); /* V in numeric context as an integer (lib/p5/p5number.c) */
