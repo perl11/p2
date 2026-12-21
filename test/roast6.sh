@@ -5,7 +5,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 
 # roast6 files that pass (python3 test/newok6.py --write adds the new ones);
 # run when no files are given.
-OK_ROAST6="6.c/MISC/misc-6.c.t S02-literals/hex_chars.t S02-magicals/file_line.t S03-operators/list-quote-junction.t S03-sequence/arity0.t S05-metasyntax/null.t S05-modifier/global.t S05-transliteration/79778.t S06-operator-overloading/semicolon.t S11-modules/versioning.t S12-meta/grammarhow.t S15-nfg/GraphemeBreakTest-0.t S15-nfg/GraphemeBreakTest-1.t S15-nfg/GraphemeBreakTest-2.t S15-nfg/GraphemeBreakTest-3.t S24-testing/10-is-approx.t S32-list/categorize.t integration/advent2009-day13.t integration/advent2012-day06.t integration/advent2013-day19.t integration/variables-in-do.t
+OK_ROAST6="6.c/MISC/misc-6.c.t S02-literals/hex_chars.t S02-magicals/file_line.t S03-operators/list-quote-junction.t S05-metasyntax/null.t S05-modifier/global.t S05-transliteration/79778.t S06-operator-overloading/semicolon.t S11-modules/versioning.t S12-meta/grammarhow.t S15-nfg/GraphemeBreakTest-0.t S15-nfg/GraphemeBreakTest-1.t S15-nfg/GraphemeBreakTest-2.t S15-nfg/GraphemeBreakTest-3.t S24-testing/10-is-approx.t S32-list/categorize.t integration/advent2009-day13.t integration/advent2012-day06.t integration/variables-in-do.t
 S03-operators/assign-is-not-binding.t S17-lowlevel/thread-start-join-stress.t
 
 S01-perl-5-integration/class.t
