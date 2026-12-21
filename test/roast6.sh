@@ -7,7 +7,6 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 # run when no files are given.
 OK_ROAST6="S03-operators/assign-is-not-binding.t S17-lowlevel/thread-start-join-stress.t
 
-6.c/S14-roles/attributes.t
 S01-perl-5-integration/class.t
 S01-perl-5-integration/context.t
 S01-perl-5-integration/exception_handling.t
@@ -44,20 +43,12 @@ integration/substr-after-match-in-gather-in-for.t
 integration/topic_in_double_loop.t
 integration/advent2012-day02.t
 integration/say-crash.t
-6.c/S32-io/file-tests.t
 6.d/S32-str/sprintf-c.t
 6.d/S32-str/sprintf-o.t
 6.d/S32-str/sprintf-s.t
 6.d/S32-str/sprintf-u.t
 S01-perl-5-integration/eval_lex.t
-S02-names/dynamic-scope.t
-S02-types/generics.t
-S03-smartmatch/00-sanity.t
-S03-smartmatch/any-type.t
-S05-modifier/Perl_10.t
 S11-compunit/rt126904.t
-S11-repository/cur-current-distribution.t
-S12-class/rw.t
 S24-testing/fails-like.t
 S32-str/append.t
 S32-str/sprintf-c.t

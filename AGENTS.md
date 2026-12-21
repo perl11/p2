@@ -122,6 +122,17 @@ to this metric — it undercounts remaining semantic bugs. Prefer `prove`
   S32-str/sprintf.t (`enum Str (..)`, `.FatRat`, `Pair.new`), `%g` with `-` and `0` (rakudo pads oddly).
   A bare `*` value is the string "*" (`p6_whatever`, `p6_is_whatever`: `.pick(*)`, `@a[*]`); `.roll(*)`
   gives as many elements as the list has (no lazy lists).
+- **p6 modules: unparseable chunks are left out.** A `.rakumod`/`.pm6` file that does not parse as a whole is retried chunk by
+  chunk (blank line separated, brace balanced, pod aware; each chunk alone, `p6_load_module`): the chunks that parse are
+  kept and the rest reported on stderr. That is how `Test::Util` (roast6/packages/Test-Helpers, `use lib` takes a
+  distribution root and finds `lib/` in it) loads: 14 of its 25 chunks parse; `fails-like`, `is_run`, `run`,
+  `make-temp-file`, `no-fatal-throws-like`, `doesn't-hang`... are among the 11 dropped (CORE::<&run>, CALLER::, callframe,
+  CONTROL, sub-signatures `Pair (Int :key($plan), ..)` - p6_cb_type ignores a `Type (..)` sub-signature, so `group-of`
+  imports but binds nothing). A `.pm` file (perl 5) is never retried (use Carp would parse perl's Carp.pm for minutes).
+  GOTCHA: a grammar rule must not offer several alternatives that start with the same `'(' expr`: each re-parses the
+  expression, exponential in the nesting depth (the `( EXPR if|unless|with|without COND )` term is one rule).
+  `subtest "d" => { .. }` (a Pair) runs the block as a subtest since this; roast6 files that "passed" with the block
+  never executed were taken off OK_ROAST6 (their subtests fail for real: `.WHAT` of a smartmatch, generics, captures).
 - **p6 modules** (`p6_use`, `p6_load_module` in `syn/pvip_to_pn.c`, `p6_modinit`/`p6_modget` in `lib/p6/p6native.c`;
   doc/p6.md "Modules", test/p6/modules.p6 + test/p6/lib/P2Test): the module file is parsed and translated when the
   `use` is, as a closure returning (name, value, ..) of its exports; the first `use` site carries the closure, every

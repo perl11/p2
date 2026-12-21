@@ -406,6 +406,22 @@ PN p6_xor(Potion *P, PN cl, PN self, PN a, PN b) {
   return PN_FALSE;
 }
 
+PN p6_with(Potion *P, PN cl, PN self, PN c, PN th) { /* (EXPR with COND): EXPR with $_ = COND when COND is defined */
+  if (c == PN_NIL) return PN_NIL;
+  if (!PN_IS_CLOSURE(th)) return th;
+  { PN argv[2] = { th, c }; return potion_call(P, th, 2, argv); }
+}
+PN p6_without(Potion *P, PN cl, PN self, PN c, PN th) {
+  if (c != PN_NIL) return PN_NIL;
+  if (!PN_IS_CLOSURE(th)) return th;
+  { PN argv[2] = { th, c }; return potion_call(P, th, 2, argv); }
+}
+PN p6_with_list(Potion *P, PN cl, PN self, PN c) { /* STMT with EXPR: the loop list, the one value when defined */
+  return c == PN_NIL ? PN_TUP0() : PN_PUSH(PN_TUP0(), c);
+}
+PN p6_without_list(Potion *P, PN cl, PN self, PN c) { /* STMT without EXPR: topic EXPR, when undefined */
+  return c == PN_NIL ? PN_PUSH(PN_TUP0(), PN_NIL) : PN_TUP0();
+}
 PN p6_andthen(Potion *P, PN cl, PN self, PN a, PN b) {
   /* andthen: returns b if a is defined, else a (= undefined) */
   if (PN_TEST(a)) return b;
@@ -2847,6 +2863,10 @@ void Potion_Init_libp6(Potion *P) {
   /* 4. Logical / boolean */
   P6_METHOD(p6_dor,       "a=o,b=o");
   P6_METHOD(p6_xor,       "a=o,b=o");
+  P6_METHOD(p6_with,      "a=o,b=o");
+  P6_METHOD(p6_with_list, "a=o");
+  P6_METHOD(p6_without_list, "a=o");
+  P6_METHOD(p6_without,   "a=o,b=o");
   P6_METHOD(p6_andthen,   "a=o,b=o");
   P6_METHOD(p6_bool,      "a=o");
   P6_METHOD(p6_so,        "a=o");

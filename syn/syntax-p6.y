@@ -323,6 +323,15 @@ normal_or_postfix_stmt =
         # STMT given EXPR: STMT with EXPR as $_ (a loop over the one value)
         | ( modsp 'given' ![-a-zA-Z0-9_] - cond_for:expr - eat_terminator ) {
             $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_FOR, PVIP_node_new_children1(&(G->data), PVIP_NODE_LIST, cond_for), n); }
+        # STMT with EXPR / STMT without EXPR: STMT with $_ = EXPR, only when EXPR is defined / undefined
+        | ( modsp 'with' ![-a-zA-Z0-9_] - cond_for:expr - eat_terminator ) {
+            $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_FOR, PVIP_node_new_children2(&(G->data), PVIP_NODE_FUNCALL,
+                   PVIP_node_new_string(&(G->data), PVIP_NODE_IDENT, "p6_with_list", 12),
+                   PVIP_node_new_children1(&(G->data), PVIP_NODE_ARGS, cond_for)), n); }
+        | ( modsp 'without' ![-a-zA-Z0-9_] - cond_for:expr - eat_terminator ) {
+            $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_FOR, PVIP_node_new_children2(&(G->data), PVIP_NODE_FUNCALL,
+                   PVIP_node_new_string(&(G->data), PVIP_NODE_IDENT, "p6_without_list", 15),
+                   PVIP_node_new_children1(&(G->data), PVIP_NODE_ARGS, cond_for)), n); }
         | ( modsp 'while' - cond_for:expr - eat_terminator ) { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_WHILE, cond_for, n); }
         | ( modsp 'until' - cond_for:expr - eat_terminator ) { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_UNTIL, cond_for, n); }
         | ( - eat_terminator ) { $$=n; }
@@ -1004,9 +1013,18 @@ term =
     | path
     | dec_number
     | string
-    | '(' - e:expr - 'if' - c:expr - ')' { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_IF_EXPR, c, e); }
-    | '(' - e:expr - 'unless' - c:expr - ')' { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_UNLESS_EXPR, c, e); }
-    | '(' - e:expr  - ')' { if (e->type == PVIP_NODE_LIST) e->line_number |= PVIP_PAREN_LIST; $$ = e; }
+    # ( EXPR ) and (EXPR if|unless|with|without COND): the expression is parsed once (one alternative per
+    # modifier re-parsed it, exponential in the nesting depth of parentheses)
+    | { pc_if=NULL; pc_unless=NULL; pc_with=NULL; pc_without=NULL; } '(' - e:expr - (
+          'if' ![-a-zA-Z0-9_] - pc_if:expr -
+        | 'unless' ![-a-zA-Z0-9_] - pc_unless:expr -
+        | 'with' ![-a-zA-Z0-9_] - pc_with:expr -
+        | 'without' ![-a-zA-Z0-9_] - pc_without:expr - )? ')' {
+        if (pc_if) $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_IF_EXPR, pc_if, e);
+        else if (pc_unless) $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_UNLESS_EXPR, pc_unless, e);
+        else if (pc_with) $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_WITH_EXPR, pc_with, e);
+        else if (pc_without) $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_WITHOUT_EXPR, pc_without, e);
+        else { if (e->type == PVIP_NODE_LIST) e->line_number |= PVIP_PAREN_LIST; $$ = e; } }
     | variable
     | array
     | class
@@ -1093,7 +1111,7 @@ twvars =
     | '@*' v:varname { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_VARIABLE, yytext, yyleng); }
     | '%*' v:varname { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_VARIABLE, yytext, yyleng); }
 
-reserved = ( 'loop' | 'quasi' | 'macro' | 'True' | 'False' | 'pi' | 'my' | 'our' | 'until' | 'while' | 'unless' | 'if' | 'elsif' | 'else' | 'role' | 'class' | 'grammar' | 'token' | 'rule' | 'regex' | 'try' | 'has' | 'sub' | 'cmp' | 'enum' | 'e' | 'time' | 'now' | 'rand' | 'END' | 'BEGIN' | 'Z' | 'so' | 'not' | 'andthen' | 'and' | 'orelse' | 'or' | 'xor' ) ![-A-Za-z0-9_]
+reserved = ( 'loop' | 'quasi' | 'macro' | 'True' | 'False' | 'pi' | 'my' | 'our' | 'until' | 'while' | 'unless' | 'if' | 'elsif' | 'else' | 'role' | 'class' | 'grammar' | 'token' | 'rule' | 'regex' | 'try' | 'has' | 'sub' | 'cmp' | 'enum' | 'e' | 'time' | 'now' | 'rand' | 'END' | 'BEGIN' | 'Z' | 'so' | 'not' | 'andthen' | 'with' | 'without' | 'and' | 'orelse' | 'or' | 'xor' ) ![-A-Za-z0-9_]
 
 grammar_stmt =
     'grammar' ws+ n:ident ws+ 'is' ws+ p:ident - '{' - r:grammar_rules - '}' {
@@ -1201,7 +1219,7 @@ ident =
     | ident0
 ident0 =
     < [a-zA-Z_] [a-zA-Z0-9_]* ':<' ( !'>' . )+ '>' > { p6_uni_warn(yytext, yyleng); $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_IDENT, yytext, yyleng); }
-    | < '::'? uni1 ( [-A-Za-z0-9_] | uniw )* ( '::' uni1 ( [A-Za-z0-9_] | uniw )* )* > { p6_uni_warn(yytext, yyleng); $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_IDENT, yytext, yyleng); }
+    | < '::'? uni1 ( [A-Za-z0-9_] | uniw | '-' &( [A-Za-z_] | uniw ) )* ( '::' uni1 ( [A-Za-z0-9_] | uniw )* )* > { p6_uni_warn(yytext, yyleng); $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_IDENT, yytext, yyleng); }
     | < uni1 ( [a-zA-Z0-9] | uniw )* ( [-_] ( [a-zA-Z0-9] | uniw )+ )* > {
         p6_uni_warn(yytext, yyleng);
         $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_IDENT, yytext, yyleng);

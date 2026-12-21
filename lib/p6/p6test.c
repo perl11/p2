@@ -234,6 +234,11 @@ PN p6t_dies_ok(Potion *P, PN cl, PN self, PN block, PN desc) { int ok = p6t_dies
  * whether every sub-test passed. The block runs under the p5 eval frame, the
  * same way lives-ok/dies-ok run theirs. */
 PN p6t_subtest(Potion *P, PN cl, PN self, PN block, PN desc) {
+  /* subtest "desc" => { .. }: a Pair (key, value) is the description and the block */
+  if (PN_IS_TUPLE(block) && PN_TUPLE_LEN(block) == 2 && PN_IS_CLOSURE(PN_TUPLE_AT(block, 1))) {
+    desc = PN_TUPLE_AT(block, 0);
+    block = PN_TUPLE_AT(block, 1);
+  }
   { char dbuf[256];
     const char *d = desc ? p6t_str(P, desc, dbuf, sizeof dbuf) : "";
     fflush(stdout);

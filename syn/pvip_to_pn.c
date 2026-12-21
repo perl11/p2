@@ -57,6 +57,21 @@ static PN p6_multi_static(Potion *P, PN name, PVIPNode *argn);
  * in potion_any_cmp). Name kept for caller-compat. */
 /* the name of a variable: its text with the sigil, except for `&f`, which is the code variable `f`
  * (a sub is the local `f` too, so `f(..)` and `&f` work for both) */
+/* `my &t` / a `&t` parameter: a bare `t;` calls the closure (Raku) instead of loading it */
+static char p6_codelex[64][48];
+static int p6_ncodelex;
+static void p6_codelex_note(PVIPNode *v) {
+  int i;
+  if (!v || !v->pv || v->pv->len < 2 || v->pv->len >= 48 || v->pv->buf[0] != '&') return;
+  for (i = 0; i < p6_ncodelex; i++) if (strlen(p6_codelex[i]) == v->pv->len - 1 && !memcmp(p6_codelex[i], v->pv->buf + 1, v->pv->len - 1)) return;
+  if (p6_ncodelex < 64) { memcpy(p6_codelex[p6_ncodelex], v->pv->buf + 1, v->pv->len - 1); p6_codelex[p6_ncodelex++][v->pv->len - 1] = 0; }
+}
+static int p6_is_codelex(PVIPNode *n) {
+  int i;
+  if (!n || !n->pv) return 0;
+  for (i = 0; i < p6_ncodelex; i++) if (strlen(p6_codelex[i]) == n->pv->len && !memcmp(p6_codelex[i], n->pv->buf, n->pv->len)) return 1;
+  return 0;
+}
 static PN strip_sigil(Potion *P, PVIPNode *node) {
   if (node->pv->len > 1 && node->pv->buf[0] == '&') return PN_STRN(node->pv->buf + 1, node->pv->len - 1);
   return PN_STRN(node->pv->buf, node->pv->len);
@@ -145,9 +160,18 @@ static PN p6_call_str(Potion *P, PVIPNode *node, const char *name) {
  * method has '()' or no parens at all) into a proper PROTO sig LIST.
  * Feeding a NOP's translated shape straight to potion_sig_compile
  * corrupts/crashes it (PN_TUPLE_EACH over a non-tuple). */
+static void p6_codelex_note(PVIPNode *v);
+static void p6_codelex_params(PVIPNode *n, int depth) { /* the `&c` parameters of a signature */
+  int i;
+  if (!n || depth > 3) return;
+  if (n->type == PVIP_NODE_VARIABLE) { p6_codelex_note(n); return; }
+  if (PVIP_node_category(n->type) != PVIP_CATEGORY_CHILDREN) return;
+  for (i = 0; i < (int)n->children.size; i++) p6_codelex_params(n->children.nodes[i], depth + 1);
+}
 static PN pvip_params(Potion *P, PVIPNode *node) {
   if (!node || node->type != PVIP_NODE_PARAMS)
     return potion_source(P, AST_LIST, PN_NIL, PN_NIL, PN_NIL, 1, PN_NIL);
+  p6_codelex_params(node, 0);
   return pvip_to_pn(P, node);
 }
 
@@ -1473,6 +1497,9 @@ static char *p6_try_module(const char *dir, const char *rel) {
   for (e = 0; ext[e]; e++) {
     snprintf(path, sizeof path, "%s/%s%s", dir, rel, ext[e]);
     if (stat(path, &st) == 0 && S_ISREG(st.st_mode)) return strdup(path);
+    /* a distribution root has its modules in lib/ (raku: use lib 'packages/Test-Helpers') */
+    snprintf(path, sizeof path, "%s/lib/%s%s", dir, rel, ext[e]);
+    if (stat(path, &st) == 0 && S_ISREG(st.st_mode)) return strdup(path);
   }
   return NULL;
 }
@@ -1585,6 +1612,50 @@ static PN p6_load_module(Potion *P, PVIPNode *node, p6_mod_t *mod, char *path) {
   pv = pvip_new();
   pvip_set_filename(pv, path); /* $?FILE of the module; path lives as long as the tree */
   tree = p6_parse_src(P, pv, PN_STRN(buf, len), &err);
+  if ((err || !tree) && (strstr(path, ".rakumod") || strstr(path, ".pm6"))) {
+    /* retry without the top-level chunks that do not parse yet (a long module as Test::Util); a .pm is perl 5 */
+    char *keep = malloc((size_t)len + 1);
+    long o = 0, cs = 0, i2;
+    int depth = 0, pod = 0, dropped = 0, kept = 0;
+    if (!keep) potion_allocation_error();
+    pvip_free(pv);
+    pv = pvip_new();
+    pvip_set_filename(pv, path);
+    for (i2 = 0; i2 <= len; i2++) {
+      int eol = i2 == len || buf[i2] == '\n';
+      if (!eol) continue;
+      {
+        long ls = i2; /* the line is buf[lb, i2) */
+        long lb = ls;
+        const char *l;
+        int blank = 1;
+        while (lb > 0 && buf[lb - 1] != '\n') lb--;
+        l = buf + lb;
+        { long k; for (k = 0; k < i2 - lb; k++) if (l[k] != ' ' && l[k] != '\t' && l[k] != '\r') { blank = 0; break; } }
+        if (!strncmp(l, "=begin", 6)) pod = 1;
+        if (!strncmp(l, "=end", 4)) pod = 0;
+        if (!pod) { long k; for (k = 0; k < i2 - lb; k++) depth += l[k] == '{' ? 1 : l[k] == '}' ? -1 : 0; }
+        if ((blank && depth <= 0 && !pod) || i2 == len) {
+          long ce = i2 == len ? len : i2 + 1;
+          PVIPNode *t2;
+          PVIPString *e2 = NULL;
+          pvip_t *pv2 = pvip_new();
+          pvip_set_filename(pv2, path);
+          t2 = p6_parse_src(P, pv2, PN_STRN(buf + cs, ce - cs), &e2); /* the chunk alone: linear */
+          pvip_free(pv2);
+          if (!e2 && t2) { memcpy(keep + o, buf + cs, (size_t)(ce - cs)); o += ce - cs; kept++; }
+          else dropped++;
+          cs = ce; depth = 0;
+        }
+      }
+    }
+    keep[o] = 0;
+    err = NULL;
+    if (kept) tree = p6_parse_src(P, pv, PN_STRN(keep, o), &err);
+    free(keep);
+    if (!kept || err || !tree) { tree = NULL; if (!err) err = (PVIPString *)1; }
+    else { err = NULL; fprintf(stderr, "p2: %s: %d top-level chunks cannot be parsed yet and are left out\n", path, dropped); }
+  }
   free(buf);
   if (err || !tree) {
     fprintf(stderr, "p2: %s cannot be parsed yet, `use %s` is ignored\n", path, mod->name);
@@ -1632,7 +1703,8 @@ static PN p6_use(Potion *P, PVIPNode *node, int import) {
       else lit = 0;
     }
     if (!lit) {
-      PN v = p2_eval(P, SRC(BLOCK, PN_TUP(pvip_to_pn(P, l))));
+      PN vn = pvip_to_pn(P, l);
+      PN v = p2_eval(P, SRC(BLOCK, PN_TUP(vn)));
       PN_SIZE k;
       dirs = PN_TUP0();
       if (!PN_IS_TUPLE(v)) v = v == PN_NIL ? PN_TUP0() : PN_TUP(v);
@@ -1912,6 +1984,8 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
       PN call = p6_callnext_ast(P, node, p6_own_args(P, node));
       return node->pv->buf[0] == 'n' ? CALL(PN_return, LIST(PN_TUP(call))) : call;
     }
+    if (p6_is_codelex(node)) /* my &t = {..}; t; */
+      return CALL(PN_STRN("p6_callv", 8), LIST(TUP2(EXPR(MSG(strip_sigil(P, node), PN_NIL)), EXPR(SRC(LIST, PN_TUP0())))));
     return EXPR(MSG(strip_sigil(P, node), PN_NIL));
   case PVIP_NODE_VARIABLE:
     if (node->pv && node->pv->len > 2 && node->pv->buf[0] == '$' && node->pv->buf[1] == '^') { /* $^x is the block's $x */
@@ -1946,6 +2020,7 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
       return LIST(items);
     }
     PN name = strip_sigil(P, var_node);
+    p6_codelex_note(var_node);
     return EXPR(MSG(name, PN_NIL));
   }
   case PVIP_NODE_LIST_ASSIGNMENT: {
@@ -3002,6 +3077,13 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
     PN ift = SRC3(MSG, PN_if, cond, br_t);
     PN iff = SRC3(MSG, PN_else, PN_NIL, br_f);
     return SRC(EXPR, PN_PUSH(PN_TUP(ift), iff));
+  }
+  case PVIP_NODE_WITH_EXPR:
+  case PVIP_NODE_WITHOUT_EXPR: {
+    /* (EXPR with COND) / (EXPR without COND): COND defined? EXPR with $_ = COND : Nil */
+    PN th = SRC2(PROTO, LIST(PN_TUP(PN_STRN("$_", 2))), SRC(BLOCK, PN_TUP(CHILD(1))));
+    return CALL(PN_STRN(node->type == PVIP_NODE_WITH_EXPR ? "p6_with" : "p6_without",
+                        node->type == PVIP_NODE_WITH_EXPR ? 7 : 10), LIST(TUP2(CHILD(0), th)));
   }
   case PVIP_NODE_IF_EXPR:
   case PVIP_NODE_UNLESS_EXPR: {
