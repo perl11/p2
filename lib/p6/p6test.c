@@ -251,6 +251,28 @@ static int p6t_dies(Potion *P, PN block) {
 PN p6t_lives_ok(Potion *P, PN cl, PN self, PN block, PN desc) { int ok = !p6t_dies(P, block); p6t_report(ok, desc); return ok ? PN_TRUE : PN_FALSE; }
 PN p6t_dies_ok(Potion *P, PN cl, PN self, PN block, PN desc) { int ok = p6t_dies(P, block); p6t_report(ok, desc); return ok ? PN_TRUE : PN_FALSE; }
 
+/* throws-like CODE, TYPE, [desc], :message(..) ..: CODE (a block or a source string) must die. p2's exceptions are
+ * strings, so the exception TYPE cannot be tested; a :message matcher is smartmatched against the message.
+ * fails-like is the same: p2 raises where raku returns a Failure. */
+static PN p6t_throws(Potion *P, PN cl, PN self, PN code, PN type, PN a, PN b, PN c, PN d) {
+  PN args[4], desc = PN_NIL, err;
+  int i, ok;
+  args[0] = a; args[1] = b; args[2] = c; args[3] = d;
+  ok = p6t_dies(P, code);
+  err = potion_send(P->lobby, potion_str(P, "$@"));
+  for (i = 0; i < 4; i++) {
+    PN x = args[i];
+    if (x == PN_NIL) continue;
+    if (PN_IS_TUPLE(x) && PN_TUPLE_LEN(x) == 2 && PN_IS_STR(PN_TUPLE_AT(x, 0))) { /* a named argument */
+      PN k = PN_TUPLE_AT(x, 0);
+      if (ok && PN_STR_LEN(k) == 7 && !memcmp(PN_STR_PTR(k), "message", 7))
+        ok = p6_sm_true(p6_smartmatch(P, cl, self, err, PN_TUPLE_AT(x, 1)));
+    } else if (PN_IS_STR(x) && desc == PN_NIL) desc = x;
+  }
+  p6t_report(ok, desc);
+  return ok ? PN_TRUE : PN_FALSE;
+}
+
 /* subtest {..}, "desc": run the block as a nested TAP sub-test. The block's
  * plan/tests print indented (p6t_sub_depth); a single outer ok/not ok reflects
  * whether every sub-test passed. The block runs under the p5 eval frame, the
@@ -309,6 +331,11 @@ static void p6t_init(Potion *P) {
   potion_method(P->lobby, "dies-ok", p6t_dies_ok, "block=o|desc=o");
   potion_method(P->lobby, "EVAL", p6_EVAL, "src=o|lang=o");
   potion_method(P->lobby, "eval_dies_ok", p6t_dies_ok, "block=o|desc=o");
+  potion_method(P->lobby, "eval-dies-ok", p6t_dies_ok, "block=o|desc=o");
+  potion_method(P->lobby, "eval-lives-ok", p6t_lives_ok, "block=o|desc=o");
+  potion_method(P->lobby, "throws-like", p6t_throws, "code=o,type=o|a=o,b=o,c=o,d=o");
+  potion_method(P->lobby, "fails-like", p6t_throws, "code=o,type=o|a=o,b=o,c=o,d=o");
+  potion_method(P->lobby, "is-eqv", p6t_is_deeply, "got=o,expected=o|desc=o");
   potion_method(P->lobby, "eval_lives_ok", p6t_lives_ok, "block=o|desc=o");
   potion_method(P->lobby, "lives_ok", p6t_lives_ok, "block=o|desc=o");
   potion_method(P->lobby, "dies_ok", p6t_dies_ok, "block=o|desc=o");

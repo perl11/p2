@@ -3118,10 +3118,7 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
     }
     /* @a[i] reads element i (negative counts from the end, beyond: undef) */
     return CALL(PN_STRN("p6_index", 8), LIST(TUP2(CHILD(0), CHILD(1))));
-  case PVIP_NODE_SUBADV: {
-    PVIPNode *an = node->children.nodes[2];
-    return CALL(PN_STRN("p6_subadv", 9), LIST(PN_PUSH(PN_PUSH(PN_TUP(CHILD(0)), CHILD(1)), SRC(VALUE, PN_STRN(an->pv->buf, an->pv->len)))));
-  }
+  case PVIP_NODE_SUBADV: return p6_call(P, node, "p6_subadv");
   case PVIP_NODE_ATKEY: {
     PVIPNode *kn = node->children.nodes[1];
     if (kn->type == PVIP_NODE_STRING && kn->pv && memchr(kn->pv->buf, ' ', kn->pv->len)) {

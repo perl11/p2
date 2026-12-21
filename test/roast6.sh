@@ -50,7 +50,6 @@ integration/say-crash.t
 6.d/S32-str/sprintf-u.t
 S01-perl-5-integration/eval_lex.t
 S11-compunit/rt126904.t
-S24-testing/fails-like.t
 S32-str/append.t
 S32-str/sprintf-c.t
 S32-str/sprintf-o.t
