@@ -1237,7 +1237,8 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   `p5_bor`/`p5_band`/`p5_bxor` lobby natives take a string branch when BOTH
   operands are `PN_IS_STR`): byte-wise, `&` over the MINIMUM operand length,
   `|`/`^` over the MAXIMUM, the shorter operand NUL-padded (a perl quirk:
-  `"abc"&"x"` is 1 byte, `"ab"|"xyz"` is 3). A numeric operand or a value
+  `"abc"&"x"` is 1 byte, `"ab"|"xyz"` is 3). An operand that is a number (or a
+  boolean) makes it numeric; otherwise undef is "" and a reference its stringification (`p5_bit_str`). A numeric operand or a value
   already used as a number stays on the numeric path (`"7" & 11` = 3).
   `~`/`<<`/`>>` are untouched (numeric). Test: `test/p5/bitwise.t`. Still open:
   `~` on a string (byte-wise NOT) and any result carrying a lone high byte

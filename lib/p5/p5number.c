@@ -597,16 +597,26 @@ static PN p5_strbit(Potion *P, char op, PN a, PN b) {
   free(buf);
   return r;
 }
+/* perl's pp_bit_*: numeric when an operand is a number (or a boolean), else string-wise; undef is "" there and a
+ * reference its stringification (undef | "x" is "x", [] | "x" starts with "A") */
+static int p5_bit_str(PN a, PN b) {
+  return !(PN_IS_NUM(a) || PN_IS_NUM(b) || PN_IS_BOOL(a) || PN_IS_BOOL(b)) && (PN_IS_STR(a) || PN_IS_STR(b) || PN_IS_PTR(a) || PN_IS_PTR(b));
+}
+static PN p5_bitstr(Potion *P, char op, PN a, PN b) {
+  a = a == PN_NIL ? PN_STR("") : PN_IS_STR(a) ? a : p5_tostr(P, a);
+  b = b == PN_NIL ? PN_STR("") : PN_IS_STR(b) ? b : p5_tostr(P, b);
+  return p5_strbit(P, op, a, b);
+}
 static PN p5_bor(Potion *P, PN cl, PN self, PN a, PN b) {
-  if (PN_IS_STR(a) && PN_IS_STR(b)) return p5_strbit(P, '|', a, b);
+  if (p5_bit_str(a, b)) return p5_bitstr(P, '|', a, b);
   return p5_bitres(P, p5_uv(a) | p5_uv(b));
 }
 static PN p5_band(Potion *P, PN cl, PN self, PN a, PN b) {
-  if (PN_IS_STR(a) && PN_IS_STR(b)) return p5_strbit(P, '&', a, b);
+  if (p5_bit_str(a, b)) return p5_bitstr(P, '&', a, b);
   return p5_bitres(P, p5_uv(a) & p5_uv(b));
 }
 static PN p5_bxor(Potion *P, PN cl, PN self, PN a, PN b) {
-  if (PN_IS_STR(a) && PN_IS_STR(b)) return p5_strbit(P, '^', a, b);
+  if (p5_bit_str(a, b)) return p5_bitstr(P, '^', a, b);
   return p5_bitres(P, p5_uv(a) ^ p5_uv(b));
 }
 
