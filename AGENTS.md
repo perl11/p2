@@ -133,6 +133,12 @@ to this metric — it undercounts remaining semantic bugs. Prefer `prove`
   expression, exponential in the nesting depth (the `( EXPR if|unless|with|without COND )` term is one rule).
   `subtest "d" => { .. }` (a Pair) runs the block as a subtest since this; roast6 files that "passed" with the block
   never executed were taken off OK_ROAST6 (their subtests fail for real: `.WHAT` of a smartmatch, generics, captures).
+- **p6 test helper module** (`test/roast6/packages/Test-Helpers/lib/Test/Util.rakumod`, 123 roast6 files call `is_run`): the module is
+  parsed chunk by chunk (`P2_P6_DROPDEBUG=1` prints the chunks that are left out); `is_run`/`get_out` run through (`shell`
+  runs a command that starts with `$^X` as `p2 -6`, `$*EXECUTABLE` is an IO path, `$*DISTRO.name/.is-win`, `:exists`/`:delete`
+  on subscripts, `"@a[0]"` / `"@a.join(',')"` / `"$o.uc()"` in strings, `CORE::<&run>`). Still dropped: `is-eqv`, `doesn't-hang`,
+  `doesn't-warn`, `no-fatal-throws-like`, `run-with-tty`, `throws-like-any`, `make-rand-path` (8 chunks); `group-of` and
+  `fails-like` need sub-signatures (`Pair (Int :key($plan), ..)`) that bind nothing; `$*IN`, `Proc` objects, Rat (`10 / 0`) are missing.
 - **p6 modules** (`p6_use`, `p6_load_module` in `syn/pvip_to_pn.c`, `p6_modinit`/`p6_modget` in `lib/p6/p6native.c`;
   doc/p6.md "Modules", test/p6/modules.p6 + test/p6/lib/P2Test): the module file is parsed and translated when the
   `use` is, as a closure returning (name, value, ..) of its exports; the first `use` site carries the closure, every

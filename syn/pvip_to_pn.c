@@ -417,6 +417,8 @@ static PN p6_cond(Potion *P, PVIPNode *node) {
     return SRC2(OR, p6_cond(P, node->children.nodes[0]), p6_cond(P, node->children.nodes[1]));
   if (node->type == PVIP_NODE_NOT && NC == 1)
     return SRC(NOT, p6_cond(P, node->children.nodes[0]));
+  if (node->type == PVIP_NODE_REGEXP) /* a bare /re/ as a condition matches $_ */
+    return CALL(PN_STRN("p6_smartmatch", 13), LIST(TUP2(EXPR(MSG(PN_STRN("$_", 2), PN_NIL)), pvip_to_pn(P, node))));
   return p6_jwrap(P, node, pvip_to_pn(P, node));
 }
 #define COND(i) p6_cond(P, node->children.nodes[i])
@@ -1593,7 +1595,7 @@ static void p6_collect_exports(p6_mod_t *m, PVIPNode *st) {
   }
   for (i = 0; i < (int)st->children.size; i++) {
     PVIPNode *f = st->children.nodes[i];
-    if ((f->type == PVIP_NODE_MULTI || f->type == PVIP_NODE_OUR) && f->children.size == 1) f = f->children.nodes[0];
+    if ((f->type == PVIP_NODE_MULTI || f->type == PVIP_NODE_OUR || f->type == PVIP_NODE_NOP) && f->children.size == 1 && PVIP_node_category(f->type) == PVIP_CATEGORY_CHILDREN) f = f->children.nodes[0]; /* NOP: proto sub f(|) is export {*} */
     if (f->type == PVIP_NODE_MY && f->children.size == 2 && f->children.nodes[1]->type == PVIP_NODE_FUNC) f = f->children.nodes[1];
     if (f->type == PVIP_NODE_FUNC && f->children.size >= 3 && PVIP_node_category(f->children.nodes[0]->type) == PVIP_CATEGORY_STRING
         && f->children.nodes[0]->pv && f->children.nodes[2]->type == PVIP_NODE_EXPORT) {
@@ -1665,7 +1667,7 @@ static PN p6_load_module(Potion *P, PVIPNode *node, p6_mod_t *mod, char *path) {
           t2 = p6_parse_src(P, pv2, PN_STRN(buf + cs, ce - cs), &e2); /* the chunk alone: linear */
           pvip_free(pv2);
           if (!e2 && t2) { memcpy(keep + o, buf + cs, (size_t)(ce - cs)); o += ce - cs; kept++; }
-          else dropped++;
+          else { dropped++; if (getenv("P2_P6_DROPDEBUG")) fprintf(stderr, "dropped chunk at byte %ld: %.70s\n", cs, buf + cs); }
           cs = ce; depth = 0;
         }
       }
@@ -1689,7 +1691,13 @@ static PN p6_load_module(Potion *P, PVIPNode *node, p6_mod_t *mod, char *path) {
   memcpy(savepkg, p6_cur_pkg, sizeof savepkg);
   p6_cur_pkg[0] = 0;
   p6_loopd = 0;
-  code = pvip_to_pn(P, tree);
+  { /* the candidates of the module's multi subs are its own: a call in the importing file must not be bound
+     * statically to a candidate sub (name:cN) that only exists inside the module */
+    PN saved_multis = p6_multis, saved_last = p6_multis_last;
+    code = pvip_to_pn(P, tree);
+    p6_multis = saved_multis;
+    p6_multis_last = saved_last;
+  }
   p6_loopd = saved_loopd;
   memcpy(p6_cur_pkg, savepkg, sizeof savepkg);
   stmts = (p6_is_src(code) && PN_PART(code) == AST_CODE) ? PN_S(code, 0) : PN_TUP(code);
@@ -3110,6 +3118,10 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
     }
     /* @a[i] reads element i (negative counts from the end, beyond: undef) */
     return CALL(PN_STRN("p6_index", 8), LIST(TUP2(CHILD(0), CHILD(1))));
+  case PVIP_NODE_SUBADV: {
+    PVIPNode *an = node->children.nodes[2];
+    return CALL(PN_STRN("p6_subadv", 9), LIST(PN_PUSH(PN_PUSH(PN_TUP(CHILD(0)), CHILD(1)), SRC(VALUE, PN_STRN(an->pv->buf, an->pv->len)))));
+  }
   case PVIP_NODE_ATKEY: {
     PVIPNode *kn = node->children.nodes[1];
     if (kn->type == PVIP_NODE_STRING && kn->pv && memchr(kn->pv->buf, ' ', kn->pv->len)) {
@@ -3439,6 +3451,8 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
   case PVIP_NODE_TW_TMPDIR:return CALL(PN_STRN("p6_tmpdir",  9), PN_NIL);
   case PVIP_NODE_TW_VM:    return CALL(PN_STRN("p6_vm",      5), PN_NIL);
   case PVIP_NODE_TW_OS:    return CALL(PN_STRN("p6_os",      5), PN_NIL);
+  case PVIP_NODE_TW_EXECUTABLE: return CALL(PN_STRN("p6_executable", 13), PN_NIL);
+  case PVIP_NODE_TW_DISTRO: return CALL(PN_STRN("p6_distro", 9), PN_NIL);
   case PVIP_NODE_TW_PID:   return CALL(PN_STRN("p6_pid",     6), PN_NIL);
   case PVIP_NODE_TW_CWD:   return CALL(PN_STRN("p6_cwd",     6), PN_NIL);
   case PVIP_NODE_TW_PERLVER: return CALL(PN_STRN("p6_perlver",10), PN_NIL);

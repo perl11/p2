@@ -921,9 +921,15 @@ autoincrement_expr =
         | '' { $$=n; }
     )
 
+# :exists / :!exists / :delete after a subscript
+subadv = ':' < '!'? ( 'exists' | 'delete' ) > ![-A-Za-z0-9_] { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, yytext, yyleng); }
+
 method_postfix_expr =
           f1:term { $$=f1; } (
               - op:upostfix { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_FUNCALL, op, PVIP_node_new_children1(&(G->data), PVIP_NODE_ARGS, f1)); f1=$$; }
+            |               '{' - k:expr - '}' a:subadv { $$ = PVIP_node_new_children3(&(G->data), PVIP_NODE_SUBADV, f1, k, a); f1=$$; }
+            | '<' - k:atkey_key - '>' a:subadv { $$ = PVIP_node_new_children3(&(G->data), PVIP_NODE_SUBADV, f1, k, a); f1=$$; }
+            | '.'? '[' - k:expr - ']' a:subadv { $$ = PVIP_node_new_children3(&(G->data), PVIP_NODE_SUBADV, f1, k, a); f1=$$; }
             |               '{' - k:expr - '}' { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_ATKEY, f1, k); f1=$$; }
             | '<' - k:atkey_key - '>' {  $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_ATKEY, f1, k); f1=$$; }
             | '.' ( '>>' | '»' ) f2:ident { f3 = NULL; } f3:paren_args? {
@@ -1085,6 +1091,7 @@ path =
 # &[op]: the infix operator as a sub; &name: a sub
 funcref = '&[' < [^\]]+ > ']' { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_INFIXREF, PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, yytext, yyleng)); }
 # &f: the code variable f (a parameter `&f`, `my &f = ..`, a sub `f`)
+    | 'CORE::<&' i:ident '>' { char fb[128]; int fl = snprintf(fb, sizeof fb, "&%.*s", (int)i->pv->len, i->pv->buf); $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_VARIABLE, fb, fl); }
     | '&' i:ident { char fb[128]; int fl = snprintf(fb, sizeof fb, "&%.*s", (int)i->pv->len, i->pv->buf); $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_VARIABLE, fb, fl); }
 
 twvars =
@@ -1102,6 +1109,8 @@ twvars =
     | '$?OSVER' { $$ = PVIP_node_new_children(&(G->data), PVIP_NODE_TW_OSVER); }
     | '$*OS' { $$ = PVIP_node_new_children(&(G->data), PVIP_NODE_TW_OS); }
     | '$?OS' { $$ = PVIP_node_new_children(&(G->data), PVIP_NODE_TW_OS); }
+    | '$*DISTRO' ![-A-Za-z0-9_] { $$ = PVIP_node_new_children(&(G->data), PVIP_NODE_TW_DISTRO); }
+    | '$*EXECUTABLE' ![-A-Za-z0-9_] { $$ = PVIP_node_new_children(&(G->data), PVIP_NODE_TW_EXECUTABLE); }
     | '$*PID' { $$ = PVIP_node_new_children(&(G->data), PVIP_NODE_TW_PID); }
     | '$*PERLVER' { $$ = PVIP_node_new_children(&(G->data), PVIP_NODE_TW_PERLVER); }
     | '$?PERLVER' { $$ = PVIP_node_new_children(&(G->data), PVIP_NODE_TW_PERLVER); }
@@ -1569,7 +1578,7 @@ dq_string =
     | &{ p6_qq_drop(G) }
 
 qq_piece =
-    < ( !qq_close !qq_nest [^>"{\\\n$%] )+ > { APPEND_S(yytext, yyleng); }
+    < ( !qq_close !qq_nest [^>"{\\\n$%@] )+ > { APPEND_S(yytext, yyleng); }
     | esc < . > &{ p6_qq_isclose(yytext[0]) || p6_qq_isnestc(yytext[0]) } { APPEND_S(yytext, yyleng); }
     # qq[a [b] c]: a balanced inner pair of the bracket delimiter is text
     | < qq_nest > { APPEND_S(yytext, yyleng); } ( !qq_close qq_piece )* < qq_close > { APPEND_S(yytext, yyleng); }
@@ -1586,7 +1595,13 @@ dq_string_inner =
         "\n" { G->data.line_number++; APPEND_S("\n", 1); }
         | "{" { p6_lit_push(G->data.literal_str); } - e:statementlist - "}" { G->data.literal_str = p6_lit_pop(); APPEND_N(e); }
         | "{" - "}" { APPEND_S("", 0); }
-        | < [^>"{\\\n$%]+ > { APPEND_S(yytext, yyleng); }
+        | < [^>"{\\\n$%@]+ > { APPEND_S(yytext, yyleng); }
+        # "@a[0]", "@a[1,2]", "@a[]", "@a.join(',')", "$o.uc()": an array element/slice or a method call with parens
+        | &'@' h:variable '[' - k:expr - ']' { APPEND_N(CHILDREN2(PVIP_NODE_ATPOS, h, k)); }
+        | &'@' h:variable '[' - ']' { APPEND_N(CHILDREN1(PVIP_NODE_STRINGIFY, h)); }
+        | &'@' h:variable '.' m:ident a:paren_args { APPEND_N(CHILDREN3(PVIP_NODE_METHODCALL, h, m, a)); }
+        | &'$' h:variable '.' m:ident a:paren_args { APPEND_N(CHILDREN3(PVIP_NODE_METHODCALL, h, m, a)); }
+        | '@' { APPEND_S("@", 1); }
         | h:variable '<' - k:atkey_key - '>' { APPEND_N((CHILDREN2(PVIP_NODE_ATKEY, h, k))); }
         # %hash{do_a}
         | h:variable '{' { p6_lit_push(G->data.literal_str); } - k:expr - '}' { G->data.literal_str = p6_lit_pop(); APPEND_N(CHILDREN2(PVIP_NODE_ATKEY, h, k)); }

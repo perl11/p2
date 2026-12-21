@@ -64,6 +64,7 @@ const char* PVIP_node_name(PVIP_node_type_t t) {
     case PVIP_NODE_HASH: return "hash";
     case PVIP_NODE_PAIR: return "pair";
     case PVIP_NODE_ATKEY: return "atkey";
+    case PVIP_NODE_SUBADV: return "subadv";
     case PVIP_NODE_LOGICAL_AND: return "logical_and";
     case PVIP_NODE_LOGICAL_OR: return "logical_or";
     case PVIP_NODE_LOGICAL_XOR: return "logical_xor";
@@ -133,6 +134,8 @@ const char* PVIP_node_name(PVIP_node_type_t t) {
     case PVIP_NODE_TW_MODULE: return "tw_module";
     case PVIP_NODE_TW_OS: return "tw_os";
     case PVIP_NODE_TW_PID: return "tw_pid";
+    case PVIP_NODE_TW_DISTRO: return "tw_distro";
+    case PVIP_NODE_TW_EXECUTABLE: return "tw_executable";
     case PVIP_NODE_TW_PERLVER: return "tw_perlver";
     case PVIP_NODE_TW_OSVER: return "tw_osver";
     case PVIP_NODE_TW_CWD: return "tw_cwd";
