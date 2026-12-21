@@ -77,6 +77,7 @@ typedef enum {
     PVIP_NODE_HASH,
     PVIP_NODE_PAIR,
     PVIP_NODE_ATKEY,
+    PVIP_NODE_SUBADV, /* %h<k>:exists, @a[i]:delete (container, key, adverb) */
     PVIP_NODE_LOGICAL_AND,
     PVIP_NODE_LOGICAL_OR,
     PVIP_NODE_LOGICAL_XOR,
@@ -146,6 +147,8 @@ typedef enum {
     PVIP_NODE_TW_MODULE, /* $?MODULE */
     PVIP_NODE_TW_OS, /* $*OS */
     PVIP_NODE_TW_PID, /* $*PID */
+    PVIP_NODE_TW_DISTRO, /* $*DISTRO */
+    PVIP_NODE_TW_EXECUTABLE, /* $*EXECUTABLE */
     PVIP_NODE_TW_PERLVER, /* $*PPERLVER */
     PVIP_NODE_TW_OSVER, /* $*OSVER */
     PVIP_NODE_TW_CWD, /* $*CWD */

@@ -7,6 +7,9 @@
   (c) 2026 perl11.com
 */
 
+#ifndef _WIN32
+#include <sys/wait.h>
+#endif
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -133,6 +136,7 @@ PN p6_argv(Potion *P, PN cl, PN self) {
   return potion_send(P->lobby, PN_STR("@ARGV"));
 }
 
+static PN p6_iopath_new(Potion *P, PN path);
 PN p6_exename(Potion *P, PN cl, PN self) {
   return potion_send(P->lobby, PN_STR("$^X"));
 }
@@ -169,7 +173,7 @@ PN p6_env(Potion *P, PN cl, PN self) {
 PN p6_tmpdir(Potion *P, PN cl, PN self) {
   const char *tmp = getenv("TMPDIR");
   if (!tmp) tmp = "/tmp";
-  return potion_str(P, tmp);
+  return p6_iopath_new(P, potion_str(P, tmp));
 }
 
 PN p6_vm(Potion *P, PN cl, PN self) {
@@ -187,6 +191,55 @@ PN p6_os(Potion *P, PN cl, PN self) {
   return potion_str(P, "unix");
 #endif
 }
+
+static PN p6_distro_vt;
+PN p6_executable(Potion *P, PN cl, PN self) {
+  return p6_iopath_new(P, potion_send(P->lobby, PN_STR("$^X")));
+}
+static PN p6_distro_name(Potion *P, PN cl, PN self) { return ((struct PNObject *)self)->ivars[0]; }
+static PN p6_distro_iswin(Potion *P, PN cl, PN self) { return ((struct PNObject *)self)->ivars[1]; }
+static PN p6_iopath_new(Potion *P, PN path);
+PN p6_distro(Potion *P, PN cl, PN self) {
+  /* $*DISTRO: an object with name and is-win (ivars with accessors) */
+  PN o = potion_object_new(P, PN_NIL, p6_distro_vt);
+#ifdef _WIN32
+  ((struct PNObject *)o)->ivars[0] = PN_STR("mswin32");
+  ((struct PNObject *)o)->ivars[1] = PN_TRUE;
+#else
+  ((struct PNObject *)o)->ivars[0] = PN_STR("linux");
+  ((struct PNObject *)o)->ivars[1] = PN_FALSE;
+#endif
+  PN_TOUCH(o);
+  return o;
+}
+
+/* shell(CMD): run through sh -c, the exit code (a signal is 128+signal) */
+PN p6_shell(Potion *P, PN cl, PN self, PN cmd) {
+  char *c;
+  int st;
+  if (!PN_IS_STR(cmd)) return PN_NUM(-1);
+  { /* a command that starts with this interpreter runs it in p6 mode: $*EXECUTABLE is the raku of p6 programs */
+    PN x = potion_send(P->lobby, PN_STR("$^X"));
+    size_t xl = PN_IS_STR(x) ? PN_STR_LEN(x) : 0;
+    if (xl && PN_STR_LEN(cmd) > xl && !memcmp(PN_STR_PTR(cmd), PN_STR_PTR(x), xl) && PN_STR_PTR(cmd)[xl] == ' ') {
+      c = malloc(PN_STR_LEN(cmd) + 4);
+      if (!c) potion_allocation_error();
+      memcpy(c, PN_STR_PTR(cmd), xl);
+      memcpy(c + xl, " -6", 3);
+      strcpy(c + xl + 3, PN_STR_PTR(cmd) + xl);
+    } else c = strdup(PN_STR_PTR(cmd));
+  }
+  fflush(stdout); fflush(stderr);
+  st = system(c);
+  free(c);
+#ifndef _WIN32
+  if (st != -1 && WIFEXITED(st)) return PN_NUM(WEXITSTATUS(st));
+  if (st != -1 && WIFSIGNALED(st)) return PN_NUM(128 + WTERMSIG(st));
+#endif
+  return PN_NUM(st);
+}
+
+static PN p6_int_exitcode(Potion *P, PN cl, PN self) { return self; } /* shell(..).exitcode: shell gives the code */
 
 PN p6_pid(Potion *P, PN cl, PN self) {
   return PN_NUM(getpid());
@@ -1838,6 +1891,46 @@ static int p6_str_is_int(const char *s, size_t len, long *out) {
   *out = strtol(s, NULL, 10);
   return 1;
 }
+/* %h<k>:exists / :!exists / :delete, @a[i]:exists / :delete */
+PN p6_subadv(Potion *P, PN cl, PN self, PN obj, PN key, PN adv) {
+  int neg = PN_STR_PTR(adv)[0] == '!';
+  int del = strstr(PN_STR_PTR(adv), "delete") != NULL;
+  int ex = 0;
+  if (PN_IS_TUPLE(key) && PN_TUPLE_LEN(key) == 1) key = PN_TUPLE_AT(key, 0);
+  if (PN_IS_TUPLE(obj)) {
+    PN_SIZE i;
+    int ispairs = PN_TUPLE_LEN(obj) > 0;
+    for (i = 0; i < PN_TUPLE_LEN(obj); i++) {
+      PN e = PN_TUPLE_AT(obj, i);
+      if (!(PN_IS_TUPLE(e) && PN_TUPLE_LEN(e) == 2 && PN_IS_STR(PN_TUPLE_AT(e, 0)))) { ispairs = 0; break; }
+    }
+    if (ispairs && PN_IS_STR(key)) { /* a list of pairs used as a hash */
+      for (i = 0; i < PN_TUPLE_LEN(obj); i++) {
+        PN k = PN_TUPLE_AT(PN_TUPLE_AT(obj, i), 0);
+        if (PN_STR_LEN(k) == PN_STR_LEN(key) && !memcmp(PN_STR_PTR(k), PN_STR_PTR(key), PN_STR_LEN(key))) { ex = 1; break; }
+      }
+    } else if (PN_IS_NUM(key)) {
+      long ix = PN_INT(key);
+      ex = ix >= 0 && ix < (long)PN_TUPLE_LEN(obj) ? 1 : 0;
+      if (ex && del) { PN v = PN_TUPLE_AT(obj, ix); potion_send(obj, PN_STR("p5delete"), key); return v; }
+    }
+  } else if (PN_IS_TABLE(obj)) {
+    if (PN_IS_STR(key) || PN_IS_NUM(key)) {
+      PN k2 = key;
+      ex = potion_send(obj, PN_STR("exists"), key) == PN_TRUE;
+      if (!ex && PN_IS_STR(key)) { long iv; if (p6_str_is_int(PN_STR_PTR(key), PN_STR_LEN(key), &iv)) { k2 = PN_NUM(iv); ex = potion_send(obj, PN_STR("exists"), k2) == PN_TRUE; } }
+      if (!ex && PN_IS_NUM(key)) { k2 = p6_strval(P, key); ex = potion_send(obj, PN_STR("exists"), k2) == PN_TRUE; }
+      if (ex && del) {
+        PN v = potion_table_at(P, PN_NIL, obj, k2);
+        potion_send(obj, PN_STR("p5delete"), k2);
+        return v;
+      }
+    }
+  }
+  if (del) return PN_NIL;
+  return (ex != neg) ? PN_TRUE : PN_FALSE;
+}
+
 PN p6_atkey(Potion *P, PN cl, PN self, PN obj, PN key) {
   /* % indexing (associative); %h<a> is the word list ("a"), a longer list is a slice */
   if (PN_IS_TUPLE(key) && PN_TUPLE_LEN(key) == 1) key = PN_TUPLE_AT(key, 0);
@@ -2961,6 +3054,10 @@ void Potion_Init_libp6(Potion *P) {
   P6_METHOD(p6_vm,       0);
   P6_METHOD(p6_os,       0);
   P6_METHOD(p6_pid,      0);
+  P6_METHOD(p6_distro,   0);
+  potion_method(PN_VTABLE(PN_TNUMBER), "exitcode", p6_int_exitcode, 0);
+  P6_METHOD(p6_subadv, "obj=o,key=o,adv=o");
+  potion_method(P->lobby, "shell", p6_shell, "cmd=o");
   P6_METHOD(p6_cwd,      0);
   P6_METHOD(p6_perlver,  0);
   P6_METHOD(p6_osver,    0);
@@ -3068,6 +3165,11 @@ void Potion_Init_libp6(Potion *P) {
   potion_method(P->lobby, "slurp", p6_slurp, "path=o");
   potion_method(P->lobby, "spurt", p6_spurt, "path=o,text=o");
   potion_method(P->lobby, "unlink", p6_unlink, "path=o");
+  p6_distro_vt = potion_class(P, 0, 0, PN_PUSH(PN_TUP(PN_STR("name")), PN_STR("is-win")));
+  potion_gc_root(P, &p6_distro_vt);
+  potion_method(p6_distro_vt, "name", p6_distro_name, 0);
+  potion_method(p6_distro_vt, "is-win", p6_distro_iswin, 0);
+  P6_METHOD(p6_executable, 0);
   p6_iopath_vt = potion_class(P, 0, 0, PN_TUP(PN_STR("path")));
   potion_gc_root(P, &p6_iopath_vt); /* right after its creation: the next allocation may move it */
   potion_method(PN_VTABLE(PN_TSTRING), "IO", p6_str_io, 0);
