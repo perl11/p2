@@ -2606,7 +2606,7 @@ static void p5_note_proto(const char *pkg, const char *name, long len, const cha
       return;
     }
     if (!strchr("$@%&*;\\[]+_", pr[j]) || k >= (long)sizeof o - 1) return; /* a signature or too long */
-    if (pr[j] == '$') dollar = 1;
+    if (pr[j] == '$' || pr[j] == '*') dollar = 1; /* (the slots that act: $ scalar context, * a bareword's name) */
     o[k++] = pr[j];
   }
   o[k] = 0;
@@ -4678,7 +4678,7 @@ static int p5_proto_slot(const char **pp) {
   }
   c = *p++;
   *pp = p;
-  return c == '@' || c == '%' ? '@' : c == '$' || c == '_' ? '$' : 'x';
+  return c == '@' || c == '%' ? '@' : c == '$' || c == '_' ? '$' : c == '*' ? '*' : 'x';
 }
 static PN p5_proto_walk(Potion *P, long lineno, PN line, PN items, const char **pp, int *rest) {
   PN out = PN_TUP0();
@@ -4689,6 +4689,15 @@ static PN p5_proto_walk(Potion *P, long lineno, PN line, PN items, const char **
     if (*rest) { out = PN_PUSH(out, it); continue; }
     slot = p5_proto_slot(pp); /* each item is one slot: is((1, 2), 3) is the comma operator, is(2, 3) */
     if (slot == '@' || slot == 0) { *rest = 1; out = PN_PUSH(out, it); continue; }
+    if (slot == '*') { /* a bareword is its name (a sub of that name too, without parentheses): f(FOO) of sub f (*) */
+      PN w = it;
+      while (PN_IS_PTR(w) && PN_VTYPE(w) == PN_TSOURCE && PN_PART(w) == AST_EXPR && PN_IS_TUPLE(PN_S(w, 0)) && PN_TUPLE_LEN(PN_S(w, 0)) == 1) w = PN_TUPLE_AT(PN_S(w, 0), 0);
+      if (PN_IS_PTR(w) && PN_VTYPE(w) == PN_TSOURCE && PN_PART(w) == AST_MSG && PN_S(w, 1) == PN_NIL && PN_IS_STR(PN_S(w, 0)) &&
+          (isalpha((unsigned char)PN_STR_PTR(PN_S(w, 0))[0]) || PN_STR_PTR(PN_S(w, 0))[0] == '_')) {
+        out = PN_PUSH(out, potion_source(P, AST_VALUE, PN_S(w, 0), PN_NIL, PN_NIL, lineno, line));
+        continue;
+      }
+    }
     out = PN_PUSH(out, slot == '$' ? p5_scalar_of(P, lineno, line, it) : it);
   }
   return out;
