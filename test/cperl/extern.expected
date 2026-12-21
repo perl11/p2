@@ -1,0 +1,7 @@
+1 2 3 4 5
+3 -3
+cd abcd undef
+cd
+Type of arg $i to labs2 must be int (not str)
+Type of arg $s to strchr must be str (not undef)
+Type of arg $s to strchr must be str (not NoOvl)

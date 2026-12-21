@@ -898,6 +898,25 @@ static long p5_int_arg(PN v, long dflt) {
   if (PN_IS_STR(v)) return strtol(PN_STR_PTR(v), NULL, 10); /* splice(@a, "1", "2"): the numbers of the strings */
   return PN_IS_INT(v) ? PN_INT(v) : (PN_IS_PTR(v) && PN_IS_NUM(v)) ? (long)PN_DBL(v) : dflt;
 }
+static PN p5_splice(Potion *P, PN cl, PN self, PN off, PN len, PN items);
+/* p5splice_shape: a splice on a shaped array whose size change was not decidable at compile time */
+static PN p5_splice_shape(Potion *P, PN cl, PN self, PN off, PN len, PN items) {
+  long n, o, l, i, ins = 0;
+  if (PN_IS_TUPLE(self)) {
+    n = (long)PN_TUPLE_LEN(self);
+    for (i = 0; PN_IS_TUPLE(items) && i < (long)PN_TUPLE_LEN(items); i++) {
+      PN it = PN_TUPLE_AT(items, i);
+      if (PN_IS_TUPLE(it)) ins += (long)PN_TUPLE_LEN(it); else ins++;
+    }
+    o = p5_int_arg(off, 0);
+    if (o < 0) o += n;
+    l = (len == PN_NIL || (PN_IS_PTR(len) && PN_TYPE(len) == PN_TNIL)) ? n - o : p5_int_arg(len, 0);
+    if (l < 0) l = n - o + l;
+    if (l != ins && l >= 0)
+      return potion_send(P->lobby, PN_STR("die"), PN_STR("Invalid modification of shaped array: splice"));
+  }
+  return p5_splice(P, cl, self, off, len, items);
+}
 static PN p5_splice(Potion *P, PN cl, PN self, PN off, PN len, PN items) {
   long n, o, l, i;
   PN removed = PN_TUP0(), add = PN_TUP0(), tail = PN_TUP0();
@@ -1227,6 +1246,7 @@ void p5_table_init(Potion *P) {
   potion_method(tpl_vt, "p5ext", p5_ext, "other=o");
   potion_method(tpl_vt, "p5setlast", p5_setlast, "len=o");
   potion_method(tpl_vt, "p5splice", p5_splice, "off=o,len=o,items=o");
+  potion_method(tpl_vt, "p5splice_shape", p5_splice_shape, "off=o,len=o,items=o");
   potion_method(tpl_vt, "p5lrepeat", potion_tuple_repeat, "count=o");
   potion_method(P->lobby, "p5aslist", p5_aslist, "v=o");
   potion_method(P->lobby, "p5listret", p5_listret, "v=o,comma=o");

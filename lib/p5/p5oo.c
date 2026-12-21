@@ -1834,7 +1834,7 @@ static PN p5_ffi_layouts; /* class name -> (size, (field, offset)..) */
 static char p5_ffi_tchar(const char *t) { /* the core/ffi.c type character of a native type name; 0 a class */
   static const char *const m[] = { "char", "c", "int8", "c", "uint8", "C", "bool", "b", "short", "s", "int16", "s", "uint16", "S",
     "int", "i", "int32", "i", "uint", "I", "uint32", "I", "long", "l", "int64", "l", "uint64", "L", "size_t", "L", "float", "f",
-    "double", "d", "num", "d", "ptr", "p", "str", "z", "void", "v", NULL };
+    "double", "d", "num", "d", "longlong", "l", "ulonglong", "L", "ptr", "p", "str", "z", "void", "v", NULL };
   int i;
   for (i = 0; m[i]; i += 2) if (!strcmp(m[i], t)) return m[i + 1][0];
   return 0;
@@ -1988,8 +1988,8 @@ static PN p5_ffi_get(Potion *P, PN obj, PN lay, const char *buf) {
   }
   return obj;
 }
-static PN p5_extern(Potion *P, PN cl, PN self, PN name, PN sym, PN ret, PN sig, PN args) {
-  char sb[1024], types[32], eb[256], *f, *save = NULL, *strs[32], *bufs[16], fname[128], rname[64];
+static PN p5_extern(Potion *P, PN cl, PN self, PN name, PN lib, PN sym, PN ret, PN sig, PN args) {
+  char sb[1024], types[32], eb[256], *f, *save = NULL, *strs[32], *bufs[16], fname[128], rname[64], lname[128];
   char pnames[16][48], ptypes[16][48];
   PN argv[16], bobj[16], blay[16], r, rlay = PN_NIL;
   int n = 0, ns = 0, nb = 0, k;
@@ -2006,7 +2006,19 @@ static PN p5_extern(Potion *P, PN cl, PN self, PN name, PN sym, PN ret, PN sig, 
     else { *sp = 0; snprintf(ptypes[n], 48, "%s", f); snprintf(pnames[n], 48, "%s", sp + 1); }
     n++;
   }
-  fn = potion_ffi_sym(potion_ffi_open(NULL), PN_STR_PTR(sym));
+  snprintf(lname, sizeof lname, "%s", PN_IS_STR(lib) ? PN_STR_PTR(lib) : "");
+  {
+    void *h = NULL;
+    if (*lname) {
+      char cand[160];
+      h = potion_ffi_open(lname);
+      if (!h && !strchr(lname, '/') && !strstr(lname, ".so")) {
+        snprintf(cand, sizeof cand, "lib%s.so", lname); h = potion_ffi_open(cand);
+        if (!h) { snprintf(cand, sizeof cand, "lib%s.so.6", lname); h = potion_ffi_open(cand); }
+      }
+    } else h = potion_ffi_open(NULL);
+    fn = potion_ffi_sym(h, PN_STR_PTR(sym));
+  }
   if (!fn) { snprintf(eb, sizeof eb, "Undefined extern symbol %s for %s\n", PN_STR_PTR(sym), fname); return p5_ffi_die(P, eb); }
   rt = p5_ffi_tchar(rname);
   if (!rt) { rlay = p5_ffi_find(P, potion_str(P, rname)); rt = 'p'; }
@@ -2036,6 +2048,21 @@ static PN p5_extern(Potion *P, PN cl, PN self, PN name, PN sym, PN ret, PN sig, 
         bufs[nb] = b; bobj[nb] = v; blay[nb] = lay; nb++;
         argv[k] = potion_big_from_u64(P, (uint64_t)(uintptr_t)b);
       }
+    } else if (tc == 'z') { /* str: undef is no C string (use NULL only where allowed), a plain object is not a string */
+      if (v == PN_NIL || (PN_IS_PTR(v) && !PN_IS_STR(v) && !PN_IS_NUM(v) && p5_class_of(P, v) != PN_NIL)) {
+        if (v == PN_NIL || (p5_class_of(P, v) != PN_NIL && p5_overload_str(P, v) == PN_NIL)) {
+          PN vc = v == PN_NIL ? PN_STR("undef") : p5_class_of(P, v);
+          snprintf(eb, sizeof eb, "Type of arg %s to %s must be str (not %s)", pnames[k], fname, PN_STR_PTR(vc));
+          goto fail;
+        }
+      }
+      argv[k] = v == PN_NIL ? PN_NIL : p5_tostr(P, v); /* p5_tostr honours "" overloading; ffi.c's 'z' would call ->string */
+    } else if (tc == 'f' || tc == 'd' || tc == 'b' || (tc >= 'a' && tc <= 'z' && strchr("cCbsSiIlL", tc))) {
+      if (PN_IS_STR(v) && !p5_ffi_isnum(v)) {
+        snprintf(eb, sizeof eb, "Type of arg %s to %s must be %s (not str)", pnames[k], fname, ptypes[k]);
+        goto fail;
+      }
+      argv[k] = v;
     } else argv[k] = v;
     types[k + 1] = tc;
   }
@@ -2090,7 +2117,7 @@ void p5_oo_init(Potion *P) {
   potion_method(P->lobby, "p5ffilayout", p5_ffi_layout, "n=o,k=o,s=o");
   potion_method(P->lobby, "ffi::sizeof", p5_ffi_sizeof, "x=o");
   potion_method(P->lobby, "ffi::offsetof", p5_ffi_offsetof, "x=o,f=o");
-  potion_method(P->lobby, "p5extern", p5_extern, "n=o,s=o,r=o,g=o,a=o");
+  potion_method(P->lobby, "p5extern", p5_extern, "n=o,l=o,s=o,r=o,g=o,a=o");
   potion_method(P->lobby, "p5typesstrict", p5_typesstrict, "on=o");
   p5_ovl = potion_table_empty(P); potion_gc_root(P, &p5_ovl);
   potion_method(P->lobby, "p5overload", p5_overload, "pkg=o,list=o");

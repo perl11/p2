@@ -10,3 +10,17 @@
 62
 undef 5 0 0 0 [] 2 2
 6 4
+1 2 30 40 2,30
+1 2
+4 0
+2 2 2
+defined $a[5]; => Array index out of bounds @a[5]
+push @a, 1; => Invalid modification of shaped array: push @a
+pop @a; => Invalid modification of shaped array: pop @a
+unshift @a; => Invalid modification of shaped array: unshift @a
+splice @a; => Invalid modification of shaped array: splice @a
+splice(@a, 1, 2); => Invalid modification of shaped array: splice @a
+splice(@a, 1, 2, 7, 8); 1 => 
+splice(@a, 5); 1 => 
+ok
+ok
