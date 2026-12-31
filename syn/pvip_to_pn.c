@@ -2864,7 +2864,10 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
       lin[0] = PN_NUM(self_idx);
       if (rec->np) {
         nlin = potion_c3_linearize(P, PN_NUM(self_idx), p6_c3_parents, NULL, lin);
-        if (nlin < 0) potion_fatal("p6: inconsistent class hierarchy, the C3 merge failed");
+        if (nlin < 0) { /* catchable by throws-like / try (the p5 eval frame hook), fatal otherwise */
+          potion_syntax_error(P, (struct PNSource *)SRC(VALUE, PN_NIL), "p6: inconsistent class hierarchy, the C3 merge failed");
+          return SRC(VALUE, PN_NIL);
+        }
       }
       for (k = nlin - 1; k >= 1; k--) p6_inherit_attrs(P, node, rec, &p6_classes[PN_INT(lin[k])], sig, ctor);
       for (k = 0; k < rec->nr; k++) p6_inherit_attrs(P, node, rec, &p6_classes[rec->role[k]], sig, ctor);
