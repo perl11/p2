@@ -262,6 +262,11 @@ typedef struct {
 
 /* a flag in PVIPNode.line_number: the LIST was written in parens, `(1, 2), 3` keeps it one item */
 #define PVIP_PAREN_LIST 0x40000000
+/* the LAMBDA is called without an argument (lives-ok { .foo }): its $_ is the one around it */
+#define PVIP_OUTER_TOPIC 0x20000000
+/* the IF of a `when`, the STATEMENTS of a `default`, the FOR of a `given` */
+#define PVIP_IS_WHEN 0x10000000
+#define PVIP_LN_FLAGS (PVIP_PAREN_LIST | PVIP_OUTER_TOPIC | PVIP_IS_WHEN)
 
 typedef struct _PVIPNode {
     PVIP_node_type_t type;

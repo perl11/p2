@@ -133,6 +133,23 @@ to this metric — it undercounts remaining semantic bugs. Prefer `prove`
   expression, exponential in the nesting depth (the `( EXPR if|unless|with|without COND )` term is one rule).
   `subtest "d" => { .. }` (a Pair) runs the block as a subtest since this; roast6 files that "passed" with the block
   never executed were taken off OK_ROAST6 (their subtests fail for real: `.WHAT` of a smartmatch, generics, captures).
+- **p6 variables: `my` is local to its sub** (`p6_decl`/`p6_local` in syn/pvip_to_pn.c, test/p6/my-scope.p6, loop-topic.p6): the
+  assignment of a `my` declaration carries the p5 marker `a[2] == PN_NUM(2)` (core/compile.c AST_ASSIGN: a local of this proto,
+  not the upvalue of the same name). Loop variables (also `$_`) are saved before and restored after the loop, with marker
+  3 (always a new variable, never the box a closure of the last round took). Open: a `my` in a bare or `if` block is still
+  visible after the block (one proto).
+- **p6 `when`/`default`/`given` as values** (`p6_tailwhen` in syn/syntax-p6.y, flag `PVIP_IS_WHEN`, test/p6/when-value.p6): in the
+  block of a sub, method, closure, `do` or bare block, `when E {A}; REST` becomes `if $_ ~~ E {A} else {REST}` and a last
+  `given X {B}` becomes `my $_ = X; B`. In a `for`, or a `given` that is not last, it stays `if .. {A; next}`. No `proceed`/`succeed`.
+  `CONTROL {..}` is parsed and never run (no control exceptions).
+- **p6 topic of a block:** `{ .meth }` takes `$_` as its parameter like `{ $_ }`; the blocks of `lives-ok`, `dies-ok`, `throws-like`,
+  `subtest` are called without an argument and see the outer `$_` (`PVIP_OUTER_TOPIC`). Open: `my &g = { $_ }; g()` gets undef.
+- **p6 truth:** use `P6_TRUTH(v)` in lib/p6, never `PN_TEST` (potion's: 0 and "" are true); numbers of user values with
+  `p6c_dbl`, not `PN_DBL` (a segfault on a non-number). `rand`, `.rand`, `.pick`, `.roll`, `srand` use potion's generator, seeded at
+  startup: a roast file with random numbers must pass many runs (`for i in $(seq 200)`) before it goes into `OK_ROAST6`.
+  (arity0.t was listed after 12 identical runs of an unseeded generator and failed on FreeBSD and Windows.) `.iterator` is missing.
+- **p6 `x.&f(args)`, hyper `@a»[i]` `»<k>` `».&f`, `-« @a`** (`p6_ampcall`, `p6_hypermap`): translated to `.map`. `<a b>` is one item in a list
+  (`<a b>, <c d>` has two), `<a>` the string. GOTCHA: a type name takes no block argument (`if $x ~~ Int { .. }` was `Int({ .. })`).
 - **p6 `.=`** (`p6_dotassign` in syn/syntax-p6.y; test/p6/dot-assign.p6): `a .= m`, `a .= m(args)`, `a .= m: args`, `.=m` (the
   topic) are `a = a.m(args)` (an INPLACE_EXPR, so elements work); `my T $x .= new(..)` and `has T $.a .= new(..)` call the
   type. `state $n++`. GOTCHA (greg): a predicate `&{ }` cannot read the rule's variables, only `yytext`.

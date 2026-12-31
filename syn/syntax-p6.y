@@ -117,8 +117,77 @@ static int node_all_children_are(PVIPNode * node, PVIP_node_type_t type) {
 /* A routine body is always a block: `sub f { a => 1 }` returns a Pair, never a hash (the block rule
  * guesses a hash for `{ pairs }`, right for a bare term only). A routine compiled from a HASH node
  * crashed the compiler (S02-literals/pairs.t). */
+/* next / last / redo that belong to the code N itself (not to a loop or closure in it, not the next of a `when`) */
+static int p6_has_loopctl(PVIPNode *n) {
+    int i, k;
+    if (PVIP_node_category(n->type) != PVIP_CATEGORY_CHILDREN) return 0;
+    switch (n->type) {
+    case PVIP_NODE_NEXT: case PVIP_NODE_LAST: case PVIP_NODE_REDO: return 1;
+    case PVIP_NODE_LAMBDA: case PVIP_NODE_FUNC: case PVIP_NODE_WHILE: case PVIP_NODE_UNTIL: case PVIP_NODE_LOOP: return 0;
+    case PVIP_NODE_FOR: if (!(n->line_number & PVIP_IS_WHEN)) return 0; break;
+    default: break;
+    }
+    k = n->children.size;
+    if (n->type == PVIP_NODE_STATEMENTS && k == 2 && n->children.nodes[0]->type == PVIP_NODE_BLOCK
+        && n->children.nodes[1]->type == PVIP_NODE_NEXT) k = 1; /* the body of a when / default */
+    for (i = 0; i < k; i++) if (p6_has_loopctl(n->children.nodes[i])) return 1;
+    return 0;
+}
+
+/* the block of a sub, method, closure or `do`: a `when E {A}; REST` in it is `if $_ ~~ E {A} else {REST}`, so that it
+ * leaves the block with the value of A (elsewhere a `when` ends with a `next` of its for or given loop), and a last
+ * statement `given X {B}` is `my $_ = X; B`. */
+static void p6_tailwhen(PVIPParserContext *c, PVIPNode *b) {
+    PVIPNode *st, *s, *rest, *last;
+    int i, j, n;
+    if (b->type != PVIP_NODE_BLOCK || b->children.size != 1) return;
+    st = b->children.nodes[0];
+    if (st->type != PVIP_NODE_STATEMENTS) return;
+    for (i = 0; i < (int)st->children.size; i++) {
+        s = st->children.nodes[i];
+        if (!(s->line_number & PVIP_IS_WHEN) || PVIP_node_category(s->type) != PVIP_CATEGORY_CHILDREN) continue;
+        n = st->children.size;
+        if (s->type == PVIP_NODE_IF && s->children.size == 2) {
+            last = s->children.nodes[1];                    /* STATEMENTS(BLOCK, NEXT) */
+            p6_tailwhen(c, last->children.nodes[0]);
+            last->children.size = 1;
+            s->line_number &= ~PVIP_IS_WHEN;
+            rest = PVIP_node_new_children(c, PVIP_NODE_STATEMENTS);
+            for (j = i + 1; j < n; j++) if (st->children.nodes[j]->type != PVIP_NODE_NOP) PVIP_node_push_child(rest, st->children.nodes[j]);
+            if (rest->children.size) {
+                PVIPNode *rb = PVIP_node_new_children1(c, PVIP_NODE_BLOCK, rest);
+                p6_tailwhen(c, rb);
+                PVIP_node_push_child(s, PVIP_node_new_children1(c, PVIP_NODE_ELSE, rest));
+            }
+            st->children.size = i + 1;
+            return;
+        }
+        if (s->type == PVIP_NODE_STATEMENTS && s->children.size == 2) { /* default: what follows it is never run */
+            p6_tailwhen(c, s->children.nodes[0]);
+            s->children.size = 1;
+            s->line_number &= ~PVIP_IS_WHEN;
+            st->children.size = i + 1;
+            return;
+        }
+        if (s->type == PVIP_NODE_FOR) {
+            PVIPNode *gb = s->children.nodes[1], *gs, *as;
+            for (j = i + 1; j < n; j++) if (st->children.nodes[j]->type != PVIP_NODE_NOP) break;
+            if (j < n || gb->type != PVIP_NODE_BLOCK || gb->children.size != 1
+                || gb->children.nodes[0]->type != PVIP_NODE_STATEMENTS || p6_has_loopctl(gb)) continue;
+            gs = gb->children.nodes[0];
+            as = PVIP_node_new_children2(c, PVIP_NODE_LIST_ASSIGNMENT,
+                   PVIP_node_new_children2(c, PVIP_NODE_MY, PVIP_node_new_children(c, PVIP_NODE_NOP),
+                                           PVIP_node_new_string(c, PVIP_NODE_VARIABLE, "$_", 2)),
+                   s->children.nodes[0]->children.nodes[0]);
+            st->children.nodes[i] = as;
+            st->children.size = i + 1;
+            for (j = 0; j < (int)gs->children.size; j++) PVIP_node_push_child(st, gs->children.nodes[j]);
+        }
+    }
+}
+
 static PVIPNode *p6_body(PVIPParserContext *c, PVIPNode *b) {
-    if (b->type != PVIP_NODE_HASH) return b;
+    if (b->type != PVIP_NODE_HASH) { p6_tailwhen(c, b); return b; }
     PVIP_node_change_type(b, PVIP_NODE_STATEMENTS);
     return PVIP_node_new_children1(c, PVIP_NODE_BLOCK, b);
 }
@@ -160,6 +229,23 @@ static PVIPNode *p6_invocant(PVIPParserContext *c, PVIPNode *params, PVIPNode *b
 
 /* the traits of a sub (`is export(:tag)`, `is native(..)`, `is symbol(..)`): a LIST of PAIR(name, args or NOP),
  * the 6th child of the FUNC node. Its 3rd child stays the EXPORT node (the tags as its child) or NOP. */
+/* x.&f(args): f(x, args); f is a name, a block or an expression */
+static PVIPNode *p6_ampcall(PVIPParserContext *c, PVIPNode *recv, PVIPNode *f, PVIPNode *args) {
+  PVIPNode *a = PVIP_node_new_children1(c, PVIP_NODE_ARGS, recv);
+  int i;
+  if (args && args->type == PVIP_NODE_ARGS)
+    for (i = 0; i < (int)args->children.size; i++) PVIP_node_push_child(a, args->children.nodes[i]);
+  return PVIP_node_new_children2(c, PVIP_NODE_FUNCALL, f, a);
+}
+static PVIPNode *p6_topicvar(PVIPParserContext *c) { return PVIP_node_new_string(c, PVIP_NODE_VARIABLE, "$_", 2); }
+/* a hyper postfix or prefix: LIST.map({ CALL }), CALL is an expression of the topic */
+static PVIPNode *p6_hypermap(PVIPParserContext *c, PVIPNode *list, PVIPNode *call) {
+  PVIPNode *blk = PVIP_node_new_children1(c, PVIP_NODE_BLOCK, PVIP_node_new_children1(c, PVIP_NODE_STATEMENTS, call));
+  PVIPNode *lam = PVIP_node_new_children1(c, PVIP_NODE_LAMBDA, blk);
+  return PVIP_node_new_children3(c, PVIP_NODE_METHODCALL, list, PVIP_node_new_string(c, PVIP_NODE_IDENT, "map", 3),
+                                 PVIP_node_new_children1(c, PVIP_NODE_ARGS, lam));
+}
+
 /* a .= m(args): a = a.m(args); `my T $x .= new(..)` is `my T $x = T.new(..)`. rhs is the method name or the call
  * FUNCALL(name, args). */
 static PVIPNode *p6_dotassign(PVIPParserContext *c, PVIPNode *a, PVIPNode *rhs) {
@@ -317,7 +403,9 @@ statement =
             | funcdef - ';'*
             | bl:block modsp 'if' - c:expr - eat_terminator { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_IF, c, bl); } # { .. } if COND;
             | bl:block modsp 'unless' - c:expr - eat_terminator { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_UNLESS, c, bl); }
-            | !'{{{' bl:block ';'*
+            | !'{{{' bl:block { p6_tailwhen(&(G->data), bl); $$ = bl; } ';'*   # a when in a bare block leaves that block
+            | control_stmt
+            | 'import' ws* '(' - m:module_stmt - ')' - eat_terminator { $$ = m; }   # import (module B { .. });
             | 'END' - b:block { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_END, b) }
             | 'BEGIN' - b:block { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_BEGIN, b) }
             | 'BEGIN' ws+ !'{' e:expr { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_BEGIN, PVIP_node_new_children1(&(G->data), PVIP_NODE_BLOCK, PVIP_node_new_children1(&(G->data), PVIP_NODE_STATEMENTS, e))); }
@@ -421,8 +509,9 @@ constant_var = < [$@%]? [A-Za-z_] ( [A-Za-z0-9_] | '-' [A-Za-z_] )* > {
 return_stmt = 'return' ws e:expr { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_RETURN, e); }
     | 'return' ![-a-zA-Z0-9_] - &( ';' | '}' | !. ) { $$ = PVIP_node_new_children(&(G->data), PVIP_NODE_RETURN); } # bare return: Nil
 
-module_stmt = 'module' ws pkg:pkg_name eat_terminator { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_MODULE, pkg); }
-    | 'module' ws+ pkg:pkg_name - b:block { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_MODULE, pkg, b); }
+# the block form first: eat_terminator also succeeds without a `;` in front of the block
+module_stmt = 'module' ws+ pkg:pkg_name - b:block { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_MODULE, pkg, b); }
+    | 'module' ws pkg:pkg_name eat_terminator { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_MODULE, pkg); }
 
 # unit module Foo; / unit class Foo; ..: the rest of the file is the body
 unit_stmt =
@@ -493,7 +582,8 @@ while_until =
     | 'until' { $$ = PVIP_node_new_children(&(G->data), PVIP_NODE_UNTIL); }
 
 given_stmt =
-    'given' ![-a-zA-Z0-9_] - src:expr - body:block { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_FOR, PVIP_node_new_children1(&(G->data), PVIP_NODE_LIST, src), body); }
+    'given' ![-a-zA-Z0-9_] - src:expr - body:block { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_FOR, PVIP_node_new_children1(&(G->data), PVIP_NODE_LIST, src), body);
+        $$->line_number |= PVIP_IS_WHEN; }
 
 when_stmt =
     'when' ![-a-zA-Z0-9_] - e:expr - b:block {
@@ -502,10 +592,15 @@ when_stmt =
         PVIPNode *m = PVIP_node_new_children2(&(G->data), PVIP_NODE_SMART_MATCH, topic, e);
         PVIPNode *st = PVIP_node_new_children2(&(G->data), PVIP_NODE_STATEMENTS, b, PVIP_node_new_children(&(G->data), PVIP_NODE_NEXT));
         $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_IF, m, st);
+        $$->line_number |= PVIP_IS_WHEN;
     }
     | 'default' ![-a-zA-Z0-9_] - b:block {
         $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_STATEMENTS, b, PVIP_node_new_children(&(G->data), PVIP_NODE_NEXT));
+        $$->line_number |= PVIP_IS_WHEN;
     }
+
+# CONTROL { when CX::Warn { .. } }: there are no control exceptions, the handler is never run
+control_stmt = 'CONTROL' ![-a-zA-Z0-9_] - block { $$ = PVIP_node_new_children(&(G->data), PVIP_NODE_NOP); }
 
 catch_stmt =
     'CATCH' ![-a-zA-Z0-9_] - b:block { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_CATCH, b); }
@@ -816,7 +911,8 @@ named_unary_expr =
         | '--' { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_POSTDEC, v); } )?
     | {type=NULL; } 'my' ws+ type:ident? - a:junctive_or_expr { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_MY, MAYBE(type), a); }
     | 'our' ws+ a:junctive_or_expr { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_OUR, a); }
-    | !slname !uprefix !reserved i:ident ws+ !'!!' a:bare_args { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_FUNCALL, i, a); }
+    # a type name takes no block: if $x ~~ Int { .. }
+    | !slname !uprefix !reserved !( [A-Z] [-A-Za-z0-9_:]* ws+ '{' ) i:ident ws+ !'!!' a:bare_args { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_FUNCALL, i, a); }
     | junctive_or_expr
 
 junctive_or_expr =
@@ -965,6 +1061,12 @@ symbolic_unary =
     op:uprefix - f1:symbolic_unary { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_FUNCALL, op, PVIP_node_new_children1(&(G->data), PVIP_NODE_ARGS, f1)); }
     # +my @a := LIST / +my @a = LIST: the count of the declared array (plan +my @tests = ..)
     |     '+' &( 'my' ws+ [@%] ) f1:list_prefix_expr { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_UNARY_PLUS, f1); }
+    # -« @a, +<< @a, ~« @a, !« @a, ?« @a: the prefix of every element
+    | '-' ( '<<' | '«' ) - f1:exponentiation_expr { $$ = p6_hypermap(&(G->data), f1, PVIP_node_new_children1(&(G->data), PVIP_NODE_UNARY_MINUS, p6_topicvar(&(G->data)))); }
+    | '+' ( '<<' | '«' ) - f1:exponentiation_expr { $$ = p6_hypermap(&(G->data), f1, PVIP_node_new_children1(&(G->data), PVIP_NODE_UNARY_PLUS, p6_topicvar(&(G->data)))); }
+    | '~' ( '<<' | '«' ) - f1:exponentiation_expr { $$ = p6_hypermap(&(G->data), f1, PVIP_node_new_children1(&(G->data), PVIP_NODE_STRINGIFY, p6_topicvar(&(G->data)))); }
+    | '!' ( '<<' | '«' ) - f1:exponentiation_expr { $$ = p6_hypermap(&(G->data), f1, PVIP_node_new_children1(&(G->data), PVIP_NODE_NOT, p6_topicvar(&(G->data)))); }
+    | '?' ( '<<' | '«' ) - f1:exponentiation_expr { $$ = p6_hypermap(&(G->data), f1, PVIP_node_new_children1(&(G->data), PVIP_NODE_UNARY_BOOLEAN, p6_topicvar(&(G->data)))); }
     |     '+' !'^' - f1:exponentiation_expr { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_UNARY_PLUS, f1); }
     | '-' !'-' - f1:exponentiation_expr { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_UNARY_MINUS, f1); }
     | '!' - f1:symbolic_unary { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_NOT, f1); }
@@ -1043,6 +1145,18 @@ method_postfix_expr =
                        PVIP_node_new_children1(&(G->data), PVIP_NODE_ARGS, lam));
                 f1=$$;
             }
+            # x.&f(args), x.&{ .. }(args), x.&(EXPR)(args): the call f(x, args); with >> for every element
+            | '.&' ( f2:ident | b:block { f2 = PVIP_node_new_children1(&(G->data), PVIP_NODE_LAMBDA, b); } | '(' - f2:expr - ')' ) { f3 = NULL; } f3:paren_args? {
+                $$ = p6_ampcall(&(G->data), f1, f2, f3); f1=$$; }
+            | ( '>>' | '»' ) '.&' ( f2:ident | b:block { f2 = PVIP_node_new_children1(&(G->data), PVIP_NODE_LAMBDA, b); } | '(' - f2:expr - ')' ) { f3 = NULL; } f3:paren_args? {
+                $$ = p6_hypermap(&(G->data), f1, p6_ampcall(&(G->data), p6_topicvar(&(G->data)), f2, f3)); f1=$$; }
+            # @a»[0], @a>>.[0], @a»<k>, @a»{$k}: the element of every element
+            | ( '>>' | '»' ) '.'? '[' - f2:expr - ']' {
+                $$ = p6_hypermap(&(G->data), f1, PVIP_node_new_children2(&(G->data), PVIP_NODE_ATPOS, p6_topicvar(&(G->data)), f2)); f1=$$; }
+            | ( '>>' | '»' ) '.'? '<' - k:atkey_key - '>' {
+                $$ = p6_hypermap(&(G->data), f1, PVIP_node_new_children2(&(G->data), PVIP_NODE_ATKEY, p6_topicvar(&(G->data)), k)); f1=$$; }
+            | ( '>>' | '»' ) '.'? '{' - k:expr - '}' {
+                $$ = p6_hypermap(&(G->data), f1, PVIP_node_new_children2(&(G->data), PVIP_NODE_ATKEY, p6_topicvar(&(G->data)), k)); f1=$$; }
             | '.?' f2:ident { f3 = NULL; } f3:paren_args? {
                 /* $x.?m(args): the method if the invocant has one, else Nil */
                 $$ = PVIP_node_new_children3(&(G->data), PVIP_NODE_SAFE_METHODCALL, f1, f2, MAYBE(f3));
@@ -1111,12 +1225,13 @@ term =
     | '$' &[@%] v:variable { $$ = v; }
     | 'quasi' ![-a-zA-Z0-9_] - b:block { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_QUASI, b); }
     # do BLOCK / do if COND { .. } else { .. } / do unless ..: the value of the block, or of the statement
-    | 'do' ![-a-zA-Z0-9_] - b:block { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_DO_EXPR, b); }
+    | 'do' ![-a-zA-Z0-9_] - b:block { p6_tailwhen(&(G->data), b); $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_DO_EXPR, b); }
     | 'do' ![-a-zA-Z0-9_] - b:if_stmt { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_DO_EXPR, PVIP_node_new_children1(&(G->data), PVIP_NODE_BLOCK, PVIP_node_new_children1(&(G->data), PVIP_NODE_STATEMENTS, b))); }
     | '(' - b:if_stmt - ')' { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_DO_EXPR, PVIP_node_new_children1(&(G->data), PVIP_NODE_BLOCK, PVIP_node_new_children1(&(G->data), PVIP_NODE_STATEMENTS, b))); } # (if C { .. }) as a value
     | '(' - b:unless_stmt - ')' { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_DO_EXPR, PVIP_node_new_children1(&(G->data), PVIP_NODE_BLOCK, PVIP_node_new_children1(&(G->data), PVIP_NODE_STATEMENTS, b))); }
     | 'do' ![-a-zA-Z0-9_] - b:for_stmt { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_DO_EXPR, PVIP_node_new_children1(&(G->data), PVIP_NODE_BLOCK, PVIP_node_new_children1(&(G->data), PVIP_NODE_STATEMENTS, b))); }
-    | 'do' ![-a-zA-Z0-9_] - b:given_stmt { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_DO_EXPR, PVIP_node_new_children1(&(G->data), PVIP_NODE_BLOCK, PVIP_node_new_children1(&(G->data), PVIP_NODE_STATEMENTS, b))); }
+    | 'do' ![-a-zA-Z0-9_] - b:given_stmt { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_BLOCK, PVIP_node_new_children1(&(G->data), PVIP_NODE_STATEMENTS, b));
+        p6_tailwhen(&(G->data), $$); $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_DO_EXPR, $$); }
     | 'do' ![-a-zA-Z0-9_] - b:while_stmt { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_DO_EXPR, PVIP_node_new_children1(&(G->data), PVIP_NODE_BLOCK, PVIP_node_new_children1(&(G->data), PVIP_NODE_STATEMENTS, b))); }
     | 'do' ![-a-zA-Z0-9_] - b:unless_stmt { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_DO_EXPR, PVIP_node_new_children1(&(G->data), PVIP_NODE_BLOCK, PVIP_node_new_children1(&(G->data), PVIP_NODE_STATEMENTS, b))); }
     | complex
@@ -1144,7 +1259,9 @@ term =
     | class
     | role
     | funcall
-    | qw
+    # <a b>: one item in a list, <a b>, <c d> has two; <a> is the string
+    | w:qw { if (w->type == PVIP_NODE_LIST && w->children.size == 1) $$ = w->children.nodes[0];
+             else { if (w->type == PVIP_NODE_LIST) w->line_number |= PVIP_PAREN_LIST; $$ = w; } }
     | hash
     | lambda
     | it_method
@@ -1332,7 +1449,9 @@ is_item =
     | a:ident { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_IS, a); }
 
 # .^name: the meta method of the topic
-it_method = '.=' - i:ident { a=NULL; } ( a:paren_args )? {
+it_method = '.&' ( i:ident | b:block { i = PVIP_node_new_children1(&(G->data), PVIP_NODE_LAMBDA, b); } ) { a=NULL; } ( a:paren_args )? {
+        $$ = p6_ampcall(&(G->data), p6_topicvar(&(G->data)), i, a); }
+    | '.=' - i:ident { a=NULL; } ( a:paren_args )? {
         $$ = p6_dotassign(&(G->data), PVIP_node_new_string(&(G->data), PVIP_NODE_VARIABLE, "$_", 2),
                           a ? PVIP_node_new_children2(&(G->data), PVIP_NODE_FUNCALL, i, a) : i); }
     | '.^' i:ident {
@@ -1433,6 +1552,8 @@ qw_item = < [^ >\n]+ > { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_STRING,
 # TODO optimize
 funcdef =
     'my' ws - f:funcdef { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_MY, NOP(), f); }
+    # my Bool sub f(..): the return type in front
+    | 'my' ws+ !'sub' ident ws+ &( 'sub' ws ) f:funcdef { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_MY, NOP(), f); }
     | 'our' ws - f:funcdef { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_OUR, f); }
     # sub MAIN($a, *@b);  a forward declaration: no code
     | 'sub' { p=NULL; } ws+ i:subname - '(' - p:params? - ( rettype - )? ')' - &';' { $$ = PVIP_node_new_children(&(G->data), PVIP_NODE_NOP); }
@@ -1467,7 +1588,7 @@ funcdef_nosub = !( ( 'sub' | 'method' | 'submethod' | 'token' | 'rule' | 'regex'
 # `--> Bool` / `--> int32` and `returns Int`: the type node (an IDENT). Only native subs use it
 # (the conversion of the result), there is no runtime type check.
 rettype = '-->' - t:ptype - ( '(' - ')' - )? { $$ = t; }
-returns_type = 'returns' ws+ t:ptype { $$ = t; }
+returns_type = ( 'returns' | 'of' ) ws+ t:ptype { $$ = t; }
 
 # a type name with an optional parameterization: Int, Int:D, Foo::Bar, CArray[int32], Pointer[CArray[num64]]
 ptype = i:ident ( < '[' - ptype_in ( - ',' - ptype_in )* - ']' > { PVIP_string_concat(i->pv, yytext, yyleng); } )? { $$ = i; }
@@ -1490,7 +1611,7 @@ lambda =
         }
         $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_LAMBDA, p, b);
     }
-    | b:block { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_LAMBDA, b); }
+    | b:block { p6_tailwhen(&(G->data), b); $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_LAMBDA, b); }
     | {p=NULL; } 'sub' ![-a-zA-Z0-9] - ( '(' - p:params? - ( rettype - )? ')' | !'{' p:params )? - b:body {
         if (!p) {
             p = PVIP_node_new_children(&(G->data), PVIP_NODE_PARAMS);

@@ -415,7 +415,10 @@ static PN p6c_f_log(Potion *P, PN cl, PN self, PN a) { return p6c_log_(P, cl, a)
 static PN p6c_f_sin(Potion *P, PN cl, PN self, PN a) { return p6c_sin_(P, cl, a); }
 static PN p6c_f_cos(Potion *P, PN cl, PN self, PN a) { return p6c_cos_(P, cl, a); }
 static PN p6c_f_time(Potion *P, PN cl, PN self) { return PN_NUM((long)time(NULL)); }
-static PN p6c_f_rand(Potion *P, PN cl, PN self) { return potion_double(P, (double)rand() / ((double)RAND_MAX + 1)); }
+/* rand, 10.rand, .pick, .roll and srand share potion's generator, which libp5 seeds at startup (random() and rand()
+ * never were: the same "random" values in every run) */
+static PN p6c_f_rand(Potion *P, PN cl, PN self) { return potion_double(P, potion_rand_double()); }
+static PN p6c_rand_(Potion *P, PN cl, PN self) { return potion_double(P, p6c_dbl(self) * potion_rand_double()); }
 static PN p6c_f_reverse(Potion *P, PN cl, PN self, PN a) { return PN_IS_TUPLE(a) ? p6c_list_reverse(P, cl, a) : p6c_flip(P, cl, p6c_str(P, a)); }
 
 /* ---- zprintf: Raku's C-printf. The integer specifiers (%d %i %u %o %x %X)
@@ -656,6 +659,7 @@ static void p6c_init(Potion *P) {
     potion_method(nv[i], "acosh", p6c_acosh_, 0);
     potion_method(nv[i], "atanh", p6c_atanh_, 0);
     potion_method(nv[i], "log10", p6c_log10_, 0);
+    potion_method(nv[i], "rand", p6c_rand_, 0);
     potion_method(nv[i], "log2", p6c_log2_, 0);
     potion_method(nv[i], "cotan", p6c_cotan_, 0);
     potion_method(nv[i], "sec", p6c_sec_, 0);
