@@ -17,6 +17,7 @@
 #include "asm.h"
 #include "pvip.h"
 #include <string.h>
+#include <math.h>
 #include <sys/stat.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -44,9 +45,25 @@
 #define EXPR(x)         SRC(EXPR, PN_TUP(x))
 #define MSG(n,a)        SRC2(MSG, (n), (a))
 #define CALL(n,a)       EXPR(MSG((n),(a)))
-#define LIST(t)         SRC(LIST, (t))
+/* an argument list: a bare assignment in it is a named argument for the compiler (`f((my $x = 3))`, `+my @a = 1, 2`
+ * called the function without the value), so it is wrapped in an expression. LISTRAW keeps the named arguments. */
+#define LISTRAW(t)      SRC(LIST, (t))
+#define LIST(t)         SRC(LIST, p6_wrap_assigns(P, (t)))
 #define TUP2(a,b)       ({ PN _t = PN_TUP(a); PN_PUSH(_t, b); _t; })
 
+static PN p6_wrap_assigns(Potion *P, PN t) {
+  PN_SIZE i;
+  if (!PN_IS_TUPLE(t)) return t;
+  for (i = 0; i < PN_TUPLE_LEN(t); i++) {
+    PN e = PN_TUPLE_AT(t, i);
+    if (PN_IS_PTR(e) && PN_VTYPE(e) == PN_TSOURCE && PN_PART(e) == AST_ASSIGN) {
+      PN w = potion_source(P, AST_EXPR, PN_TUP(e), PN_NIL, PN_NIL, 1, PN_NIL);
+      PN_TUPLE_AT(t, i) = w;
+      PN_TOUCH(t);
+    }
+  }
+  return t;
+}
 static PN pvip_to_pn(Potion *P, PVIPNode *node);
 static PN p6_multi_static(Potion *P, PN name, PVIPNode *argn);
 
@@ -2221,6 +2238,10 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
       if (ol == 4 && (!memcmp(ob, "Less", 4) || !memcmp(ob, "Same", 4) || !memcmp(ob, "More", 4)) && !p6_is_subname(node))
         return SRC(VALUE, PN_NUM(ob[0] == 'L' ? -1 : ob[0] == 'S' ? 0 : 1));
     }
+    if (node->pv && node->pv->len == 3 && !p6_is_subname(node)) { /* Inf, NaN: the float values */
+      if (!memcmp(node->pv->buf, "Inf", 3)) return SRC(VALUE, potion_double(P, HUGE_VAL));
+      if (!memcmp(node->pv->buf, "NaN", 3)) return SRC(VALUE, potion_double(P, (double)NAN));
+    }
     if (p6_is_codelex(node) || p6_is_subname(node)) /* my &t = {..}; t;  sub f {..}; say f; */
       return CALL(PN_STRN("p6_callv", 8), LIST(TUP2(EXPR(MSG(strip_sigil(P, node), PN_NIL)), EXPR(SRC(LIST, PN_TUP0())))));
     return EXPR(MSG(strip_sigil(P, node), PN_NIL));
@@ -2754,7 +2775,7 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
         for (k = 0; k < rec->n; k++)
           PN_PUSH(args, p6_attr_default(P, node, &rec->a[k]));
       }
-      return CALL(strip_sigil(P, node->children.nodes[0]), LIST(args));
+      return CALL(strip_sigil(P, node->children.nodes[0]), LISTRAW(args)); /* key => v pairs are named arguments here */
     }
     if (PVIP_node_category(node->children.nodes[1]->type) != PVIP_CATEGORY_STRING) { /* .$name(..), ."$x"(..) */
       fprintf(stderr, "p6: dynamic method name not yet implemented\n");
@@ -3600,8 +3621,12 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
     return CALL(PN_STRN("p6_try", 6), LIST(PN_PUSH(PN_TUP(SRC2(PROTO, params, body)), SRC(VALUE, PN_NIL))));
   }
   case PVIP_NODE_REF:   return p6_call(P, node, "p6_ref");
-  case PVIP_NODE_BIND:  return p6_call(P, node, "p6_bind");
-  case PVIP_NODE_BINDAND_MAKE_READONLY: return p6_call(P, node, "p6_bind_ro");
+  case PVIP_NODE_BIND:
+  case PVIP_NODE_BINDAND_MAKE_READONLY:
+    /* a := b, a ::= b: there are no containers to bind, the variable gets the value (it was a no-op: the variable
+     * stayed undef). Not an alias: a later change of b is not seen through a. */
+    node->type = PVIP_NODE_LIST_ASSIGNMENT;
+    return pvip_to_pn(P, node);
   case PVIP_NODE_LOGICAL_ANDTHEN:       return p6_call(P, node, "p6_andthen");
   case PVIP_NODE_VALUE_IDENTITY:        return p6_call(P, node, "p6_val_eq");
   case PVIP_NODE_CONTAINER_IDENTITY:    return p6_call(P, node, "p6_ref_eq");

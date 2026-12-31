@@ -350,9 +350,9 @@ enum_stmt =
     'my' ws+ 'enum' ws+ i:ident - e:expr { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_MY, PVIP_node_new_children2(&(G->data), PVIP_NODE_ENUM, i, e)); }
     | 'enum' ws+ i:ident - q:qw { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_ENUM, i, q); }
 
-last_stmt = 'last' { $$ = PVIP_node_new_children(&(G->data), PVIP_NODE_LAST); }
+last_stmt = 'last' ![-A-Za-z0-9_] { $$ = PVIP_node_new_children(&(G->data), PVIP_NODE_LAST); }
 
-next_stmt = 'next' { $$ = PVIP_node_new_children(&(G->data), PVIP_NODE_NEXT); }
+next_stmt = 'next' ![-A-Za-z0-9_] { $$ = PVIP_node_new_children(&(G->data), PVIP_NODE_NEXT); }
 
 has_stmt =
     {default=NULL; t=NULL; sh=NULL; p6_has_emb = 0; } ( 'has' | 'HAS' { p6_has_emb = 1; } ) ws+ ( t:attr_type ws+ )? v:attr_vars
@@ -385,7 +385,7 @@ multi_method_stmt =
     | method_stmt
 
 method_stmt =
-    { p=NULL; } 'method' ws - ( i:ident | i:privname ) ( - '(' - p:params? - ')' )? - b:body { $$ = PVIP_node_new_children3(&(G->data), PVIP_NODE_METHOD, i, MAYBE(p), p6_invocant(&(G->data), p, b)); }
+    { p=NULL; } 'method' ws - ( i:ident | i:privname ) ( - '(' - p:params? - ')' )? ( - returns_type )? - b:body { $$ = PVIP_node_new_children3(&(G->data), PVIP_NODE_METHOD, i, MAYBE(p), p6_invocant(&(G->data), p, b)); }
     | { p=NULL; } 'submethod' ws - i:ident ( - '(' - p:params? - ')' )? - b:body { $$ = PVIP_node_new_children3(&(G->data), PVIP_NODE_SUBMETHOD, i, MAYBE(p), b); }
 
 normal_stmt = return_stmt | last_stmt | next_stmt | expr
@@ -739,6 +739,11 @@ chaining_infix_expr = f1:structural_infix_expr { $$ = PVIP_node_new_children1(&(
         | - 'lt'  - f2:structural_infix_expr { PVIPNode* tmp = PVIP_node_new_children1(&(G->data), PVIP_NODE_STRLT,       f2); PVIP_node_push_child(f1, tmp); }
         | - 'le'  - f2:structural_infix_expr { PVIPNode* tmp = PVIP_node_new_children1(&(G->data), PVIP_NODE_STRLE,       f2); PVIP_node_push_child(f1, tmp); }
         | - '=:='  - f2:structural_infix_expr { PVIPNode* tmp = PVIP_node_new_children1(&(G->data), PVIP_NODE_CONTAINER_IDENTITY,       f2); PVIP_node_push_child(f1, tmp); }
+        # !=== and !=:=: the negated identities
+        | - '!===' - f2:structural_infix_expr { PVIPNode* tmp = PVIP_node_new_children1(&(G->data), PVIP_NODE_VALUE_IDENTITY, f2); PVIP_node_push_child(f1, tmp);
+              f1 = PVIP_node_new_children1(&(G->data), PVIP_NODE_CHAIN, PVIP_node_new_children1(&(G->data), PVIP_NODE_NOT, f1)); }
+        | - '!=:=' - f2:structural_infix_expr { PVIPNode* tmp = PVIP_node_new_children1(&(G->data), PVIP_NODE_CONTAINER_IDENTITY, f2); PVIP_node_push_child(f1, tmp);
+              f1 = PVIP_node_new_children1(&(G->data), PVIP_NODE_CHAIN, PVIP_node_new_children1(&(G->data), PVIP_NODE_NOT, f1)); }
     )* { if (f1->children.size==1) { $$=f1->children.nodes[0]; } else { $$=f1; } }
 
 structural_infix_expr =
@@ -937,6 +942,8 @@ multiplicative_expr =
 #  L  Symbolic unary    ! + - ~ ? | || +^ ~^ ?^ ^
 symbolic_unary =
     op:uprefix - f1:symbolic_unary { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_FUNCALL, op, PVIP_node_new_children1(&(G->data), PVIP_NODE_ARGS, f1)); }
+    # +my @a := LIST / +my @a = LIST: the count of the declared array (plan +my @tests = ..)
+    |     '+' &( 'my' ws+ [@%] ) f1:list_prefix_expr { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_UNARY_PLUS, f1); }
     |     '+' !'^' - f1:exponentiation_expr { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_UNARY_PLUS, f1); }
     | '-' !'-' - f1:exponentiation_expr { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_UNARY_MINUS, f1); }
     | '!' - f1:symbolic_unary { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_NOT, f1); }
@@ -1120,6 +1127,14 @@ term =
     | it_method
     | enum
     | 'pi' ![-a-zA-Z0-9_] { $$ = CHILDREN(PVIP_NODE_PI); }
+    | ( '∞' | 'Inf' ![-A-Za-z0-9_] ) { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_IDENT, "Inf", 3); }
+    | 'NaN' ![-A-Za-z0-9_] { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_IDENT, "NaN", 3); }
+    # %$h: the hash a scalar holds
+    | '%' v:scalar { $$ = v; }
+    # `...` / `!!!` / `???` as a statement or the operand of try: stub code, it dies when it is run
+    | ( '...' | '!!!' | '???' ) &( - ( '}' | ';' | !. ) ) {
+        $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_FUNCALL, PVIP_node_new_string(&(G->data), PVIP_NODE_IDENT, "die", 3),
+               PVIP_node_new_children1(&(G->data), PVIP_NODE_ARGS, PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, "Stub code executed", 18))); }
     | 'e' ![-a-zA-Z0-9_(] { $$ = CHILDREN(PVIP_NODE_E); }
     | 'try' ws - b:block { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_TRY, b); }
     | 'try' ws+ b:expr { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_TRY, b); }
@@ -1198,7 +1213,7 @@ twvars =
     | '@*' v:varname { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_VARIABLE, yytext, yyleng); }
     | '%*' v:varname { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_VARIABLE, yytext, yyleng); }
 
-reserved = ( 'loop' | 'do' | 'state' | 'but' | 'quasi' | 'macro' | 'True' | 'False' | 'pi' | 'my' | 'our' | 'until' | 'while' | 'unless' | 'if' | 'elsif' | 'else' | 'role' | 'class' | 'grammar' | 'token' | 'rule' | 'regex' | 'try' | 'has' | 'sub' | 'cmp' | 'enum' | 'e' | 'time' | 'now' | 'rand' | 'END' | 'BEGIN' | 'Z' | 'so' | 'not' | 'andthen' | 'with' | 'without' | 'and' | 'orelse' | 'or' | 'xor' ) ![-A-Za-z0-9_]
+reserved = ( 'loop' | 'do' | 'state' | 'but' | 'Inf' | 'NaN' | 'quasi' | 'macro' | 'True' | 'False' | 'pi' | 'my' | 'our' | 'until' | 'while' | 'unless' | 'if' | 'elsif' | 'else' | 'role' | 'class' | 'grammar' | 'token' | 'rule' | 'regex' | 'try' | 'has' | 'sub' | 'cmp' | 'enum' | 'e' | 'time' | 'now' | 'rand' | 'END' | 'BEGIN' | 'Z' | 'so' | 'not' | 'andthen' | 'with' | 'without' | 'and' | 'orelse' | 'or' | 'xor' ) ![-A-Za-z0-9_]
 
 grammar_stmt =
     'grammar' ws+ n:ident ws+ 'is' ws+ p:ident - '{' - r:grammar_rules - '}' {
@@ -1393,6 +1408,8 @@ qw_item = < [^ >\n]+ > { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_STRING,
 funcdef =
     'my' ws - f:funcdef { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_MY, NOP(), f); }
     | 'our' ws - f:funcdef { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_OUR, f); }
+    # sub MAIN($a, *@b);  a forward declaration: no code
+    | 'sub' { p=NULL; } ws+ i:subname - '(' - p:params? - ( rettype - )? ')' - &';' { $$ = PVIP_node_new_children(&(G->data), PVIP_NODE_NOP); }
     | 'sub' { p=NULL; rt=NULL; } ws+ i:subname - '(' - p:params? - ( rt:rettype - )? ')' - ( rt:returns_type - )? tr:sub_traits - b:body {
         $$ = p6_func(&(G->data), i, p, rt, tr, b);
     }

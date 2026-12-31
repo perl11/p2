@@ -133,6 +133,10 @@ to this metric — it undercounts remaining semantic bugs. Prefer `prove`
   expression, exponential in the nesting depth (the `( EXPR if|unless|with|without COND )` term is one rule).
   `subtest "d" => { .. }` (a Pair) runs the block as a subtest since this; roast6 files that "passed" with the block
   never executed were taken off OK_ROAST6 (their subtests fail for real: `.WHAT` of a smartmatch, generics, captures).
+- **p6 binding `:=` / `::=` is assignment** (no containers: the variable gets the value, a later change of the source is not
+  seen; it was a no-op that left the variable undef). `Inf`, `NaN`, `∞` are grammar terms (reserved, else `-Inf < 0` was the
+  call `Inf(<..>)`). `LIST(..)` in syn/pvip_to_pn.c wraps a bare assignment (`p6_wrap_assigns`: for the compiler it is a named
+  argument); `LISTRAW` is for the one place that wants named arguments. `next`/`last` need a word boundary (`nextwith`).
 - **p6 mixins, class terms, indirect names** (`p6_but`, `p6_indirect`, `p6_class_new` in lib/p6/libp6.c, `pkg_block` in
   syn/syntax-p6.y; test/p6/mixin.p6): `$obj but Role` / `but role {..}` / `but True|"s"|5` is a copy of the object whose class
   is a fresh subclass with the role's methods (or a Bool/Str/Int/Num method returning the value); `$x does R` stores it.
