@@ -275,6 +275,13 @@ static PN p2_cmd_exec(Potion *P, PN buf, char *filename, char *compile) {
     fflush(stdout);
     fprintf(stderr, "%s syntax OK\n", filename ? filename : "-");
   }
+  /* A run that ends with an Error object (the VM returns one for a call with too few arguments, which stops the
+   * program) exits 1: say why. It was a silent exit, and only without the JIT, which does not check the arity. */
+  if ((exec == EXEC_VM || exec == EXEC_DEBUG || exec == EXEC_JIT) && code && PN_TYPE(code) == PN_TERROR) {
+    PN msg = potion_send(code, PN_string);
+    fflush(stdout);
+    if (PN_IS_STR(msg)) fputs(PN_STR_PTR(msg), stderr); /* ends with a newline */
+  }
   /* EXEC_CHECK / EXEC_COMPILE: don't execute, leave 'code' as the
    * compiled Proto for the caller (p2_cmd_compile dumps it to bytecode;
    * -c just wanted to confirm it compiles). */
