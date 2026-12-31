@@ -133,6 +133,14 @@ to this metric — it undercounts remaining semantic bugs. Prefer `prove`
   expression, exponential in the nesting depth (the `( EXPR if|unless|with|without COND )` term is one rule).
   `subtest "d" => { .. }` (a Pair) runs the block as a subtest since this; roast6 files that "passed" with the block
   never executed were taken off OK_ROAST6 (their subtests fail for real: `.WHAT` of a smartmatch, generics, captures).
+- **p6 mixins, class terms, indirect names** (`p6_but`, `p6_indirect`, `p6_class_new` in lib/p6/libp6.c, `pkg_block` in
+  syn/syntax-p6.y; test/p6/mixin.p6): `$obj but Role` / `but role {..}` / `but True|"s"|5` is a copy of the object whose class
+  is a fresh subclass with the role's methods (or a Bool/Str/Int/Num method returning the value); `$x does R` stores it.
+  Only objects of p6 classes: a number, string or list is returned unchanged (no class to derive from), role attributes are
+  not added, `~~ Role` is false. `class {..}`, `class :: {..}`, `role {..}` are terms (the declaration's value is the class;
+  a block followed by `.` is no class body for the plain `block` rule, hence `pkg_block`). `::('Name')` finds the class by its
+  vtable name (`potion_class_find`), `$::('x')` / `&::('f')` only lobby globals and natives (lexicals are not reachable).
+  `$class.new(x => 4)` on a class the translator cannot name maps the Pairs to the constructor parameters at run time.
 - **p6 state variables and bare sub names** (`p6_states`, `p6_state_decl`, `PVIP_NODE_STATE`, `p6_subnames` in syn/pvip_to_pn.c;
   test/p6/state.p6): `state $x [= INIT]` (also `@a`, `%h`) is a local of the outermost statement list of the translation unit
   (`$__stN_x`, declared there, `p6_sthoist`) that closures see as an upvalue, with an init flag `$__siN`; inside the declaring

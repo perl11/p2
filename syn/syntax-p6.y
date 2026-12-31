@@ -750,7 +750,18 @@ structural_infix_expr =
         | - 'cmp' ![a-z] - a2:named_unary_expr { $$=PVIP_node_new_children2(&(G->data), PVIP_NODE_CMP, a1, a2); a1=$$; }
         | - 'leg' ![a-z] - a2:named_unary_expr { $$=PVIP_node_new_children2(&(G->data), PVIP_NODE_LEG, a1, a2); a1=$$; }
         | - '<=>' - a2:named_unary_expr { $$=PVIP_node_new_children2(&(G->data), PVIP_NODE_NUM_CMP, a1, a2); a1=$$; }
-    )? { $$=a1; }
+        # $x but Role, $x but role { .. }, $x but True: a copy of the object with the role (or a value method) mixed in
+        | - 'but' ![-a-zA-Z0-9_] - a2:named_unary_expr {
+            $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_FUNCALL, PVIP_node_new_string(&(G->data), PVIP_NODE_IDENT, "p6_but", 6),
+                                         PVIP_node_new_children2(&(G->data), PVIP_NODE_ARGS, a1, a2));
+            a1=$$; }
+        # $x does Role: the same, stored into $x
+        | - 'does' ![-a-zA-Z0-9_] - a2:named_unary_expr {
+            $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_INPLACE_EXPR, a1,
+                   PVIP_node_new_children2(&(G->data), PVIP_NODE_FUNCALL, PVIP_node_new_string(&(G->data), PVIP_NODE_IDENT, "p6_but", 6),
+                                           PVIP_node_new_children2(&(G->data), PVIP_NODE_ARGS, a1, a2)));
+            a1=$$; }
+    )* { $$=a1; }
 
 # user operators defined with sub infix:<op> / prefix:<op> / postfix:<op>, found by a text scan of the source
 uinfix = &{ p6_uop_mark(G) } < ( &. &{ p6_uop_step(G, 2) } . )+ > &{ p6_uop_done(G, 2) } { char nb[96]; int nn = snprintf(nb, sizeof nb, "infix:<%.*s>", yyleng, yytext); $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_IDENT, nb, nn); }
@@ -1095,6 +1106,9 @@ term =
         else if (pc_with) $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_WITH_EXPR, pc_with, e);
         else if (pc_without) $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_WITHOUT_EXPR, pc_without, e);
         else { if (e->type == PVIP_NODE_LIST) e->line_number |= PVIP_PAREN_LIST; $$ = e; } }
+    # ::('Name'), ::($name): the class of that name; $::('x'), &::('f'): the global variable or function
+    | '::(' - e:expr - ')' { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_FUNCALL, PVIP_node_new_string(&(G->data), PVIP_NODE_IDENT, "p6_indirect", 11), PVIP_node_new_children1(&(G->data), PVIP_NODE_ARGS, e)); }
+    | < [$@%&] > '::(' - e:expr - ')' { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_FUNCALL, PVIP_node_new_string(&(G->data), PVIP_NODE_IDENT, "p6_indirect", 11), PVIP_node_new_children2(&(G->data), PVIP_NODE_ARGS, e, PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, yytext, yyleng))); }
     | variable
     | array
     | class
@@ -1184,7 +1198,7 @@ twvars =
     | '@*' v:varname { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_VARIABLE, yytext, yyleng); }
     | '%*' v:varname { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_VARIABLE, yytext, yyleng); }
 
-reserved = ( 'loop' | 'do' | 'state' | 'quasi' | 'macro' | 'True' | 'False' | 'pi' | 'my' | 'our' | 'until' | 'while' | 'unless' | 'if' | 'elsif' | 'else' | 'role' | 'class' | 'grammar' | 'token' | 'rule' | 'regex' | 'try' | 'has' | 'sub' | 'cmp' | 'enum' | 'e' | 'time' | 'now' | 'rand' | 'END' | 'BEGIN' | 'Z' | 'so' | 'not' | 'andthen' | 'with' | 'without' | 'and' | 'orelse' | 'or' | 'xor' ) ![-A-Za-z0-9_]
+reserved = ( 'loop' | 'do' | 'state' | 'but' | 'quasi' | 'macro' | 'True' | 'False' | 'pi' | 'my' | 'our' | 'until' | 'while' | 'unless' | 'if' | 'elsif' | 'else' | 'role' | 'class' | 'grammar' | 'token' | 'rule' | 'regex' | 'try' | 'has' | 'sub' | 'cmp' | 'enum' | 'e' | 'time' | 'now' | 'rand' | 'END' | 'BEGIN' | 'Z' | 'so' | 'not' | 'andthen' | 'with' | 'without' | 'and' | 'orelse' | 'or' | 'xor' ) ![-A-Za-z0-9_]
 
 grammar_stmt =
     'grammar' ws+ n:ident ws+ 'is' ws+ p:ident - '{' - r:grammar_rules - '}' {
@@ -1229,8 +1243,16 @@ grammar_rule_body =
         $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, yytext, yyleng);
     }
 
+# the body of a class or role: a block that may be followed by a method call (class { .. }.new)
+pkg_block =
+    { ENTER; s=NULL; } '{' - s:statementlist? - '}' {
+        $$ = s ? PVIP_node_new_children1(&(G->data), PVIP_NODE_BLOCK, s) : PVIP_node_new_children(&(G->data), PVIP_NODE_BLOCK);
+        LEAVE;
+    }
+
 role =
-    'role' ws+ i:ident - b:block { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_ROLE, i, b); }
+    'role' ws+ i:ident - b:pkg_block { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_ROLE, i, b); }
+    | 'role' - &'{' b:pkg_block { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_ROLE, NOP(), b); }   # an anonymous role
 
 # TODO optimizable
 class =
@@ -1240,7 +1262,8 @@ class =
 class_declare =
     { i=NULL; is=NULL; } 'class'  (
         ws+ i:ident
-    )? - is:is_does_list? - b:block {
+        | ws* '::' &( - [{id] )
+    )? - is:is_does_list? - b:pkg_block {
         $$ = PVIP_node_new_children3(&(G->data), 
             PVIP_NODE_CLASS,
             MAYBE(i),

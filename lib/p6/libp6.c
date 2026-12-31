@@ -1762,10 +1762,30 @@ static PN p6_class_new(Potion *P, PN cl, PN self, PN a0, PN a1, PN a2, PN a3, PN
   ctor = ((struct PNVtable *)self)->ctor;
   argv[0] = potion_object_new(P, PN_NIL, self);
   if (!PN_IS_CLOSURE(ctor)) return argv[0];
-  while (n && in[n - 1] == PN_NIL) n--;
+  while (n && (in[n - 1] == PN_NIL || in[n - 1] == PN_P5NOARG)) n--;
   for (i = 0; i < n; i++) argv[i + 1] = in[i];
   arity = PN_CLOSURE(ctor)->arity;
   if (arity > 20) arity = 20;
+  { /* $class.new(x => 4), ::('C').new(..): a class the translator could not name. All arguments are Pairs: each goes
+     * to the constructor parameter of its name, the others get their defaults */
+    int pairs = n > 0, j;
+    PN sig = PN_CLOSURE(ctor)->sig;
+    for (i = 0; i < n; i++)
+      if (!(PN_IS_TUPLE(in[i]) && PN_TUPLE_LEN(in[i]) == 2 && ((struct PNObject *)potion_fwd(in[i]))->uniq == P6_PAIRUNIQ
+            && PN_IS_STR(PN_TUPLE_AT(in[i], 0)))) pairs = 0;
+    if (pairs && PN_IS_TUPLE(sig)) {
+      for (j = 0; j < arity; j++) {
+        PN se = potion_sig_at(P, sig, j), nm = PN_IS_TUPLE(se) && PN_TUPLE_LEN(se) > 0 ? PN_TUPLE_AT(se, 0) : PN_NIL;
+        PN v = PN_IS_TUPLE(se) && PN_TUPLE_LEN(se) == 3 ? PN_TUPLE_AT(se, 2) : PN_NIL;
+        for (i = 0; i < n && PN_IS_STR(nm); i++) {
+          PN k = PN_TUPLE_AT(in[i], 0);
+          if (PN_STR_LEN(k) == PN_STR_LEN(nm) && !memcmp(PN_STR_PTR(k), PN_STR_PTR(nm), PN_STR_LEN(k))) { v = PN_TUPLE_AT(in[i], 1); break; }
+        }
+        argv[j + 1] = v;
+      }
+      return potion_call(P, ctor, arity + 1, argv);
+    }
+  }
   if (n < arity && PN_IS_TUPLE(PN_CLOSURE(ctor)->sig)) {
     potion_c_defaults(PN_CLOSURE(ctor)->sig, n, arity, argv + 1 + n);
     n = arity;
@@ -2694,6 +2714,64 @@ static PN p6_type_say(Potion *P, PN cl, PN self) {
   fputs(buf, stdout);
   return PN_TRUE;
 }
+/* ::('Name'): the class of that name; with a sigil the global variable ($::('x')) or the function (&::('f')) */
+static PN p6_indirect(Potion *P, PN cl, PN self, PN name, PN sigil) {
+  char b[256];
+  if (!PN_IS_STR(name)) return PN_NIL;
+  if (PN_IS_STR(sigil) && PN_STR_LEN(sigil) == 1 && PN_STR_PTR(sigil)[0] == '&') {
+    PN f = potion_bind(P, P->lobby, potion_str(P, PN_STR_PTR(name)));
+    return PN_IS_CLOSURE(f) ? f : PN_NIL;
+  }
+  if (PN_IS_STR(sigil) && PN_STR_LEN(sigil) == 1) {
+    snprintf(b, sizeof b, "%c%s", PN_STR_PTR(sigil)[0], PN_STR_PTR(name));
+    return potion_send(P->lobby, potion_str(P, b));
+  }
+  snprintf(b, sizeof b, "%s", PN_STR_PTR(name));
+  { PN c = potion_class_find(P, potion_str(P, b));
+    return c ? c : PN_NIL; }
+}
+/* $x but ROLE / $x but VALUE: a copy of the object X whose class is a new subclass with the methods of the role (they
+ * win over the class's own), or with the method Bool / Str / Int / Num returning VALUE. Only for objects of p6 classes:
+ * a number, string or list has no class of its own to derive from and is returned as it is. */
+static PN p6_but_const(Potion *P, PN cl, PN self) { return PN_CLOSURE(cl)->data[0]; }
+static PN p6_but(Potion *P, PN cl, PN self, PN a, PN b) {
+  PN vt, nvt, o, iv;
+  PN_SIZE i, n;
+  char nb[256];
+  if (!PN_IS_PTR(a) || PN_TYPE(a) < PN_TUSER || PN_TYPE(a) == PN_TVTABLE) return a;
+  vt = PN_VTABLE(PN_TYPE(a));
+  if (!vt) return a;
+  nvt = potion_class(P, PN_NIL, vt, PN_NIL);
+  vt = PN_VTABLE(PN_TYPE(a)); /* potion_class allocates */
+  { PN pn = ((struct PNVtable *)potion_fwd(vt))->name, rn = PN_IS_PTR(b) && PN_TYPE(b) == PN_TVTABLE ? ((struct PNVtable *)potion_fwd(b))->name : PN_NIL;
+    snprintf(nb, sizeof nb, "%s+{%s}", PN_IS_STR(pn) ? PN_STR_PTR(pn) : "Any", PN_IS_STR(rn) && strncmp(PN_STR_PTR(rn), "__p6_anon", 9) ? PN_STR_PTR(rn) : "<anon>"); }
+  { PN nm = potion_str(P, nb);
+    ((struct PNVtable *)potion_fwd(nvt))->name = nm;
+    PN_TOUCH(nvt); }
+  if (PN_IS_PTR(b) && PN_TYPE(b) == PN_TVTABLE) {
+    unsigned k;
+    for (k = 0; ; k++) { /* potion_def_method may allocate and move the table: fetch it again */
+      struct PNTable *t = (struct PNTable *)potion_fwd((PN)((struct PNVtable *)potion_fwd(b))->methods);
+      if (k >= kh_end(t)) break;
+      if (!kh_exist(PN, t, k)) continue;
+      potion_def_method(P, PN_NIL, potion_fwd(nvt), kh_key(PN, t, k), kh_val(PN, t, k));
+    }
+  } else {
+    const char *mn = b == PN_TRUE || b == PN_FALSE ? "Bool" : PN_IS_STR(b) ? "Str" : PN_IS_INT(b) ? "Int" : PN_IS_NUM(b) ? "Num" : NULL;
+    if (mn) {
+      PN c = potion_closure_new(P, (PN_F)p6_but_const, potion_sig(P, 0), 1);
+      PN_CLOSURE(c)->data[0] = b;
+      PN_TOUCH(c);
+      potion_def_method(P, PN_NIL, potion_fwd(nvt), potion_str(P, mn), c);
+    }
+  }
+  o = potion_object_new(P, PN_NIL, potion_fwd(nvt));
+  iv = ((struct PNVtable *)potion_fwd(PN_VTABLE(PN_TYPE(a))))->ivars;
+  n = PN_IS_TUPLE(iv) ? PN_TUPLE_LEN(iv) : 0;
+  for (i = 0; i < n; i++) ((struct PNObject *)o)->ivars[i] = ((struct PNObject *)potion_fwd(a))->ivars[i];
+  PN_TOUCH(o);
+  return o;
+}
 /* p6_classname(Class, "Name"): a class declaration names its vtable (X.^name) */
 static PN p6_classname(Potion *P, PN cl, PN self, PN cls, PN name) {
   if (PN_IS_PTR(cls) && PN_TYPE(cls) == PN_TVTABLE && PN_IS_STR(name)) {
@@ -3477,6 +3555,8 @@ void Potion_Init_libp6(Potion *P) {
   /* 18. Metaprogramming */
   P6_METHOD(p6_meta,     "a=o,b=o");
   P6_METHOD(p6_classname, "cls=o,name=o");
+  P6_METHOD(p6_indirect, "name=o|sigil=o");
+  P6_METHOD(p6_but, "a=o,b=o");
   P6_METHOD(p6_callv,    "fn=o,args=o");
   P6_METHOD(p6_slipcall, "name=o,fn=o,items=o,mask=o");
   P6_METHOD(p6_first_fn, "m=o,items=o,mask=o");

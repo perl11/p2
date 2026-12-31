@@ -348,7 +348,7 @@ static PN p6_pad(Potion *P, const char *name, size_t len, PN args, int is_method
     {"ok",2,0},{"nok",2,0},{"pass",1,0},{"flunk",1,0},{"is",3,0},{"isnt",3,0},{"is-deeply",3,0},{"is_deeply",3,0},{"eqv",3,0},
     {"like",3,0},{"unlike",3,0},{"cmp-ok",4,0},{"cmp_ok",4,0},{"is-approx",3,0},{"isa-ok",3,0},{"isa_ok",3,0},{"skip",2,1},
     {"skip-rest",1,0},{"todo",2,0},{"lives-ok",2,0},{"dies-ok",2,0},{"lives_ok",2,0},{"EVAL",2,0},{"eval_dies_ok",2,0},{"eval_lives_ok",2,0},{"dies_ok",2,0},{"skip_rest",1,0},{"skip-rest",1,0},{"is_approx",3,0},{"done-testing",1,0},{"done_testing",1,0},
-    {"throws-like",6,0},{"fails-like",6,0},{"eval-lives-ok",2,0},{"eval-dies-ok",2,0},{"is-eqv",3,0},{"subtest",2,0},
+    {"p6_indirect",2,0},{"throws-like",6,0},{"fails-like",6,0},{"eval-lives-ok",2,0},{"eval-dies-ok",2,0},{"is-eqv",3,0},{"subtest",2,0},
     {"min",3,0},{"max",3,0},{"join",6,1},{"substr",3,2},{"index",3,2},{"tail",0,1},{"lines",2,1},{"head",0,1},{"rotate",0,1},{"sort",0,1},{0,0,0}
   };
   int i;
@@ -3029,9 +3029,14 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
     PVIPNode *isn = (!is_role && NC > 1) ? node->children.nodes[1] : NULL;
     PVIPNode *body = is_role ? (NC > 1 ? node->children.nodes[1] : NULL)
                              : (NC > 2 ? node->children.nodes[2] : NULL);
+    static int anon_seq;
+    char anon_b[40];
+    int anon_l;
+    if (name_node && PVIP_node_category(name_node->type) != PVIP_CATEGORY_STRING) name_node = NULL; /* NOP: class { .. } */
+    anon_l = snprintf(anon_b, sizeof anon_b, "__p6_anon_class%d", name_node ? 0 : ++anon_seq);
     PN name = (name_node && name_node->pv)
                ? PN_STRN(name_node->pv->buf, name_node->pv->len)
-               : PN_STRN("__p6_anon_class", 15);
+               : PN_STRN(anon_b, anon_l);
     PN ctor = PN_TUP0();
     PN sig = PN_TUP0();
     p6_class_t *rec = (name_node && name_node->pv)
@@ -3292,6 +3297,7 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
       PN_PUSH(args, LIST(rls));
       PN_PUSH(stmts, CALL(PN_STRN("p6_compose", 10), LIST(args)));
     }
+    PN_PUSH(stmts, EXPR(MSG(name, PN_NIL))); /* the value of the declaration is the class: class { .. }.new, $x but role { .. } */
     return SRC(CODE, stmts);
   }
   case PVIP_NODE_METHOD: {
