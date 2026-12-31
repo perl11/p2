@@ -160,6 +160,20 @@ static PVIPNode *p6_invocant(PVIPParserContext *c, PVIPNode *params, PVIPNode *b
 
 /* the traits of a sub (`is export(:tag)`, `is native(..)`, `is symbol(..)`): a LIST of PAIR(name, args or NOP),
  * the 6th child of the FUNC node. Its 3rd child stays the EXPORT node (the tags as its child) or NOP. */
+/* a .= m(args): a = a.m(args); `my T $x .= new(..)` is `my T $x = T.new(..)`. rhs is the method name or the call
+ * FUNCALL(name, args). */
+static PVIPNode *p6_dotassign(PVIPParserContext *c, PVIPNode *a, PVIPNode *rhs) {
+  PVIPNode *recv = a, *name = rhs, *args = NULL, *call;
+  int my = a->type == PVIP_NODE_MY;
+  if (my && a->children.size == 2 && a->children.nodes[0]->type != PVIP_NODE_NOP) recv = a->children.nodes[0];
+  else if (my && a->children.size == 2) recv = a->children.nodes[1];
+  if (rhs->type == PVIP_NODE_FUNCALL && rhs->children.size == 2) { name = rhs->children.nodes[0]; args = rhs->children.nodes[1]; }
+  else if (rhs->type != PVIP_NODE_IDENT) return NULL;
+  call = args ? PVIP_node_new_children3(c, PVIP_NODE_METHODCALL, recv, name, args)
+              : PVIP_node_new_children2(c, PVIP_NODE_METHODCALL, recv, name);
+  return PVIP_node_new_children2(c, my ? PVIP_NODE_LIST_ASSIGNMENT : PVIP_NODE_INPLACE_EXPR, a, call);
+}
+
 static PVIPNode *p6_trait_export(PVIPParserContext *c, PVIPNode *traits) {
     int i;
     for (i = 0; traits && i < (int)traits->children.size; i++) {
@@ -356,7 +370,11 @@ next_stmt = 'next' ![-A-Za-z0-9_] { $$ = PVIP_node_new_children(&(G->data), PVIP
 
 has_stmt =
     {default=NULL; t=NULL; sh=NULL; p6_has_emb = 0; } ( 'has' | 'HAS' { p6_has_emb = 1; } ) ws+ ( t:attr_type ws+ )? v:attr_vars
-    ( '[' - sh:integer_int - ']' )? attr_traits ( -  '=' - default:expr )? eat_terminator {
+    ( '[' - sh:integer_int - ']' )? attr_traits ( -  '=' - default:expr
+        | - '.=' - mi:ident { ma=NULL; } ( ma:paren_args | ':' ![:] - ma:bare_args )? {
+            PVIPNode *ti = t ? PVIP_node_new_string(&(G->data), PVIP_NODE_IDENT, t->pv->buf, t->pv->len) : PVIP_node_new_string(&(G->data), PVIP_NODE_IDENT, "Any", 3);
+            default = ma ? PVIP_node_new_children3(&(G->data), PVIP_NODE_METHODCALL, ti, mi, ma) : PVIP_node_new_children2(&(G->data), PVIP_NODE_METHODCALL, ti, mi); }
+      )? eat_terminator {
         $$ = CHILDREN2(PVIP_NODE_HAS, v, MAYBE(default));
         if (t || p6_has_emb || sh) PVIP_node_push_child($$, MAYBE(t)); /* 3rd child: the type (a CStruct field type) */
         if (p6_has_emb || sh) /* 4th: HAS (embedded struct or array) and the shape of `@.a[4] is CArray`: shape * 2 + HAS */
@@ -695,7 +713,8 @@ item_assignment_expr =
             | '+>=' - b:item_assignment_expr { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_INPLACE_BRSHIFT,  a, b); a=$$; }
             | '~='  - b:item_assignment_expr { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_INPLACE_CONCAT_S, a, b); a=$$; }
             | 'x='  - b:item_assignment_expr { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_INPLACE_REPEAT_S, a, b); a=$$; }
-            | '.='  - b:item_assignment_expr { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_INPLACE_REPEAT_S, a, b); a=$$; }
+            | '.='  - b:ident ':' ![:] - c:bare_args { $$ = p6_dotassign(&(G->data), a, PVIP_node_new_children2(&(G->data), PVIP_NODE_FUNCALL, b, c)); a=$$; }
+            | '.='  - b:item_assignment_expr { $$ = p6_dotassign(&(G->data), a, b); if (!$$) $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_NOP, a, b); a=$$; }
         )
     )* { $$=a; }
 
@@ -792,7 +811,9 @@ named_unary_expr =
     | 'my' ws+ [$@%] ![-A-Za-z0-9_^.!*?:<({[] - '=' !'=' - e:item_assignment_expr { $$ = e; }
     | ('my' | 'our') ws+ r:role { $$ = r; }
     # state $x / state Int $x: one variable for all calls of the block, initialised once
-    | 'state' ws+ ( !variable ident ws+ )? v:variable { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_STATE, v); }
+    | 'state' ws+ ( !variable ident ws+ )? v:variable { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_STATE, v); v=$$; }
+        ( '++' { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_POSTINC, v); }
+        | '--' { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_POSTDEC, v); } )?
     | {type=NULL; } 'my' ws+ type:ident? - a:junctive_or_expr { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_MY, MAYBE(type), a); }
     | 'our' ws+ a:junctive_or_expr { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_OUR, a); }
     | !slname !uprefix !reserved i:ident ws+ !'!!' a:bare_args { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_FUNCALL, i, a); }
@@ -1080,6 +1101,8 @@ privname = '!' < [a-zA-Z_] [a-zA-Z0-9_]* ( '-' [a-zA-Z_] [a-zA-Z0-9_]* )* > {
 
 term = 
     '{{{' - e:expr - '}}}' { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_UNQUOTE, e); }
+    # $.a: 40, 2
+    | &( '$.' ) v:attr_vars ':' ![:] ws+ a:bare_args { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_FUNCALL, v, a); }
     # $++, $--, $ = EXPR, $ ~= EXPR: the anonymous state variable (each one is its own)
     | '$' &( '++' | '--' | - ( '=' ![=>] | ( '**' | '//' | '||' | '&&' | [-+~*/%|&^] ) '=' ) ) {
         $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_STATE, p6_anon_param(&(G->data), '$'), PVIP_node_new_int(&(G->data), PVIP_NODE_INT, 1)); }
@@ -1309,7 +1332,10 @@ is_item =
     | a:ident { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_IS, a); }
 
 # .^name: the meta method of the topic
-it_method = '.^' i:ident {
+it_method = '.=' - i:ident { a=NULL; } ( a:paren_args )? {
+        $$ = p6_dotassign(&(G->data), PVIP_node_new_string(&(G->data), PVIP_NODE_VARIABLE, "$_", 2),
+                          a ? PVIP_node_new_children2(&(G->data), PVIP_NODE_FUNCALL, i, a) : i); }
+    | '.^' i:ident {
         $$ = PVIP_node_new_children3(&(G->data), PVIP_NODE_META_METHOD_CALL, PVIP_node_new_string(&(G->data), PVIP_NODE_VARIABLE, "$_", 2), i, NOP());
     }
     | (

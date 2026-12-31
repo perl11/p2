@@ -133,6 +133,9 @@ to this metric — it undercounts remaining semantic bugs. Prefer `prove`
   expression, exponential in the nesting depth (the `( EXPR if|unless|with|without COND )` term is one rule).
   `subtest "d" => { .. }` (a Pair) runs the block as a subtest since this; roast6 files that "passed" with the block
   never executed were taken off OK_ROAST6 (their subtests fail for real: `.WHAT` of a smartmatch, generics, captures).
+- **p6 `.=`** (`p6_dotassign` in syn/syntax-p6.y; test/p6/dot-assign.p6): `a .= m`, `a .= m(args)`, `a .= m: args`, `.=m` (the
+  topic) are `a = a.m(args)` (an INPLACE_EXPR, so elements work); `my T $x .= new(..)` and `has T $.a .= new(..)` call the
+  type. `state $n++`. GOTCHA (greg): a predicate `&{ }` cannot read the rule's variables, only `yytext`.
 - **p6 Pod and heredocs are handled before the parse** (`p6_expand_heredocs`, `p6_pod_extent` in syn/pvip_to_pn.c;
   test/p6/pod-heredoc-unicode.p6): a line that starts with `=begin NAME` (up to its `=end NAME`), `=finish` / `=END` (the rest
   of the file), `=for NAME` or an abbreviated block `=head1`, `=item`, `=comment`, `=TITLE`.. (up to the next blank line) is
