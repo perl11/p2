@@ -256,6 +256,10 @@ to this metric — it undercounts remaining semantic bugs. Prefer `prove`
   sub (`p6_passed`; a method send cannot tell it from a missing one). Optional parameters and
   `*@list` work in candidates. Open: merging imported candidates with own ones, candidates of one name in several scopes (one file
   wide list).
+- **p6 block scope** (`p6_rn` in `syn/pvip_to_pn.c`, test/p6/block-scope.p6): a VM local lives for the whole sub, so a `my $x` that hides another
+  `$x` of the same sub gets an alias (`$x__s3`) until its block ends; `strip_sigil` resolves the names, `p6_rn_enter` starts a routine, whose
+  parameters keep their names. Use `strip_sigil` for a variable of the program, never `node->pv` directly. The variables of a block
+  with a CATCH are declared in front of its two closures. Open: EVAL of a string that names an aliased variable, `my &f`, constants.
 - **p6 sub-signatures** (`p6_param_ss` in `syn/syntax-p6.y`: the 6th child of a PARAM; `p6_subsig_bind`): `($a, $b)`, `[$x, *@r]`, `Pair $p (:$key, :$value)`,
   `:key($k)` (a named slot `$key` whose value is bound to `$k`), nested, in subs, methods, pointy blocks, `for` and as conditions of multi
   candidates. Too few or many elements die. In greg rules do not name a variable `ss` (it is a macro of the generated parser).
