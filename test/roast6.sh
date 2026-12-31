@@ -8,6 +8,8 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 OK_ROAST6="6.c/MISC/misc-6.c.t S02-literals/hex_chars.t S02-magicals/file_line.t S03-operators/list-quote-junction.t S05-metasyntax/null.t S05-modifier/global.t S05-transliteration/79778.t S06-operator-overloading/semicolon.t S11-modules/versioning.t S12-meta/grammarhow.t S15-nfg/GraphemeBreakTest-0.t S15-nfg/GraphemeBreakTest-1.t S15-nfg/GraphemeBreakTest-2.t S15-nfg/GraphemeBreakTest-3.t S24-testing/10-is-approx.t S32-list/categorize.t integration/advent2009-day13.t integration/advent2012-day06.t integration/variables-in-do.t
 S03-operators/assign-is-not-binding.t S17-lowlevel/thread-start-join-stress.t
 
+
+6.d/S32-num/log.t
 6.d/S32-str/sprintf-b.t
 6.d/S32-str/sprintf-c.t
 6.d/S32-str/sprintf-d.t
@@ -30,13 +32,16 @@ S02-lexical-conventions/pod-in-multi-line-exprs.t
 S02-literals/pair-boolean.t
 S02-literals/subscript.t
 S02-types/parsing-bool.t
+S03-binding/closure.t
 S03-operators/comparison-simple.t
 S03-operators/spaceship-and-containers.t
 S03-operators/spaceship.t
+S03-sequence/arity0.t
 S03-smartmatch/scalar-hash.t
 S04-exception-handlers/top-level.t
 S04-statement-modifiers/until.t
 S04-statement-modifiers/while.t
+S04-statements/map-and-sort-in-for.t
 S04-statements/no-implicit-block.t
 S04-statements/until.t
 S06-signature/closure-over-parameters.t
@@ -54,6 +59,7 @@ S29-any/cmp.t
 S29-context/exit-in-if.t
 S32-array/bool.t
 S32-io/other.t
+S32-num/abs.t
 S32-str/append.t
 S32-str/sprintf-b.t
 S32-str/sprintf-c.t
@@ -75,8 +81,7 @@ integration/method-calls-and-instantiation.t
 integration/passing-pair-class-to-sub.t
 integration/say-crash.t
 integration/substr-after-match-in-gather-in-for.t
-integration/topic_in_double_loop.t
-"
+integration/topic_in_double_loop.t"
 
 . "$root/test/roast-clean.sh"
 dir=$root/test/roast6
