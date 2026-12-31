@@ -527,7 +527,8 @@ if_stmt = { if_body=NULL; } 'if' - if_cond:expr - '{' - if_body:statementlist? -
         )? { $$=if_cond; }
 
 paren_args = '(' - a:expr - ','? - ')' {
-        if (a->type == PVIP_NODE_LIST) {
+        /* f((1, 2, 3)): a parenthesized list is one argument, f(1, 2, 3) are three */
+        if (a->type == PVIP_NODE_LIST && !(a->line_number & PVIP_PAREN_LIST)) {
             $$ = a;
             PVIP_node_change_type($$, PVIP_NODE_ARGS);
         } else {

@@ -2501,6 +2501,17 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
                       EXPR(SRC(LIST, items))), SRC(VALUE, PN_NUM(mask)))));
       }
     }
+    { /* sum(1, 2, 3), sort(@a), elems((1, 2)): the function form of a list method (unless the program has a sub of the name) */
+      static const char *lf[] = { "sum", "sort", "elems", "unique", "flat", "squish", NULL };
+      int k;
+      for (k = 0; lf[k]; k++)
+        if (strlen(lf[k]) == fn->pv->len && !memcmp(lf[k], fn->pv->buf, fn->pv->len) && !p6_is_subname(fn)
+            && !PN_IS_CLOSURE(potion_bind(P, P->lobby, potion_str(P, lf[k])))) {
+          PN items = PN_TUP0();
+          for (i = 0; i < argc; i++) items = PN_PUSH(items, p6_arg(P, node, pvip_to_pn(P, argn->children.nodes[i])));
+          return CALL(PN_STRN("p6_listfn", 9), LIST(TUP2(SRC(VALUE, fname), EXPR(SRC(LIST, items)))));
+        }
+    }
     { PN st = p6_multi_static(P, fname, argn); if (st != PN_NIL) return st; }
     if (p6_cur_class[0] && ((fn->pv->len == 8 && !memcmp(fn->pv->buf, "callwith", 8))
                             || (fn->pv->len == 8 && !memcmp(fn->pv->buf, "nextwith", 8)))) {

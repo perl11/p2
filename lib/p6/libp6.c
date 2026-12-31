@@ -818,6 +818,20 @@ static PN p6_table_bool(Potion *P, PN cl, PN self) {
   return PN_IS_INT(n) && PN_INT(n) ? PN_TRUE : PN_FALSE;
 }
 
+/* sum(LIST), sort(LIST), elems(LIST), ..: the list method NAME of the arguments (lists among them are flattened one level,
+ * as a slurpy parameter does) */
+static PN p6_listfn(Potion *P, PN cl, PN self, PN name, PN items) {
+  PN l = PN_TUP0();
+  PN_SIZE i, j;
+  if (!PN_IS_STR(name)) return PN_NIL;
+  for (i = 0; PN_IS_TUPLE(items) && i < PN_TUPLE_LEN(items); i++) {
+    PN it = PN_TUPLE_AT(items, i);
+    if (PN_IS_TUPLE(it) && ((struct PNObject *)potion_fwd(it))->uniq < 0xFFFFFFF0u)
+      for (j = 0; j < PN_TUPLE_LEN(it); j++) l = PN_PUSH(l, PN_TUPLE_AT(it, j));
+    else l = PN_PUSH(l, it);
+  }
+  return potion_send(l, potion_str(P, PN_STR_PTR(name)));
+}
 /* ---- metaoperators: FN is the base operator as a closure of two arguments (the translator's p6_metaop_fn) ---- */
 static PN p6_mop2(Potion *P, PN fn, PN a, PN b) { return p6_invoke(P, fn, P->lobby, PN_PUSH(PN_TUP(a), b)); }
 static int p6_mop_islist(PN v) { return PN_IS_TUPLE(v) && ((struct PNObject *)potion_fwd(v))->uniq < 0xFFFFFFF0u; }
@@ -3284,6 +3298,7 @@ void Potion_Init_libp6(Potion *P) {
   potion_method(P->lobby, "p6_named", p6_named, "mode=o,a=o,b=o,c=o");
   potion_method(P->lobby, "p6_slurpy", p6_slurpy, "kind=o,slots=o");
   potion_method(P->lobby, "p6_putpos", p6_putpos, "obj=o,idx=o,val=o");
+  potion_method(P->lobby, "p6_listfn", p6_listfn, "name=o,items=o");
   potion_method(P->lobby, "p6_metaop", p6_metaop, "kind=o,op=o,fn=o,a=o,b=o");
   potion_method(P->lobby, "p6_reduce_fn", p6_reduce_fn, "fn=o,list=o,tri=o");
   potion_method(P->lobby, "p6_isa", p6_isa, "v=o,type=o");

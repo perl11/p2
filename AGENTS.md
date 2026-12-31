@@ -149,8 +149,8 @@ to this metric — it undercounts remaining semantic bugs. Prefer `prove`
   `p6_slurpy` in lib/p6/libp6.c; test/p6/slurpy.p6): `*@a` (flattens), `**@a`, `+@a` and the capture `|c` (the sigilless list `c`)
   are the parameter's own optional slot plus hidden ones `$__sv1..` (12 parameters in all, what a call site is padded to with
   the missing-argument sentinel), the prologue collects the given ones. Open: more than 12 arguments are dropped, slurpies of
-  multi candidates, `c.hash` / named arguments of a capture, a parenthesized list as the only argument is spread
-  (`f((1,2,3))` passes 3 arguments, so `sub f(@a)` binds 1), `is rw` slurpies.
+  multi candidates, `c.hash` / named arguments of a capture, `is rw` slurpies. A parenthesized list is one argument
+  (`f((1, 2, 3))`, `paren_args` tests `PVIP_PAREN_LIST`); `sum sort elems unique flat squish` have function forms (`p6_listfn`).
   GOTCHA: in a program with optional parameters (`P->p5args`) the x86 JIT pads every call site with `PN_P5NOARG`, a number:
   a native reached by a *method send* gets it for an omitted argument (function calls are padded with undef by `p6_pad`).
   `X.skip: "foo"` printed 710 million lines that way; natives with a numeric optional argument must test for it, or get a
