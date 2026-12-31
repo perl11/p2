@@ -1966,17 +1966,19 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
     if (catchn) stmts = p6_catch_wrap(P, stmts, catchn);
     return SRC(BLOCK, stmts);
   }
-  case PVIP_NODE_LIST: {
-    PN items = PN_TUP0();
-    int i;
-    for (i = 0; i < NC; i++) PN_PUSH(items, CHILD(i));
-    return LIST(items);
-  }
+  case PVIP_NODE_LIST:
   case PVIP_NODE_ARRAY: {
-    PN elems = PN_TUP0();
-    int i;
-    for (i = 0; i < NC; i++) PN_PUSH(elems, CHILD(i));
-    return LIST(elems);
+    PN items = PN_TUP0();
+    int i, slips = 0;
+    for (i = 0; i < NC; i++) {
+      PVIPNode *c = node->children.nodes[i];
+      if (NC > 1 && c->type == PVIP_NODE_UNARY_FLATTEN_OBJECT && c->children.size == 1) { /* (1, |@a, 9): spliced at run time */
+        items = PN_PUSH(items, CALL(PN_STRN("p6_slip", 7), LIST(PN_TUP(pvip_to_pn(P, c->children.nodes[0])))));
+        slips++;
+      } else items = PN_PUSH(items, CHILD(i));
+    }
+    if (slips) return CALL(PN_STRN("p6_sliplist", 11), LIST(PN_TUP(EXPR(LIST(items)))));
+    return LIST(items);
   }
   case PVIP_NODE_HASH: {
     /* {a => 1, b => 2}: a table made at run time from the pairs */

@@ -1021,6 +1021,30 @@ PN p6_flatten(Potion *P, PN cl, PN self, PN a) {
   /* prefix |: flatten object into arg list */
   return a;
 }
+/* (1, |@a, 9): a slip inside a list literal. p6_slip marks a copy of the list (the array itself stays a plain
+ * list) with the uniq P6_SLIPUNIQ, p6_sliplist splices the marked items into the list. A marker, not a position
+ * mask: a list literal drops its nil items, positions would shift. */
+#define P6_SLIPUNIQ 0xFFFFFFF5u
+PN p6_slip(Potion *P, PN cl, PN self, PN a) {
+  PN t = PN_TUP0();
+  PN_SIZE i;
+  if (!PN_IS_TUPLE(a)) return a;
+  for (i = 0; i < PN_TUPLE_LEN(a); i++) t = PN_PUSH(t, PN_TUPLE_AT(a, i));
+  ((struct PNObject *)potion_fwd(t))->uniq = P6_SLIPUNIQ;
+  return t;
+}
+PN p6_sliplist(Potion *P, PN cl, PN self, PN items) {
+  PN out = PN_TUP0();
+  PN_SIZE i, j;
+  if (!PN_IS_TUPLE(items)) return items;
+  for (i = 0; i < PN_TUPLE_LEN(items); i++) {
+    PN it = PN_TUPLE_AT(items, i);
+    if (PN_IS_TUPLE(it) && ((struct PNObject *)potion_fwd(it))->uniq == P6_SLIPUNIQ)
+      for (j = 0; j < PN_TUPLE_LEN(it); j++) out = PN_PUSH(out, PN_TUPLE_AT(it, j));
+    else out = PN_PUSH(out, it);
+  }
+  return out;
+}
 
 PN p6_chr(Potion *P, PN cl, PN self, PN a) {
   /* chr: codepoint to character string */
@@ -3128,6 +3152,8 @@ void Potion_Init_libp6(Potion *P) {
   P6_METHOD(p6_for_range, "a=o,b=o");
   P6_METHOD(p6_for_upto,  "a=o");
   P6_METHOD(p6_flatten,   "a=o");
+  P6_METHOD(p6_slip,      "a=o");
+  P6_METHOD(p6_sliplist,  "a=o");
   P6_METHOD(p6_elems,     "a=o");
   P6_METHOD(p6_chr,       "a=o");
 
