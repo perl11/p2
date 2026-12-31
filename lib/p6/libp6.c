@@ -533,9 +533,14 @@ PN p6_bool(Potion *P, PN cl, PN self, PN a) {
   if (p6_jkind(a)) return p6_jtruth(P, a) ? PN_TRUE : PN_FALSE;
   if (PN_IS_TUPLE(a)) return PN_TUPLE_LEN(a) ? PN_TRUE : PN_FALSE;
   if (PN_IS_TABLE(a)) return p6_table_bool(P, cl, a);
-  if (PN_IS_PTR(a) && PN_TYPE(a) == PN_TVTABLE) return PN_FALSE; /* a type object */
   a = p6_ev(P, a);
-  return PN_TEST(a) && a != PN_ZERO && !(PN_IS_STR(a) && PN_STR_LEN(a) == 0) ? PN_TRUE : PN_FALSE;
+  if (PN_IS_STR(a)) return PN_BOOL(PN_STR_LEN(a) > 0); /* "0" is true */
+  if (PN_IS_PTR(a) && PN_TYPE(a) >= PN_TUSER) {
+    PN m = potion_bind(P, a, PN_STR("Bool"));
+    if (PN_IS_CLOSURE(m) && m != potion_bind(P, P->lobby, PN_STR("Bool"))) /* the class's own */ return potion_send(a, PN_STR("Bool"));
+  }
+  if (PN_IS_PTR(a) && PN_TYPE(a) == PN_TVTABLE) return PN_FALSE; /* a type object */
+  return PN_TEST(a) && a != PN_ZERO ? PN_TRUE : PN_FALSE;
 }
 
 PN p6_so(Potion *P, PN cl, PN self, PN a) {
@@ -1133,9 +1138,8 @@ PN p6_flatten(Potion *P, PN cl, PN self, PN a) {
   return a;
 }
 /* (1, |@a, 9): a slip inside a list literal. p6_slip marks a copy of the list (the array itself stays a plain
- * list) with the uniq P6_SLIPUNIQ, p6_sliplist splices the marked items into the list. A marker, not a position
+ * list) with the uniq P6_SLIPUNIQ, potion_tuple_push_skipnil (core/table.c, OP_SETTUPLE) splices the marked items into the list. A marker, not a position
  * mask: a list literal drops its nil items, positions would shift. */
-#define P6_SLIPUNIQ 0xFFFFFFF5u
 PN p6_slip(Potion *P, PN cl, PN self, PN a) {
   PN t = PN_TUP0();
   PN_SIZE i;
@@ -1144,19 +1148,6 @@ PN p6_slip(Potion *P, PN cl, PN self, PN a) {
   ((struct PNObject *)potion_fwd(t))->uniq = P6_SLIPUNIQ;
   return t;
 }
-PN p6_sliplist(Potion *P, PN cl, PN self, PN items) {
-  PN out = PN_TUP0();
-  PN_SIZE i, j;
-  if (!PN_IS_TUPLE(items)) return items;
-  for (i = 0; i < PN_TUPLE_LEN(items); i++) {
-    PN it = PN_TUPLE_AT(items, i);
-    if (PN_IS_TUPLE(it) && ((struct PNObject *)potion_fwd(it))->uniq == P6_SLIPUNIQ)
-      for (j = 0; j < PN_TUPLE_LEN(it); j++) out = PN_PUSH(out, PN_TUPLE_AT(it, j));
-    else out = PN_PUSH(out, it);
-  }
-  return out;
-}
-
 PN p6_chr(Potion *P, PN cl, PN self, PN a) {
   /* chr: codepoint to character string */
   if (!PN_IS_NUM(a)) return potion_str(P, "");
@@ -1409,6 +1400,20 @@ static PN p6_unlink(Potion *P, PN cl, PN self, PN path) {
   return PN_BOOL(remove(PN_STR_PTR(path)) == 0);
 }
 static int p6_last_flag; /* `last` in a block called by map/grep */
+/* Empty: the slip of no items (also what `next` gives in a map block) */
+static PN p6_empty(Potion *P, PN cl, PN self, PN a) {
+  PN t = PN_TUP0();
+  ((struct PNObject *)potion_fwd(t))->uniq = P6_SLIPUNIQ;
+  return t;
+}
+static PN p6_slip_fn(Potion *P, PN cl, PN self, PN a, PN b, PN c, PN d, PN e, PN f) {
+  PN v[6] = { a, b, c, d, e, f }, t = PN_TUP0();
+  int i;
+  for (i = 0; i < 6; i++) if (v[i] != PN_NIL && v[i] != PN_P5NOARG) t = PN_PUSH(t, v[i]);
+  if (PN_TUPLE_LEN(t) == 1 && PN_IS_TUPLE(PN_TUPLE_AT(t, 0))) return p6_slip(P, cl, self, PN_TUPLE_AT(t, 0));
+  ((struct PNObject *)potion_fwd(t))->uniq = P6_SLIPUNIQ;
+  return t;
+}
 static PN p6_last(Potion *P, PN cl, PN self, PN a) { p6_last_flag = 1; return PN_NIL; }
 /* list methods taking a block: the block is called with each element (it is the topic $_ of a bare block) */
 static PN p6_isa(Potion *P, PN cl, PN self, PN v, PN type);
@@ -1432,7 +1437,7 @@ static PN p6_call1(Potion *P, PN mode, PN el) {
   if (PN_IS_STR(mode)) return p6_isa(P, PN_NIL, P->lobby, el, mode);
   return p6_smartmatch(P, PN_NIL, P->lobby, el, mode);
 }
-static PN p6_list_map(Potion *P, PN cl, PN self, PN block) {
+static PN p6_mapper(Potion *P, PN self, PN block, int flat) {
   PN out = PN_TUP0(), mode = p6_match_setup(P, block);
   /* a bare scalar list (grep(Int, 2)) is a one-element list, like Raku */
   if (!PN_IS_TUPLE(self)) self = PN_TUP(self);
@@ -1449,11 +1454,13 @@ static PN p6_list_map(Potion *P, PN cl, PN self, PN block) {
     } else
       r = p6_call1(P, mode, PN_TUPLE_AT(self, i));
     if (p6_last_flag) { p6_last_flag = 0; break; }
-    if (PN_IS_TUPLE(r)) { PN_SIZE j; for (j = 0; j < PN_TUPLE_LEN(r); j++) out = PN_PUSH(out, PN_TUPLE_AT(r, j)); }
+    if (PN_IS_TUPLE(r) && (flat || ((struct PNObject *)potion_fwd(r))->uniq == P6_SLIPUNIQ)) { PN_SIZE j; for (j = 0; j < PN_TUPLE_LEN(r); j++) out = PN_PUSH(out, PN_TUPLE_AT(r, j)); } /* a slip, or `next` */
     else out = PN_PUSH(out, r);
   }
   return out;
 }
+static PN p6_list_map(Potion *P, PN cl, PN self, PN block) { return p6_mapper(P, self, block, 0); }
+static PN p6_list_flatmap(Potion *P, PN cl, PN self, PN block) { return p6_mapper(P, self, block, 1); }
 /* the grep flags: :k the original indices, :kv index,value pairs flattened,
  * :p index => value pairs. The translator passes a small int for the function
  * form and the (key, true) pair the method-call path translates for the other. */
@@ -1476,7 +1483,7 @@ static PN p6_list_grep(Potion *P, PN cl, PN self, PN block, PN flag) {
   for (i = 0; i < PN_TUPLE_LEN(self); i++) {
     PN el = PN_TUPLE_AT(self, i), r = p6_call1(P, mode, el);
     if (p6_last_flag) { p6_last_flag = 0; break; }
-    if (PN_TEST(r) && r != PN_ZERO && r != PN_STR0) {
+    if (p6_bool(P, cl, self, r) == PN_TRUE) {
       if (fl == 1) out = PN_PUSH(out, PN_NUM((long)i));
       else if (fl == 2) out = PN_PUSH(out, PN_NUM((long)i)), out = PN_PUSH(out, el);
       else if (fl == 3) {
@@ -1510,7 +1517,7 @@ static PN p6_list_first(Potion *P, PN cl, PN self, PN block, PN f1, PN f2) {
   for (i = 0; i < n; i++) {
     long ix = end ? n - 1 - i : i;
     PN el = PN_TUPLE_AT(self, ix), r = p6_call1(P, mode, el);
-    if (PN_TEST(r) && r != PN_ZERO && r != PN_STR0) {
+    if (p6_bool(P, cl, self, r) == PN_TRUE) {
       if (fl == 1) return PN_NUM(ix);
       if (fl == 2 || fl == 3) return PN_PUSH(PN_TUP(PN_NUM(ix)), el); /* :kv and :p (a pair is a 2-tuple) */
       return el;
@@ -2372,6 +2379,10 @@ static PN p6_callv(Potion *P, PN cl, PN self, PN fn, PN args) {
   { PN m = potion_bind(P, fn, PN_call);
     return PN_IS_CLOSURE(m) ? p6_invoke(P, m, fn, args) : PN_NIL; }
 }
+/* the pointy block FN of `if EXPR -> $a, *@b {..}` with the elements of the value V */
+static PN p6_callspread(Potion *P, PN cl, PN self, PN fn, PN v) {
+  return p6_callv(P, cl, self, fn, PN_IS_TUPLE(v) && ((struct PNObject *)potion_fwd(v))->uniq != P6_PAIRUNIQ ? v : PN_PUSH(PN_TUP0(), v));
+}
 /* f(a, |@b, c): the items whose bit is set in MASK are spread into the arguments; FN is the code
  * value of a sub (a local), nil for a lobby function, which is then found by NAME */
 static PN p6_slipcall(Potion *P, PN cl, PN self, PN name, PN fn, PN items, PN mask) {
@@ -2810,7 +2821,6 @@ static PN p6_bool_m(Potion *P, PN cl, PN self) {
 }
 /* .so / .not: the truth of a value, an object by its Bool method */
 static PN p6_so_m(Potion *P, PN cl, PN self) {
-  if (PN_IS_PTR(self) && !PN_IS_TUPLE(self) && PN_IS_CLOSURE(potion_bind(P, self, PN_STR("Bool")))) return potion_send(self, PN_STR("Bool"));
   return p6_bool(P, cl, self, self);
 }
 static PN p6_not_m(Potion *P, PN cl, PN self) { return p6_so_m(P, cl, self) == PN_TRUE ? PN_FALSE : PN_TRUE; }
@@ -3049,9 +3059,9 @@ PN p6_junc_sand(Potion *P, PN cl, PN self, PN a, PN b) {
 }
 /* a junction in a condition: its truth; any other value as it is */
 PN p6_jb(Potion *P, PN cl, PN self, PN a) {
-  if (p6_is_enum(P, a)) return p6_bool(P, cl, self, a); /* if Sun {..}: its value is 0 */
-  if (PN_IS_PTR(a) && PN_TYPE(a) == PN_TVTABLE) return PN_FALSE;
-  return p6_jkind(a) ? (p6_jtruth(P, a) ? PN_TRUE : PN_FALSE) : a;
+  if (a == PN_TRUE || a == PN_FALSE || a == PN_NIL) return a;
+  if (PN_IS_INT(a)) return PN_BOOL(a != PN_ZERO);
+  return p6_bool(P, cl, self, a);
 }
 /* A OP B with a junction on either side: the op runs on every eigenstate (the left one outermost), the result is a
  * junction of the same kind. F is the closure of the operator over two parameters; p6_jt2c collapses the result
@@ -3556,7 +3566,6 @@ void Potion_Init_libp6(Potion *P) {
   P6_METHOD(p6_for_upto,  "a=o");
   P6_METHOD(p6_flatten,   "a=o");
   P6_METHOD(p6_slip,      "a=o");
-  P6_METHOD(p6_sliplist,  "a=o");
   P6_METHOD(p6_elems,     "a=o");
   P6_METHOD(p6_chr,       "a=o");
 
@@ -3657,6 +3666,9 @@ void Potion_Init_libp6(Potion *P) {
       potion_method(vts[i], "Int", p6_conv_int, 0);
     } }
   potion_method(PN_VTABLE(PN_TTUPLE), "map", p6_list_map, "block=o");
+  potion_method(PN_VTABLE(PN_TTUPLE), "flatmap", p6_list_flatmap, "block=o");
+  potion_method(P->lobby, "p6_empty", p6_empty, "a=o");
+  potion_method(P->lobby, "slip", p6_slip_fn, "a=o|b=o,c=o,d=o,e=o,f=o");
   potion_method(PN_VTABLE(PN_TTUPLE), "grep", p6_list_grep, "block=o|flag=o");
   potion_method(PN_VTABLE(PN_TTUPLE), "first", p6_list_first, "|block=o,f1=o,f2=o");
   potion_method(P->lobby, "map", p6_map_fn, "block=o,list=o");
@@ -3678,6 +3690,7 @@ void Potion_Init_libp6(Potion *P) {
   potion_method(PN_VTABLE(PN_TVTABLE), "say", p6_type_say, 0);
   potion_method(PN_VTABLE(PN_TVTABLE), "gist", p6_type_gist, 0);
   potion_method(P->lobby, "p6_nomulti", p6_nomulti, "name=o,args=o,fn=o,obj=o,cls=o");
+  potion_method(P->lobby, "p6_callspread", p6_callspread, "fn=o,v=o");
   potion_method(P->lobby, "p6_isdef", p6_isdef, "a=o");
   potion_method(P->lobby, "p6_gistof", p6_gistof, "a=o,arr=o");
   potion_method(P->lobby, "isa", p6_m_isa, "type=o");

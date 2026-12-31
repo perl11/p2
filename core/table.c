@@ -332,6 +332,12 @@ PN potion_tuple_push_skipnil(Potion *P, PN tuple, PN value) {
 #ifdef P2
   if ((PN)value == PN_NIL
       && PN_SYNTAX(P) == MODE_P6) return tuple;
+  /* a slip (lib/p6/libp6.c p6_slip) gives its items */
+  if (PN_IS_TUPLE(value) && PN_SYNTAX(P) == MODE_P6 && ((struct PNObject *)potion_fwd(value))->uniq == P6_SLIPUNIQ) {
+    PN_SIZE i;
+    for (i = 0; i < PN_TUPLE_LEN(value); i++) tuple = potion_tuple_push(P, tuple, PN_TUPLE_AT(value, i));
+    return tuple;
+  }
 #endif
   return potion_tuple_push(P, tuple, value);
 }

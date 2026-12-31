@@ -942,6 +942,7 @@ static inline void *potion_gc_realloc(Potion *P, PNType vt, struct PNObject * vo
 }
 
 ///\memberof PNData
+#define P6_SLIPUNIQ 0xFFFFFFF5u ///< the uniq of a raku Slip tuple: its items are spliced into the list it is put into
 /// default constructor for PNData user-objects, as PN_TUSER type
 /// \see also PNWeakRef to store external pointers only
 static inline struct PNData *potion_data_alloc(Potion *P, int siz) {

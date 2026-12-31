@@ -111,7 +111,7 @@ static PN p5_listretk(Potion *P, PN cl, PN self, PN head, PN last, PN rep) {
   return c;
 }
 static void p5_unmark(PN v) { /* a uniq below the marks */
-  if (p5_is_listret(v)) ((struct PNObject *)potion_fwd(v))->uniq = (PNUniq)potion_rand_int() & 0x7FFFFFFF; /* below the marks */
+  if (p5_is_listret(v) || ((struct PNObject *)potion_fwd(v))->uniq == P6_SLIPUNIQ) ((struct PNObject *)potion_fwd(v))->uniq = (PNUniq)potion_rand_int() & 0x7FFFFFFF; /* below the marks */
 }
 static PN p5_args(Potion *P, PN cl, PN self, PN a0, PN a1, PN a2, PN a3, PN a4,
                   PN a5, PN a6, PN a7, PN a8, PN a9, PN a10, PN a11) {
@@ -864,7 +864,7 @@ static PN p5_firstel(Potion *P, PN cl, PN self, PN v) { return PN_IS_TUPLE(v) &&
 /* @a = f(): the value of a sub call as a list (a scalar result is a one element list) */
 static PN p5_aslist(Potion *P, PN cl, PN self, PN v) {
   if (!PN_IS_TUPLE(v)) return PN_TUP(v);
-  if (p5_is_listret(v)) { p5_unmark(v); return v; } /* @a = f(): the list is @a's now */
+  if (p5_is_listret(v) || ((struct PNObject *)potion_fwd(v))->uniq == P6_SLIPUNIQ) { p5_unmark(v); return v; } /* @a = f(): the list is @a's now */
   return p5_flatlist(P, v);
 }
 /* (() = LIST): the number of elements in the list (perl idiom for counting) */

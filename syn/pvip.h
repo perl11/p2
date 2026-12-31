@@ -166,6 +166,7 @@ typedef enum {
     PVIP_NODE_SPECIAL_VARIABLE_REGEXP_MATCH, /* $/ - regex match */
     PVIP_NODE_SPECIAL_VARIABLE_EXCEPTIONS, /* $! - exceptions */
     PVIP_NODE_ENUM,
+    PVIP_NODE_LABEL, /* NAME: LOOP */
     PVIP_NODE_SUBSET, /* name, base type or NOP, where value or NOP, EXPORT or NOP */
     PVIP_NODE_NUM_CMP, /* <=> */
     PVIP_NODE_UNARY_FLATTEN_OBJECT, /* unary | */

@@ -42,8 +42,10 @@ S03-smartmatch/any-method.t
 S03-smartmatch/scalar-hash.t
 S04-exception-handlers/top-level.t
 S04-statement-modifiers/until.t
+S04-statement-modifiers/values_in_bool_context.t
 S04-statement-modifiers/while.t
 S04-statements/map-and-sort-in-for.t
+S04-statements/next.t
 S04-statements/no-implicit-block.t
 S04-statements/until.t
 S05-metasyntax/null.t
@@ -72,8 +74,10 @@ S29-context/exit-in-if.t
 S32-array/bool.t
 S32-io/other.t
 S32-list/categorize.t
+S32-list/map_function_return_values.t
 S32-num/abs.t
 S32-str/append.t
+S32-str/bool.t
 S32-str/sprintf-b.t
 S32-str/sprintf-c.t
 S32-str/sprintf-e.t
@@ -82,6 +86,7 @@ S32-str/sprintf-o.t
 S32-str/sprintf-s.t
 S32-str/sprintf-u.t
 S32-str/sprintf-x.t
+S32-trig/e.t
 S32-trig/pi.t
 S32-trig/simple.t
 integration/advent2009-day03.t

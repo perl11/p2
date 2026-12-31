@@ -122,6 +122,14 @@ to this metric — it undercounts remaining semantic bugs. Prefer `prove`
   S32-str/sprintf.t (`enum Str (..)`, `.FatRat`, `Pair.new`), `%g` with `-` and `0` (rakudo pads oddly).
   A bare `*` value is the string "*" (`p6_whatever`, `p6_is_whatever`: `.pick(*)`, `@a[*]`); `.roll(*)`
   gives as many elements as the list has (no lazy lists).
+- **p6 loop control, truth and slips** (test/p6/{loop-control,truth,slips,do-values}.p6): `p6_lp` in `syn/pvip_to_pn.c` is the stack of loops, givens and
+  routine borders around the statement being translated; a `next`/`last`/`redo` that crosses a given or an inner loop names its loop (marker
+  `__label_L<id>`), the `next` that ends a `when` (flag `PVIP_IS_WHEN`) leaves the innermost given. `next` in a `map` block gives an empty slip.
+  `if E -> $x`, `with`/`without`/`orwith`, `while E -> $x` are rewritten in the grammar (`p6_condblock`: the value goes to a hidden variable).
+  Truth: every condition that is not a Bool already (`p6_isbool`) goes through `p6_jb` (empty list/hash and type objects are false, "0" is true),
+  `||`/`&&` keep the operand (`p6_logical`). A Slip is a tuple with the uniq `P6_SLIPUNIQ`; `potion_tuple_push_skipnil` splices it, `p5aslist`
+  unmarks it. `do for` / `(for ..)` is `.map`. Open: a `Bool` method on a type object (`class M { method Bool {True} }; so M`), labels on
+  a `do for`, `return` inside `do` belongs to the closure, `say [1]` in a list prints `(1)`.
 - **p6 modules: unparseable chunks are left out.** A `.rakumod`/`.pm6` file that does not parse as a whole is retried chunk by
   chunk (blank line separated, brace balanced, pod aware; each chunk alone, `p6_load_module`): the chunks that parse are
   kept and the rest reported on stderr. That is how `Test::Util` (roast6/packages/Test-Helpers, `use lib` takes a
