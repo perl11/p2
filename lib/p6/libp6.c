@@ -616,6 +616,7 @@ static int p6_sm_true(PN r);
 
 PN p6_smartmatch(Potion *P, PN cl, PN self, PN a, PN b) {
   /* ~~ smartmatch: table-driven; basic fallback is eqv */
+  if (p6_is_whatever(b)) return PN_TRUE; /* $x ~~ *, when * {..}: Whatever accepts everything */
   { int ja = p6_jkind(a), jb = p6_jkind(b);
     if (ja || jb) { /* a junction on either side threads, the result collapses to a Bool */
       int k = ja ? ja : jb;
@@ -1975,6 +1976,12 @@ PN p6_tohash(Potion *P, PN cl, PN self, PN list) {
 }
 
 /* %h<k> = v: a table puts, a list of pairs replaces or appends the pair */
+/* @a[i] = v as an expression (@a[i]++, @a[i] += 1): the value stored */
+PN p6_putpos(Potion *P, PN cl, PN self, PN obj, PN idx, PN val) {
+  if (PN_IS_TUPLE(idx) && PN_TUPLE_LEN(idx) == 1) idx = PN_TUPLE_AT(idx, 0);
+  if (PN_IS_PTR(obj)) potion_send(obj, PN_STR("put"), idx, val);
+  return val;
+}
 PN p6_putkey(Potion *P, PN cl, PN self, PN obj, PN key, PN val) {
   if (PN_IS_TUPLE(key) && PN_TUPLE_LEN(key) == 1) key = PN_TUPLE_AT(key, 0);
   if (PN_IS_TABLE(obj)) { potion_table_put(P, PN_NIL, obj, key, val); return val; }
@@ -3278,6 +3285,7 @@ void Potion_Init_libp6(Potion *P) {
   potion_method(P->lobby, "p6_safecall", p6_safecall, "obj=o,name=o,args=o");
   potion_method(P->lobby, "p6_named", p6_named, "mode=o,a=o,b=o,c=o");
   potion_method(P->lobby, "p6_slurpy", p6_slurpy, "kind=o,slots=o");
+  potion_method(P->lobby, "p6_putpos", p6_putpos, "obj=o,idx=o,val=o");
   potion_method(P->lobby, "p6_metaop", p6_metaop, "kind=o,op=o,fn=o,a=o,b=o");
   potion_method(P->lobby, "p6_reduce_fn", p6_reduce_fn, "fn=o,list=o,tri=o");
   potion_method(P->lobby, "p6_isa", p6_isa, "v=o,type=o");

@@ -133,10 +133,15 @@ static PN p6_catch_wrap(Potion *P, PN stmts, PVIPNode *node) { /* node: the CATC
 /* emit a p6 runtime call: p6_name(children...) */
 /* the grammars translated so far: (name, rules, name, rules ..) for `grammar B is A` */
 static PN p6_grammars;
+/* an argument of a call: a bare assignment there is a named argument for the compiler (the value is lost: `(my $x = 3) eqv 3`
+ * called p6_eqv with one argument), so it is wrapped in an expression */
+static PN p6_arg(Potion *P, PVIPNode *node, PN a) {
+  return PN_IS_PTR(a) && PN_VTYPE(a) == PN_TSOURCE && PN_PART(a) == AST_ASSIGN ? EXPR(a) : a;
+}
 static PN p6_call(Potion *P, PVIPNode *node, const char *name) {
   PN args = PN_TUP0();
   int i;
-  for (i = 0; i < NC; i++) PN_PUSH(args, CHILD(i));
+  for (i = 0; i < NC; i++) PN_PUSH(args, p6_arg(P, node, CHILD(i)));
   return CALL(PN_STRN((char*)name, strlen(name)), LIST(args));
 }
 /* &[op] / &infix:<op> of a builtin op: -> $a, $b { [op] $a, $b } (p6_reduce folds two values with the op) */
@@ -423,6 +428,17 @@ static PN p6_cond(Potion *P, PVIPNode *node) {
   return p6_jwrap(P, node, pvip_to_pn(P, node));
 }
 #define COND(i) p6_cond(P, node->children.nodes[i])
+/* LHS op= RHS, LHS++: the store of the new value. An element (%h<k>, @a[i]) is put into its container; the value of
+ * the store is the value stored */
+static PN p6_store(Potion *P, PVIPNode *node, PVIPNode *lhs, PN rhs) {
+  if ((lhs->type == PVIP_NODE_ATKEY || lhs->type == PVIP_NODE_ATPOS) && lhs->children.size == 2) {
+    PN args = PN_TUP(pvip_to_pn(P, lhs->children.nodes[0]));
+    args = PN_PUSH(args, pvip_to_pn(P, lhs->children.nodes[1]));
+    args = PN_PUSH(args, rhs);
+    return lhs->type == PVIP_NODE_ATKEY ? CALL(PN_STRN("p6_putkey", 9), LIST(args)) : CALL(PN_STRN("p6_putpos", 9), LIST(args));
+  }
+  return SRC2(ASSIGN, pvip_to_pn(P, lhs), rhs);
+}
 static PN p6_snippet(Potion *P, const char *src, size_t n);
 /* the base operator OP of a metaoperator as a closure of two arguments: the p6 text `-> $__ia, $__ib { $__ia OP $__ib }`,
  * so every infix the grammar knows works as it does on its own */
@@ -2088,17 +2104,18 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
   case PVIP_NODE_UNARY_BITWISE_NEGATION:return SRC(WAVY, CHILD(0));
 
   /* --- inplace ops (expand to assign + op) --- */
-  case PVIP_NODE_INPLACE_ADD:    return SRC2(ASSIGN,CHILD(0),SRC2(PLUS, CHILD(0),CHILD(1)));
-  case PVIP_NODE_INPLACE_SUB:    return SRC2(ASSIGN,CHILD(0),SRC2(MINUS,CHILD(0),CHILD(1)));
-  case PVIP_NODE_INPLACE_MUL:    return SRC2(ASSIGN,CHILD(0),SRC2(TIMES,CHILD(0),CHILD(1)));
-  case PVIP_NODE_INPLACE_DIV:    return SRC2(ASSIGN,CHILD(0),SRC2(DIV,  CHILD(0),CHILD(1)));
-  case PVIP_NODE_INPLACE_POW:    return SRC2(ASSIGN,CHILD(0),SRC2(POW,  CHILD(0),CHILD(1)));
-  case PVIP_NODE_INPLACE_MOD:    return SRC2(ASSIGN,CHILD(0),SRC2(REM,  CHILD(0),CHILD(1)));
-  case PVIP_NODE_INPLACE_BIN_OR: return SRC2(ASSIGN,CHILD(0),SRC2(PIPE, CHILD(0),CHILD(1)));
-  case PVIP_NODE_INPLACE_BIN_AND:return SRC2(ASSIGN,CHILD(0),SRC2(AMP,  CHILD(0),CHILD(1)));
-  case PVIP_NODE_INPLACE_BIN_XOR:return SRC2(ASSIGN,CHILD(0),SRC2(CARET,CHILD(0),CHILD(1)));
-  case PVIP_NODE_INPLACE_BLSHIFT:return SRC2(ASSIGN,CHILD(0),SRC2(BITL, CHILD(0),CHILD(1)));
-  case PVIP_NODE_INPLACE_BRSHIFT:return SRC2(ASSIGN,CHILD(0),SRC2(BITR, CHILD(0),CHILD(1)));
+  case PVIP_NODE_INPLACE_EXPR:   return p6_store(P, node, node->children.nodes[0], CHILD(1));
+  case PVIP_NODE_INPLACE_ADD:    return p6_store(P, node, node->children.nodes[0],SRC2(PLUS, CHILD(0),CHILD(1)));
+  case PVIP_NODE_INPLACE_SUB:    return p6_store(P, node, node->children.nodes[0],SRC2(MINUS,CHILD(0),CHILD(1)));
+  case PVIP_NODE_INPLACE_MUL:    return p6_store(P, node, node->children.nodes[0],SRC2(TIMES,CHILD(0),CHILD(1)));
+  case PVIP_NODE_INPLACE_DIV:    return p6_store(P, node, node->children.nodes[0],SRC2(DIV,  CHILD(0),CHILD(1)));
+  case PVIP_NODE_INPLACE_POW:    return p6_store(P, node, node->children.nodes[0],SRC2(POW,  CHILD(0),CHILD(1)));
+  case PVIP_NODE_INPLACE_MOD:    return p6_store(P, node, node->children.nodes[0],SRC2(REM,  CHILD(0),CHILD(1)));
+  case PVIP_NODE_INPLACE_BIN_OR: return p6_store(P, node, node->children.nodes[0],SRC2(PIPE, CHILD(0),CHILD(1)));
+  case PVIP_NODE_INPLACE_BIN_AND:return p6_store(P, node, node->children.nodes[0],SRC2(AMP,  CHILD(0),CHILD(1)));
+  case PVIP_NODE_INPLACE_BIN_XOR:return p6_store(P, node, node->children.nodes[0],SRC2(CARET,CHILD(0),CHILD(1)));
+  case PVIP_NODE_INPLACE_BLSHIFT:return p6_store(P, node, node->children.nodes[0],SRC2(BITL, CHILD(0),CHILD(1)));
+  case PVIP_NODE_INPLACE_BRSHIFT:return p6_store(P, node, node->children.nodes[0],SRC2(BITR, CHILD(0),CHILD(1)));
 
   /* --- variables --- */
   case PVIP_NODE_IDENT:
@@ -2209,13 +2226,13 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
   /* --- inc/dec --- */
   /* AST_INC only knows plain locals: $x++ is $x = $x + 1, the value of a postfix form is the old one */
   case PVIP_NODE_PREINC:
-    return SRC2(ASSIGN, CHILD(0), SRC2(PLUS, CHILD(0), SRC(VALUE, PN_NUM(1))));
+    return p6_store(P, node, node->children.nodes[0], SRC2(PLUS, CHILD(0), SRC(VALUE, PN_NUM(1))));
   case PVIP_NODE_POSTINC:
-    return SRC2(MINUS, SRC2(ASSIGN, CHILD(0), SRC2(PLUS, CHILD(0), SRC(VALUE, PN_NUM(1)))), SRC(VALUE, PN_NUM(1)));
+    return SRC2(MINUS, p6_store(P, node, node->children.nodes[0], SRC2(PLUS, CHILD(0), SRC(VALUE, PN_NUM(1)))), SRC(VALUE, PN_NUM(1)));
   case PVIP_NODE_PREDEC:
-    return SRC2(ASSIGN, CHILD(0), SRC2(MINUS, CHILD(0), SRC(VALUE, PN_NUM(1))));
+    return p6_store(P, node, node->children.nodes[0], SRC2(MINUS, CHILD(0), SRC(VALUE, PN_NUM(1))));
   case PVIP_NODE_POSTDEC:
-    return SRC2(PLUS, SRC2(ASSIGN, CHILD(0), SRC2(MINUS, CHILD(0), SRC(VALUE, PN_NUM(1)))), SRC(VALUE, PN_NUM(1)));
+    return SRC2(PLUS, p6_store(P, node, node->children.nodes[0], SRC2(MINUS, CHILD(0), SRC(VALUE, PN_NUM(1)))), SRC(VALUE, PN_NUM(1)));
 
   /* --- functions / closures --- */
   case PVIP_NODE_PARAMS: {
@@ -2253,7 +2270,7 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
   case PVIP_NODE_ARGS: {
     PN args = PN_TUP0();
     int i;
-    for (i = 0; i < NC; i++) PN_PUSH(args, CHILD(i));
+    for (i = 0; i < NC; i++) PN_PUSH(args, p6_arg(P, node, CHILD(i)));
     return LIST(args);
   }
   case PVIP_NODE_MACRO: {
@@ -3251,9 +3268,9 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
 
   case PVIP_NODE_STRING_CONCAT:    return p6_call(P, node, "p6_concat");
   case PVIP_NODE_STRINGIFY:        return p6_call(P, node, "p6_stringify");
-  case PVIP_NODE_INPLACE_CONCAT_S: return SRC2(ASSIGN, CHILD(0), p6_call(P, node, "p6_concat"));
+  case PVIP_NODE_INPLACE_CONCAT_S: return p6_store(P, node, node->children.nodes[0], p6_call(P, node, "p6_concat"));
   case PVIP_NODE_REPEAT_S:         return p6_call(P, node, "p6_repeat");
-  case PVIP_NODE_INPLACE_REPEAT_S: return SRC2(ASSIGN, CHILD(0), p6_call(P, node, "p6_repeat"));
+  case PVIP_NODE_INPLACE_REPEAT_S: return p6_store(P, node, node->children.nodes[0], p6_call(P, node, "p6_repeat"));
 
   case PVIP_NODE_STREQ: return p6_call(P, node, "p6_streq");
   case PVIP_NODE_STRNE: return p6_call(P, node, "p6_strne");
@@ -3320,8 +3337,8 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
       PN l, r;
       if (op->type == PVIP_NODE_SMART_MATCH && op->children.size == 1 && op->children.nodes[0]->type == PVIP_NODE_SUBST) /* $x ~~ s/a/b/ */
         return p6_subst(P, op->children.nodes[0], node->children.nodes[0]);
-      l = pvip_to_pn(P, node->children.nodes[0]);
-      r = pvip_to_pn(P, op->children.nodes[0]);
+      l = p6_arg(P, node, pvip_to_pn(P, node->children.nodes[0]));
+      r = p6_arg(P, node, pvip_to_pn(P, op->children.nodes[0]));
       switch (op->type) {
         case PVIP_NODE_EQ:  return p6_numeq(P, node, l, r);
         case PVIP_NODE_NE:  return SRC(NOT, p6_numeq(P, node, l, r));
