@@ -1769,7 +1769,9 @@ static PN p6_class_new(Potion *P, PN cl, PN self, PN a0, PN a1, PN a2, PN a3, PN
   { /* $class.new(x => 4), ::('C').new(..): a class the translator could not name. All arguments are Pairs: each goes
      * to the constructor parameter of its name, the others get their defaults */
     int pairs = n > 0, j;
-    PN sig = PN_CLOSURE(ctor)->sig;
+    /* the signature of a closure run by the bytecode VM is its proto's (the closure has none there: the Pairs stayed
+     * positional on OpenBSD, NetBSD and Windows, which do not JIT) */
+    PN sig = potion_closure_is_vm(ctor) ? ((struct PNProto *)PN_CLOSURE(ctor)->data[0])->sig : PN_CLOSURE(ctor)->sig;
     for (i = 0; i < n; i++)
       if (!(PN_IS_TUPLE(in[i]) && PN_TUPLE_LEN(in[i]) == 2 && ((struct PNObject *)potion_fwd(in[i]))->uniq == P6_PAIRUNIQ
             && PN_IS_STR(PN_TUPLE_AT(in[i], 0)))) pairs = 0;
@@ -1783,7 +1785,9 @@ static PN p6_class_new(Potion *P, PN cl, PN self, PN a0, PN a1, PN a2, PN a3, PN
         }
         argv[j + 1] = v;
       }
-      return potion_call(P, ctor, arity + 1, argv);
+      { PN args = PN_TUP0(), obj = argv[0];
+        for (j = 0; j < arity; j++) args = PN_PUSH(args, argv[j + 1]);
+        return p6_invoke(P, ctor, obj, args); }
     }
   }
   if (n < arity && PN_IS_TUPLE(PN_CLOSURE(ctor)->sig)) {
