@@ -765,9 +765,14 @@ junctive_and_expr =
         )
     )* { $$ = a; }
 
-#  X  Concatenation     ~
+#  X  Concatenation     ~  (looser than x: "$" ~ 1 x 3 is "$111")
 concatenation_expr =
-    replication_expr
+    l:replication_expr (
+        - '~' ![~|&^=] - r:replication_expr {
+            $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_STRING_CONCAT, l, r);
+            l = $$;
+        }
+    )* { $$ = l; }
 
 #  L  Replication       x xx
 replication_expr =
@@ -805,10 +810,6 @@ additive_expr =
           }
         | - '-' !'-' - r2:multiplicative_expr {
             $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_SUB, l, r2);
-            l = $$;
-          }
-        | - '~'  !'~' - r2:multiplicative_expr {
-            $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_STRING_CONCAT, l, r2);
             l = $$;
           }
         | - '~|' ![<>=] - r1:multiplicative_expr {
