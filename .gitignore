@@ -11,6 +11,7 @@
 /core/*.opic2
 /front/*.[io]
 /front/*.o2
+/front/*.os
 /front/*.opic
 /front/*.opic2
 /syn/syntax*.c
@@ -29,6 +30,7 @@
 ._*
 .DS_Store
 /lib/*.[aoi]
+/lib/*.o2
 /lib/*.opic
 /lib/*.opic2
 /lib/*.so
@@ -37,6 +39,7 @@
 /lib/*.dylib
 /lib/*.bundle*
 /lib/*/*.[aoi]
+/lib/*/*.o2
 /lib/*/*.opic
 /lib/*/*.opic2
 /lib/*/*.so
