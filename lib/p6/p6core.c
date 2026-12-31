@@ -316,6 +316,12 @@ static PN p6c_head(Potion *P, PN cl, PN self, PN n) {
   for (i = 0; i < k && i < len; i++) out = PN_PUSH(out, PN_TUPLE_AT(self, i));
   return out;
 }
+/* @a.skip / @a.skip(n): the list without its first n (default 1) elements */
+static PN p6c_skip(Potion *P, PN cl, PN self, PN n) {
+  PN out = PN_TUP0(); long k = n == PN_NIL ? 1 : (long)p6c_dbl(n), len = (long)PN_TUPLE_LEN(self), i;
+  for (i = k < 0 ? 0 : k; i < len; i++) out = PN_PUSH(out, PN_TUPLE_AT(self, i));
+  return out;
+}
 static PN p6c_last(Potion *P, PN cl, PN self) { return PN_TUPLE_LEN(self) ? PN_TUPLE_AT(self, PN_TUPLE_LEN(self) - 1) : PN_NIL; }
 static PN p6c_rotate(Potion *P, PN cl, PN self, PN n) {
   PN out = PN_TUP0(); long len = (long)PN_TUPLE_LEN(self), k = n == PN_NIL ? 1 : (long)p6c_dbl(n), i;
@@ -688,6 +694,7 @@ static void p6c_init(Potion *P) {
     potion_method(tv, "join", p6c_join, "|sep=o");
     potion_method(tv, "tail", p6c_tail, "|n=o");
     potion_method(tv, "head", p6c_head, "|n=o");
+    potion_method(tv, "skip", p6c_skip, "|n=o");
     potion_method(tv, "last", p6c_last, 0);
     potion_method(tv, "rotate", p6c_rotate, "|n=o");
     potion_method(tv, "reduce", p6c_reduce, "block=o");

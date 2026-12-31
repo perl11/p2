@@ -22,3 +22,5 @@ say "no" if /x/;
 say "yes" if /b/;       #=> yes
 say $*DISTRO.name.chars > 0;  #=> True
 say shell("exit 3").exitcode;    #=> 3
+say (1,2,3,4).skip(2);  #=> (3 4)
+say (1,2,3).skip;       #=> (2 3)

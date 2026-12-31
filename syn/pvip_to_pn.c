@@ -294,8 +294,9 @@ static PN ivar_name(Potion *P, PVIPNode *v) {
 static PN p6_pad(Potion *P, const char *name, size_t len, PN args, int is_method) {
   static const struct { const char *n; int f, m; } tab[] = {
     {"ok",2,0},{"nok",2,0},{"pass",1,0},{"flunk",1,0},{"is",3,0},{"isnt",3,0},{"is-deeply",3,0},{"is_deeply",3,0},{"eqv",3,0},
-    {"like",3,0},{"unlike",3,0},{"cmp-ok",4,0},{"cmp_ok",4,0},{"is-approx",3,0},{"isa-ok",3,0},{"isa_ok",3,0},{"skip",2,0},
+    {"like",3,0},{"unlike",3,0},{"cmp-ok",4,0},{"cmp_ok",4,0},{"is-approx",3,0},{"isa-ok",3,0},{"isa_ok",3,0},{"skip",2,1},
     {"skip-rest",1,0},{"todo",2,0},{"lives-ok",2,0},{"dies-ok",2,0},{"lives_ok",2,0},{"EVAL",2,0},{"eval_dies_ok",2,0},{"eval_lives_ok",2,0},{"dies_ok",2,0},{"skip_rest",1,0},{"skip-rest",1,0},{"is_approx",3,0},{"done-testing",1,0},{"done_testing",1,0},
+    {"throws-like",6,0},{"fails-like",6,0},{"eval-lives-ok",2,0},{"eval-dies-ok",2,0},{"is-eqv",3,0},{"subtest",2,0},
     {"min",3,0},{"max",3,0},{"join",6,1},{"substr",3,2},{"index",3,2},{"tail",0,1},{"lines",2,1},{"head",0,1},{"rotate",0,1},{"sort",0,1},{0,0,0}
   };
   int i;

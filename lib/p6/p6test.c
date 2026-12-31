@@ -191,7 +191,9 @@ PN p6t_isa_ok(Potion *P, PN cl, PN self, PN obj, PN type, PN desc) {
   return ok ? PN_TRUE : PN_FALSE;
 }
 PN p6t_skip(Potion *P, PN cl, PN self, PN reason, PN n) {
-  int i, k = PN_IS_NUM(n) ? (int)PN_INT(n) : 1;
+  /* an omitted count is nil, or in a method send of a program with optional parameters the JIT's missing-argument
+   * sentinel PN_P5NOARG, which is a number: `X.skip: "foo"` printed 710 million skip lines */
+  int i, k = PN_IS_NUM(n) && n != PN_P5NOARG ? (int)PN_INT(n) : 1;
   const char *r = PN_IS_STR(reason) ? PN_STR_PTR(reason) : "";
   for (i = 0; i < k; i++) { p6t_count++; printf("ok %d # SKIP %s\n", p6t_count, r); }
   fflush(stdout);
@@ -205,7 +207,7 @@ PN p6t_skip_rest(Potion *P, PN cl, PN self, PN reason) {
 }
 PN p6t_todo(Potion *P, PN cl, PN self, PN reason, PN n) {
   snprintf(p6t_todo_reason, sizeof p6t_todo_reason, "%s", PN_IS_STR(reason) ? PN_STR_PTR(reason) : "");
-  p6t_ntodo = PN_IS_NUM(n) ? (int)PN_INT(n) : 1;
+  p6t_ntodo = PN_IS_NUM(n) && n != PN_P5NOARG ? (int)PN_INT(n) : 1;
   return PN_NIL;
 }
 PN p6t_diag(Potion *P, PN cl, PN self, PN msg) {
