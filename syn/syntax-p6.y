@@ -734,7 +734,8 @@ funcall =
     !slname !uprefix !reserved i:ident - a:paren_args {
         $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_FUNCALL, i, a);
     }
-    | !slname !uprefix !reserved i:ident ws+ !'{' a:bare_args {
+    # `Foo !! 3`: the else of ?? !!, no call of Foo
+    | !slname !uprefix !reserved i:ident ws+ !'{' !'!!' a:bare_args {
         $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_FUNCALL, i, a);
     }
 
@@ -746,7 +747,7 @@ named_unary_expr =
     | ('my' | 'our') ws+ r:role { $$ = r; }
     | {type=NULL; } 'my' ws+ type:ident? - a:junctive_or_expr { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_MY, MAYBE(type), a); }
     | 'our' ws+ a:junctive_or_expr { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_OUR, a); }
-    | !slname !uprefix !reserved i:ident ws+ a:bare_args { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_FUNCALL, i, a); }
+    | !slname !uprefix !reserved i:ident ws+ !'!!' a:bare_args { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_FUNCALL, i, a); }
     | junctive_or_expr
 
 junctive_or_expr =
@@ -1061,8 +1062,8 @@ term =
     | 'm:P5/./' { $$ = PVIP_node_new_children(&(G->data), PVIP_NODE_NOP); }
     | regexp_q
     | regexp
-    | 'True' ![-a-zA-Z0-9] { $$ = PVIP_node_new_children(&(G->data), PVIP_NODE_TRUE); }
-    | 'False' ![-a-zA-Z0-9] { $$ = PVIP_node_new_children(&(G->data), PVIP_NODE_FALSE); }
+    | ( 'Bool::' )? 'True' ![-a-zA-Z0-9] { $$ = PVIP_node_new_children(&(G->data), PVIP_NODE_TRUE); }
+    | ( 'Bool::' )? 'False' ![-a-zA-Z0-9] { $$ = PVIP_node_new_children(&(G->data), PVIP_NODE_FALSE); }
     | !reserved ident
     | < 'class' > { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_IDENT, yytext, yyleng); }
     | pair
