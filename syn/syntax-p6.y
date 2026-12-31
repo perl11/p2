@@ -327,6 +327,30 @@ static PVIPNode *p6_anon_param(PVIPParserContext *c, char sigil) {
     return PVIP_node_new_string(c, PVIP_NODE_VARIABLE, b, n);
 }
 
+/* a parameter V with the sub-signature SS (`$p ($a, :$b)`, `[$x, *@y]`) or `:key($k)`: the named parameter $key whose value is
+ * bound to $k. The 6th child of the PARAM: a PARAMS node or the variable */
+static PVIPNode *p6_param_ss(PVIPParserContext *c, PVIPNode *p, PVIPNode *ss) {
+    PVIPNode *v = p->children.nodes[1];
+    if (v->type == PVIP_NODE_PAIR && v->children.size == 2 && v->children.nodes[0]->type == PVIP_NODE_STRING && v->children.nodes[0]->pv
+        && v->children.nodes[1]->type == PVIP_NODE_VARIABLE && v->children.nodes[1]->pv) {
+        PVIPString *k = v->children.nodes[0]->pv, *n = v->children.nodes[1]->pv;
+        size_t o = 0;
+        while (o + 1 < n->len && strchr("$@%&", n->buf[o])) o++;
+        while (o + 1 < n->len && strchr(".!*?^", n->buf[o])) o++;
+        if (!(n->len - o == k->len && !memcmp(n->buf + o, k->buf, k->len))) {
+            PVIPNode *slot = PVIP_node_new_string(c, PVIP_NODE_VARIABLE, "$", 1);
+            PVIP_string_concat(slot->pv, k->buf, k->len);
+            if (!ss) ss = v->children.nodes[1];
+            v->children.nodes[1] = slot;
+        }
+    }
+    if (ss) {
+        if (p->children.size < 5) PVIP_node_push_child(p, PVIP_node_new_children(c, PVIP_NODE_NOP));
+        PVIP_node_push_child(p, ss);
+    }
+    return p;
+}
+
 /* sub NAME(params --> T) is traits { .. }: FUNC (name, params, export trait, block, return type, traits) */
 static PVIPNode *p6_func(PVIPParserContext *c, PVIPNode *i, PVIPNode *p, PVIPNode *rt, PVIPNode *tr, PVIPNode *b) {
     PVIPNode *f = PVIP_node_new_children4(c, PVIP_NODE_FUNC, i, p ? p : PVIP_node_new_children(c, PVIP_NODE_PARAMS),
@@ -715,7 +739,7 @@ loose_and_expr =
     )* { $$=f1; }
 
 list_prefix_expr =
-    '[' a:reduce_operator ']' - b:list_infix_expr { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_REDUCE, a, b); }
+    '[' a:reduce_operator ']' !'(' - b:list_infix_expr { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_REDUCE, a, b); }
     | l:list_infix_expr { $$=l; } (
         # infix:<=>, list assignment
         - '=' !'=' - r:list_prefix_expr {
@@ -1702,11 +1726,16 @@ param =
         if (is_ref) attr |= PVIP_FUNC_ATTR_IS_REF;
         $$ = CHILDREN4(PVIP_NODE_PARAM, i, p6_anon_param(&(G->data), '$'), NOP(), PVIP_node_new_int(&(G->data), PVIP_NODE_INT, attr));
     }
-    | { i=NULL; d=NULL; is_copy=NULL; is_rw=NULL; is_ref=NULL; wh=NULL; rq=NULL; op=NULL; }
+    | { i=NULL; d=NULL; is_copy=NULL; is_rw=NULL; is_ref=NULL; wh=NULL; rq=NULL; op=NULL; sg=NULL; }
     (
         ( i:ptype ( ':' [UDT] ![a-zA-Z0-9_] )? ws+ )? # type, with an optional smiley :U :D :T
-        v:param_term
-        ( - ':'? '(' { cs=NULL; crt=NULL; } - cs:params? - ( crt:rettype - )? ')' { i = p6_cb_type(&(G->data), cs, crt); } )?
+        ( ':' < [A-Za-z_] [-A-Za-z0-9_]* > '(' &( - [(\[] ) { v = CHILDREN2(PVIP_NODE_PAIR, PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, yytext, yyleng), p6_anon_param(&(G->data), '$')); }
+            - sg:subsig - ')'
+        | sg:subsig { v = p6_anon_param(&(G->data), '$'); }
+        | v:param_term ( - sg:subsig_a )? )
+        ( - ':'? '(' { cs=NULL; crt=NULL; } - cs:params? - ( crt:rettype - )? ')' {
+            if (v->type == PVIP_NODE_VARIABLE && v->pv && v->pv->buf[0] == '&') i = p6_cb_type(&(G->data), cs, crt);
+            else if (cs) sg = cs; } )?
         ( rq:param_required | op:param_optional )?
         (
             - (
@@ -1735,7 +1764,11 @@ param =
         if (op) attr |= PVIP_FUNC_ATTR_OPTIONAL;
         $$ = CHILDREN4(PVIP_NODE_PARAM, MAYBE(i), v, MAYBE(d), PVIP_node_new_int(&(G->data), PVIP_NODE_INT, attr));
         if (wh) PVIP_node_push_child($$, PVIP_node_new_children1(&(G->data), PVIP_NODE_WHERE, wh)); /* 5th child: where EXPR */
+        $$ = p6_param_ss(&(G->data), $$, sg);
     }
+
+subsig = '(' - p:params - ( rettype - )? ')' { $$ = p; } | subsig_a
+subsig_a = '[' - p:params - ']' { $$ = p; }
 
 param_required = '!' { $$ = PVIP_node_new_children(&(G->data), PVIP_NODE_NOP); }
 param_optional = '?' { $$ = PVIP_node_new_children(&(G->data), PVIP_NODE_NOP); } # $x? : optional, undef when missing
@@ -1745,12 +1778,13 @@ param_term =
     '**' v:array_var { $$ = CHILDREN2(PVIP_NODE_VARGS, v, PVIP_node_new_int(&(G->data), PVIP_NODE_INT, 2)); }
     | '+' v:array_var { $$ = CHILDREN2(PVIP_NODE_VARGS, v, PVIP_node_new_int(&(G->data), PVIP_NODE_INT, 3)); }
     | '*' v:array_var { $$ = CHILDREN1(PVIP_NODE_VARGS, v); }
+    | '*' < [@%] > &( - [,)\]] ) { $$ = CHILDREN1(PVIP_NODE_VARGS, p6_anon_param(&(G->data), yytext[0])); }
     | '*' v:hash_var { $$ = CHILDREN1(PVIP_NODE_VARGS, v); } # *%rest: the named arguments nobody else took
     | '\\' < varname > { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_VARIABLE, yytext, yyleng); } # sigilless: sub f(\x) { x + 1 }
     | '|' < [a-zA-Z_] [a-zA-Z0-9_]* > { /* |c: the sigilless capture `c`, the list of the arguments (kind 4) */
         $$ = CHILDREN2(PVIP_NODE_VARGS, PVIP_node_new_string(&(G->data), PVIP_NODE_VARIABLE, yytext, yyleng), PVIP_node_new_int(&(G->data), PVIP_NODE_INT, 4)); }
-    | '|' &(- [,)]) { $$ = CHILDREN2(PVIP_NODE_VARGS, PVIP_node_new_string(&(G->data), PVIP_NODE_VARIABLE, "@__capture", 10), PVIP_node_new_int(&(G->data), PVIP_NODE_INT, 2)); }
-    | < [$@%] > &( - ( [,)=] | '-->' | 'where' ws ) | - [{] ) { $$ = p6_anon_param(&(G->data), yytext[0]); } # sub f($, @): no name
+    | '|' &(- [,)\]]) { $$ = CHILDREN2(PVIP_NODE_VARGS, PVIP_node_new_string(&(G->data), PVIP_NODE_VARIABLE, "@__capture", 10), PVIP_node_new_int(&(G->data), PVIP_NODE_INT, 2)); }
+    | < [$@%] > &( - ( [,)=\]] | '-->' | 'where' ws ) | - [{] | ' '+ [(\[] ) { $$ = p6_anon_param(&(G->data), yytext[0]); } # sub f($, @): no name
     | term
 is_copy = 'copy' ![-a-zA-Z0-9_] { $$ = PVIP_node_new_children(&(G->data), PVIP_NODE_IS_COPY); }
 is_rw = 'rw' ![-a-zA-Z0-9_] { $$ = PVIP_node_new_children(&(G->data), PVIP_NODE_IS_RW); }
@@ -1782,7 +1816,8 @@ block =
 
 # XXX optimizable
 array =
-    '[' a:reduce_operator ']' - b:list_infix_expr { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_REDUCE, a, b); } # say [+] 1,2,3
+    '[' a:reduce_operator ']' '(' - b:expr - ')' { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_REDUCE, a, b); } # [+](1, 2), 3: a call
+    | '[' a:reduce_operator ']' - b:list_infix_expr { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_REDUCE, a, b); } # say [+] 1,2,3
     | '[' - e:expr - ']' {
         if (PVIP_node_category(e->type) == PVIP_CATEGORY_CHILDREN && e->type == PVIP_NODE_LIST) {
             PVIP_node_change_type(e, PVIP_NODE_ARRAY);

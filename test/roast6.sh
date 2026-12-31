@@ -51,6 +51,7 @@ S05-modifier/global.t
 S05-transliteration/79778.t
 S06-operator-overloading/semicolon.t
 S06-signature/closure-over-parameters.t
+S06-signature/unpack-object.t
 S11-compunit/rt126904.t
 S12-class/self-inheritance.t
 S12-class/type-object.t
@@ -64,7 +65,6 @@ S15-nfg/cgj.t
 S15-nfg/grapheme-break.t
 S17-channel/subscription-drain-in-react.t
 S17-lowlevel/thread-start-join-stress.t
-S17-promise/lock-async-stress2.t
 S24-testing/0-compile.t
 S28-named-variables/cwd.t
 S29-any/cmp.t

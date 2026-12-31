@@ -32,6 +32,19 @@ static int p6_is_enumtype(Potion *P, PN v) {
 /* the value of an enum value, any other value as it is */
 static PN p6_ev(Potion *P, PN v) { return p6_is_enum(P, v) ? p6_en_iv(v, P6_EN_VAL) : v; }
 
+/* V as an operand of a numeric operator: the value of an enum, the number of elements of a list or hash, of a match its text */
+static PN p6_nv(Potion *P, PN v) {
+  if (PN_IS_INT(v) || !PN_IS_PTR(v)) return v;
+  if (PN_IS_TUPLE(v)) return p6_jkind(v) ? v : p6_is_lazy(v) ? PN_TUPLE_AT(v, 2) : PN_NUM(PN_TUPLE_LEN(v));
+  if (PN_IS_TABLE(v)) {
+    PN t = potion_table_at(P, PN_NIL, v, potion_str(P, "$text"));
+    if (PN_IS_STR(t)) return p6c_num(P, atof(PN_STR_PTR(t)));
+    t = potion_send(v, potion_str(P, "keys"));
+    return PN_NUM(PN_IS_TUPLE(t) ? PN_TUPLE_LEN(t) : 0);
+  }
+  return p6_ev(P, v);
+}
+
 static PN p6_en_const(Potion *P, PN cl, PN self) { return PN_CLOSURE(cl)->data[0]; }
 static PN p6_en_vals(Potion *P, PN vt) {
   PN c = potion_lookup(P, PN_NIL, vt, potion_str(P, "p6_envals"));
@@ -91,12 +104,19 @@ static PN p6_en_fmt(Potion *P, PN cl, PN self, PN f) {
 /* Mon OP x: the operator of the value */
 static PN p6_en_op(Potion *P, PN cl, PN self, PN x) {
   PN v = p6_en_num(P, PN_NIL, self), name = PN_CLOSURE(cl)->data[0];
-  x = p6_ev(P, x);
+  x = p6_nv(P, x);
+  return potion_send(v, name, x);
+}
+/* @a OP x, %h OP x: the number of elements */
+static PN p6_ls_op(Potion *P, PN cl, PN self, PN x) {
+  PN v = p6_nv(P, self), name = PN_CLOSURE(cl)->data[0];
+  if (PN_IS_TUPLE(v)) return PN_NIL; /* a junction does not get here (p6_jt2) */
+  x = p6_nv(P, x);
   return potion_send(v, name, x);
 }
 /* x OP Mon for the operators of numbers that libp5 / core implement: they take the value */
 static PN_F p6_numop_core[3][3], p6_numeq_core; /* [/ % cmp][Int, Num, bigint] */
-#define P6_NUMARG(x) (PN_IS_PTR(x) && !PN_IS_NUM(x) && !PN_IS_STR(x) ? p6_ev(P, (x)) : (x))
+#define P6_NUMARG(x) (PN_IS_PTR(x) && !PN_IS_NUM(x) && !PN_IS_STR(x) ? p6_nv(P, (x)) : (x))
 static int p6_numkind(PN v) { return PN_IS_INT(v) ? 0 : PN_TYPE(v) == PN_TBIGINT ? 2 : PN_TYPE(v) == PN_TDOUBLE ? 1 : 0; }
 #define P6_NUMOP(name, k) static PN name(Potion *P, PN cl, PN self, PN x) { \
   return ((PN (*)(Potion *, PN, PN, PN))p6_numop_core[k][p6_numkind(self)])(P, cl, self, P6_NUMARG(x)); }
@@ -108,8 +128,8 @@ static PN p6_num_eq(Potion *P, PN cl, PN self, PN a, PN b) {
 }
 static PN (*p6_numcmp_prev)(Potion *P, PN a, PN b, const char *op, int *handled);
 static PN p6_numcmp_hook(Potion *P, PN a, PN b, const char *op, int *handled) {
-  if (p6_is_enum(P, a) || p6_is_enum(P, b)) {
-    a = p6_ev(P, a); b = p6_ev(P, b);
+  if (p6_is_enum(P, a) || p6_is_enum(P, b) || PN_IS_TUPLE(a) || PN_IS_TUPLE(b) || PN_IS_TABLE(a) || PN_IS_TABLE(b)) {
+    a = p6_nv(P, a); b = p6_nv(P, b);
     *handled = 1;
     if (op[0] == '<') return op[1] == '=' ? potion_vm_lte(P, a, b) : potion_vm_lt(P, a, b);
     return op[1] == '=' ? potion_vm_gte(P, a, b) : potion_vm_gt(P, a, b);
@@ -309,6 +329,32 @@ static PN p6_coerceto(Potion *P, PN cl, PN self, PN v, PN type) {
   if (v == PN_NIL || v == PN_P5NOARG || p6_isa(P, cl, self, v, type) == PN_TRUE) return v;
   return potion_send(v, potion_str(P, PN_STR_PTR(type)));
 }
+/* ---- sub-signatures: the parts of the argument V ---- */
+static int p6_is_pair(PN v) { return PN_IS_TUPLE(v) && PN_TUPLE_LEN(v) == 2 && ((struct PNObject *)potion_fwd(v))->uniq == P6_PAIRUNIQ; }
+/* V has at least MIN positional elements and not more than MAX (-1: any number); STRICT: die if not */
+static PN p6_unpackn(Potion *P, PN cl, PN self, PN v, PN min, PN max, PN strict) {
+  long n = PN_IS_TUPLE(v) && !p6_is_pair(v) ? (long)PN_TUPLE_LEN(v) : 0, lo = PN_INT(min), hi = PN_INT(max);
+  char b[128];
+  if (n >= lo && (hi < 0 || n <= hi)) return PN_TRUE;
+  if (strict != PN_TRUE) return PN_FALSE;
+  snprintf(b, sizeof b, "Too %s positionals passed to sub-signature; expected %ld arguments but got %ld", n < lo ? "few" : "many", n < lo ? lo : hi, n);
+  return p6_die(P, PN_NIL, PN_NIL, potion_str(P, b));
+}
+/* the element number KEY, or the part named KEY: of a Pair its key or value, of a hash the value, of an object the attribute */
+static PN p6_unpack(Potion *P, PN cl, PN self, PN v, PN key) {
+  if (PN_IS_INT(key)) return PN_IS_TUPLE(v) && PN_INT(key) < (long)PN_TUPLE_LEN(v) ? PN_TUPLE_AT(v, PN_INT(key)) : PN_NIL;
+  if (p6_is_pair(v)) return PN_TUPLE_AT(v, strcmp(PN_STR_PTR(key), "key") ? 1 : 0);
+  if (PN_IS_TABLE(v) || PN_IS_TUPLE(v)) return p6_atkey(P, PN_NIL, PN_NIL, v, key);
+  if (PN_IS_PTR(v) && PN_IS_CLOSURE(potion_bind(P, v, potion_str(P, PN_STR_PTR(key))))) return potion_send(v, potion_str(P, PN_STR_PTR(key)));
+  return PN_NIL;
+}
+/* the elements from number FROM on (*@rest) */
+static PN p6_unpackrest(Potion *P, PN cl, PN self, PN v, PN from) {
+  PN t = PN_TUP0();
+  long i;
+  for (i = PN_INT(from); PN_IS_TUPLE(v) && i < (long)PN_TUPLE_LEN(v); i++) t = PN_PUSH(t, PN_TUPLE_AT(v, i));
+  return t;
+}
 static PN p6_tfail(Potion *P, const char *what, PN v, PN type, PN var) {
   PN g = p6_gist(P, v, 0), m = potion_strcat(P, what, PN_IS_STR(var) ? PN_STR_PTR(var) : "");
   m = potion_strcat(P, PN_STR_PTR(m), *what == 'T' && what[21] == 'b' ? "'; expected " : "; expected ");
@@ -346,6 +392,10 @@ static void p6_enum_init(Potion *P) {
   for (k = 0; str[k]; k++) p6_en_meth(P, vt, str[k], (PN_F)p6_en_fwd, potion_str(P, str[k]), PN_TRUE, "|a=o,b=o");
   for (k = 0; ops[k]; k++) p6_en_meth(P, vt, ops[k], (PN_F)p6_en_op, potion_str(P, ops[k]), PN_NIL, "value=o");
   p6_en_meth(P, vt, "cmp", (PN_F)p6_en_op, PN_cmp, PN_NIL, "value=o");
+  for (k = 0; ops[k]; k++) {
+    p6_en_meth(P, PN_VTABLE(PN_TTUPLE), ops[k], (PN_F)p6_ls_op, potion_str(P, ops[k]), PN_NIL, "value=o");
+    p6_en_meth(P, PN_VTABLE(PN_TTABLE), ops[k], (PN_F)p6_ls_op, potion_str(P, ops[k]), PN_NIL, "value=o");
+  }
   vt = PN_VTABLE(p6_en_base);
   potion_method(vt, "key", p6_en_key, 0);
   potion_method(vt, "value", p6_en_value, 0);
@@ -386,6 +436,9 @@ static void p6_enum_init(Potion *P) {
     potion_define_global(P, PN_STR("Endian"), p6_enum(P, PN_NIL, P->lobby, PN_STR("Endian"), keys, PN_TRUE)); }
   potion_method(P->lobby, "p6_subset", p6_subset, "name=o,base=o,where=o");
   potion_method(P->lobby, "p6_tcheck", p6_tcheck, "v=o,type=o,var=o");
+  potion_method(P->lobby, "p6_unpackn", p6_unpackn, "v=o,min=o,max=o,strict=o");
+  potion_method(P->lobby, "p6_unpack", p6_unpack, "v=o,key=o");
+  potion_method(P->lobby, "p6_unpackrest", p6_unpackrest, "v=o,from=o");
   potion_method(P->lobby, "p6_coerceto", p6_coerceto, "v=o,type=o");
   potion_method(P->lobby, "p6_pcheck", p6_pcheck, "v=o,type=o,var=o");
   potion_method(P->lobby, "p6_endian", p6_endian, "x=o");

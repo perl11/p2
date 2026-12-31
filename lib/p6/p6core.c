@@ -5,7 +5,7 @@ static PN p6c_num(Potion *P, double d) {
   return potion_double(P, d);
 }
 static double p6c_dbl_(Potion *P, PN v) {
-  if (PN_IS_PTR(v) && !PN_IS_NUM(v) && !PN_IS_STR(v)) v = p6_ev(P, v);
+  if (PN_IS_PTR(v) && !PN_IS_NUM(v) && !PN_IS_STR(v)) v = p6_nv(P, v);
   return PN_IS_NUM(v) ? PN_DBL(v) : (PN_IS_STR(v) ? atof(PN_STR_PTR(v)) : 0);
 }
 

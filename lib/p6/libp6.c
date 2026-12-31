@@ -69,6 +69,7 @@ static double p6c_dbl_(Potion *P, PN v);
 static int p6_is_enum(Potion *P, PN v); /* p6enum.c */
 static int p6_is_enumtype(Potion *P, PN v);
 static PN p6_ev(Potion *P, PN v);
+static PN p6_nv(Potion *P, PN v);
 static PN p6_en_iv(PN v, int i);
 static PN p6_isdef(Potion *P, PN cl, PN self, PN v);
 PN p6_meta(Potion *P, PN cl, PN self, PN a, PN b);
@@ -815,7 +816,7 @@ PN p6_range(Potion *P, PN cl, PN self, PN a, PN b) {
 }
 /* an end of a range equals its endpoint (a number or a string) */
 static int p6_range_at(Potion *P, PN v, PN end) {
-  end = p6_ev(P, end);
+  end = p6_nv(P, end);
   if (PN_IS_STR(v) && PN_IS_STR(end))
     return PN_STR_LEN(v) == PN_STR_LEN(end) && !memcmp(PN_STR_PTR(v), PN_STR_PTR(end), PN_STR_LEN(v));
   if (PN_IS_NUM(v) && PN_IS_NUM(end)) return p6c_dbl(v) == p6c_dbl(end);
@@ -1587,11 +1588,6 @@ static PN p6_list_flat(Potion *P, PN cl, PN self) {
 }
 /* List / scalar: Raku coerces a List to its .elems (count) in a numeric
  * context, so @a / 2 == @a.elems / 2 (a number), not a per-element op. */
-static PN p6_list_div(Potion *P, PN cl, PN self, PN value) {
-  double v = PN_IS_NUM(value) ? PN_DBL(value) : (PN_IS_STR(value) ? atof(PN_STR_PTR(value)) : 0.0);
-  return potion_double(P, (double)PN_TUPLE_LEN(self) / v);
-}
-
 /* .Str .Int .Numeric .Num: the conversions of numbers and strings */
 static PN p6_conv_str(Potion *P, PN cl, PN self) { return PN_IS_STR(self) ? self : self == PN_NIL ? PN_STR("") : p6_strval(P, self); }
 static PN p6_conv_num(Potion *P, PN cl, PN self) {
@@ -2974,6 +2970,11 @@ static PN p6_nomulti(Potion *P, PN cl, PN self, PN name, PN args, PN fn, PN obj,
   m = potion_strcat(P, PN_STR_PTR(m), "); none of these signatures matches");
   return p6_die(P, PN_NIL, PN_NIL, m);
 }
+/* a plain value is a list of itself */
+static PN p6_one_elems(Potion *P, PN cl, PN self) { return PN_NUM(1); }
+static PN p6_one_list(Potion *P, PN cl, PN self) { return PN_PUSH(PN_TUP0(), self); }
+static PN p6_one_item(Potion *P, PN cl, PN self) { return self; }
+static PN p6_bool_int(Potion *P, PN cl, PN self) { return PN_NUM(self == PN_TRUE); }
 /* an item of say A, B: its gist; ARR: the translator knows it is an array */
 static PN p6_gistof(Potion *P, PN cl, PN self, PN v, PN arr) { return p6_gist(P, v, arr == PN_TRUE && PN_IS_TUPLE(v)); }
 static PN p6_type_gist(Potion *P, PN cl, PN self) { return p6_gist(P, self, 0); }
@@ -3662,7 +3663,6 @@ void Potion_Init_libp6(Potion *P) {
   potion_method(P->lobby, "grep", p6_grep_fn, "block=o,list=o|flag=o");
   potion_method(P->lobby, "p6_last", p6_last, "a=o");
   potion_method(PN_VTABLE(PN_TTUPLE), "sum", p6_list_sum, 0);
-  potion_method(PN_VTABLE(PN_TTUPLE), "/", p6_list_div, "value=o");
   potion_method(PN_VTABLE(PN_TTUPLE), "max", p6_list_max, 0);
   potion_method(PN_VTABLE(PN_TTUPLE), "min", p6_list_min, 0);
   potion_method(PN_VTABLE(PN_TTUPLE), "unique", p6_list_unique, 0);
@@ -3689,6 +3689,18 @@ void Potion_Init_libp6(Potion *P) {
   potion_method(PN_VTABLE(PN_TTUPLE), "gist", p6_gist_m, 0);
   potion_method(PN_VTABLE(PN_TTABLE), "gist", p6_gist_m, 0);
   potion_method(PN_VTABLE(PN_TNIL), "gist", p6_gist_m, 0);
+  { static const PNType gt[] = { PN_TNUMBER, PN_TDOUBLE, PN_TBIGINT, PN_TSTRING, PN_TBOOLEAN };
+    int k;
+    for (k = 0; k < 5; k++) {
+      potion_method(PN_VTABLE(gt[k]), "gist", p6_gist_m, 0);
+      potion_method(PN_VTABLE(gt[k]), "elems", p6_one_elems, 0);
+      potion_method(PN_VTABLE(gt[k]), "list", p6_one_list, 0);
+      potion_method(PN_VTABLE(gt[k]), "item", p6_one_item, 0);
+    }
+    potion_method(PN_VTABLE(PN_TBOOLEAN), "Str", p6_gist_m, 0);
+    potion_method(PN_VTABLE(PN_TBOOLEAN), "Int", p6_bool_int, 0);
+    potion_method(PN_VTABLE(PN_TBOOLEAN), "Num", p6_bool_int, 0);
+    potion_method(PN_VTABLE(PN_TBOOLEAN), "Numeric", p6_bool_int, 0); }
   potion_method(P->lobby, "p6_say_arr", p6_say_arr, "v=o");
   potion_method(P->lobby, "p6_raku_arr", p6_raku_arr, "v=o");
   potion_method(P->lobby, "p6_xx", p6_xx, "v=o,n=o");
