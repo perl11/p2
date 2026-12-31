@@ -65,6 +65,7 @@ const char* PVIP_node_name(PVIP_node_type_t t) {
     case PVIP_NODE_PAIR: return "pair";
     case PVIP_NODE_ATKEY: return "atkey";
     case PVIP_NODE_SUBADV: return "subadv";
+    case PVIP_NODE_METAOP: return "metaop";
     case PVIP_NODE_LOGICAL_AND: return "logical_and";
     case PVIP_NODE_LOGICAL_OR: return "logical_or";
     case PVIP_NODE_LOGICAL_XOR: return "logical_xor";

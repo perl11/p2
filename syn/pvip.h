@@ -78,6 +78,7 @@ typedef enum {
     PVIP_NODE_PAIR,
     PVIP_NODE_ATKEY,
     PVIP_NODE_SUBADV, /* %h<k>:exists, @a[i]:delete (container, key, adverb) */
+    PVIP_NODE_METAOP, /* a Xop b, a Zop b, a Rop b, a >>op<< b (kind, op, a, b) */
     PVIP_NODE_LOGICAL_AND,
     PVIP_NODE_LOGICAL_OR,
     PVIP_NODE_LOGICAL_XOR,

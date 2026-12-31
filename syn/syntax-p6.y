@@ -584,9 +584,27 @@ list_prefix_expr =
         }
     )*
 
+# the base operator of a metaoperator: Xop Zop Rop >>op<< [op] [\op]
+metaop_sym = < ( '**' | '=>' | '<=>' | '===' | '==' | '!=' | '<=' | '>=' | '~~' | '&&' | '||' | '//' | '+&' | '+|' | '+^' | '%%' | '+' | '-' | '*' | '/' | '%' | '~' | '<' | '>' | ',' ) > {
+        $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, yytext, yyleng); }
+metaop_word = < ( 'cmp' | 'leg' | 'eqv' | 'eq' | 'ne' | 'lt' | 'gt' | 'le' | 'ge' | 'min' | 'max' | 'gcd' | 'lcm' | 'div' | 'mod' | 'and' | 'or' ) > ![-a-zA-Z0-9_] {
+        $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, yytext, yyleng); }
+metaop_rep = < ( 'xx' | 'x' ) > ![-a-zA-Z0-9_] { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, yytext, yyleng); }
+metaop_base = metaop_sym | metaop_word | metaop_rep
+hyper_l = ( '>>' | '»' ) { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, ">", 1); }
+        | ( '<<' | '«' ) { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, "<", 1); }
+
 list_infix_expr =
     a:comma_operator_expr {$$=a;} (
-        - 'Z' ![-_a-zA-Z0-9] - b:comma_operator_expr {
+        - 'Z' o:metaop_base - b:comma_operator_expr {
+            $$ = PVIP_node_new_children4(&(G->data), PVIP_NODE_METAOP, PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, "Z", 1), o, a, b);
+            a=$$;
+        }
+        | - 'X' o:metaop_base - b:comma_operator_expr {
+            $$ = PVIP_node_new_children4(&(G->data), PVIP_NODE_METAOP, PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, "X", 1), o, a, b);
+            a=$$;
+        }
+        | - 'Z' ![-_a-zA-Z0-9] - b:comma_operator_expr {
             $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_Z, a, b);
             a=$$;
         }
@@ -610,7 +628,13 @@ list_infix_expr =
     )*
 
 reduce_operator =
-    < '**' > { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, yytext, yyleng); }
+    '\\' o:metaop_sym { /* [\+]: the triangle reduce, the list of the partial results */
+        char rb[16]; int rn = snprintf(rb, sizeof rb, "\\%.*s", (int)o->pv->len, o->pv->buf);
+        $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, rb, rn); }
+    | '\\' o:metaop_word {
+        char rb[16]; int rn = snprintf(rb, sizeof rb, "\\%.*s", (int)o->pv->len, o->pv->buf);
+        $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, rb, rn); }
+    | < '**' > { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, yytext, yyleng); }
     | < '*' > { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, yytext, yyleng); }
     | < '+' ![<>=] > { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, yytext, yyleng); }
     | < '-' > { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, yytext, yyleng); }
@@ -620,6 +644,8 @@ reduce_operator =
     | < ( '<=' | '>=' | '==' | '!=' | '&&' | '||' ) > { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, yytext, yyleng); }
     | < ( '<' | '>' ) ![=] > { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, yytext, yyleng); }
     | < ( 'min' | 'max' | 'gcd' | 'lcm' | 'eq' | 'ne' | 'lt' | 'gt' | 'le' | 'ge' | 'and' | 'or' ) ![-a-zA-Z0-9_] > { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, yytext, yyleng); }
+    | metaop_sym &']'
+    | metaop_word &']'
 
 # a list in parens is one item: (1, 2), 3 has two elements (PVIP_PAREN_LIST marks the parenthesized list)
 comma_operator_expr = a:loose_unary_expr { $$=a; } ( - ',' - b:loose_unary_expr {
@@ -807,6 +833,17 @@ additive_expr =
         }
         | - '+' ![|<>=] - r1:multiplicative_expr {
             $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_ADD, l, r1);
+            l = $$;
+          }
+        # hyper operators @a >>+<< @b, @a »*» 2 and the reversed Rop (at the precedence of + for every base operator)
+        | - hl:hyper_l o:metaop_base hr:hyper_l - r1:multiplicative_expr {
+            char kb[4];
+            kb[0] = 'h'; kb[1] = hl->pv->buf[0]; kb[2] = hr->pv->buf[0]; kb[3] = 0;
+            $$ = PVIP_node_new_children4(&(G->data), PVIP_NODE_METAOP, PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, kb, 3), o, l, r1);
+            l = $$;
+          }
+        | - 'R' o:metaop_base - r1:multiplicative_expr {
+            $$ = PVIP_node_new_children4(&(G->data), PVIP_NODE_METAOP, PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, "R", 1), o, l, r1);
             l = $$;
           }
         | - '-' !'-' - r2:multiplicative_expr {

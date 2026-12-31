@@ -819,6 +819,67 @@ static PN p6_table_bool(Potion *P, PN cl, PN self) {
   return PN_IS_INT(n) && PN_INT(n) ? PN_TRUE : PN_FALSE;
 }
 
+/* ---- metaoperators: FN is the base operator as a closure of two arguments (the translator's p6_metaop_fn) ---- */
+static PN p6_mop2(Potion *P, PN fn, PN a, PN b) { return p6_invoke(P, fn, P->lobby, PN_PUSH(PN_TUP(a), b)); }
+static int p6_mop_islist(PN v) { return PN_IS_TUPLE(v) && ((struct PNObject *)potion_fwd(v))->uniq < 0xFFFFFFF0u; }
+/* a >>op<< b: the operator on each pair of elements, into nested lists; a scalar side goes with every element.
+ * dl/dr: that side may be the shorter one (the << / >> point at it), its elements repeat */
+static PN p6_hyper(Potion *P, PN fn, const char *op, PN a, PN b, int dl, int dr) {
+  PN out;
+  PN_SIZE i, n, la, lb;
+  if (!p6_mop_islist(a) && !p6_mop_islist(b)) return p6_mop2(P, fn, a, b);
+  out = PN_TUP0();
+  if (!p6_mop_islist(a)) { for (i = 0; i < PN_TUPLE_LEN(b); i++) out = PN_PUSH(out, p6_hyper(P, fn, op, a, PN_TUPLE_AT(b, i), dl, dr)); return out; }
+  if (!p6_mop_islist(b)) { for (i = 0; i < PN_TUPLE_LEN(a); i++) out = PN_PUSH(out, p6_hyper(P, fn, op, PN_TUPLE_AT(a, i), b, dl, dr)); return out; }
+  la = PN_TUPLE_LEN(a); lb = PN_TUPLE_LEN(b);
+  if (la != lb && !((la < lb && dl) || (lb < la && dr))) {
+    char m[160];
+    snprintf(m, sizeof m, "Lists on either side of non-dwimmy hyperop of infix:<%s> are not of the same length while recursing\nleft: %ld elements, right: %ld elements\n", op, (long)la, (long)lb);
+    return potion_send(P->lobby, PN_STR("die"), potion_str(P, m));
+  }
+  n = dl && dr ? (la > lb ? la : lb) : dl ? lb : dr ? la : la;
+  if (!la || !lb) return out;
+  for (i = 0; i < n; i++) out = PN_PUSH(out, p6_hyper(P, fn, op, PN_TUPLE_AT(a, i % la), PN_TUPLE_AT(b, i % lb), dl, dr));
+  return out;
+}
+static PN p6_metaop(Potion *P, PN cl, PN self, PN kind, PN op, PN fn, PN a, PN b) {
+  const char *k = PN_IS_STR(kind) ? PN_STR_PTR(kind) : "";
+  PN out = PN_TUP0();
+  PN_SIZE i, j;
+  if (!PN_IS_CLOSURE(fn)) return PN_NIL;
+  if (k[0] == 'R') return p6_mop2(P, fn, b, a);
+  if (k[0] == 'h') {
+    char ob[32];
+    snprintf(ob, sizeof ob, "%s", PN_IS_STR(op) ? PN_STR_PTR(op) : "");
+    return p6_hyper(P, fn, ob, a, b, k[1] == '<', k[2] == '>');
+  }
+  if (!p6_mop_islist(a)) a = PN_TUP(a);
+  if (!p6_mop_islist(b)) b = PN_TUP(b);
+  if (k[0] == 'X') {
+    for (i = 0; i < PN_TUPLE_LEN(a); i++)
+      for (j = 0; j < PN_TUPLE_LEN(b); j++) out = PN_PUSH(out, p6_mop2(P, fn, PN_TUPLE_AT(a, i), PN_TUPLE_AT(b, j)));
+  } else /* Z */
+    for (i = 0; i < PN_TUPLE_LEN(a) && i < PN_TUPLE_LEN(b); i++) out = PN_PUSH(out, p6_mop2(P, fn, PN_TUPLE_AT(a, i), PN_TUPLE_AT(b, i)));
+  return out;
+}
+/* [op] LIST with a closure; tri: [\op], the list of the partial results */
+static PN p6_reduce_fn(Potion *P, PN cl, PN self, PN fn, PN list, PN tri) {
+  PN acc, out = PN_TUP0();
+  PN_SIZE i, n;
+  int t = PN_IS_INT(tri) && PN_INT(tri);
+  if (!PN_IS_CLOSURE(fn)) return PN_NIL;
+  if (!p6_mop_islist(list)) list = PN_TUP(list);
+  n = PN_TUPLE_LEN(list);
+  if (!n) return t ? out : PN_NIL;
+  acc = PN_TUPLE_AT(list, 0);
+  if (t) out = PN_PUSH(out, acc);
+  for (i = 1; i < n; i++) {
+    acc = p6_mop2(P, fn, acc, PN_TUPLE_AT(list, i));
+    if (t) out = PN_PUSH(out, acc);
+  }
+  return t ? out : acc;
+}
+
 /* [op] LIST: the operands are folded with the operator named OP; comparison operators chain */
 PN p6_reduce(Potion *P, PN cl, PN self, PN op, PN list) {
   const char *o = PN_IS_STR(op) ? PN_STR_PTR(op) : "+";
@@ -3217,6 +3278,8 @@ void Potion_Init_libp6(Potion *P) {
   potion_method(P->lobby, "p6_safecall", p6_safecall, "obj=o,name=o,args=o");
   potion_method(P->lobby, "p6_named", p6_named, "mode=o,a=o,b=o,c=o");
   potion_method(P->lobby, "p6_slurpy", p6_slurpy, "kind=o,slots=o");
+  potion_method(P->lobby, "p6_metaop", p6_metaop, "kind=o,op=o,fn=o,a=o,b=o");
+  potion_method(P->lobby, "p6_reduce_fn", p6_reduce_fn, "fn=o,list=o,tri=o");
   potion_method(P->lobby, "p6_isa", p6_isa, "v=o,type=o");
   potion_method(P->lobby, "p6_what", p6_what, "v=o");
   potion_method(P->lobby, "p6_retbox", p6_retbox, "v=o");

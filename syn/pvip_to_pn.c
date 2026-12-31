@@ -423,6 +423,19 @@ static PN p6_cond(Potion *P, PVIPNode *node) {
   return p6_jwrap(P, node, pvip_to_pn(P, node));
 }
 #define COND(i) p6_cond(P, node->children.nodes[i])
+static PN p6_snippet(Potion *P, const char *src, size_t n);
+/* the base operator OP of a metaoperator as a closure of two arguments: the p6 text `-> $__ia, $__ib { $__ia OP $__ib }`,
+ * so every infix the grammar knows works as it does on its own */
+static PN p6_metaop_fn(Potion *P, PVIPNode *node, const char *op, size_t len) {
+  char src[128];
+  int n = snprintf(src, sizeof src, "-> $__ia, $__ib { $__ia %.*s $__ib }", (int)len, op);
+  PN fn = p6_snippet(P, src, (size_t)n);
+  if (fn == PN_NIL) {
+    potion_syntax_error(P, (struct PNSource *)SRC(VALUE, PN_NIL), "p6: the operator %.*s cannot be used in a metaoperator", (int)len, op);
+    return SRC(VALUE, PN_NIL);
+  }
+  return fn;
+}
 
 /* p6 source text inside a regex (an interpolated variable, a code block, the replacement of s///) as the PN of its
  * first statement, nil on a parse error. The parse trees stay alive until syntax_parse ends (their strings are
@@ -3270,7 +3283,30 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
   /* --- p6-specific (30%): emit runtime calls into libp6 --- */
   case PVIP_NODE_RANGE:    /* a ^.. b, a ..^ b, a ^..^ b: the third child says which end is excluded */
     return p6_call(P, node, node->children.size == 3 ? "p6_range_x" : "p6_range");
-  case PVIP_NODE_REDUCE:   return p6_call(P, node, "p6_reduce");
+  case PVIP_NODE_REDUCE: {
+    /* [op] LIST: the operators p6_reduce knows by name; any other one, and the triangle form [\op], folds a closure */
+    PVIPNode *on = node->children.nodes[0];
+    static const char *known[] = { "+", "-", "*", "/", "**", "%", "~", "min", "max", "gcd", "lcm", "&&", "and", "||", "or",
+                                   "<=", ">=", "<", ">", "==", "!=", "eq", "ne", "lt", "gt", "le", "ge", NULL };
+    if (NC == 2 && on->type == PVIP_NODE_STRING && on->pv) {
+      int tri = on->pv->len > 1 && on->pv->buf[0] == '\\', k, isknown = 0;
+      const char *ob = on->pv->buf + tri;
+      size_t ol = on->pv->len - tri;
+      for (k = 0; known[k]; k++) if (strlen(known[k]) == ol && !memcmp(known[k], ob, ol)) isknown = 1;
+      if (!tri && ol == 1 && ob[0] == ',') /* [,] LIST is the list */
+        return CALL(PN_STRN("p5aslist", 8), LIST(PN_TUP(CHILD(1))));
+      if (tri || !isknown)
+        return CALL(PN_STRN("p6_reduce_fn", 12), LIST(PN_PUSH(TUP2(p6_metaop_fn(P, node, ob, ol), CHILD(1)), SRC(VALUE, PN_NUM(tri)))));
+    }
+    return p6_call(P, node, "p6_reduce");
+  }
+  case PVIP_NODE_METAOP: { /* (kind, op, a, b): a Xop b, a Zop b, a Rop b, a >>op<< b */
+    PVIPNode *kn = node->children.nodes[0], *on = node->children.nodes[1];
+    PN fn = p6_metaop_fn(P, node, on->pv->buf, on->pv->len);
+    PN a = pvip_to_pn(P, node->children.nodes[2]), b = pvip_to_pn(P, node->children.nodes[3]);
+    return CALL(PN_STRN("p6_metaop", 9), LIST(PN_PUSH(PN_PUSH(PN_PUSH(TUP2(SRC(VALUE, PN_STRN(kn->pv->buf, kn->pv->len)),
+                  SRC(VALUE, PN_STRN(on->pv->buf, on->pv->len))), fn), a), b)));
+  }
   case PVIP_NODE_INFIXREF: { /* &[op] */
     PVIPNode *on = node->children.nodes[0];
     return p6_op_proto(P, node, on->pv->buf, on->pv->len);
