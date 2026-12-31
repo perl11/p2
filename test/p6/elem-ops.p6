@@ -11,3 +11,8 @@ my $d; $d //= 3; $d //= 4; say $d;                               #=> 3
 my $o = 0; $o ||= 5; $o ||= 6; say $o;                           #=> 5
 my $n = 1; $n &&= 8; say $n;                                     #=> 8
 my $c = 5; say ++$c;                                             #=> 6
+{ my $v; given my $gx = 2 { when 2 { $v = $gx + 3; } }; say $v; }   #=> 5
+{ my $t; my $c = { $t = 8 }; $c(); say $t; }                        #=> 8
+my @l = (my $q = 4);
+say @l;                                                             #=> [4]
+say $q;                                                             #=> 4

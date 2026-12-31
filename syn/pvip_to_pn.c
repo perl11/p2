@@ -2072,6 +2072,11 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
         if (v->pv->buf[0] == '%')
           init = SRC(EXPR, PN_PUSH(PN_TUP(LIST(PN_NIL)), MSG(PN_STRN("table", 5), PN_NIL)));
         PN_PUSH(stmts, SRC2(ASSIGN, EXPR(MSG(strip_sigil(P, v), PN_NIL)), init));
+      } else if (v && v->type == PVIP_NODE_VARIABLE && v->pv && v->pv->len > 1 && v->pv->buf[0] == '$'
+                 && ((v->pv->buf[1] >= 'a' && v->pv->buf[1] <= 'z') || (v->pv->buf[1] >= 'A' && v->pv->buf[1] <= 'Z') || v->pv->buf[1] == '_')) {
+        /* a bare `my $x;` declares the local as undef. Without the store the statement was the message `$x` to the
+         * lobby and the first read (`$x //= 3`) saw whatever the register held: undef on x86-64, not on macOS arm64 */
+        PN_PUSH(stmts, SRC2(ASSIGN, EXPR(MSG(strip_sigil(P, v), PN_NIL)), SRC(VALUE, PN_NIL)));
       } else
         PN_PUSH(stmts, pvip_to_pn(P, st));
     }
@@ -2129,7 +2134,7 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
       if (NC > 1 && c->type == PVIP_NODE_UNARY_FLATTEN_OBJECT && c->children.size == 1) { /* (1, |@a, 9): spliced at run time */
         items = PN_PUSH(items, CALL(PN_STRN("p6_slip", 7), LIST(PN_TUP(pvip_to_pn(P, c->children.nodes[0])))));
         slips++;
-      } else items = PN_PUSH(items, CHILD(i));
+      } else items = PN_PUSH(items, p6_arg(P, node, CHILD(i))); /* (my $x = 2, 3): the value of the assignment, no table entry */
     }
     if (slips) return CALL(PN_STRN("p6_sliplist", 11), LIST(PN_TUP(EXPR(LIST(items)))));
     return LIST(items);
@@ -2316,11 +2321,11 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
       PVIPNode *hv = lhs->type == PVIP_NODE_MY ? (lhs->children.size >= 2 ? lhs->children.nodes[1] : lhs->children.nodes[0]) : lhs;
       if (hv->type == PVIP_NODE_VARIABLE && hv->pv && hv->pv->len > 1) {
         if (hv->pv->buf[0] == '%')
-          return SRC2(ASSIGN, CHILD(0), CALL(PN_STRN("p6_tohash", 9), LIST(PN_TUP(CHILD(1)))));
+          return SRC2(ASSIGN, CHILD(0), CALL(PN_STRN("p6_tohash", 9), LIST(PN_TUP(p6_arg(P, node, CHILD(1))))));
         if (hv->pv->buf[0] == '@')
           /* p5aslist: a tuple passes through, a scalar becomes a one-element list
            * (Raku: @a = $x / @a = 42 / @a = f() all give one element for a scalar) */
-          return SRC2(ASSIGN, CHILD(0), CALL(PN_STRN("p5aslist", 8), LIST(PN_TUP(CHILD(1)))));
+          return SRC2(ASSIGN, CHILD(0), CALL(PN_STRN("p5aslist", 8), LIST(PN_TUP(p6_arg(P, node, CHILD(1))))));
       }
     }
     return SRC2(ASSIGN, CHILD(0), CHILD(1));
