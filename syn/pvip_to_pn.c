@@ -72,8 +72,55 @@ static int p6_is_codelex(PVIPNode *n) {
   for (i = 0; i < p6_ncodelex; i++) if (strlen(p6_codelex[i]) == n->pv->len && !memcmp(p6_codelex[i], n->pv->buf, n->pv->len)) return 1;
   return 0;
 }
+/* the named subs seen so far: a bare `f` (no parentheses, no arguments) calls the sub, as a listop does in Raku;
+ * the local `f` itself is the closure (`&f`) */
+static char p6_subnames[512][48];
+static int p6_nsubnames;
+static void p6_subname_note(PVIPNode *v) {
+  int i;
+  if (!v || !v->pv || !v->pv->len || v->pv->len >= 48) return;
+  for (i = 0; i < p6_nsubnames; i++) if (strlen(p6_subnames[i]) == v->pv->len && !memcmp(p6_subnames[i], v->pv->buf, v->pv->len)) return;
+  if (p6_nsubnames < 512) { memcpy(p6_subnames[p6_nsubnames], v->pv->buf, v->pv->len); p6_subnames[p6_nsubnames++][v->pv->len] = 0; }
+}
+static int p6_is_subname(PVIPNode *n) {
+  int i;
+  if (!n || !n->pv) return 0;
+  for (i = 0; i < p6_nsubnames; i++) if (strlen(p6_subnames[i]) == n->pv->len && !memcmp(p6_subnames[i], n->pv->buf, n->pv->len)) return 1;
+  return 0;
+}
+/* state variables: `state $x` is a local of the outermost statement list of the translation unit (declared there,
+ * p6_sthoist), which every closure sees as an upvalue; inside the block of the declaration the name $x means it
+ * (p6_states, a stack the STATEMENTS case cuts back at its end). $__siN is its "initialised" flag. */
+static struct { char name[64], hidden[80]; int id; } p6_states[128];
+static int p6_nstates, p6_state_base, p6_state_seq, p6_stmts_depth;
+static char p6_sthoist[256][80];
+static int p6_nsthoist;
+static const char *p6_state_find(const char *nm, size_t len, int from) {
+  int i;
+  for (i = p6_nstates - 1; i >= from; i--)
+    if (strlen(p6_states[i].name) == len && !memcmp(p6_states[i].name, nm, len)) return p6_states[i].hidden;
+  return NULL;
+}
+/* the entry of `state VAR` in the current block, made at its first mention */
+static int p6_state_decl(PVIPNode *v) {
+  int i;
+  for (i = p6_nstates - 1; i >= p6_state_base; i--)
+    if (strlen(p6_states[i].name) == v->pv->len && !memcmp(p6_states[i].name, v->pv->buf, v->pv->len)) return i;
+  if (p6_nstates == 128 || v->pv->len >= 48 || p6_nsthoist + 2 > 256) return -1;
+  i = p6_nstates++;
+  p6_states[i].id = p6_state_seq++;
+  snprintf(p6_states[i].name, sizeof p6_states[i].name, "%.*s", (int)v->pv->len, v->pv->buf);
+  snprintf(p6_states[i].hidden, sizeof p6_states[i].hidden, "%c__st%d_%.*s", v->pv->buf[0], p6_states[i].id, (int)v->pv->len - 1, v->pv->buf + 1);
+  snprintf(p6_sthoist[p6_nsthoist++], 80, "%s", p6_states[i].hidden);
+  snprintf(p6_sthoist[p6_nsthoist++], 80, "$__si%d", p6_states[i].id);
+  return i;
+}
 static PN strip_sigil(Potion *P, PVIPNode *node) {
   if (node->pv->len > 1 && node->pv->buf[0] == '&') return PN_STRN(node->pv->buf + 1, node->pv->len - 1);
+  if (p6_nstates) {
+    const char *h = p6_state_find(node->pv->buf, node->pv->len, 0);
+    if (h) return PN_STRN((char *)h, strlen(h));
+  }
   return PN_STRN(node->pv->buf, node->pv->len);
 }
 
@@ -1977,12 +2024,18 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
   case PVIP_NODE_STATEMENTS: {
     PN stmts = PN_TUP0();
     PVIPNode *catchn = NULL;
-    int i;
+    int i, st_save = p6_nstates, st_base = p6_state_base;
+    p6_state_base = p6_nstates;
+    p6_stmts_depth++;
     /* the named subs of this scope exist from its start (a sub may call one defined after it): `name = nil` first,
      * so the body compiled earlier finds the local, and `name = sub` later writes through its box */
     for (i = 0; i < NC; i++) {
       PVIPNode *f = node->children.nodes[i];
       if ((f->type == PVIP_NODE_MY || f->type == PVIP_NODE_OUR) && f->children.size > 0) f = f->children.nodes[f->children.size - 1];
+      { PVIPNode *g = f; /* multi sub f / proto sub f: the name is a sub too */
+        if ((g->type == PVIP_NODE_MULTI || g->type == PVIP_NODE_NOP) && PVIP_node_category(g->type) == PVIP_CATEGORY_CHILDREN && g->children.size == 1) g = g->children.nodes[0];
+        if (g->type == PVIP_NODE_FUNC && g->children.size >= 4 && PVIP_node_category(g->children.nodes[0]->type) == PVIP_CATEGORY_STRING
+            && g->children.nodes[0]->pv) p6_subname_note(g->children.nodes[0]); }
       if (f->type == PVIP_NODE_FUNC && f->children.size >= 4 && PVIP_node_category(f->children.nodes[0]->type) == PVIP_CATEGORY_STRING
           && f->children.nodes[0]->pv && i > 0)
         PN_PUSH(stmts, SRC2(ASSIGN, EXPR(MSG(PN_STRN(f->children.nodes[0]->pv->buf, f->children.nodes[0]->pv->len), PN_NIL)),
@@ -2024,7 +2077,35 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
     }
     p6_catchd -= has_catch;
     if (catchn) stmts = p6_catch_wrap(P, stmts, catchn);
+    p6_nstates = st_save;
+    p6_state_base = st_base;
+    if (--p6_stmts_depth == 0 && p6_nsthoist) { /* the state variables of the unit are locals of its outermost scope */
+      PN all = PN_TUP0();
+      PN_SIZE q;
+      for (i = 0; i < p6_nsthoist; i++)
+        all = PN_PUSH(all, SRC2(ASSIGN, EXPR(MSG(PN_STRN(p6_sthoist[i], strlen(p6_sthoist[i])), PN_NIL)), SRC(VALUE, PN_NIL)));
+      for (q = 0; q < PN_TUPLE_LEN(stmts); q++) all = PN_PUSH(all, PN_TUPLE_AT(stmts, q));
+      stmts = all;
+      p6_nsthoist = 0;
+    }
     return SRC(CODE, stmts);
+  }
+  case PVIP_NODE_STATE: {
+    /* state $x: the variable; a bare `state @a` / `state %h` starts as an empty list / hash (once) */
+    PVIPNode *v = node->children.nodes[0];
+    int e = v->pv ? p6_state_decl(v) : -1;
+    PN h;
+    if (e < 0) return pvip_to_pn(P, v);
+    h = PN_STRN(p6_states[e].hidden, strlen(p6_states[e].hidden));
+    if (NC == 1 && (v->pv->buf[0] == '@' || v->pv->buf[0] == '%')) {
+      char fb[24];
+      int fl = snprintf(fb, sizeof fb, "$__si%d", p6_states[e].id);
+      PN flag = PN_STRN(fb, fl);
+      PN init = v->pv->buf[0] == '@' ? LIST(PN_NIL) : SRC(EXPR, PN_PUSH(PN_TUP(LIST(PN_NIL)), MSG(PN_STRN("table", 5), PN_NIL)));
+      PN once = SRC(BLOCK, TUP2(SRC2(ASSIGN, EXPR(MSG(flag, PN_NIL)), SRC(VALUE, PN_NUM(1))), SRC2(ASSIGN, EXPR(MSG(h, PN_NIL)), init)));
+      return SRC(CODE, TUP2(EXPR(SRC3(MSG, PN_if, LIST(PN_TUP(SRC(NOT, EXPR(MSG(flag, PN_NIL))))), once)), EXPR(MSG(h, PN_NIL))));
+    }
+    return EXPR(MSG(h, PN_NIL));
   }
   case PVIP_NODE_BLOCK: {
     PN stmts = PN_TUP0();
@@ -2128,7 +2209,14 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
       PN call = p6_callnext_ast(P, node, p6_own_args(P, node));
       return node->pv->buf[0] == 'n' ? CALL(PN_return, LIST(PN_TUP(call))) : call;
     }
-    if (p6_is_codelex(node)) /* my &t = {..}; t; */
+    if (node->pv) { /* Less, Same, More, Order::Less ..: p2's cmp, leg and <=> give -1, 0, 1 (there is no Order enum) */
+      const char *ob = node->pv->buf;
+      size_t ol = node->pv->len;
+      if (ol > 7 && !memcmp(ob, "Order::", 7)) { ob += 7; ol -= 7; }
+      if (ol == 4 && (!memcmp(ob, "Less", 4) || !memcmp(ob, "Same", 4) || !memcmp(ob, "More", 4)) && !p6_is_subname(node))
+        return SRC(VALUE, PN_NUM(ob[0] == 'L' ? -1 : ob[0] == 'S' ? 0 : 1));
+    }
+    if (p6_is_codelex(node) || p6_is_subname(node)) /* my &t = {..}; t;  sub f {..}; say f; */
       return CALL(PN_STRN("p6_callv", 8), LIST(TUP2(EXPR(MSG(strip_sigil(P, node), PN_NIL)), EXPR(SRC(LIST, PN_TUP0())))));
     return EXPR(MSG(strip_sigil(P, node), PN_NIL));
   case PVIP_NODE_VARIABLE:
@@ -2173,6 +2261,21 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
      * and bind each var positionally via p6_atpos. */
     PVIPNode *lhs = node->children.nodes[0];
     PVIPNode *vars = NULL;
+    if (lhs->type == PVIP_NODE_STATE && lhs->children.size == 1 && lhs->children.nodes[0]->pv) {
+      /* state $x = INIT: assigned once, when the declaration is reached the first time */
+      PVIPNode *v = lhs->children.nodes[0];
+      int e = p6_state_decl(v);
+      if (e >= 0) {
+        char fb[24];
+        int fl = snprintf(fb, sizeof fb, "$__si%d", p6_states[e].id);
+        PN flag = PN_STRN(fb, fl), h = PN_STRN(p6_states[e].hidden, strlen(p6_states[e].hidden));
+        PN rhs = CHILD(1), once;
+        if (v->pv->buf[0] == '%') rhs = CALL(PN_STRN("p6_tohash", 9), LIST(PN_TUP(rhs)));
+        else if (v->pv->buf[0] == '@') rhs = CALL(PN_STRN("p5aslist", 8), LIST(PN_TUP(rhs)));
+        once = SRC(BLOCK, TUP2(SRC2(ASSIGN, EXPR(MSG(flag, PN_NIL)), SRC(VALUE, PN_NUM(1))), SRC2(ASSIGN, EXPR(MSG(h, PN_NIL)), rhs)));
+        return SRC(CODE, TUP2(EXPR(SRC3(MSG, PN_if, LIST(PN_TUP(SRC(NOT, EXPR(MSG(flag, PN_NIL))))), once)), EXPR(MSG(h, PN_NIL))));
+      }
+    }
     if (lhs->type == PVIP_NODE_MY)
       vars = (lhs->children.size >= 2) ? lhs->children.nodes[1] : lhs->children.nodes[0];
     else if (lhs->type == PVIP_NODE_LIST)

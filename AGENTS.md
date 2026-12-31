@@ -133,6 +133,18 @@ to this metric — it undercounts remaining semantic bugs. Prefer `prove`
   expression, exponential in the nesting depth (the `( EXPR if|unless|with|without COND )` term is one rule).
   `subtest "d" => { .. }` (a Pair) runs the block as a subtest since this; roast6 files that "passed" with the block
   never executed were taken off OK_ROAST6 (their subtests fail for real: `.WHAT` of a smartmatch, generics, captures).
+- **p6 state variables and bare sub names** (`p6_states`, `p6_state_decl`, `PVIP_NODE_STATE`, `p6_subnames` in syn/pvip_to_pn.c;
+  test/p6/state.p6): `state $x [= INIT]` (also `@a`, `%h`) is a local of the outermost statement list of the translation unit
+  (`$__stN_x`, declared there, `p6_sthoist`) that closures see as an upvalue, with an init flag `$__siN`; inside the declaring
+  block the name maps to it (`strip_sigil`). One variable per declaration, not per closure clone. The anonymous `$` (`$++`,
+  `++$`, `$ = x`, `$ ~= x`) is such a variable per occurrence. `$[..]`, `$@a`, `$%h` are the value itself (no item containers).
+  A bare word that names a sub declared in the file (`say f;`, `my $x = f;`) calls it (`p6_subnames`, never reset: a later
+  sigilless variable or enum value of the same name is taken for the call). `Less`/`Same`/`More` (`Order::`) are -1/0/1, as
+  `cmp`, `leg` and `<=>` return them (no Order enum: they print as numbers).
+- **p6 metaoperators** (`PVIP_NODE_METAOP`, `p6_metaop_fn` in syn/pvip_to_pn.c, `p6_metaop`/`p6_hyper`/`p6_reduce_fn` in
+  lib/p6/libp6.c; test/p6/metaop.p6): `Xop`, `Zop`, `Rop`, `>>op<<` (also `»op«`, `>>op>>`, `<<op<<`), `[op]`, `[\op]`: the base
+  operator is a closure made from the p6 text `-> $__ia, $__ib { $__ia OP $__ib }`. Open: hyper operators have the precedence
+  of `+`, prefix/postfix hypers (`-<< @a`, `@a>>++`, `@a»[0]`), assigning forms, user-defined base operators, `[x]`/`[xx]`.
 - **p6 slurpy parameters** (`p6_param_slurpy_pos`, `p6_slurpy_hidden`, the prologue in `p6_with_defaults_x`, syn/pvip_to_pn.c;
   `p6_slurpy` in lib/p6/libp6.c; test/p6/slurpy.p6): `*@a` (flattens), `**@a`, `+@a` and the capture `|c` (the sigilless list `c`)
   are the parameter's own optional slot plus hidden ones `$__sv1..` (12 parameters in all, what a call site is padded to with

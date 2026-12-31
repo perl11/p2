@@ -774,6 +774,8 @@ named_unary_expr =
     # my $ = EXPR: an anonymous variable, its value
     | 'my' ws+ [$@%] ![-A-Za-z0-9_^.!*?:<({[] - '=' !'=' - e:item_assignment_expr { $$ = e; }
     | ('my' | 'our') ws+ r:role { $$ = r; }
+    # state $x / state Int $x: one variable for all calls of the block, initialised once
+    | 'state' ws+ ( !variable ident ws+ )? v:variable { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_STATE, v); }
     | {type=NULL; } 'my' ws+ type:ident? - a:junctive_or_expr { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_MY, MAYBE(type), a); }
     | 'our' ws+ a:junctive_or_expr { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_OUR, a); }
     | !slname !uprefix !reserved i:ident ws+ !'!!' a:bare_args { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_FUNCALL, i, a); }
@@ -955,8 +957,11 @@ signed_exponent =
 
 # ++, -- is not supported yet
 autoincrement_expr =
-      '++' v:variable { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_PREINC, v); }
-    | '--' v:variable { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_PREDEC, v); }
+      # ++$ / --$: the anonymous state variable
+      '++' '$' ![-A-Za-z0-9_^.!*?:<({\[/@%$&=] { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_PREINC, PVIP_node_new_children2(&(G->data), PVIP_NODE_STATE, p6_anon_param(&(G->data), '$'), PVIP_node_new_int(&(G->data), PVIP_NODE_INT, 1))); }
+    | '--' '$' ![-A-Za-z0-9_^.!*?:<({\[/@%$&=] { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_PREDEC, PVIP_node_new_children2(&(G->data), PVIP_NODE_STATE, p6_anon_param(&(G->data), '$'), PVIP_node_new_int(&(G->data), PVIP_NODE_INT, 1))); }
+    | '++' v:method_postfix_expr { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_PREINC, v); }   # ++$x, ++@a[1], ++%h<k>
+    | '--' v:method_postfix_expr { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_PREDEC, v); }
     | n:method_postfix_expr (
         '++' { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_POSTINC, n); }
         | '--' { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_POSTDEC, n); }
@@ -1056,6 +1061,12 @@ privname = '!' < [a-zA-Z_] [a-zA-Z0-9_]* ( '-' [a-zA-Z_] [a-zA-Z0-9_]* )* > {
 
 term = 
     '{{{' - e:expr - '}}}' { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_UNQUOTE, e); }
+    # $++, $--, $ = EXPR, $ ~= EXPR: the anonymous state variable (each one is its own)
+    | '$' &( '++' | '--' | - ( '=' ![=>] | ( '**' | '//' | '||' | '&&' | [-+~*/%|&^] ) '=' ) ) {
+        $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_STATE, p6_anon_param(&(G->data), '$'), PVIP_node_new_int(&(G->data), PVIP_NODE_INT, 1)); }
+    # $[1, 2], $@a, $%h: the itemized list, array, hash (an item is the value itself here)
+    | '$' &'[' a:array { $$ = a; }
+    | '$' &[@%] v:variable { $$ = v; }
     | 'quasi' ![-a-zA-Z0-9_] - b:block { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_QUASI, b); }
     # do BLOCK / do if COND { .. } else { .. } / do unless ..: the value of the block, or of the statement
     | 'do' ![-a-zA-Z0-9_] - b:block { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_DO_EXPR, b); }
@@ -1172,7 +1183,7 @@ twvars =
     | '@*' v:varname { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_VARIABLE, yytext, yyleng); }
     | '%*' v:varname { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_VARIABLE, yytext, yyleng); }
 
-reserved = ( 'loop' | 'do' | 'quasi' | 'macro' | 'True' | 'False' | 'pi' | 'my' | 'our' | 'until' | 'while' | 'unless' | 'if' | 'elsif' | 'else' | 'role' | 'class' | 'grammar' | 'token' | 'rule' | 'regex' | 'try' | 'has' | 'sub' | 'cmp' | 'enum' | 'e' | 'time' | 'now' | 'rand' | 'END' | 'BEGIN' | 'Z' | 'so' | 'not' | 'andthen' | 'with' | 'without' | 'and' | 'orelse' | 'or' | 'xor' ) ![-A-Za-z0-9_]
+reserved = ( 'loop' | 'do' | 'state' | 'quasi' | 'macro' | 'True' | 'False' | 'pi' | 'my' | 'our' | 'until' | 'while' | 'unless' | 'if' | 'elsif' | 'else' | 'role' | 'class' | 'grammar' | 'token' | 'rule' | 'regex' | 'try' | 'has' | 'sub' | 'cmp' | 'enum' | 'e' | 'time' | 'now' | 'rand' | 'END' | 'BEGIN' | 'Z' | 'so' | 'not' | 'andthen' | 'with' | 'without' | 'and' | 'orelse' | 'or' | 'xor' ) ![-A-Za-z0-9_]
 
 grammar_stmt =
     'grammar' ws+ n:ident ws+ 'is' ws+ p:ident - '{' - r:grammar_rules - '}' {

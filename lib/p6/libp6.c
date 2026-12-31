@@ -596,9 +596,7 @@ PN p6_leg(Potion *P, PN cl, PN self, PN a, PN b) {
   char bufa[64], bufb[64];
   int c = strcmp(p6_coerce_str(P, a, bufa, sizeof(bufa)),
                  p6_coerce_str(P, b, bufb, sizeof(bufb)));
-  if (c == 0) return potion_str(P, "Same");
-  if (c < 0)  return potion_str(P, "Less");
-  return potion_str(P, "More");
+  return PN_NUM(c < 0 ? -1 : c > 0); /* Less, Same, More: -1, 0, 1 as cmp and <=> (there is no Order enum) */
 }
 /* `cmp`: numbers by value, anything else as strings (the vm cmp reads a number as a string and crashes) */
 PN p6_cmp(Potion *P, PN cl, PN self, PN a, PN b) {
