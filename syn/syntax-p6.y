@@ -618,11 +618,11 @@ list_infix_expr =
             a=$$;
         }
         # the sequence operator
-        | - '...^' - b:comma_operator_expr {
+        | - ( '...^' | '…^' ) - b:comma_operator_expr {
             $$ = PVIP_node_new_children3(&(G->data), PVIP_NODE_SEQUENCE, a, b, PVIP_node_new_children(&(G->data), PVIP_NODE_TRUE));
             a=$$;
         }
-        | - '...' ![-._a-zA-Z] - b:comma_operator_expr {
+        | - ( '...' | '…' ) ![-._a-zA-Z] - b:comma_operator_expr {
             $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_SEQUENCE, a, b);
             a=$$;
         }
@@ -724,11 +724,11 @@ chaining_infix_expr = f1:structural_infix_expr { $$ = PVIP_node_new_children1(&(
         | - '!eq' ![a-zA-Z0-9_] - f2:structural_infix_expr { PVIPNode* tmp = PVIP_node_new_children1(&(G->data), PVIP_NODE_STRNE, f2); PVIP_node_push_child(f1, tmp); }
         | - '!ne' ![a-zA-Z0-9_] - f2:structural_infix_expr { PVIPNode* tmp = PVIP_node_new_children1(&(G->data), PVIP_NODE_STREQ, f2); PVIP_node_push_child(f1, tmp); }
         | - '==' !'=' - f2:structural_infix_expr { PVIPNode* tmp = PVIP_node_new_children1(&(G->data), PVIP_NODE_EQ,          f2); PVIP_node_push_child(f1, tmp); }
-        | - '!='  - f2:structural_infix_expr { PVIPNode* tmp = PVIP_node_new_children1(&(G->data), PVIP_NODE_NE,          f2); PVIP_node_push_child(f1, tmp); }
+        | - ( '!=' | '≠' )  - f2:structural_infix_expr { PVIPNode* tmp = PVIP_node_new_children1(&(G->data), PVIP_NODE_NE,          f2); PVIP_node_push_child(f1, tmp); }
         | - '<'   - f2:structural_infix_expr { PVIPNode* tmp = PVIP_node_new_children1(&(G->data), PVIP_NODE_LT,          f2); PVIP_node_push_child(f1, tmp); }
-        | - '<='  - f2:structural_infix_expr { PVIPNode* tmp = PVIP_node_new_children1(&(G->data), PVIP_NODE_LE,          f2); PVIP_node_push_child(f1, tmp); }
+        | - ( '<=' | '≤' )  - f2:structural_infix_expr { PVIPNode* tmp = PVIP_node_new_children1(&(G->data), PVIP_NODE_LE,          f2); PVIP_node_push_child(f1, tmp); }
         | - '>'   - f2:structural_infix_expr { PVIPNode* tmp = PVIP_node_new_children1(&(G->data), PVIP_NODE_GT,          f2); PVIP_node_push_child(f1, tmp); }
-        | - '>='  - f2:structural_infix_expr { PVIPNode* tmp = PVIP_node_new_children1(&(G->data), PVIP_NODE_GE,          f2); PVIP_node_push_child(f1, tmp); }
+        | - ( '>=' | '≥' )  - f2:structural_infix_expr { PVIPNode* tmp = PVIP_node_new_children1(&(G->data), PVIP_NODE_GE,          f2); PVIP_node_push_child(f1, tmp); }
         | - '~~'  - f2:structural_infix_expr { PVIPNode* tmp = PVIP_node_new_children1(&(G->data), PVIP_NODE_SMART_MATCH, f2); PVIP_node_push_child(f1, tmp); }
         | - '!~~' - f2:structural_infix_expr { PVIPNode* tmp = PVIP_node_new_children1(&(G->data), PVIP_NODE_NOT_SMART_MATCH, f2); PVIP_node_push_child(f1, tmp); }
         | - 'eqv' - f2:structural_infix_expr { PVIPNode* tmp = PVIP_node_new_children1(&(G->data), PVIP_NODE_EQV,         f2); PVIP_node_push_child(f1, tmp); }
@@ -868,7 +868,7 @@ additive_expr =
             $$ = PVIP_node_new_children4(&(G->data), PVIP_NODE_METAOP, PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, "R", 1), o, l, r1);
             l = $$;
           }
-        | - '-' !'-' - r2:multiplicative_expr {
+        | - ( '-' !'-' | '−' ) - r2:multiplicative_expr {
             $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_SUB, l, r2);
             l = $$;
           }
@@ -899,11 +899,11 @@ additive_expr =
 
 multiplicative_expr =
     l:symbolic_unary (
-        - '*' - r:symbolic_unary {
+        - ( '*' | '×' ) - r:symbolic_unary {
             $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_MUL, l, r);
             l = $$;
         }
-        | - '/' !'/' - r:symbolic_unary {
+        | - ( '/' !'/' | '÷' ) - r:symbolic_unary {
             $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_DIV, l, r);
             l = $$;
         }
@@ -1650,7 +1650,7 @@ integer =
 integer_int =
     <[0-9]+> { $$ = PVIP_node_new_intf(&(G->data), PVIP_NODE_INT, yytext, yyleng, 10); }
 
-string = dq_string | sq_string | cq_string
+string = dq_string | sq_string | cq_string | raw_string
 
 # ｢...｣ (Q): a literal string, no escapes and no interpolation; nested ｢｣ pairs are part of it
 cq_string = '｢' < cq_body > '｣' { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, yytext, yyleng); }
@@ -1906,6 +1906,12 @@ sq_string = "'" { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, "", 0)
         | esc esc { $$=PVIP_node_append_string(&(G->data), $$, "\\", 1); }
         | < esc . > { $$=PVIP_node_append_string(&(G->data), $$, yytext, yyleng); }
     )* ']'
+
+# Q[..] Q{..} Q/../ Q|..| Q<..> Q!..! Q"..": the text as it is, no escapes at all
+raw_string = 'Q' ( '[' < [^\]]* > ']' | '{' < [^}]* > '}' | '/' < [^/]* > '/' | '|' < [^|]* > '|'
+                 | '<' < [^>]* > '>' | '!' < [^!]* > '!' | '"' < [^"]* > '"' ) {
+        int rk; for (rk = 0; rk < yyleng; rk++) if (yytext[rk] == '\n') G->data.line_number++;
+        $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, yytext, yyleng); }
 
 comment =
     '#`[' [^\]]* ']'

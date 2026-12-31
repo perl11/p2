@@ -3759,6 +3759,7 @@ typedef struct {
   int  interpolate;/* qq:to = 1, q:to = 0 */
   long body_start; /* first byte of the body (start of the line after the introducer) */
   long body_len;   /* body length (up to the start of the delimiter line) */
+  int  indent;     /* blanks in front of the delimiter: removed from every body line */
 } P6Heredoc;
 
 /* end of the line containing pos (the '\n', or len if none); *next = byte after it */
@@ -3790,8 +3791,8 @@ static int p6_find_heredoc(const char *s, long from, long end, int *quote_state,
       int q1 = (s[i+1] == ':' && s[i+2] == 't' && s[i+3] == 'o');
       if (qq || q1) {
         long p = i + (qq ? 5 : 4);
-        if (p < end && (s[p] == '|' || s[p] == '<' || s[p] == '"' || s[p] == '/')) {
-          char close = (s[p] == '<') ? '>' : s[p];
+        if (p < end && (s[p] == '|' || s[p] == '<' || s[p] == '"' || s[p] == '/' || s[p] == '\'' || s[p] == '[' || s[p] == '(' || s[p] == '{')) {
+          char close = s[p] == '<' ? '>' : s[p] == '[' ? ']' : s[p] == '(' ? ')' : s[p] == '{' ? '}' : s[p];
           p++;
           long tag_start = p;
           while (p < end && s[p] != close && s[p] != '\n') p++;
@@ -3820,8 +3821,12 @@ static int p6_find_heredoc_body(const char *s, long len, long *cursor, P6Heredoc
   h->body_start = pos;
   while (pos <= len) {
     long next, e = p6_line_end(s, len, pos, &next);
-    if (e - pos == h->tag_len &&
-        memcmp(s + pos, s + h->tag_start, (size_t)h->tag_len) == 0) {
+    long b = pos, te = e;          /* the delimiter may be indented (the indent is taken off the body) */
+    while (b < e && (s[b] == ' ' || s[b] == '\t')) b++;
+    while (te > b && (s[te - 1] == ' ' || s[te - 1] == '\t')) te--;
+    if (te - b == h->tag_len &&
+        memcmp(s + b, s + h->tag_start, (size_t)h->tag_len) == 0) {
+      h->indent = (int)(b - pos);
       h->body_len = pos - h->body_start;
       *cursor = next;
       return 1;
@@ -3839,6 +3844,12 @@ static PNAsm *p6_write_heredoc(Potion *P, PNAsm * volatile out, const char *s, c
   out = potion_asm_write(P, out, &quote, 1);
   for (i = 0; i < h->body_len; i++) {
     char c = s[h->body_start + i];
+    if (h->indent && (i == 0 || s[h->body_start + i - 1] == '\n')) { /* a line start: drop the delimiter's indent */
+      int k = 0;
+      while (k < h->indent && i < h->body_len && (s[h->body_start + i] == ' ' || s[h->body_start + i] == '\t')) { i++; k++; }
+      if (i >= h->body_len) break;
+      c = s[h->body_start + i];
+    }
     if (!h->interpolate && (c == '\'' || c == '\\'))
       out = potion_asm_write(P, out, (char *)"\\", 1);
     else if (h->interpolate && c == '"') {
@@ -3852,8 +3863,74 @@ static PNAsm *p6_write_heredoc(Potion *P, PNAsm * volatile out, const char *s, c
   return potion_asm_write(P, out, &quote, 1);
 }
 
+/* Pod at the start of the line at pos: the offset where it ends, pos when the line is no pod. `=begin NAME` ends with
+ * its `=end NAME` (or the file), `=finish` / `=END` with the file, `=for NAME` and the abbreviated `=NAME` (a pod
+ * name, or all capitals) with the next blank line. */
+static long p6_pod_extent(const char *s, long len, long pos) {
+  static const char *names[] = { "for", "pod", "head", "item", "comment", "para", "code", "input", "output", "table",
+    "defn", "nested", "config", "encoding", "alias", "data", "rakudoc", "numitem", "formula", "place", NULL };
+  long i = pos, w, next, e;
+  int n, k, known = 0;
+  while (i < len && (s[i] == ' ' || s[i] == '\t')) i++;
+  if (i + 1 >= len || s[i] != '=' || !isalpha((unsigned char)s[i + 1])) return pos;
+  w = ++i;
+  while (i < len && (isalnum((unsigned char)s[i]) || s[i] == '-' || s[i] == '_')) i++;
+  n = (int)(i - w);
+  if (i < len && s[i] != ' ' && s[i] != '\t' && s[i] != '\n' && s[i] != '\r') return pos; /* =foo(..), =x; */
+  if ((n == 6 && !memcmp(s + w, "finish", 6)) || (n == 3 && !memcmp(s + w, "END", 3))) return len;
+  if (n == 5 && !memcmp(s + w, "begin", 5)) {
+    long nb, ne;
+    while (i < len && (s[i] == ' ' || s[i] == '\t')) i++;
+    nb = i;
+    while (i < len && s[i] != ' ' && s[i] != '\t' && s[i] != '\n' && s[i] != '\r') i++;
+    ne = i;
+    if (ne == nb) return pos;
+    e = p6_line_end(s, len, pos, &next);
+    while (next < len) {
+      long l = next, b;
+      e = p6_line_end(s, len, l, &next);
+      b = l;
+      while (b < e && (s[b] == ' ' || s[b] == '\t')) b++;
+      if (e - b >= 4 && !memcmp(s + b, "=end", 4)) {
+        b += 4;
+        while (b < e && (s[b] == ' ' || s[b] == '\t')) b++;
+        if (e - b >= ne - nb && !memcmp(s + b, s + nb, (size_t)(ne - nb))
+            && (b + (ne - nb) == e || s[b + (ne - nb)] == ' ' || s[b + (ne - nb)] == '\t' || s[b + (ne - nb)] == '\r'))
+          return next;
+      }
+      if (next == l) break;
+    }
+    return len;
+  }
+  if (n == 3 && !memcmp(s + w, "end", 3)) return pos;
+  for (k = 0; names[k]; k++) {
+    int kl = (int)strlen(names[k]);
+    if (n >= kl && !memcmp(s + w, names[k], kl)) {
+      int j = kl;
+      while (j < n && isdigit((unsigned char)s[w + j])) j++; /* head1, item2 */
+      if (j == n) { known = 1; break; }
+    }
+  }
+  if (!known) { /* =TITLE, =AUTHOR: all capitals */
+    known = n > 1;
+    for (k = 0; k < n; k++) if (!isupper((unsigned char)s[w + k])) { known = 0; break; }
+  }
+  if (!known) return pos;
+  e = p6_line_end(s, len, pos, &next);
+  while (next < len) { /* the paragraph: up to a blank line */
+    long l = next, b;
+    e = p6_line_end(s, len, l, &next);
+    b = l;
+    while (b < e && (s[b] == ' ' || s[b] == '\t' || s[b] == '\r')) b++;
+    if (b == e) return l;
+    if (next == l) break;
+  }
+  return len;
+}
+
 /* rewrite every heredoc introducer to a quoted string literal and drop the
- * body; returns the transformed source, or @code unchanged if none found */
+ * body, and blank out the Pod blocks (the newlines stay: line numbers); returns the transformed source, or @code
+ * unchanged if there is neither */
 static PN p6_expand_heredocs(Potion *P, PN code) {
   long len = (long)PN_STR_LEN(code);
   /* a private copy: GC may move the source PN while the output buffer grows */
@@ -3871,6 +3948,17 @@ static PN p6_expand_heredocs(Potion *P, PN code) {
     int on_line = 0;
     P6Heredoc h;
 
+    if (!quote_state) { /* not inside a string that spans lines */
+      long pe = p6_pod_extent(input, len, pos), k;
+      if (pe > pos) {
+        if (!out) out = potion_asm_write(P, potion_asm_new(P), input, (size_t)pos);
+        for (k = pos; k < pe; k++)
+          if (input[k] == '\n') out = potion_asm_write(P, out, (char *)"\n", 1);
+        pos = pe;
+        continue;
+      }
+    }
+    h.indent = 0;
     while (p6_find_heredoc(input, scan, line_end, &quote_state, &h)) {
       if (!p6_find_heredoc_body(input, len, &body_cursor, &h)) {
         free(input);
@@ -3883,11 +3971,13 @@ static PN p6_expand_heredocs(Potion *P, PN code) {
       out = p6_write_heredoc(P, out, input, &h);
       emit = h.end;
       scan = h.end;
-      on_line = 1;
+      on_line++;
     }
     if (out)
       out = potion_asm_write(P, out, input + emit, (size_t)(next - emit));
-    pos = on_line ? body_cursor : next;
+    while (on_line-- > 0) /* a blank line for each delimiter line (the body lines are in the literal): the line numbers stay */
+      out = potion_asm_write(P, out, (char *)"\n", 1);
+    pos = body_cursor;
   }
   free(input);
   if (!out) return code;

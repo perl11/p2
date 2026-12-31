@@ -133,6 +133,17 @@ to this metric — it undercounts remaining semantic bugs. Prefer `prove`
   expression, exponential in the nesting depth (the `( EXPR if|unless|with|without COND )` term is one rule).
   `subtest "d" => { .. }` (a Pair) runs the block as a subtest since this; roast6 files that "passed" with the block
   never executed were taken off OK_ROAST6 (their subtests fail for real: `.WHAT` of a smartmatch, generics, captures).
+- **p6 Pod and heredocs are handled before the parse** (`p6_expand_heredocs`, `p6_pod_extent` in syn/pvip_to_pn.c;
+  test/p6/pod-heredoc-unicode.p6): a line that starts with `=begin NAME` (up to its `=end NAME`), `=finish` / `=END` (the rest
+  of the file), `=for NAME` or an abbreviated block `=head1`, `=item`, `=comment`, `=TITLE`.. (up to the next blank line) is
+  replaced by empty lines, unless the scanner is inside a quoted string that spans lines (its `'`/`"` tracking is crude: the
+  grammar's `pod` rule stays as the fallback). A heredoc delimiter may be indented (the indent is taken off the body lines),
+  delimiters `/ | " < [ ( {`; the delimiter line leaves a blank line (line numbers). `$=pod`, `$=finish` are missing.
+  `Q[..]` (also `{} // || <> !! ""`) is the raw string (`raw_string`); `… ≠ ≤ ≥ × ÷ −` are the ASCII operators.
+  Open: `Q:q`, `q:w`, `qw:v`, `q:x` adverbs, nested brackets in `q[..]`/`Q[..]`.
+- **p6 multi with `*%o` and a named argument between the positionals** (`is_run $code, {..}, :args[..], 'name'` of
+  Test::Util: 94 of the 466 is_run calls in roast): no candidate matches and nothing happens (no error). The merged multi
+  sub strips only the pairs of declared names from the positional slots (`p6_named` mode 1) and does not close the gap.
 - **p6 binding `:=` / `::=` is assignment** (no containers: the variable gets the value, a later change of the source is not
   seen; it was a no-op that left the variable undef). `Inf`, `NaN`, `∞` are grammar terms (reserved, else `-Inf < 0` was the
   call `Inf(<..>)`). `LIST(..)` in syn/pvip_to_pn.c wraps a bare assignment (`p6_wrap_assigns`: for the compiler it is a named
