@@ -1791,6 +1791,36 @@ static PN p6_named_strip(Potion *P, PN cl, PN self, PN v, PN names) {
   }
   return v;
 }
+/* the slurpy array of a sub: SLOTS are the values of its own and its hidden parameters, the missing-argument sentinel
+ * where the call gave none. kind 1 `*@a` flattens lists (not Pairs, Junctions), 2 `**@a` / `|c` keeps the arguments,
+ * 3 `+@a`: one list argument is the list. +8: the sub has named parameters, a Pair is no item. */
+static void p6_slurpy_push(Potion *P, PN *out, PN v, int flat) {
+  if (flat && PN_IS_TUPLE(v) && ((struct PNObject *)potion_fwd(v))->uniq < 0xFFFFFFF0u) {
+    PN_SIZE i;
+    for (i = 0; i < PN_TUPLE_LEN(v); i++) p6_slurpy_push(P, out, PN_TUPLE_AT(v, i), flat);
+  } else *out = PN_PUSH(*out, v);
+}
+static PN p6_slurpy(Potion *P, PN cl, PN self, PN kind, PN slots) {
+  PN out = PN_TUP0();
+  long k = PN_IS_INT(kind) ? PN_INT(kind) : 1;
+  int nopairs = (k & 8) != 0;
+  PN_SIZE i, n = PN_IS_TUPLE(slots) ? PN_TUPLE_LEN(slots) : 0, given = 0;
+  k &= 7;
+  for (i = 0; i < n; i++) {
+    PN v = PN_TUPLE_AT(slots, i);
+    if (v == PN_P5NOARG) continue;
+    if (nopairs && PN_IS_TUPLE(v) && PN_TUPLE_LEN(v) == 2 && ((struct PNObject *)potion_fwd(v))->uniq == P6_PAIRUNIQ) continue;
+    given++;
+    p6_slurpy_push(P, &out, v, k == 1);
+  }
+  if (k == 3 && given == 1 && PN_TUPLE_LEN(out) == 1 && PN_IS_TUPLE(PN_TUPLE_AT(out, 0))
+      && ((struct PNObject *)potion_fwd(PN_TUPLE_AT(out, 0)))->uniq < 0xFFFFFFF0u) { /* +@a given one list: a copy of it */
+    PN l = PN_TUPLE_AT(out, 0), c = PN_TUP0();
+    for (i = 0; i < PN_TUPLE_LEN(l); i++) c = PN_PUSH(c, PN_TUPLE_AT(l, i));
+    return c;
+  }
+  return out;
+}
 /* p6_named(0, key, tuple, slot-value): the value of a named argument; p6_named(1, value, names): strip it from a positional slot */
 static PN p6_named(Potion *P, PN cl, PN self, PN mode, PN a, PN b, PN c) {
   if (PN_INT(mode) == 2) { /* *%rest: the pairs of the tuple B whose key is not one of the NAMES A */
@@ -2113,6 +2143,11 @@ static PN p6_invoke(Potion *P, PN closure, PN recv, PN args) {
     if (n > 14) n = 14;
     argv[0] = recv;
     for (i = 0; i < n; i++) argv[i + 1] = PN_TUPLE_AT(args, i);
+    if (c->extra && PN_IS_PROTO(c->data[0])) { /* a JIT compiled sub: the defaults of its omitted parameters, as a call site fills them */
+      PN sig = ((struct PNProto *)c->data[0])->sig, s;
+      for (; n < (PN_SIZE)c->arity && n < 14; n++)
+        argv[n + 1] = PN_IS_TUPLE(sig) && (s = potion_sig_at(P, sig, (int)n)) != PN_NIL && PN_IS_TUPLE(s) && PN_TUPLE_LEN(s) == 3 ? PN_TUPLE_AT(s, 2) : PN_NIL;
+    }
     return potion_call(P, closure, n + 1, argv);
   }
 }
@@ -3181,6 +3216,7 @@ void Potion_Init_libp6(Potion *P) {
   potion_method(P->lobby, "p6_given", p6_given, "v=o");
   potion_method(P->lobby, "p6_safecall", p6_safecall, "obj=o,name=o,args=o");
   potion_method(P->lobby, "p6_named", p6_named, "mode=o,a=o,b=o,c=o");
+  potion_method(P->lobby, "p6_slurpy", p6_slurpy, "kind=o,slots=o");
   potion_method(P->lobby, "p6_isa", p6_isa, "v=o,type=o");
   potion_method(P->lobby, "p6_what", p6_what, "v=o");
   potion_method(P->lobby, "p6_retbox", p6_retbox, "v=o");

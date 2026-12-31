@@ -1267,6 +1267,11 @@ pair =
         PVIP_node_change_type(value, PVIP_NODE_STRING);
         $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_PAIR, key, value);
     }
+    # :sep<|>, :pkgver<1.0>: any one word is the string value
+    | ':' key:ident '<' < [^ \t\n<>]+ > '>' {
+        PVIP_node_change_type(key, PVIP_NODE_STRING);
+        $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_PAIR, key, PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, yytext, yyleng));
+    }
     | ':' < key:ident > '(' value:expr ')' {
         PVIP_node_change_type(key, PVIP_NODE_STRING);
         $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_PAIR, key, value);
@@ -1431,11 +1436,16 @@ param =
 param_required = '!' { $$ = PVIP_node_new_children(&(G->data), PVIP_NODE_NOP); }
 param_optional = '?' { $$ = PVIP_node_new_children(&(G->data), PVIP_NODE_NOP); } # $x? : optional, undef when missing
 param_term =
-    '*' v:array_var { $$ = CHILDREN1(PVIP_NODE_VARGS, v); }
+    # the second child is the kind of a slurpy array: 2 `**@a` (the arguments as they are), 3 `+@a` (one list argument is
+    # the list), 4 `|c` (as 2, the variable is the sigilless `c`); a plain `*@a` flattens
+    '**' v:array_var { $$ = CHILDREN2(PVIP_NODE_VARGS, v, PVIP_node_new_int(&(G->data), PVIP_NODE_INT, 2)); }
+    | '+' v:array_var { $$ = CHILDREN2(PVIP_NODE_VARGS, v, PVIP_node_new_int(&(G->data), PVIP_NODE_INT, 3)); }
+    | '*' v:array_var { $$ = CHILDREN1(PVIP_NODE_VARGS, v); }
     | '*' v:hash_var { $$ = CHILDREN1(PVIP_NODE_VARGS, v); } # *%rest: the named arguments nobody else took
     | '\\' < varname > { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_VARIABLE, yytext, yyleng); } # sigilless: sub f(\x) { x + 1 }
-    | '|' < [a-zA-Z_] [a-zA-Z0-9_]* > { char cb[80]; int cn = snprintf(cb, sizeof cb, "@%.*s", yyleng, yytext); $$ = CHILDREN1(PVIP_NODE_VARGS, PVIP_node_new_string(&(G->data), PVIP_NODE_VARIABLE, cb, cn)); }
-    | '|' &(- [,)]) { $$ = CHILDREN1(PVIP_NODE_VARGS, PVIP_node_new_string(&(G->data), PVIP_NODE_VARIABLE, "@__capture", 10)); }
+    | '|' < [a-zA-Z_] [a-zA-Z0-9_]* > { /* |c: the sigilless capture `c`, the list of the arguments (kind 4) */
+        $$ = CHILDREN2(PVIP_NODE_VARGS, PVIP_node_new_string(&(G->data), PVIP_NODE_VARIABLE, yytext, yyleng), PVIP_node_new_int(&(G->data), PVIP_NODE_INT, 4)); }
+    | '|' &(- [,)]) { $$ = CHILDREN2(PVIP_NODE_VARGS, PVIP_node_new_string(&(G->data), PVIP_NODE_VARIABLE, "@__capture", 10), PVIP_node_new_int(&(G->data), PVIP_NODE_INT, 2)); }
     | < [$@%] > &( - ( [,)=] | '-->' | 'where' ws ) ) { $$ = p6_anon_param(&(G->data), yytext[0]); } # sub f($, @): no name
     | term
 is_copy = 'copy' ![-a-zA-Z0-9_] { $$ = PVIP_node_new_children(&(G->data), PVIP_NODE_IS_COPY); }

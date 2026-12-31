@@ -767,6 +767,26 @@ static int p6_param_slurpy_hash(PVIPNode *pn) {
   PVIPNode *vt = pn->children.size >= 2 ? pn->children.nodes[1] : NULL;
   return vt && vt->type == PVIP_NODE_VARGS && vt->children.size >= 1 && vt->children.nodes[0]->pv && vt->children.nodes[0]->pv->len > 0 && vt->children.nodes[0]->pv->buf[0] == '%';
 }
+/* `*@rest` (1, flattens), `**@rest` (2, the arguments as they are), `+@rest` (3), `|c` (4, as 2): the slurpy array, else 0 */
+static int p6_param_slurpy_pos(PVIPNode *pn) {
+  PVIPNode *vt = pn->type == PVIP_NODE_PARAM && pn->children.size >= 2 ? pn->children.nodes[1] : NULL;
+  if (!(vt && vt->type == PVIP_NODE_VARGS && vt->children.size >= 1 && vt->children.nodes[0]->pv && vt->children.nodes[0]->pv->len > 0)) return 0;
+  if (vt->children.size >= 2 && vt->children.nodes[1]->type == PVIP_NODE_INT) return (int)vt->children.nodes[1]->iv;
+  return vt->children.nodes[0]->pv->buf[0] == '@' ? 1 : 0;
+}
+/* the hidden parameters $__sv1.. behind a slurpy array: with its own slot the signature has 12 parameters, as many as a
+ * call site is padded to with the missing-argument sentinel (P->p5args). More arguments are dropped. */
+static int p6_slurpy_hidden(PVIPNode *params) {
+  int i, n = (int)params->children.size, named = 0;
+  for (i = 0; i < n; i++) {
+    int nm = 0;
+    if (params->children.nodes[i]->type != PVIP_NODE_PARAM) continue;
+    p6_pvar(params->children.nodes[i], &nm);
+    if (nm || p6_param_slurpy_hash(params->children.nodes[i])) named = 1;
+  }
+  n = 12 - n - named;
+  return n < 0 ? 0 : n;
+}
 /* `:$x!`: a required named parameter */
 static int p6_param_required(PVIPNode *pn) {
   return pn->children.size >= 4 && pn->children.nodes[3]->type == PVIP_NODE_INT && (pn->children.nodes[3]->iv & PVIP_FUNC_ATTR_REQUIRED);
@@ -782,13 +802,34 @@ static PN p6_with_defaults_x(Potion *P, PVIPNode *params, PN body, int named_pro
   PVIPNode *node = params; /* for the AST macros (line numbers) */
   PN pre = PN_TUP0();
   int i;
+  PN sl_items = PN_NIL, sl_name = PN_NIL; /* the slots of a slurpy array `*@rest` */
+  int sl_kind = 0;
   if (!params || params->type != PVIP_NODE_PARAMS || !p6_is_src(body) || PN_PART(body) != AST_BLOCK) return body;
+  for (i = 0; i < (int)params->children.size && !sl_kind; i++) {
+    PVIPNode *pn = params->children.nodes[i];
+    if (pn->type == PVIP_NODE_PARAM && (sl_kind = p6_param_slurpy_pos(pn)) != 0) {
+      int k, h = p6_slurpy_hidden(params);
+      sl_name = p6_param_name(P, pn, NULL);
+      if (sl_name == PN_NIL) { sl_kind = 0; break; }
+      sl_items = PN_TUP(EXPR(MSG(sl_name, PN_NIL)));
+      for (k = 1; k <= h; k++) {
+        char b[16];
+        int bl = snprintf(b, sizeof b, "$__sv%d", k);
+        sl_items = PN_PUSH(sl_items, EXPR(MSG(PN_STRN(b, bl), PN_NIL)));
+      }
+    }
+  }
   if (named_pro) {
     PN slots = PN_TUP0();
     for (i = 0; i < (int)params->children.size; i++) {
       int named = 0;
       PN nm = params->children.nodes[i]->type == PVIP_NODE_PARAM ? p6_param_name(P, params->children.nodes[i], &named) : PN_NIL;
       if (named || (params->children.nodes[i]->type == PVIP_NODE_PARAM && p6_param_slurpy_hash(params->children.nodes[i]) && nm != PN_NIL)) slots = PN_PUSH(slots, EXPR(MSG(nm, PN_NIL)));
+    }
+    if (PN_TUPLE_LEN(slots) && sl_kind) { /* a named argument may land in a slot of the slurpy array */
+      PN_SIZE q2;
+      for (q2 = 0; q2 < PN_TUPLE_LEN(sl_items); q2++) slots = PN_PUSH(slots, PN_TUPLE_AT(sl_items, q2));
+      sl_kind |= 8; /* and is no item of the array */
     }
     if (PN_TUPLE_LEN(slots)) {
       PN_SIZE q;
@@ -821,6 +862,9 @@ static PN p6_with_defaults_x(Potion *P, PVIPNode *params, PN body, int named_pro
       (void)q;
     }
   }
+  if (sl_kind) /* @rest = p6_slurpy(kind, (@rest, $__sv1, ..)): the arguments that were given */
+    pre = PN_PUSH(pre, SRC2(ASSIGN, EXPR(MSG(sl_name, PN_NIL)),
+            CALL(PN_STRN("p6_slurpy", 9), LIST(TUP2(SRC(VALUE, PN_NUM(sl_kind)), EXPR(LIST(sl_items)))))));
   for (i = 0; i < (int)params->children.size; i++) {
     PVIPNode *pn = params->children.nodes[i];
     PN var, set, test;
@@ -2175,6 +2219,16 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
       if (named || (pn->type == PVIP_NODE_PARAM && pn->children.size >= 3 && pn->children.nodes[2]->type != PVIP_NODE_NOP)) {
         /* $b = 5: an optional parameter, the default is set by the prologue (p6_with_defaults) */
         params = PN_PUSH(params, PN_NUM(':')); params = PN_PUSH(params, PN_P5NOARG);
+        P->p5args = 1;
+      } else if (pn->type == PVIP_NODE_PARAM && p6_param_slurpy_pos(pn)) {
+        /* *@rest: its own slot and the hidden ones take the rest of the arguments, the prologue collects them */
+        int k, h = p6_slurpy_hidden(node);
+        params = PN_PUSH(params, PN_NUM(':')); params = PN_PUSH(params, PN_P5NOARG);
+        for (k = 1; k <= h; k++) {
+          char b[16];
+          int bl = snprintf(b, sizeof b, "$__sv%d", k);
+          params = PN_PUSH(params, PN_STRN(b, bl)); params = PN_PUSH(params, PN_NUM(':')); params = PN_PUSH(params, PN_P5NOARG);
+        }
         P->p5args = 1;
       }
     }
