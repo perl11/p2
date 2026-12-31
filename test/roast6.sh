@@ -5,10 +5,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 
 # roast6 files that pass (python3 test/newok6.py --write adds the new ones);
 # run when no files are given.
-OK_ROAST6="6.c/MISC/misc-6.c.t S02-literals/hex_chars.t S02-magicals/file_line.t S03-operators/list-quote-junction.t S05-metasyntax/null.t S05-modifier/global.t S05-transliteration/79778.t S06-operator-overloading/semicolon.t S11-modules/versioning.t S12-meta/grammarhow.t S15-nfg/GraphemeBreakTest-0.t S15-nfg/GraphemeBreakTest-1.t S15-nfg/GraphemeBreakTest-2.t S15-nfg/GraphemeBreakTest-3.t S24-testing/10-is-approx.t S32-list/categorize.t integration/advent2009-day13.t integration/variables-in-do.t
-S03-operators/assign-is-not-binding.t S17-lowlevel/thread-start-join-stress.t
-
-
+OK_ROAST6="6.c/MISC/misc-6.c.t
 6.d/S32-num/log.t
 6.d/S32-str/sprintf-b.t
 6.d/S32-str/sprintf-c.t
@@ -29,14 +26,22 @@ S01-perl-5-integration/strings.t
 S01-perl-5-integration/subs.t
 S02-lexical-conventions/bom.t
 S02-lexical-conventions/pod-in-multi-line-exprs.t
+S02-literals/hex_chars.t
 S02-literals/pair-boolean.t
 S02-literals/subscript.t
+S02-magicals/file_line.t
+S02-one-pass-parsing/less-than.t
 S02-types/parsing-bool.t
 S03-binding/closure.t
+S03-operators/assign-is-not-binding.t
 S03-operators/comparison-simple.t
+S03-operators/list-quote-junction.t
 S03-operators/spaceship-and-containers.t
 S03-operators/spaceship.t
 S03-sequence/arity0.t
+S03-smartmatch/any-bool.t
+S03-smartmatch/any-callable.t
+S03-smartmatch/any-method.t
 S03-smartmatch/scalar-hash.t
 S04-exception-handlers/top-level.t
 S04-statement-modifiers/until.t
@@ -44,21 +49,37 @@ S04-statement-modifiers/while.t
 S04-statements/map-and-sort-in-for.t
 S04-statements/no-implicit-block.t
 S04-statements/until.t
+S05-metasyntax/null.t
+S05-modifier/global.t
+S05-transliteration/79778.t
+S06-operator-overloading/semicolon.t
 S06-signature/closure-over-parameters.t
 S11-compunit/rt126904.t
+S11-modules/versioning.t
 S12-class/self-inheritance.t
+S12-class/type-object.t
 S12-construction/autopairs.t
+S12-meta/grammarhow.t
+S12-methods/topic.t
+S12-methods/typed-attributes.t
 S14-roles/bool.t
+S15-nfg/GraphemeBreakTest-0.t
+S15-nfg/GraphemeBreakTest-1.t
+S15-nfg/GraphemeBreakTest-2.t
+S15-nfg/GraphemeBreakTest-3.t
 S15-nfg/cgj.t
 S15-nfg/grapheme-break.t
 S17-channel/subscription-drain-in-react.t
+S17-lowlevel/thread-start-join-stress.t
 S17-promise/lock-async-stress2.t
 S24-testing/0-compile.t
+S24-testing/10-is-approx.t
 S28-named-variables/cwd.t
 S29-any/cmp.t
 S29-context/exit-in-if.t
 S32-array/bool.t
 S32-io/other.t
+S32-list/categorize.t
 S32-num/abs.t
 S32-str/append.t
 S32-str/sprintf-b.t
@@ -73,6 +94,7 @@ S32-str/sprintf-x.t
 S32-trig/pi.t
 S32-trig/simple.t
 integration/advent2009-day03.t
+integration/advent2009-day13.t
 integration/advent2011-day04.t
 integration/advent2012-day02.t
 integration/eval-and-threads.t
@@ -81,7 +103,8 @@ integration/method-calls-and-instantiation.t
 integration/passing-pair-class-to-sub.t
 integration/say-crash.t
 integration/substr-after-match-in-gather-in-for.t
-integration/topic_in_double_loop.t"
+integration/topic_in_double_loop.t
+integration/variables-in-do.t"
 
 . "$root/test/roast-clean.sh"
 dir=$root/test/roast6

@@ -11,6 +11,7 @@ const char *potion_uni_ident_check(const char *name, int len);
 static void p6_uni_warn_at(const char *file, long line, const char *name, int len);
 #define p6_uni_warn(n, l) p6_uni_warn_at(G->filename, G->lineno, n, l)
 static int p6_sl_name(const char *name);
+static int p6_term_name(const char *name);
 static int p6_uop_mark(struct _GREG *G);
 static int p6_uop_step(struct _GREG *G, int kind);
 static int p6_uop_done(struct _GREG *G, int kind);
@@ -449,8 +450,9 @@ package_stmt =
     }
 
 enum_stmt =
-    'my' ws+ 'enum' ws+ i:ident - e:expr { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_MY, PVIP_node_new_children2(&(G->data), PVIP_NODE_ENUM, i, e)); }
-    | 'enum' ws+ i:ident - q:qw { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_ENUM, i, q); }
+    'my' ws+ ( !'enum' t:ident ws+ )? e:enum { if (0) $$ = t; $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_MY, e); }
+    | 'our' ws+ e:enum { $$ = e; }
+    | enum
 
 last_stmt = 'last' ![-A-Za-z0-9_] { $$ = PVIP_node_new_children(&(G->data), PVIP_NODE_LAST); }
 
@@ -498,11 +500,11 @@ normal_stmt = return_stmt | last_stmt | next_stmt | expr
 
 # constant LIB = 'foo'; constant $x = 1; (also `is export`): a variable of the scope, LIB is read as an ident
 constant_stmt =
-    ( 'my' ws+ | 'our' ws+ )? 'constant' ws+ v:constant_var ( - 'is' ws+ is_item )* - ( '=' | ':=' ) - e:expr eat_terminator {
+    ( ( 'my' | 'our' ) ws+ ( !'constant' ident ws+ )? )? 'constant' ws+ ( ident ws+ &[$@%A-Za-z_] !'is' )? v:constant_var ( - 'is' ws+ is_item )* - ( '=' | ':=' ) - e:expr eat_terminator {
         $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_LIST_ASSIGNMENT,
                  PVIP_node_new_children2(&(G->data), PVIP_NODE_MY, NOP(), v), e);
     }
-constant_var = < [$@%]? [A-Za-z_] ( [A-Za-z0-9_] | '-' [A-Za-z_] )* > {
+constant_var = '\\'? < [$@%]? [A-Za-z_] ( [A-Za-z0-9_] | '-' [A-Za-z_] )* > {
     $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_VARIABLE, yytext, yyleng);
 }
 
@@ -889,13 +891,15 @@ upostfix = &{ p6_uop_mark(G) } < ( &. &{ p6_uop_step(G, 1) } . )+ > &{ p6_uop_do
 
 # a sigilless parameter name
 slname = < varname > &{ p6_sl_name(yytext) }
+# a constant or an enum key takes no arguments: `Mon + 1` is no call Mon(+1)
+termname = < varname ( '::' varname )* > &{ p6_term_name(yytext) }
 
 funcall =
     !slname !uprefix !reserved i:ident - a:paren_args {
         $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_FUNCALL, i, a);
     }
     # `Foo !! 3`: the else of ?? !!, no call of Foo
-    | !slname !uprefix !reserved i:ident ws+ !'{' !'!!' a:bare_args {
+    | !slname !termname !uprefix !reserved i:ident ws+ !'{' !'!!' a:bare_args {
         $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_FUNCALL, i, a);
     }
 
@@ -912,7 +916,7 @@ named_unary_expr =
     | {type=NULL; } 'my' ws+ type:ident? - a:junctive_or_expr { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_MY, MAYBE(type), a); }
     | 'our' ws+ a:junctive_or_expr { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_OUR, a); }
     # a type name takes no block: if $x ~~ Int { .. }
-    | !slname !uprefix !reserved !( [A-Z] [-A-Za-z0-9_:]* ws+ '{' ) i:ident ws+ !'!!' a:bare_args { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_FUNCALL, i, a); }
+    | !slname !termname !uprefix !reserved !( [A-Z] [-A-Za-z0-9_:]* ws+ '{' ) i:ident ws+ !'!!' a:bare_args { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_FUNCALL, i, a); }
     | junctive_or_expr
 
 junctive_or_expr =
@@ -1145,6 +1149,8 @@ method_postfix_expr =
                        PVIP_node_new_children1(&(G->data), PVIP_NODE_ARGS, lam));
                 f1=$$;
             }
+            # x.&f: args
+            | '.&' f2:ident ':' ![:<] ws+ f3:bare_args { $$ = p6_ampcall(&(G->data), f1, f2, f3); f1=$$; }
             # x.&f(args), x.&{ .. }(args), x.&(EXPR)(args): the call f(x, args); with >> for every element
             | '.&' ( f2:ident | b:block { f2 = PVIP_node_new_children1(&(G->data), PVIP_NODE_LAMBDA, b); } | '(' - f2:expr - ')' ) { f3 = NULL; } f3:paren_args? {
                 $$ = p6_ampcall(&(G->data), f1, f2, f3); f1=$$; }
@@ -1252,6 +1258,8 @@ term =
         else if (pc_without) $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_WITHOUT_EXPR, pc_without, e);
         else { if (e->type == PVIP_NODE_LIST) e->line_number |= PVIP_PAREN_LIST; $$ = e; } }
     # ::('Name'), ::($name): the class of that name; $::('x'), &::('f'): the global variable or function
+    # Day::<Mon>, Day::.keys: the symbols of a package (the values of an enum)
+    | < [A-Za-z_] [A-Za-z0-9_]* ( '::' [A-Za-z_] [A-Za-z0-9_]* )* > '::' &[.<{] { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_FUNCALL, PVIP_node_new_string(&(G->data), PVIP_NODE_IDENT, "p6_stash", 8), PVIP_node_new_children1(&(G->data), PVIP_NODE_ARGS, PVIP_node_new_string(&(G->data), PVIP_NODE_IDENT, yytext, yyleng))); }
     | '::(' - e:expr - ')' { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_FUNCALL, PVIP_node_new_string(&(G->data), PVIP_NODE_IDENT, "p6_indirect", 11), PVIP_node_new_children1(&(G->data), PVIP_NODE_ARGS, e)); }
     | < [$@%&] > '::(' - e:expr - ')' { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_FUNCALL, PVIP_node_new_string(&(G->data), PVIP_NODE_IDENT, "p6_indirect", 11), PVIP_node_new_children2(&(G->data), PVIP_NODE_ARGS, e, PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, yytext, yyleng))); }
     | variable
@@ -1275,7 +1283,7 @@ term =
     | ( '...' | '!!!' | '???' ) &( - ( '}' | ';' | !. ) ) {
         $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_FUNCALL, PVIP_node_new_string(&(G->data), PVIP_NODE_IDENT, "die", 3),
                PVIP_node_new_children1(&(G->data), PVIP_NODE_ARGS, PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, "Stub code executed", 18))); }
-    | 'e' ![-a-zA-Z0-9_(] { $$ = CHILDREN(PVIP_NODE_E); }
+    | !termname 'e' ![-a-zA-Z0-9_(] { $$ = CHILDREN(PVIP_NODE_E); }
     | 'try' ws - b:block { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_TRY, b); }
     | 'try' ws+ b:expr { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_TRY, b); }
     | subst_lit
@@ -1303,7 +1311,23 @@ term =
     | { e=NULL; } '%(' - ( e:expr - )? ')' { $$ = CHILDREN1(PVIP_NODE_CONTEXTUALIZER_HASH,   MAYBE(e)); }
 
 enum =
-    'enum' ws+ q:qw { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_ENUM, PVIP_node_new_children(&(G->data), PVIP_NODE_NOP), q); }
+    'enum' { i=NULL; } ws+ ( '::' ![A-Za-z_] - | !'is' i:ident - | &[(<] | &'«' | &'is' ) tr:sub_traits - e:enum_list {
+        $$ = PVIP_node_new_children3(&(G->data), PVIP_NODE_ENUM, MAYBE(i), e, p6_trait_export(&(G->data), tr));
+    }
+enum_list =
+    '<<' - e:enum_words - '>>' { $$ = e; }
+    | '«' - e:enum_words - '»' { $$ = e; }
+    | qw
+    | '(' - ')' { $$ = PVIP_node_new_children(&(G->data), PVIP_NODE_LIST); }
+    | '(' - e:expr - ( ',' - )? ')' { $$ = e; }
+    | variable
+# <<a b :c<3>>>: words and colon pairs
+enum_words =
+    a:enum_word { a = PVIP_node_new_children1(&(G->data), PVIP_NODE_LIST, a); }
+    ( ws+ b:enum_word { PVIP_node_push_child(a, b); } )* { $$ = a; }
+enum_word =
+    &':' pair
+    | < ( !'>>' !'»' [^ \t\n] )+ > { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, yytext, yyleng); }
 
 path =
     'qp{' { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_PATH, "", 0); } (
@@ -1353,7 +1377,7 @@ twvars =
     | '@*' v:varname { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_VARIABLE, yytext, yyleng); }
     | '%*' v:varname { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_VARIABLE, yytext, yyleng); }
 
-reserved = ( 'loop' | 'do' | 'state' | 'but' | 'Inf' | 'NaN' | 'quasi' | 'macro' | 'True' | 'False' | 'pi' | 'my' | 'our' | 'until' | 'while' | 'unless' | 'if' | 'elsif' | 'else' | 'role' | 'class' | 'grammar' | 'token' | 'rule' | 'regex' | 'try' | 'has' | 'sub' | 'cmp' | 'enum' | 'e' | 'time' | 'now' | 'rand' | 'END' | 'BEGIN' | 'Z' | 'so' | 'not' | 'andthen' | 'with' | 'without' | 'and' | 'orelse' | 'or' | 'xor' ) ![-A-Za-z0-9_]
+reserved = !termname ( 'loop' | 'do' | 'state' | 'but' | 'Inf' | 'NaN' | 'quasi' | 'macro' | 'True' | 'False' | 'pi' | 'my' | 'our' | 'until' | 'while' | 'unless' | 'if' | 'elsif' | 'else' | 'role' | 'class' | 'grammar' | 'token' | 'rule' | 'regex' | 'try' | 'has' | 'sub' | 'cmp' | 'enum' | 'e' | 'time' | 'now' | 'rand' | 'END' | 'BEGIN' | 'Z' | 'so' | 'not' | 'andthen' | 'with' | 'without' | 'and' | 'orelse' | 'or' | 'xor' ) ![-A-Za-z0-9_]
 
 grammar_stmt =
     'grammar' ws+ n:ident ws+ 'is' ws+ p:ident - '{' - r:grammar_rules - '}' {
@@ -1379,6 +1403,7 @@ grammar_rule =
         $$ = PVIP_node_new_children3(&(G->data), PVIP_NODE_GRAMMAR_RULE, PVIP_node_new_string(&(G->data), PVIP_NODE_IDENT, "proto", 5), n,
               PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, "", 0));
     }
+    | enum - ';'?
     | k:grammar_rule_kind ws+ n:grammar_rule_name - '{' b:grammar_rule_body '}' - ';'? {
         $$ = PVIP_node_new_children3(&(G->data), PVIP_NODE_GRAMMAR_RULE, k, n, b);
     }
@@ -1852,6 +1877,8 @@ dq_string_inner =
         | &'@' h:variable '[' - ']' { APPEND_N(CHILDREN1(PVIP_NODE_STRINGIFY, h)); }
         | &'@' h:variable '.' m:ident a:paren_args { APPEND_N(CHILDREN3(PVIP_NODE_METHODCALL, h, m, a)); }
         | &'$' h:variable '.' m:ident a:paren_args { APPEND_N(CHILDREN3(PVIP_NODE_METHODCALL, h, m, a)); }
+        # "$(EXPR)", "@(EXPR)"
+        | [$@] '(' { p6_lit_push(G->data.literal_str); } - k:expr - ')' { G->data.literal_str = p6_lit_pop(); APPEND_N(CHILDREN1(PVIP_NODE_STRINGIFY, k)); }
         | '@' { APPEND_S("@", 1); }
         | h:variable '<' - k:atkey_key - '>' { APPEND_N((CHILDREN2(PVIP_NODE_ATKEY, h, k))); }
         # %hash{do_a}
@@ -2222,6 +2249,91 @@ static void p6_uops_scan(const char *s, int len) {
       }
     }
 }
+/* the names of constants and of the literal keys of enums are terms: `NAME + 1` and `NAME < 3` are operators, no call
+ * NAME(+1). A name that is also a sub of the program stays a listop. */
+static char p6_tn_names[256][40];
+static int p6_tn_n;
+static int p6_idch(char c) { return isalnum((unsigned char)c) || c == '_' || c == '-'; }
+static void p6_tn_add(const char *src, int len, const char *s, int n) {
+  static const char *kw[] = { "loop", "do", "state", "but", "my", "our", "until", "while", "unless", "if", "elsif", "else", "role",
+    "class", "grammar", "token", "rule", "regex", "try", "has", "sub", "cmp", "enum", "END", "BEGIN", "so", "not", "andthen", "with",
+    "without", "and", "orelse", "or", "xor", "for", "return", "say", "is", "ok", NULL }; /* reserved, except e and Z */
+  char sub[48];
+  int i, l;
+  if (n < 1 || n >= 40 || p6_tn_n >= 256 || !(isalpha((unsigned char)s[0]) || s[0] == '_')) return;
+  for (i = 0; kw[i]; i++) if ((int)strlen(kw[i]) == n && !memcmp(kw[i], s, n)) return;
+  l = snprintf(sub, sizeof sub, "sub %.*s", n, s);
+  for (i = 0; i + l < len; i++)
+    if (src[i] == 's' && !memcmp(src + i, sub, l) && !p6_idch(src[i + l])) return;
+  for (i = 0; i < p6_tn_n; i++) if ((int)strlen(p6_tn_names[i]) == n && !memcmp(p6_tn_names[i], s, n)) return;
+  memcpy(p6_tn_names[p6_tn_n], s, n);
+  p6_tn_names[p6_tn_n++][n] = 0;
+}
+static int p6_id_end(const char *s, int len, int i) { while (i < len && p6_idch(s[i])) i++; return i; }
+/* the words and colon pairs of <a b :c<1>> from i on; the position after them */
+static int p6_tn_words(const char *s, int len, int i) {
+  while (i < len && s[i] != '>' && s[i] != '\xc2' && s[i] != ';') {
+    int j;
+    if (s[i] == ':') i++;
+    j = p6_id_end(s, len, i);
+    p6_tn_add(s, len, s + i, j - i);
+    if (j < len && s[j] == '<') while (++j < len && s[j - 1] != '>') { }
+    i = j == i ? i + 1 : j;
+  }
+  return i;
+}
+static void p6_tn_scan(const char *s, int len) {
+  int i, j, k, depth;
+  for (i = 0; i + 9 < len; i++) {
+    if (i && (p6_idch(s[i - 1]) || s[i - 1] == '$' || s[i - 1] == '.' || s[i - 1] == ':')) continue;
+    if (!memcmp(s + i, "constant ", 9)) { /* constant [Type] NAME = .. */
+      j = i + 9;
+      k = p6_id_end(s, len, j);
+      if (k + 1 < len && s[k] == ' ' && isalpha((unsigned char)s[k + 1]) && memcmp(s + k, " is ", 4)) { j = k + 1; k = p6_id_end(s, len, j); }
+      p6_tn_add(s, len, s + j, k - j);
+      continue;
+    }
+    if (memcmp(s + i, "enum ", 5)) continue;
+    for (j = i + 5; j < len && !strchr("<(;{\n\xc2", s[j]); j++) { }
+    if (j < len && (s[j] == '<' || s[j] == '\xc2')) {
+      p6_tn_words(s, len, j + (s[j] == '\xc2' || (j + 1 < len && s[j + 1] == '<') ? 2 : 1));
+      continue;
+    }
+    if (j >= len || s[j] != '(') continue;
+    for (depth = 1, j++; j < len && depth > 0; j++) { /* (a => 1, "b", :c<2>, |<d e>) */
+      int val = s[j - 1] == '>' || (s[j - 1] == ' ' && s[j - 2] == '>'); /* the value of a pair */
+      if (s[j] == '(') depth++;
+      else if (s[j] == ')') depth--;
+      else if (s[j] == '<') { if (val) { while (j < len && s[j] != '>') j++; } else j = p6_tn_words(s, len, j + 1); }
+      else if (s[j] == '"' || s[j] == '\'') {
+        for (k = j + 1; k < len && s[k] != s[j]; k++) { }
+        if (!val && p6_id_end(s, len, j + 1) == k) p6_tn_add(s, len, s + j + 1, k - j - 1);
+        j = k;
+      } else if (s[j] == ':') {
+        for (j++; j < len && (isdigit((unsigned char)s[j]) || s[j] == '!'); j++) { }
+        k = p6_id_end(s, len, j);
+        p6_tn_add(s, len, s + j, k - j);
+        if (k < len && s[k] == '<') while (k < len && s[k] != '>') k++;
+        else k--;
+        j = k;
+      } else if (p6_idch(s[j])) {
+        int e = k = p6_id_end(s, len, j);
+        while (e < len && isspace((unsigned char)s[e])) e++;
+        if (e + 1 < len && s[e] == '=' && s[e + 1] == '>') p6_tn_add(s, len, s + j, k - j);
+        j = k - 1;
+      }
+    }
+  }
+}
+static int p6_term_name(const char *name) { /* NAME or Enum::NAME */
+  int i;
+  for (i = 0; name[i]; i++) if (name[i] == ':' && name[i + 1] == ':' && p6_term_name(name + i + 2)) return 1;
+  for (i = 0; i < p6_tn_n; i++) {
+    size_t l = strlen(p6_tn_names[i]);
+    if (!strncmp(name, p6_tn_names[i], l) && !p6_idch(name[l])) return 1;
+  }
+  return 0;
+}
 static int p6_sl_name(const char *name) {
   int i;
   for (i = 0; i < p6_sl_n; i++) {
@@ -2234,6 +2346,7 @@ static int p6_sl_name(const char *name) {
 PVIPNode * PVIP_parse_string(pvip_t* pvip, const char *string, int len, int debug, PVIPString **error) {
     PVIPNode *root = NULL;
     p6_sl_scan(string, len);
+    p6_tn_scan(string, len);
     p6_uops_scan(string, len);
     p6_qq_depth = 0;
     p6_lit_sp = 0;

@@ -242,6 +242,19 @@ to this metric — it undercounts remaining semantic bugs. Prefer `prove`
 - **greg gotcha: `$$` is the global `G->ss`**: after a sub-rule call (`a:expr`) it holds that sub-rule's value, so an
   action that pushes into `$$` after a sub-rule modifies the sub-rule's node. Build the node in the last action from
   bound variables (`use_stmt`, `sub_traits`).
+- **p6 enums** (`lib/p6/p6enum.c`, `p6_enum_decl` in `syn/pvip_to_pn.c`, test/p6/enum*.p6): `enum Day <Mon Tue>` makes a class whose
+  parent is `Enumeration`; each value is one object (key, value, position), so `===` is the identity. A native that wants a
+  number or string unwraps it with `p6_ev` / `p6_strval` (`p6c_dbl` does): do that in new natives. The literal keys and the type are
+  locals of the declaring scope; a computed list (`enum E (@a)`), an anonymous enum and one with more than 40 keys make
+  lobby globals. The parser learns constant and literal enum key names from a text scan (`p6_tn_scan`): they are terms, so
+  `Mon + 1` is no call `Mon(+1)`; a name that is also a `sub` stays a listop. An enum in a class or grammar body is declared in front
+  of it. Open: `$x but Day::Mon` / `does Day`, the values of `||` and `&&` with a 0 value, a key and a sub of the same name,
+  computed keys followed by an operator (`s1b + 1`), Order (`<=>` gives -1, 0, 1), `.antipairs`, `.invert`.
+- **p6 multi dispatch without a match** dies like raku (`p6_nomulti`: "Cannot resolve caller"), after a Junction argument threaded
+  over the candidates, a multi method tried the next class, and a user `infix:<==>` fell back to the builtin operator
+  (`p6_builtin_infix`); before it returned the lobby. Named arguments may stand anywhere, `*%o` works, undef is an argument of a
+  sub (`p6_passed`; a method send cannot tell it from a missing one). It exposes what the dispatcher lacks: `subset` types,
+  `*@list` in candidates, merging imported candidates with own ones, candidates of one name in several scopes (one file wide list).
 - **p6 regexes** (`lib/p6/p6regex.c`, test/p6/regex-raku.p6): a regex literal (`/../`, `m:i{..}`, `rx[..]`, `regex {..}`;
   the grammar takes the body as raw text, `regexp_q`) is translated from Raku syntax to PCRE when it is evaluated
   (`p6_rx_translate`, the list of supported syntax is the file comment). Each PCRE group the translation makes
@@ -337,7 +350,7 @@ to this metric — it undercounts remaining semantic bugs. Prefer `prove`
     `where` also takes ranges, regexes (smartmatch) and `X ~~ Type`. Named parameters `:$x` (also in multi
     subs/methods, `p6_nget`/`p6_nstrip`) are optional slots after the positionals: a named argument arrives as a
     pair `(key, value)` in whatever slot it lands in, the prologue collects the pairs of all slots into the hidden
-    `$__nt` and binds them by name. `:$x!` is required (a multi candidate needs it given, a plain sub dies); `*%rest` collects the pairs no named parameter took (`p6_named` mode 2, plain subs only, not multi); a pair passed positionally is
+    `$__nt` and binds them by name. `:$x!` is required (a multi candidate needs it given, a plain sub dies); `*%rest` collects the pairs no named parameter took (`p6_named` mode 2, plain subs; multi: `p6_multi_proto`); a pair passed positionally is
     taken for a named argument, named-ness is no part of the multi candidate ordering.
     A `proto sub` body wraps the dispatch (`{*}` is the chain, `p6_star`; calls are then not bound statically);
     only `proto sub`, not `proto method`, and the proto's own signature is ignored.
