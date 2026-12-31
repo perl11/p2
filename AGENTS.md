@@ -70,11 +70,9 @@ def bisect(path):
     print("all segments ok")
 ```
 
-Run it via `eval(language="py", ...)`. The error message printed by
-`syntax_parse()` on a real parse failure (`p6 parse error: Syntax error!
-Around: <dump of first ~N bytes of the WHOLE file>`) is **useless for
-localizing the failure** — it always shows roughly the file start
-regardless of where parsing actually broke. Don't trust it; bisect instead.
+Run it via `eval(language="py", ...)`. A parse error prints the line and the furthest character
+the parser looked at (`Syntax error at line 9 near: my $x =<HERE> ..`, `p6_furthest`): usually the construct that does not
+parse, sometimes a comment or string the parser ran through while it tried another alternative.
 
 For crashes, `gdb -batch -ex run -ex "bt 8" --args ./bin/p2 -6 file.pl`
 almost always lands either in `pvip_to_pn()` (translator bug — check the

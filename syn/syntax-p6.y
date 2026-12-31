@@ -47,6 +47,8 @@ static const char *p6_varkey(PVIPNode *v, size_t *len) {
 #include <string.h>
 
 #define YYSTYPE PVIPNode*
+static int p6_furthest; /* the furthest position the parser looked at, for the error message */
+#define YY_FURTHEST(G) do { if ((G)->pos > p6_furthest) p6_furthest = (G)->pos; } while (0)
 #define YY_NAME(n) PVIP_##n
 #define YY_XTYPE PVIPParserContext
 #define NOP() PVIP_node_new_children(&(G->data), PVIP_NODE_NOP)
@@ -2522,6 +2524,7 @@ PVIPNode * PVIP_parse_string(pvip_t* pvip, const char *string, int len, int debu
     p6_uops_scan(string, len);
     p6_qq_depth = 0;
     p6_lit_sp = 0;
+    p6_furthest = 0;
 
     GREG g;
     YY_NAME(init)(&g);
@@ -2575,15 +2578,19 @@ PVIPNode * PVIP_parse_string(pvip_t* pvip, const char *string, int len, int debu
     }
     if (g.limit!=g.pos) {
         if (error) {
+            /* the furthest character the parser looked at */
+            int pos = p6_furthest < len ? p6_furthest : len, b, e, line = 1, i;
+            while (pos > 0 && isspace((unsigned char)string[pos - 1])) pos--;
+            for (i = 0; i < pos; i++) if (string[i] == '\n') line++;
+            for (b = pos; b > 0 && string[b - 1] != '\n' && pos - b < 60; b--) ;
+            for (e = pos; e < len && string[e] != '\n' && e - pos < 60; e++) ;
             *error = PVIP_string_new();
-            PVIP_string_concat(*error, "Syntax error! Around:\n", strlen("Syntax error! Around:\n"));
-            int i;
-            for (i=0; g.limit!=g.pos && i<24; i++) {
-                char ch = g.data.str->buf[g.pos++];
-                if (ch) {
-                    PVIP_string_concat_char(*error, ch);
-                }
-            }
+            PVIP_string_concat(*error, "Syntax error at line ", 21);
+            PVIP_string_concat_int(*error, line);
+            PVIP_string_concat(*error, " near: ", 7);
+            PVIP_string_concat(*error, string + b, pos - b);
+            PVIP_string_concat(*error, "<HERE>", 6);
+            PVIP_string_concat(*error, string + pos, e - pos);
             PVIP_string_concat_char(*error, '\n');
         }
         goto finished;

@@ -653,8 +653,12 @@ YY_LOCAL(int) yyrefill(GREG *G)\n\
   return 1;\n\
 }\n\
 \n\
+#ifndef YY_FURTHEST /* called before every match of a character: a grammar may note the furthest position for its error message */\n\
+#define YY_FURTHEST(G)\n\
+#endif\n\
 YY_LOCAL(int) yymatchDot(GREG *G)\n\
 {\n\
+  YY_FURTHEST(G);\n\
   if (G->pos >= G->limit && !yyrefill(G)) return 0;\n\
   ++G->pos;\n\
   return 1;\n\
@@ -706,6 +710,7 @@ YY_LOCAL(void) yyerror(struct _GREG *G, char *message)\n\
 \n\
 YY_LOCAL(int) yymatchChar(GREG *G, int c)\n\
 {\n\
+  YY_FURTHEST(G);\n\
   if (G->pos >= G->limit && !yyrefill(G)) return 0;\n\
   if ((unsigned char)G->buf[G->pos] == c) {\n\
 #ifdef YY_DEBUG\n\
@@ -731,6 +736,7 @@ YY_LOCAL(int) yymatchChar(GREG *G, int c)\n\
 YY_LOCAL(int) yymatchString(GREG *G, const char *s)\n\
 {\n\
   int yysav= G->pos;\n\
+  YY_FURTHEST(G);\n\
   while (*s) {\n\
     if (G->pos >= G->limit && !yyrefill(G)) return 0;\n\
     if (G->buf[G->pos] != *s) {\n\
@@ -746,6 +752,7 @@ YY_LOCAL(int) yymatchString(GREG *G, const char *s)\n\
 YY_LOCAL(int) yymatchClass(GREG *G, unsigned char *bits, char *cclass)\n\
 {\n\
   int c;\n\
+  YY_FURTHEST(G);\n\
   if (G->pos >= G->limit && !yyrefill(G)) return 0;\n\
   c= (unsigned char)G->buf[G->pos];\n\
   if (bits[c >> 3] & (1 << (c & 7))) {\n\
