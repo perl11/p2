@@ -71,6 +71,9 @@ static int p6_is_enumtype(Potion *P, PN v);
 static PN p6_ev(Potion *P, PN v);
 static PN p6_en_iv(PN v, int i);
 static PN p6_isdef(Potion *P, PN cl, PN self, PN v);
+PN p6_meta(Potion *P, PN cl, PN self, PN a, PN b);
+static PN p6_subset_rec(Potion *P, const char *t);
+static int p6_subset_ok(Potion *P, PN v, PN rec);
 static PN p6_en_str(Potion *P, PN cl, PN self);
 static PN p6_en_vals(Potion *P, PN vt);
 static PN p6_enumat(Potion *P, PN cl, PN self, PN type, PN key);
@@ -1968,6 +1971,7 @@ static PN p6_slurpy(Potion *P, PN cl, PN self, PN kind, PN slots) {
   for (i = 0; i < n; i++) {
     PN v = PN_TUPLE_AT(slots, i);
     if (v == PN_P5NOARG) continue;
+    if (v == p6_undef_mark) v = PN_NIL;
     if (nopairs && PN_IS_TUPLE(v) && PN_TUPLE_LEN(v) == 2 && ((struct PNObject *)potion_fwd(v))->uniq == P6_PAIRUNIQ) continue;
     given++;
     p6_slurpy_push(P, &out, v, k == 1);
@@ -2008,6 +2012,16 @@ static PN p6_named(Potion *P, PN cl, PN self, PN mode, PN a, PN b, PN c) {
 static PN p6_isa(Potion *P, PN cl, PN self, PN v, PN type) {
   const char *t = PN_STR_PTR(type);
   if (v == PN_P5NOARG) return PN_FALSE;
+  { const char *lp = strchr(t, '('); /* Int(Cool): an Int or a Cool, Int(): anything */
+    if (lp && lp[1] == ')') return PN_TRUE;
+    if (lp && strlen(t) < 200) {
+      char b[200];
+      snprintf(b, sizeof b, "%.*s", (int)(lp - t), t);
+      if (p6_isa(P, cl, self, v, potion_str(P, b)) == PN_TRUE) return PN_TRUE;
+      snprintf(b, sizeof b, "%.*s", (int)strlen(strchr(PN_STR_PTR(type), '(')) - 2, strchr(PN_STR_PTR(type), '(') + 1);
+      return p6_isa(P, cl, self, v, potion_str(P, b));
+    } }
+  t = PN_STR_PTR(type);
   { size_t tl = strlen(t); /* Int:D defined, Int:U a type object (or undef), Int:_ either */
     if (tl > 2 && t[tl - 2] == ':' && (t[tl - 1] == 'D' || t[tl - 1] == 'U' || t[tl - 1] == '_')) {
       char sm = t[tl - 1];
@@ -2019,6 +2033,14 @@ static PN p6_isa(Potion *P, PN cl, PN self, PN v, PN type) {
     } }
   if (PN_IS_PTR(v) && PN_TYPE(v) == PN_TVTABLE && PN_IS_STR(((struct PNVtable *)potion_fwd(v))->name)
       && !strcmp(PN_STR_PTR(((struct PNVtable *)potion_fwd(v))->name), t)) return PN_TRUE; /* Str ~~ Str */
+  if (PN_IS_PTR(v) && PN_TYPE(v) == PN_TVTABLE && PN_IS_STR(((struct PNVtable *)potion_fwd(v))->name)) { /* MyStr ~~ Str: the base of a subset */
+    PN rec = p6_subset_rec(P, PN_STR_PTR(((struct PNVtable *)potion_fwd(v))->name));
+    int depth;
+    for (depth = 0; depth < 32 && rec != PN_NIL && PN_IS_STR(PN_TUPLE_AT(rec, 0)); depth++) {
+      if (!strcmp(PN_STR_PTR(PN_TUPLE_AT(rec, 0)), t)) return PN_TRUE;
+      rec = p6_subset_rec(P, PN_STR_PTR(PN_TUPLE_AT(rec, 0)));
+    }
+  }
   if (p6_is_enum(P, v) || p6_is_enumtype(P, v)) { /* an enum value is also what its value is; its type an Int */
     PN ev = PN_TYPE(v) == PN_TVTABLE ? PN_ZERO : p6_ev(P, v);
     if (!strcmp(t, "Enumeration") || !strcmp(t, "Cool")) return PN_TRUE;
@@ -2028,13 +2050,14 @@ static PN p6_isa(Potion *P, PN cl, PN self, PN v, PN type) {
   if ((t[0] == 'i' && !strncmp(t, "int", 3)) || !strcmp(t, "byte") || (t[0] == 'u' && !strncmp(t, "uint", 4))) return PN_BOOL(PN_IS_INT(v) || PN_IS_PTR(v) && PN_TYPE(v) == PN_TBIGINT); /* native types */
   if (!strncmp(t, "num", 3)) return PN_BOOL(PN_IS_NUM(v));
   if (!strcmp(t, "str")) return PN_BOOL(PN_IS_STR(v));
-  if (!strcmp(t, "Int")) return PN_BOOL(PN_IS_INT(v));
+  if (!strcmp(t, "Int")) return PN_BOOL(PN_IS_INT(v) || PN_IS_BIG(v));
   if (!strcmp(t, "Num") || !strcmp(t, "Numeric") || !strcmp(t, "Rat")) return PN_BOOL(PN_IS_NUM(v));
   if (!strcmp(t, "Str")) return PN_BOOL(PN_IS_STR(v));
   if (!strcmp(t, "Bool")) return PN_BOOL(v == PN_TRUE || v == PN_FALSE);
   if (!strcmp(t, "Array") || !strcmp(t, "List") || !strcmp(t, "Positional")) return PN_BOOL(PN_IS_TUPLE(v));
   if (!strcmp(t, "Hash") || !strcmp(t, "Map") || !strcmp(t, "Associative")) return PN_BOOL(PN_IS_TABLE(v));
   if (!strcmp(t, "Any") || !strcmp(t, "Mu")) return PN_TRUE;
+  if (!strcmp(t, "Cool")) return PN_BOOL(PN_IS_NUM(v) || PN_IS_BIG(v) || PN_IS_STR(v) || PN_IS_BOOL(v) || PN_IS_TUPLE(v) || PN_IS_TABLE(v));
   if (PN_IS_PTR(v)) { /* an object of the class T or of a subclass: the vtable names (p6_classname) along the parent chain */
     PNType ty = PN_TYPE(v) == PN_TVTABLE ? ((struct PNVtable *)potion_fwd(v))->type : PN_TYPE(v);
     int depth;
@@ -2045,6 +2068,8 @@ static PN p6_isa(Potion *P, PN cl, PN self, PN v, PN type) {
       ty = vt->parent;
     }
   }
+  { PN rec = p6_subset_rec(P, t);
+    if (rec != PN_NIL) return PN_BOOL(p6_subset_ok(P, v, rec)); }
   return PN_FALSE;
 }
 

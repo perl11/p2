@@ -253,8 +253,15 @@ to this metric — it undercounts remaining semantic bugs. Prefer `prove`
 - **p6 multi dispatch without a match** dies like raku (`p6_nomulti`: "Cannot resolve caller"), after a Junction argument threaded
   over the candidates, a multi method tried the next class, and a user `infix:<==>` fell back to the builtin operator
   (`p6_builtin_infix`); before it returned the lobby. Named arguments may stand anywhere, `*%o` works, undef is an argument of a
-  sub (`p6_passed`; a method send cannot tell it from a missing one). It exposes what the dispatcher lacks: `subset` types,
-  `*@list` in candidates, merging imported candidates with own ones, candidates of one name in several scopes (one file wide list).
+  sub (`p6_passed`; a method send cannot tell it from a missing one). Optional parameters and
+  `*@list` work in candidates. Open: merging imported candidates with own ones, candidates of one name in several scopes (one file
+  wide list).
+- **p6 subsets and type checks** (`PVIP_NODE_SUBSET`, `p6_subset*`, `p6_tfits` in `lib/p6/p6enum.c`, test/p6/subset.p6): `subset NAME of T where V`
+  puts NAME into a run time table (names are global, the last declaration that ran wins) that `p6_isa` asks, so `~~`, `when`,
+  signatures and multis know it. `my T $x` (`p6_tv`, the types by scope at translation time) and `sub f(T $x)` check their value
+  only for types the run time is sure of: subsets, Int, Str, T:D (a Num that is integral may be an Int in p2, so Num is not
+  checked). Open: `my $x where ..`, `my (.. where ..)`, typed arrays and hashes, enum and class typed variables, attributes, a `Bool` or
+  object is let through for Int. Coercion types `Int()`, `Str(Cool)` coerce parameters (`p6_coerceto`).
 - **p6 regexes** (`lib/p6/p6regex.c`, test/p6/regex-raku.p6): a regex literal (`/../`, `m:i{..}`, `rx[..]`, `regex {..}`;
   the grammar takes the body as raw text, `regexp_q`) is translated from Raku syntax to PCRE when it is evaluated
   (`p6_rx_translate`, the list of supported syntax is the file comment). Each PCRE group the translation makes

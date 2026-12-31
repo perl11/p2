@@ -257,6 +257,75 @@ static PN p6_endian(Potion *P, PN cl, PN self, PN x) {
   static const unsigned short one = 1;
   return potion_send(P->lobby, potion_str(P, *(const unsigned char *)&one ? "LittleEndian" : "BigEndian"));
 }
+/* ---- subset NAME of BASE where VALUE ---- NAME -> (base name or undef, value or undef). The names are global (the last
+ * declaration that ran wins), so that EVAL and the type names in signatures find them */
+static PN p6_subset_tab;
+static PN p6_subset_rec(Potion *P, const char *t) {
+  PN r;
+  const char *c;
+  if (!p6_subset_tab) return PN_NIL;
+  r = potion_table_at(P, PN_NIL, p6_subset_tab, potion_str(P, t));
+  if (r == PN_NIL && (c = strrchr(t, ':')) && c > t && c[-1] == ':') r = potion_table_at(P, PN_NIL, p6_subset_tab, potion_str(P, c + 1)); /* Module::NAME */
+  return PN_IS_TUPLE(r) ? r : PN_NIL;
+}
+/* V fits the subset REC: its base type and the where value */
+static int p6_subset_ok(Potion *P, PN v, PN rec) {
+  PN base = PN_TUPLE_AT(rec, 0), w = PN_TUPLE_AT(rec, 1);
+  if (PN_IS_STR(base) && p6_isa(P, PN_NIL, PN_NIL, v, base) != PN_TRUE) return 0;
+  if (w == PN_FALSE) return 1;
+  if (PN_IS_PTR(v) && PN_TYPE(v) == PN_TVTABLE) return 0; /* a type object has no value to test */
+  return p6_sm_true(p6_smartmatch(P, PN_NIL, PN_NIL, v, w));
+}
+static PN p6_subset(Potion *P, PN cl, PN self, PN name, PN base, PN where) {
+  PN rec = PN_PUSH(PN_PUSH(PN_TUP0(), base), where), vt; /* false: none (a list literal drops undef) */
+  if (!p6_subset_tab) { p6_subset_tab = potion_table_empty(P); potion_gc_root(P, &p6_subset_tab); }
+  potion_table_put(P, PN_NIL, p6_subset_tab, potion_str(P, PN_STR_PTR(name)), rec);
+  vt = potion_class(P, PN_NIL, PN_NIL, PN_NIL);
+  p6_vt(vt)->name = name;
+  PN_TOUCH(vt);
+  return vt;
+}
+/* the value V fits a variable or parameter of type T. Only what is certain: the subsets, the enums, Int and Str (a number
+ * computed as Num may be an Int here), T:D; any other type is taken. 0: no */
+static int p6_tfits(Potion *P, PN v, PN type) {
+  const char *t = PN_STR_PTR(type);
+  size_t n = PN_STR_LEN(type);
+  char b[128];
+  PN rec;
+  if (v == PN_P5NOARG) return 1;
+  if (n > 2 && t[n - 2] == ':' && n < sizeof b) {
+    if (v == PN_NIL) return t[n - 1] != 'D';
+    memcpy(b, t, n - 2); b[n - 2] = 0; t = b;
+  }
+  if (v == PN_NIL || p6_jkind(v) || (PN_IS_TUPLE(v) && ((struct PNObject *)potion_fwd(v))->uniq == P6_PAIRUNIQ)) return 1; /* a named argument in a positional slot */
+  if (PN_IS_PTR(v) && PN_TYPE(v) == PN_TVTABLE) return 1;
+  if (!strcmp(t, "Int")) return PN_IS_NUM(v) || PN_IS_BIG(v) || PN_IS_BOOL(v) || PN_TYPE(v) >= PN_TUSER;
+  if (!strcmp(t, "Str")) return PN_IS_STR(v) || PN_IS_TABLE(v) || PN_TYPE(v) >= PN_TUSER; /* a match is a table */
+  if ((rec = p6_subset_rec(P, t)) != PN_NIL) return p6_subset_ok(P, v, rec);
+  return 1;
+}
+/* the argument V of a parameter Int(Cool) $x: the coercion method, unless it is an Int already */
+static PN p6_coerceto(Potion *P, PN cl, PN self, PN v, PN type) {
+  if (v == PN_NIL || v == PN_P5NOARG || p6_isa(P, cl, self, v, type) == PN_TRUE) return v;
+  return potion_send(v, potion_str(P, PN_STR_PTR(type)));
+}
+static PN p6_tfail(Potion *P, const char *what, PN v, PN type, PN var) {
+  PN g = p6_gist(P, v, 0), m = potion_strcat(P, what, PN_IS_STR(var) ? PN_STR_PTR(var) : "");
+  m = potion_strcat(P, PN_STR_PTR(m), *what == 'T' && what[21] == 'b' ? "'; expected " : "; expected ");
+  m = potion_strcat(P, PN_STR_PTR(m), PN_STR_PTR(type));
+  m = potion_strcat(P, PN_STR_PTR(m), " but got ");
+  m = potion_strcat(P, PN_STR_PTR(m), PN_STR_PTR(p6_meta(P, PN_NIL, PN_NIL, v, PN_STR("name"))));
+  m = potion_strcat(P, PN_STR_PTR(m), " (");
+  m = potion_strcat(P, PN_STR_PTR(m), PN_STR_PTR(g));
+  return p6_die(P, PN_NIL, PN_NIL, potion_strcat(P, PN_STR_PTR(m), ")"));
+}
+/* $x = V of a variable declared `my T $x`: V, or it dies */
+static PN p6_tcheck(Potion *P, PN cl, PN self, PN v, PN type, PN var) {
+  return p6_tfits(P, v, type) ? v : p6_tfail(P, "Type check failed in assignment to ", v, type, var);
+}
+static PN p6_pcheck(Potion *P, PN cl, PN self, PN v, PN type, PN var) {
+  return p6_tfits(P, v, type) ? PN_TRUE : p6_tfail(P, "Type check failed in binding to parameter '", v, type, var);
+}
 static PN_F p6_core_method(Potion *P, PN vt, const char *name) {
   PN c = potion_lookup(P, PN_NIL, vt, potion_str(P, name));
   return PN_IS_CLOSURE(c) ? PN_CLOSURE(c)->method : NULL;
@@ -315,6 +384,10 @@ static void p6_enum_init(Potion *P) {
   potion_method(P->lobby, "p6_enum", p6_enum, "name=o,list=o,global=o");
   { PN keys = PN_PUSH(PN_PUSH(PN_PUSH(PN_TUP0(), PN_STR("NativeEndian")), PN_STR("LittleEndian")), PN_STR("BigEndian"));
     potion_define_global(P, PN_STR("Endian"), p6_enum(P, PN_NIL, P->lobby, PN_STR("Endian"), keys, PN_TRUE)); }
+  potion_method(P->lobby, "p6_subset", p6_subset, "name=o,base=o,where=o");
+  potion_method(P->lobby, "p6_tcheck", p6_tcheck, "v=o,type=o,var=o");
+  potion_method(P->lobby, "p6_coerceto", p6_coerceto, "v=o,type=o");
+  potion_method(P->lobby, "p6_pcheck", p6_pcheck, "v=o,type=o,var=o");
   potion_method(P->lobby, "p6_endian", p6_endian, "x=o");
   potion_method(P->lobby, "p6_stash", p6_stash, "type=o");
   potion_method(P->lobby, "p6_enumat", p6_enumat, "type=o,key=o");

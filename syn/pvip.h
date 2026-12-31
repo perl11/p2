@@ -166,6 +166,7 @@ typedef enum {
     PVIP_NODE_SPECIAL_VARIABLE_REGEXP_MATCH, /* $/ - regex match */
     PVIP_NODE_SPECIAL_VARIABLE_EXCEPTIONS, /* $! - exceptions */
     PVIP_NODE_ENUM,
+    PVIP_NODE_SUBSET, /* name, base type or NOP, where value or NOP, EXPORT or NOP */
     PVIP_NODE_NUM_CMP, /* <=> */
     PVIP_NODE_UNARY_FLATTEN_OBJECT, /* unary | */
     PVIP_NODE_COMPLEX, /* 2i */
@@ -251,6 +252,7 @@ typedef enum {
     PVIP_FUNC_ATTR_IS_RW   = 2,
     PVIP_FUNC_ATTR_IS_REF  = 4,
     PVIP_FUNC_ATTR_REQUIRED = 8, /* :$x! */
+    PVIP_FUNC_ATTR_OPTIONAL = 32, /* $x? */
     PVIP_FUNC_ATTR_INVOCANT = 16, /* method m($self: ..) */
 } PVIP_func_attr_t;
 
