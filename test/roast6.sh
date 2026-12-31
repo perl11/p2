@@ -5,11 +5,9 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 
 # roast6 files that pass (python3 test/newok6.py --write adds the new ones);
 # run when no files are given.
-OK_ROAST6="6.c/MISC/misc-6.c.t
-6.d/S32-num/log.t
+OK_ROAST6="6.d/S32-num/log.t
 6.d/S32-str/sprintf-b.t
 6.d/S32-str/sprintf-c.t
-6.d/S32-str/sprintf-d.t
 6.d/S32-str/sprintf-e.t
 6.d/S32-str/sprintf-f.t
 6.d/S32-str/sprintf-o.t
@@ -40,7 +38,6 @@ S03-operators/spaceship-and-containers.t
 S03-operators/spaceship.t
 S03-sequence/arity0.t
 S03-smartmatch/any-bool.t
-S03-smartmatch/any-callable.t
 S03-smartmatch/any-method.t
 S03-smartmatch/scalar-hash.t
 S04-exception-handlers/top-level.t
@@ -55,25 +52,20 @@ S05-transliteration/79778.t
 S06-operator-overloading/semicolon.t
 S06-signature/closure-over-parameters.t
 S11-compunit/rt126904.t
-S11-modules/versioning.t
 S12-class/self-inheritance.t
 S12-class/type-object.t
 S12-construction/autopairs.t
 S12-meta/grammarhow.t
 S12-methods/topic.t
 S12-methods/typed-attributes.t
+S12-subset/multi-dispatch.t
 S14-roles/bool.t
-S15-nfg/GraphemeBreakTest-0.t
-S15-nfg/GraphemeBreakTest-1.t
-S15-nfg/GraphemeBreakTest-2.t
-S15-nfg/GraphemeBreakTest-3.t
 S15-nfg/cgj.t
 S15-nfg/grapheme-break.t
 S17-channel/subscription-drain-in-react.t
 S17-lowlevel/thread-start-join-stress.t
 S17-promise/lock-async-stress2.t
 S24-testing/0-compile.t
-S24-testing/10-is-approx.t
 S28-named-variables/cwd.t
 S29-any/cmp.t
 S29-context/exit-in-if.t
@@ -84,7 +76,6 @@ S32-num/abs.t
 S32-str/append.t
 S32-str/sprintf-b.t
 S32-str/sprintf-c.t
-S32-str/sprintf-d.t
 S32-str/sprintf-e.t
 S32-str/sprintf-f.t
 S32-str/sprintf-o.t

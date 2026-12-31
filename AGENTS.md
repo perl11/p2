@@ -256,6 +256,10 @@ to this metric — it undercounts remaining semantic bugs. Prefer `prove`
   sub (`p6_passed`; a method send cannot tell it from a missing one). Optional parameters and
   `*@list` work in candidates. Open: merging imported candidates with own ones, candidates of one name in several scopes (one file
   wide list).
+- **p6 `subtest`** (`p6t_subtest`): a subtest fails when a test in it fails, its body dies (raku stops the program there, p2 goes on), the
+  number of tests is not the planned one, or no test ran. Until this `subtest "name", { .. }` never ran its body and was ok. A file
+  that passes with `# Subtest:` lines and no indented tests below them is a false pass. `group-of` (Test::Util) binds nothing
+  (sub-signatures), so its subtests fail.
 - **p6 subsets and type checks** (`PVIP_NODE_SUBSET`, `p6_subset*`, `p6_tfits` in `lib/p6/p6enum.c`, test/p6/subset.p6): `subset NAME of T where V`
   puts NAME into a run time table (names are global, the last declaration that ran wins) that `p6_isa` asks, so `~~`, `when`,
   signatures and multis know it. `my T $x` (`p6_tv`, the types by scope at translation time) and `sub f(T $x)` check their value

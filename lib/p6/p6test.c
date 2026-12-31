@@ -64,7 +64,7 @@ PN p6t_plan(Potion *P, PN cl, PN self, PN n) {
   return PN_NIL;
 }
 PN p6t_done_testing(Potion *P, PN cl, PN self, PN n) {
-  if (!p6t_planned) printf("1..%d\n", p6t_count);
+  if (!p6t_planned) { p6t_indent(); printf("1..%d\n", p6t_count); }
   fflush(stdout);
   return PN_NIL;
 }
@@ -284,6 +284,10 @@ PN p6t_subtest(Potion *P, PN cl, PN self, PN block, PN desc) {
   if (PN_IS_TUPLE(block) && PN_TUPLE_LEN(block) == 2 && PN_IS_CLOSURE(PN_TUPLE_AT(block, 1))) {
     desc = PN_TUPLE_AT(block, 0);
     block = PN_TUPLE_AT(block, 1);
+  } else if (!PN_IS_CLOSURE(block) && PN_IS_CLOSURE(desc)) { /* subtest "desc", { .. } */
+    PN d = block;
+    block = desc;
+    desc = d;
   }
   { char dbuf[256];
     const char *d = desc ? p6t_str(P, desc, dbuf, sizeof dbuf) : "";
@@ -295,8 +299,25 @@ PN p6t_subtest(Potion *P, PN cl, PN self, PN block, PN desc) {
   int outer_count = p6t_count, outer_planned = p6t_planned, outer_failed = p6t_failed;
   p6t_count = 0; p6t_planned = 0; p6t_failed = 0;
   p6t_sub_depth++;
-  if (PN_IS_CLOSURE(block)) potion_send(P->lobby, potion_str(P, "p5eval"), block);
-  int all_ok = (p6t_failed == 0);
+  int all_ok = PN_IS_CLOSURE(block);
+  if (all_ok) {
+    PN err;
+    potion_define_global(P, PN_STR("$@"), PN_STR(""));
+    potion_send(P->lobby, potion_str(P, "p5eval"), block);
+    err = potion_send(P->lobby, potion_str(P, "$@"));
+    fflush(stdout);
+    if (PN_IS_STR(err) && PN_STR_LEN(err)) { /* raku stops the program here; the tests after it are more useful */
+      fprintf(stderr, "# the subtest died: %s%s", PN_STR_PTR(err), PN_STR_PTR(err)[PN_STR_LEN(err) - 1] == '\n' ? "" : "\n");
+      all_ok = 0;
+    } else if (p6t_planned && p6t_planned != p6t_count) {
+      fprintf(stderr, "# You planned %d tests, but ran %d\n", p6t_planned, p6t_count);
+      all_ok = 0;
+    } else if (!p6t_count && !p6t_planned) {
+      fprintf(stderr, "# No subtests run\n");
+      all_ok = 0;
+    }
+  }
+  if (p6t_failed) all_ok = 0;
   p6t_sub_depth--;
   p6t_count = outer_count; p6t_planned = outer_planned; p6t_failed = outer_failed;
   p6t_report(all_ok, desc);
