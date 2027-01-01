@@ -943,7 +943,8 @@ static PN p5_meth(Potion *P, PN cl, PN self, PN name, PN args) {
     return p5_die_msg(P, potion_str_format(P, "Can't call method \"%s\" on an undefined value", nb));
   }
   { /* not a class: the builtin methods of the value (potion message send) */
-    PN clo;
+    PN clo = p5_fh_method(P, self, name, args); /* $fh->print(..), STDOUT->autoflush(1) */
+    if (clo != PN_NONE) return clo;
     if (PN_IS_STR(self) && PN_STR_LEN(self) > 0 && PN_STR_PTR(self)[0] >= 'A' && PN_STR_PTR(self)[0] <= 'Z' &&
         potion_bind(P, P->lobby, self) != PN_NIL) { /* Class->method for a potion class: Syntax->get("potion"), Regex->compile(..) */
       PN g = potion_send(P->lobby, self);

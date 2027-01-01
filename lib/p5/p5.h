@@ -45,6 +45,14 @@ void p5_sub_del(Potion *P, PN name); /* undef *Pkg::name: forget the sub */
 PN p5_call_method(Potion *P, PN closure, PN recv, PN args); /* closure.call(recv, args...) with the signature defaults */
 PN p5_class_of(Potion *P, PN v);
 PN p5_method_of(Potion *P, PN v, const char *name); /* the method NAME of the class of blessed V, or nil */
+PN p5_fh_method(Potion *P, PN h, PN name, PN args); /* IO::Handle methods (lib/p5/p5file.c), PN_NONE: no handle or method */
+void p5_stash_alias(Potion *P, PN from, PN to); /* *From:: = *To:: (lib/p5/p5oo.c) */
+void p5_isa_alias(Potion *P, PN pkg, PN other);
+PN p5_isa_owner(Potion *P, PN v);
+PN p5_globundef(Potion *P, PN cl, PN self, PN name, PN pkg);
+PN p5_stash_detach(Potion *P, PN name);
+PN p5_stash_of(Potion *P, PN t);
+int p5_is_pkg(Potion *P, PN name); /* a package of the name, or one below it, exists */
 int p5_is_glob(Potion *P, PN v); /* a glob object *name (lib/p5/p5glob.c) */
 PN p5_overload_find(Potion *P, PN obj, const char *key); /* the code of use overload, or nil */
 PN p5_overload_str(Potion *P, PN obj); /* "$obj" through an overloaded "", or nil */ /* the package a reference is blessed into, or nil */

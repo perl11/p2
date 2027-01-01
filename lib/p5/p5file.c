@@ -1565,6 +1565,54 @@ static PN p5_fileno(Potion *P, PN cl, PN self, PN h) {
   if (PN_IS_PTR(h) && PN_VTYPE(h) == PN_TFILE && ((struct PNFile *)h)->fd >= 0) return PN_NUM(((struct PNFile *)h)->fd);
   return PN_NIL;
 }
+static PN p5_getc(Potion *P, PN cl, PN self, PN h);
+/* $fh->NAME(ARGS), STDOUT->NAME, \*FH->NAME: the methods of perl's IO::Handle, IO::Seekable and IO::File.
+ * PN_NONE when H is no handle or p2 has no such method. */
+PN p5_fh_method(Potion *P, PN h, PN name, PN args) {
+  static const char *const nul[] = { "autoflush", "flush", "sync", "blocking", "clearerr", "setbuf", "untaint", NULL };
+  char nm[32];
+  PN a0;
+  PN_SIZE n = PN_IS_TUPLE(args) ? PN_TUPLE_LEN(args) : 0;
+  int i;
+  if (!PN_IS_STR(name) || PN_STR_LEN(name) >= (PN_SIZE)sizeof nm) return PN_NONE;
+  if (p5_is_glob(P, h)) h = p5_tostr(P, h);
+  if (PN_IS_STR(h)) {
+    const char *s = PN_STR_PTR(h);
+    int in = !strcmp(s, "STDIN") || !strcmp(s, "*main::STDIN");
+    h = p5_strfh(P, h);
+    if (h == PN_NIL && in) h = potion_send(P->lobby, PN_STR("stdin"));
+  }
+  if (!PN_IS_PTR(h) || PN_VTYPE(h) != PN_TFILE) return PN_NONE;
+  strcpy(nm, PN_STR_PTR(name));
+  a0 = n ? PN_TUPLE_AT(args, 0) : PN_NIL;
+  if (!strcmp(nm, "print") || !strcmp(nm, "say") || !strcmp(nm, "printf")) {
+    PN s;
+    if (!strcmp(nm, "printf")) {
+      PN t = PN_TUP0();
+      for (i = 1; i < (int)n; i++) t = PN_PUSH(t, PN_TUPLE_AT(args, i));
+      t = potion_send(P->lobby, PN_STR("sprintf"), a0, t, PN_NIL, PN_NIL, PN_NIL, PN_NIL, PN_NIL);
+      return p5_write(P, h, t);
+    }
+    { PN sep, l = args;
+      if (!n) { l = potion_send(P->lobby, PN_STR("$_")); l = PN_PUSH(PN_TUP0(), l); }
+      sep = potion_send(P->lobby, PN_STR("$,"));
+      s = potion_send(l, PN_STR("p5joins"), sep); }
+    return potion_send(h, nm[0] == 's' ? PN_STR("p5say") : PN_STR("p5print"), s);
+  }
+  for (i = 0; nul[i]; i++) if (!strcmp(nm, nul[i])) { fflush(stdout); return PN_NUM(1); } /* p2's handles are not buffered */
+  if (!strcmp(nm, "getlines")) { PN l = p5_read_all(P, PN_NIL, h); return potion_send(P->lobby, PN_STR("p5listret"), l, PN_FALSE); }
+  if (!strcmp(nm, "getline")) return p5_readline(P, PN_NIL, h);
+  if (!strcmp(nm, "getc")) return p5_getc(P, PN_NIL, h, h);
+  if (!strcmp(nm, "fileno")) return p5_fileno(P, PN_NIL, h, h);
+  if (!strcmp(nm, "opened")) return ((struct PNFile *)h)->fd >= 0 ? PN_NUM(1) : PN_STR("");
+  if (!strcmp(nm, "error")) return PN_NUM(0);
+  if (!strcmp(nm, "close")) return p5_close(P, PN_NIL, h);
+  if (!strcmp(nm, "seek")) return p5_seek(P, PN_NIL, h, a0, n > 1 ? PN_TUPLE_AT(args, 1) : PN_NUM(0));
+  if (!strcmp(nm, "tell")) return p5_tell(P, PN_NIL, h);
+  if (!strcmp(nm, "eof")) return p5_eof(P, PN_NIL, h);
+  if (!strcmp(nm, "binmode")) return p5_binmode(P, PN_NIL, h, a0);
+  return PN_NONE;
+}
 /* getc(FH): the next byte as a one character string, undef at the end */
 static PN p5_getc(Potion *P, PN cl, PN self, PN h) {
   struct PNFile *f = (struct PNFile *)h;

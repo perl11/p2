@@ -3000,6 +3000,7 @@ static PN p5_pkg_version(Potion *P, long lineno, PN line, PN name, PN ver) {
   PN lhsname = potion_str2(P, buf, len), code, rhs, asg, out = PN_TUP0();
   PN lhs = potion_source(P, AST_MSG, lhsname, PN_NIL, PN_NIL, lineno, line);
   snprintf(vb, sizeof vb, "%s", PN_IS_STR(ver) ? PN_STR_PTR(ver) : "0");
+  potion_define_global(P, lhsname, potion_str(P, vb)); /* perl sets it when it compiles the declaration: code above it sees it */
   snprintf(buf, sizeof buf, "defined(&version::new) ? version->new('%s') : '%s'", vb, vb);
   code = p2_parse(P, potion_str(P, buf), "-");
   rhs = code && PN_IS_PTR(code) && potion_ptr_type(code) == PN_TSOURCE && PN_IS_TUPLE(PN_S(code, 0)) && PN_TUPLE_LEN(PN_S(code, 0))
@@ -8104,6 +8105,7 @@ static PN p5_use_module(Potion *P, long lineno, PN line, PN name, const char *lt
   if (!seen) {
     FILE *fp = bsrc ? NULL : fopen(path, "rb");
     long sz;
+    int mods0 = p5_mods_n;
     if (p5_mods_n < 128) strcpy(p5_mods_loaded[p5_mods_n++], mod);
     if (bsrc) { sz = (long)strlen(bsrc); src = malloc(sz + 1); memcpy(src, bsrc, sz + 1); }
     else {
@@ -8162,6 +8164,7 @@ static PN p5_use_module(Potion *P, long lineno, PN line, PN name, const char *lt
     }
     if (p5_soft_failed) {
       p5_soft_failed = 0;
+      if (p5_mods_n > mods0 + 1) p5_mods_n = mods0 + 1; /* the modules it used went with its code: a later use loads them again */
       fprintf(stderr, "p2: %s cannot be parsed yet, `%s %s` is ignored\n", path, import ? "use" : "require", mod);
       free(path);
       return PN_TUP0();
@@ -13653,6 +13656,9 @@ expr = e:sqlblock                { $$ = PN_AST(EXPR, PN_TUP(e)) }   # use sql { 
     | &( < [A-Za-z_] [A-Za-z0-9_:]* > &{ p5_unarysub(yytext, (long)strlen(yytext)) } ) c:call !'(' !'=>' !(("if" | "unless" | "while" | "until" | "for" | "foreach" | "and" | "or" | "xor" | "x" | "cmp" | "eq" | "ne" | "lt" | "gt" | "le" | "ge") !utfw) e:bitshift   # a sub with the prototype ($)
         { $$ = p5_unary_call(P, G->lineno, P->line, c, e) }
     | u:p5nunary e:bitshift
+    # A && (($x, $y) = LIST) && B, (($x) = LIST) ? .. : ..: the number of the right side's elements
+    | '(' - &'(' &(balparen - '=' ![=~>]) l:list - assign r:cond-rhs - ')' - &("&&" | "||" | '?')
+        { $$ = p5_aasign_count(P, G->lineno, P->line, l, r) }
         { $$ = PN_AST(EXPR, PN_PUSH(PN_TUPIF(e), u)) }
     | n:randop !'(' !(("if" | "unless" | "while" | "until" | "for" | "foreach" | "and" | "or" | "xor" | "x" | "cmp" | "eq" | "ne" | "lt" | "gt" | "le" | "ge") !utfw) &[-+$@%0-9.a-zA-Z_] e:bitshift
         { $$ = PN_AST(EXPR, PN_TUP(PN_AST2(MSG, n, PN_AST(LIST, PN_TUP(e))))) }   # rand 10, 1..5: a named unary operator, the comma ends its operand

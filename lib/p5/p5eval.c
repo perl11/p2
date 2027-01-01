@@ -877,6 +877,7 @@ static PN p5_system(Potion *P, PN cl, PN self, PN cmd) {
   p5_env_sync(P);
   cmd = p5_tostr(P, cmd);
   if (!PN_IS_STR(cmd)) return PN_NUM(-1);
+  if (!PN_STR_LEN(cmd)) { p5_set_status(P, -1); return PN_NUM(-1); } /* system(): no command */
   fflush(stdout);
   st = system(p5_cstr(P, cmd));
   p5_sig_dispatch(P); /* an alarm during the command */
