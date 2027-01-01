@@ -3407,13 +3407,72 @@ static PN p6_exc_msg(Potion *P, PN err) {
   return err;
 }
 
+/* the dynamic variables: lobby globals named $*x. A block that declares some saves the values it hides here */
+static PN p6_gistof(Potion *P, PN cl, PN self, PN v, PN arr);
+static PN p6_gist_say(Potion *P, PN cl, PN self);
+static PN p6_dynstk; /* name, value, name, value .. */
+static void p6_dynback(Potion *P, long depth) {
+  PN s = PN_TUP0();
+  long i, n = (long)PN_TUPLE_LEN(p6_dynstk);
+  if (depth >= n) return;
+  for (i = n - 2; i >= depth; i -= 2) potion_define_global(P, PN_TUPLE_AT(p6_dynstk, i), PN_TUPLE_AT(p6_dynstk, i + 1));
+  for (i = 0; i < depth; i++) s = PN_PUSH(s, PN_TUPLE_AT(p6_dynstk, i));
+  p6_dynstk = s;
+}
+static PN p6_dynmark(Potion *P, PN cl, PN self, PN names) { /* the depth to go back to */
+  long depth = (long)PN_TUPLE_LEN(p6_dynstk);
+  PN_SIZE i;
+  for (i = 0; i < PN_TUPLE_LEN(names); i++) {
+    PN k = potion_str(P, PN_STR_PTR(PN_TUPLE_AT(names, i))), v = potion_send(P->lobby, k);
+    p6_dynstk = PN_PUSH(p6_dynstk, k); p6_dynstk = PN_PUSH(p6_dynstk, v);
+  }
+  return PN_NUM(depth);
+}
+static PN p6_dynb(Potion *P, PN cl, PN self, PN name, PN dflt) { PN v = potion_send(P->lobby, potion_str(P, PN_STR_PTR(name))); return v == PN_NIL ? dflt : v; }
+/* say, put, print, printf, note of ITEMS to the program's $*OUT or $*ERR */
+static PN p6_out_to(Potion *P, const char *how, PN text) {
+  int err = !strcmp(how, "note");
+  PN o = potion_send(P->lobby, potion_str(P, err ? "$*ERR" : "$*OUT"));
+  if (o == PN_NIL) { fflush(stdout); fwrite(PN_STR_PTR(text), 1, PN_STR_LEN(text), err ? stderr : stdout); fflush(err ? stderr : stdout); return PN_TRUE; }
+  { PN m = potion_bind(P, o, PN_STR("print"));
+    return PN_IS_CLOSURE(m) ? p6_invoke(P, m, o, PN_TUP(text)) : PN_NIL; }
+}
+static PN p6_outfn(Potion *P, PN cl, PN self, PN how, PN items) {
+  char h[8];
+  PN s = PN_STR("");
+  PN_SIZE i;
+  snprintf(h, sizeof h, "%s", PN_STR_PTR(how));
+  if (!strcmp(h, "printf")) s = p6_strval(P, p6_invoke(P, potion_bind(P, P->lobby, PN_STR("sprintf")), P->lobby, items));
+  else for (i = 0; i < PN_TUPLE_LEN(items); i++) {
+    PN v = PN_TUPLE_AT(items, i), t = !strcmp(h, "say") || !strcmp(h, "note") ? p6_gistof(P, cl, self, v, PN_FALSE) : p6_strval(P, v);
+    s = potion_strcat(P, PN_STR_PTR(s), PN_STR_PTR(t));
+  }
+  if (!PN_TUPLE_LEN(items) && !strcmp(h, "note")) s = PN_STR("Noted");
+  if (strncmp(h, "print", 5)) s = potion_strcat(P, PN_STR_PTR(s), "\n");
+  return p6_out_to(P, h, s);
+}
+static PN p6_outm(Potion *P, PN cl, PN self, PN how, PN v) { /* V.say: a handle or a class with a method of its own does it itself */
+  if (PN_IS_PTR(v) && (PN_TYPE(v) == PN_TFILE || (PN_TYPE(v) >= PN_TUSER && !PN_IS_STR(v)))) {
+    PN m = potion_bind(P, v, potion_str(P, PN_STR_PTR(how)));
+    if (PN_TYPE(v) == PN_TFILE || (PN_IS_CLOSURE(m) && PN_CLOSURE(m)->method != (PN_F)p6_gist_say && potion_closure_is_vm(m))) return p6_invoke(P, m, v, PN_TUP0());
+  }
+  return p6_outfn(P, cl, self, how, PN_TUP(v));
+}
+static PN p6_dynpop(Potion *P, PN cl, PN self, PN depth, PN v) { p6_dynback(P, (long)PN_INT(depth)); return v; }
+/* BLOCK under an eval frame; a die out of it leaves the blocks with dynamic variables */
+static PN p6_eval(Potion *P, PN block) {
+  long depth = (long)PN_TUPLE_LEN(p6_dynstk);
+  PN r = potion_send(P->lobby, potion_str(P, "p5eval"), block);
+  p6_dynback(P, depth);
+  return r;
+}
 PN p6_try(Potion *P, PN cl, PN self, PN a, PN b) {
   /* try BLOCK: the value of the block, or undef with $! set when it died */
   PN r, err;
   long gd = p6_gathd;
   if (!PN_IS_CLOSURE(a)) return a;
   potion_define_global(P, PN_STR("$@"), PN_STR(""));
-  r = potion_send(P->lobby, potion_str(P, "p5eval"), a);
+  r = p6_eval(P, a);
   p6_gathd = gd;
   err = potion_send(P->lobby, potion_str(P, "$@"));
   if (p6f_is(P, r)) err = p6f_exception(P, cl, r); /* try is `use fatal` */
@@ -3428,7 +3487,7 @@ PN p6_catch(Potion *P, PN cl, PN self, PN a, PN b) {
   PN r, err;
   if (!PN_IS_CLOSURE(a)) return a;
   potion_define_global(P, PN_STR("$@"), PN_STR(""));
-  r = potion_send(P->lobby, potion_str(P, "p5eval"), a);
+  r = p6_eval(P, a);
   p6_gathd = gd;
   err = potion_send(P->lobby, potion_str(P, "$@"));
   if (p6e_any(err)) {
@@ -3436,7 +3495,7 @@ PN p6_catch(Potion *P, PN cl, PN self, PN a, PN b) {
     potion_define_global(P, PN_STR("$@"), PN_STR(""));
     /* the handler returns its unhandled flag: no `when`/`default` took the exception, it propagates
      * (err still ends with the newline: no p5 location suffix) */
-    if (PN_IS_CLOSURE(b) && PN_TEST(potion_send(P->lobby, potion_str(P, "p5eval"), b)))
+    if (PN_IS_CLOSURE(b) && PN_TEST(p6_eval(P, b)))
       potion_send(P->lobby, potion_str(P, "die"), err);
     return PN_NIL;
   }
@@ -4557,6 +4616,13 @@ void Potion_Init_libp6(Potion *P) {
   P6_METHOD(p6_subadv, "obj=o,key=o,adv=o");
   potion_method(P->lobby, "p6_optagg", p6_optagg, "v=o,h=o");
   potion_method(P->lobby, "p6_opargs", p6_opargs, "|a=o,b=o");
+  potion_gc_root(P, &p6_dynstk);
+  p6_dynstk = PN_TUP0();
+  potion_method(P->lobby, "p6_dynmark", p6_dynmark, "names=o");
+  potion_method(P->lobby, "p6_dynb", p6_dynb, "name=o,v=o");
+  potion_method(P->lobby, "p6_outfn", p6_outfn, "how=o,items=o");
+  potion_method(P->lobby, "p6_outm", p6_outm, "how=o,v=o");
+  potion_method(P->lobby, "p6_dynpop", p6_dynpop, "depth=o,v=o");
   potion_method(P->lobby, "p6_advv", p6_advv, "n=o,v=o");
   potion_method(P->lobby, "p6_multi_at", p6_multi_at, "obj=o,dims=o,adv=o,key=o");
   potion_method(P->lobby, "p6_multi_put", p6_multi_put, "obj=o,dims=o,key=o,val=o");

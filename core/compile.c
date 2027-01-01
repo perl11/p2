@@ -687,6 +687,9 @@ void potion_source_asmb(Potion *P, struct PNProto * volatile f, struct PNLoop *l
 	      PN_SYNTAX(P) != MODE_P6) ||
 	     /* *FH: the bareword file handle of open(FH, ..) inside a sub is the global handle, not a local of the sub */
 	     (PN_STR_LEN(PN_S(lhs,0)) > 1 && PN_STR_PTR(PN_S(lhs,0))[0] == '*' && lhs->a[1] == PN_NIL) ||
+	     /* $*X: the dynamic variables of p6 are lobby globals, saved and restored by the block that declares them (syn/pvip_to_pn.c) */
+	     (PN_STR_LEN(PN_S(lhs,0)) > 2 && PN_STR_PTR(PN_S(lhs,0))[1] == '*' && strchr("$@%", PN_STR_PTR(PN_S(lhs,0))[0]) &&
+	      lhs->a[1] == PN_NIL && PN_SYNTAX(P) == MODE_P6) ||
 	     /* @INC = (..): the module search path (and its code hooks) is the global */
 	     (PN_STR_LEN(PN_S(lhs,0)) == 4 && !strcmp(PN_STR_PTR(PN_S(lhs,0)), "@INC") && lhs->a[1] == PN_NIL) ||
 	     /* $a / $b without a `my`: the sort variables are lobby globals, also when a sub or closure assigns them */

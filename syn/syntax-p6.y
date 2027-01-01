@@ -299,6 +299,9 @@ static PVIPNode *p6_xxnode(PVIPParserContext *c, PVIPNode *l, PVIPNode *r) {
     if (t) { l = PVIP_node_new_children1(c, PVIP_NODE_LAMBDA, PVIP_node_new_children1(c, PVIP_NODE_BLOCK, PVIP_node_new_children1(c, PVIP_NODE_STATEMENTS, l))); l->line_number |= PVIP_OUTER_TOPIC; }
     return PVIP_node_new_children2(c, PVIP_NODE_FUNCALL, PVIP_node_new_string(c, PVIP_NODE_IDENT, t ? "p6_xxt" : "p6_xx", t ? 6 : 5), PVIP_node_new_children2(c, PVIP_NODE_ARGS, l, r));
 }
+/* the program has an $*OUT or $*ERR of its own: say, print .. look for it (syn/pvip_to_pn.c) */
+extern int p6_out_used;
+static void p6_dyn_note(const char *s, int n) { if (n == 5 && (!memcmp(s, "$*OUT", 5) || !memcmp(s, "$*ERR", 5))) p6_out_used = 1; }
 /* the adverbs of a subscript: one string, or a concatenation with computed ones */
 static PVIPNode *p6_advadd(PVIPParserContext *c, PVIPNode *a, PVIPNode *b) {
     if (!a) return b;
@@ -1430,7 +1433,8 @@ funcall_inv = !slname !( 'q' 'q'? ws+ ':' ) !termname !uprefix !reserved i:ident
 
 #  L  Named unary       temp let
 named_unary_expr =
-    ( 'my' | 'our' ) ws+ c:class !'.' { $$ = c; }   # my class / my role: a package (not lexically scoped here)
+    'temp' ws+ v:dyn_var ![<{[] { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_MY, NOP(), v); $$->line_number |= PVIP_IS_WHEN; }   # temp $*CWD = ..: put back at the end of the block
+    | ( 'my' | 'our' ) ws+ c:class !'.' { $$ = c; }   # my class / my role: a package (not lexically scoped here)
     # my $ = EXPR: an anonymous variable, its value
     | 'my' ws+ ( ident ws* )? ( ws+ 'is' ws+ trait_name ( '(' - expr? - ')' )? )* < [$@%&] > ( '{' [^}]* '}' )? ![A-Za-z0-9_] &( - [,;)}] | ws+ 'is' ws ) ( ws+ 'is' ws+ trait_name ( '(' - expr? - ')' )? )* { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_MY, NOP(), p6_anon_param(&(G->data), yytext[0] == '&' ? '$' : yytext[0])); }
     | 'my' ws+ ( ident ws* )? [$@%&] ( '[' [^\]]* ']' | '{' ident '}' )? ![-A-Za-z0-9_^.!*?:<({[] - ':'? '=' !'=' - e:item_assignment_expr { $$ = e; }
@@ -2016,11 +2020,12 @@ path =
 funcref = '&[' < [^\]]+ > ']' { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_INFIXREF, PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, yytext, yyleng)); }
 # &f: the code variable f (a parameter `&f`, `my &f = ..`, a sub `f`)
     | 'CORE::<&' i:ident '>' { char fb[128]; int fl = snprintf(fb, sizeof fb, "&%.*s", (int)i->pv->len, i->pv->buf); $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_VARIABLE, fb, fl); }
-    | '&' < [*^?] varname > { char fb[128]; int fl = snprintf(fb, sizeof fb, "$%.*s", yyleng, yytext); $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_VARIABLE, fb, fl); }
+    | '&' < ( '*' | '^' | '?' ) varname > { char fb[128]; int fl = snprintf(fb, sizeof fb, "$%.*s", yyleng, yytext); $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_VARIABLE, fb, fl); }
     | '&' ( i:opname | i:ident ) { char fb[128]; int fl = snprintf(fb, sizeof fb, "&%.*s", (int)i->pv->len, i->pv->buf); $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_VARIABLE, fb, fl); }
 
 twvars =
-    '$?LINE' { $$ = PVIP_node_new_int(&(G->data), PVIP_NODE_INT, G->data.line_number); }
+    &( [$@%] '*' varname ws* ':'? '=' ![=:>] ) v:dyn_var { $$ = v; }
+    | '$?LINE' { $$ = PVIP_node_new_int(&(G->data), PVIP_NODE_INT, G->data.line_number); }
     | '$?FILE' { const char *_fn = pvip_get_filename(G->data.pvip); $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, _fn ? _fn : "", _fn ? strlen(_fn) : 0); }
     | '$*OUT' { $$ = PVIP_node_new_children(&(G->data), PVIP_NODE_STDOUT); }
     | '$*ERR' { $$ = PVIP_node_new_children(&(G->data), PVIP_NODE_STDERR); }
@@ -2061,9 +2066,9 @@ twvars =
 # $^x: a placeholder parameter, the variable $x of the block
     | < [$@%] '^' [a-zA-Z_] [a-zA-Z0-9_]* > { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_VARIABLE, yytext, yyleng); }
     | '$*TMPDIR' { $$ = PVIP_node_new_children(&(G->data), PVIP_NODE_TW_TMPDIR); }
-    | '$*' v:varname { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_VARIABLE, yytext, yyleng); }
-    | '@*' v:varname { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_VARIABLE, yytext, yyleng); }
-    | '%*' v:varname { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_VARIABLE, yytext, yyleng); }
+    | < '$*' varname > { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_VARIABLE, yytext, yyleng); }
+    | < '@*' varname > { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_VARIABLE, yytext, yyleng); }
+    | < '%*' varname > { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_VARIABLE, yytext, yyleng); }
 
 reserved = 'ff' 'f'? ![-A-Za-z0-9_(]
     | ( 'gather' | 'eager' | 'lazy' | 'hyper' | 'race' | 'sink' | 'try' | 'do' ) ws+ ( 'for' | 'given' | 'if' | 'while' | 'until' | 'loop' | 'unless' | 'with' | 'without' ) ![-A-Za-z0-9_]
@@ -2512,7 +2517,10 @@ scalar =
     | '$<' - k:atkey_key - '>' { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_ATKEY, PVIP_node_new_children(&(G->data), PVIP_NODE_SPECIAL_VARIABLE_REGEXP_MATCH), k); }
     | '$/' { $$=PVIP_node_new_children(&(G->data), PVIP_NODE_SPECIAL_VARIABLE_REGEXP_MATCH); }
 
-decl_var = array_var | hash_var | scalar
+decl_var = array_var | hash_var | scalar | dyn_var
+
+# $*OUT as the target of a declaration or assignment: the variable, not the node of its value
+dyn_var = < [$@%] '*' varname > { p6_dyn_note(yytext, yyleng); $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_VARIABLE, yytext, yyleng); }
 
 uni1 = [A-Za-z] | ( [\300-\337] [\200-\277] | [\340-\357] [\200-\277] [\200-\277] | [\360-\364] [\200-\277] [\200-\277] [\200-\277] ) &{ yy_uni(G, 1) }
 uniw = ( [\300-\337] [\200-\277] | [\340-\357] [\200-\277] [\200-\277] | [\360-\364] [\200-\277] [\200-\277] [\200-\277] ) &{ yy_uni(G, 0) }

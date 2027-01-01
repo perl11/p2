@@ -141,9 +141,11 @@ static void p6d_intz(p6d_t *t, int64_t tz) { /* the same time in another timezon
   p6d_civil(day, t);
   t->h = (int)(px / 3600); t->mi = (int)(px / 60 % 60); t->s = (int)(px % 60) + leap; t->tz = tz;
 }
-static int64_t p6d_localtz(Potion *P) { /* seconds east of UTC, now */
+static int64_t p6d_localtz(Potion *P) { /* $*TZ: seconds east of UTC, now */
+  PN z = potion_send(P->lobby, PN_STR("$*TZ"));
   time_t now = time(NULL);
   struct tm l = *localtime(&now);
+  if (PN_IS_NUM(z)) return p6d_int(z); /* set by the program */
   return (p6d_days(l.tm_year + 1900, l.tm_mon + 1, l.tm_mday) * 24 + l.tm_hour) * 3600 + l.tm_min * 60 + l.tm_sec - (int64_t)now;
 }
 static PN p6d_oor(Potion *P, const char *what, double is, const char *range) {
@@ -688,6 +690,7 @@ static void p6d_init(Potion *P) {
   static const char *tattrs[] = { "hour", "minute", "second", "whole-second", "timezone", "offset", "offset-in-minutes", "offset-in-hours", "hh-mm-ss", "day-fraction", 0 };
   const char **s;
   int k;
+  potion_define_global(P, PN_STR("$*TZ"), PN_NUM(p6d_localtz(P)));
   for (k = P6D_DATE; k <= P6D_DUR; k++) {
     PN iv = PN_PUSH(PN_TUP(PN_STR("__t")), PN_STR("__fmt")), par = p6ty(P, k <= P6D_DT ? "Any" : "Cool"), nm, meta;
     potion_gc_root(P, &p6d_vt[k]);

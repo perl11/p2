@@ -128,6 +128,7 @@ PN p6t_isnt(Potion *P, PN cl, PN self, PN got, PN expected, PN desc) {
   return ok ? PN_TRUE : PN_FALSE;
 }
 /* is-deeply / eqv: structural equality of lists, tables and scalars */
+static PN p6_eval(Potion *P, PN block);
 static int p6t_deep(Potion *P, PN a, PN b) {
   char *sa, *sb;
   int eq;
@@ -277,7 +278,7 @@ static int p6t_dies(Potion *P, PN block) {
   PN r;
   if (!PN_IS_CLOSURE(block)) return 0;
   potion_define_global(P, potion_str(P, "$@"), potion_str(P, ""));
-  r = potion_send(P->lobby, potion_str(P, "p5eval"), block);
+  r = p6_eval(P, block);
   { PN err = potion_send(P->lobby, potion_str(P, "$@"));
     if (!p6e_any(err) && p6f_is(P, r)) { err = p6f_exception(P, PN_NIL, r); potion_define_global(P, potion_str(P, "$@"), err); } /* an unhandled Failure */
     return p6e_any(err); }
@@ -336,7 +337,7 @@ PN p6t_subtest(Potion *P, PN cl, PN self, PN block, PN desc) {
   if (all_ok) {
     PN err;
     potion_define_global(P, PN_STR("$@"), PN_STR(""));
-    potion_send(P->lobby, potion_str(P, "p5eval"), block);
+    p6_eval(P, block);
     err = potion_send(P->lobby, potion_str(P, "$@"));
     fflush(stdout);
     if (p6e_any(err) && !PN_IS_STR(err)) err = p6_strval(P, err);

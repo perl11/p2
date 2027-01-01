@@ -66,7 +66,13 @@ static PN p6_wrap_assigns(Potion *P, PN t) {
 }
 /* the assignment ASG of a `my` declaration DECL makes a local of its own sub (core/compile.c, AST_ASSIGN): it was
  * the variable of the same name of an enclosing sub or of the file, which a recursive call then overwrote */
-static PN p6_local(PN asg) { PN_SRC(asg)->a[2] = (struct PNSource *)PN_NUM(2); return asg; }
+static PN p6_local(PN asg) {
+  PN l = (PN)PN_SRC(asg)->a[0];
+  if (PN_IS_PTR(l) && PN_VTYPE(l) == PN_TSOURCE && PN_PART(l) == AST_EXPR && PN_IS_TUPLE(PN_S(l, 0)) && PN_TUPLE_LEN(PN_S(l, 0)) == 1) l = PN_TUPLE_AT(PN_S(l, 0), 0);
+  if (PN_IS_PTR(l) && PN_VTYPE(l) == PN_TSOURCE && PN_PART(l) == AST_MSG && PN_IS_STR(PN_S(l, 0)) && PN_STR_LEN(PN_S(l, 0)) > 2 && (PN_STR_PTR(PN_S(l, 0))[1] == '*' || PN_STR_PTR(PN_S(l, 0))[0] == '*')) return asg; /* my $*x: a global (p6_dyn_decls) */
+  PN_SRC(asg)->a[2] = (struct PNSource *)PN_NUM(2);
+  return asg;
+}
 static PN p6_decl(PVIPNode *decl, PN asg) { return decl->type == PVIP_NODE_MY ? p6_local(asg) : asg; }
 static PN pvip_to_pn(Potion *P, PVIPNode *node);
 /* the declared types of the scalars in scope (`my Even $x`), innermost last; "" for a variable without one that hides
@@ -235,7 +241,7 @@ static void p6_rn_declare(PVIPNode *v) {
   int i;
   if (v && v->type == PVIP_NODE_VARGS && v->children.size > 0) v = v->children.nodes[0];
   if (v && v->type == PVIP_NODE_LIST) { for (i = 0; i < (int)v->children.size; i++) p6_rn_declare(v->children.nodes[i]); return; }
-  if (!p6_rn_isvar(v)) return;
+  if (!p6_rn_isvar(v) || (v->pv->len > 2 && v->pv->buf[1] == '*')) return;
   for (i = p6_nrn - 1; i >= p6_rnbase; i--)
     if (strlen(p6_rn[i].var) == v->pv->len && !memcmp(p6_rn[i].var, v->pv->buf, v->pv->len)) {
       if (i < p6_rnblock) p6_rn_push(v, 1);
@@ -996,8 +1002,27 @@ static int p6_scope_used(const p6_scope_t *s, PVIPNode *n) {
   }
   return 0;
 }
+/* the dynamic variables ($*x) a statement list declares: globals, whose values are put back when the block is left
+ * (p6_dynmark at its start, p6_dynpop at its end and at a return) */
+static int p6_dynscope; /* the number of the outermost such block of the routine, 0: none */
+static void p6_dyn_decls(Potion *P, PVIPNode *n, PN *names) {
+  int i;
+  if (PVIP_node_category(n->type) != PVIP_CATEGORY_CHILDREN || n->type == PVIP_NODE_FUNC || n->type == PVIP_NODE_LAMBDA || n->type == PVIP_NODE_BLOCK || n->type == PVIP_NODE_STATEMENTS || n->type == PVIP_NODE_CLASS || n->type == PVIP_NODE_ROLE) return;
+  if (n->type == PVIP_NODE_MY && n->children.size > 0) {
+    PVIPNode *v = n->children.nodes[n->children.size - 1];
+    for (i = 0; i < (v->type == PVIP_NODE_LIST ? (int)v->children.size : 1); i++) {
+      PVIPNode *x = v->type == PVIP_NODE_LIST ? v->children.nodes[i] : v;
+      if (x->type == PVIP_NODE_VARIABLE && x->pv && x->pv->len > 2 && x->pv->buf[1] == '*')
+        *names = PN_PUSH(*names == PN_NIL ? PN_TUP0() : *names, potion_source(P, AST_VALUE, x->pv->buf[0] == '&' ? PN_STRN(x->pv->buf + 1, x->pv->len - 1) : PN_STRN(x->pv->buf, x->pv->len), PN_NIL, PN_NIL, 0, PN_NIL));
+    }
+  }
+  for (i = 0; i < (int)n->children.size; i++) p6_dyn_decls(P, n->children.nodes[i], names);
+}
 static int p6_name_is(PVIPNode *n, const char *s);
 #define P6_ELSE_EMPTY SRC3(MSG, PN_else, PN_NIL, SRC(BLOCK, PN_TUP(EXPR(CALL(PN_STRN("p6_empty", 8), LIST(PN_TUP(SRC(VALUE, PN_NIL))))))))
+int p6_out_used;
+/* $*OUT, $*CWD ..: what the program declared or assigned, else the built-in value */
+static PN p6_dynb(Potion *P, PVIPNode *node, const char *name, PN dflt) { return CALL(PN_STRN("p6_dynb", 7), LIST(TUP2(potion_source(P, AST_VALUE, PN_STRN((char *)name, strlen(name)), PN_NIL, PN_NIL, 0, PN_NIL), dflt))); }
 static int p6_is_multi(PVIPNode *n) { return n->type == PVIP_NODE_FUNCALL && n->children.size == 2 && p6_name_is(n->children.nodes[0], "p6_multi_at"); }
 static PN p6_store(Potion *P, PVIPNode *node, PVIPNode *lhs, PN rhs) {
   if (p6_is_multi(lhs)) { /* @a[0; 1] = V */
@@ -2922,6 +2947,17 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
         PN_PUSH(stmts, SRC2(ASSIGN, EXPR(MSG(PN_STRN(f->children.nodes[0]->pv->buf, f->children.nodes[0]->pv->len), PN_NIL)),
                             SRC(VALUE, PN_NIL)));
     }
+    PN dyn = PN_NIL, dynv = PN_NIL;
+    int dyn_save = p6_dynscope;
+    if (p6_stmts_depth > 1) for (i = 0; i < NC; i++) p6_dyn_decls(P, node->children.nodes[i], &dyn);
+    if (dyn != PN_NIL) {
+      static int seq;
+      char b[24];
+      int bl = snprintf(b, sizeof b, "$__dyn%d", ++seq);
+      dynv = PN_STRN(b, bl);
+      if (!p6_dynscope) p6_dynscope = seq;
+      PN_PUSH(stmts, SRC2(ASSIGN, EXPR(MSG(dynv, PN_NIL)), CALL(PN_STRN("p6_dynmark", 10), LIST(PN_TUP(EXPR(LIST(dyn)))))));
+    }
     /* a sub that uses no variable of this scope is defined before the first statement: it may be called above its text */
     PN front = PN_NIL;
     long npre = (long)PN_TUPLE_LEN(stmts);
@@ -2967,7 +3003,7 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
         memcpy(p6_cur_pkg, savepkg, sizeof savepkg);
         continue;
       }
-      PVIPNode *v = (st->type == PVIP_NODE_MY && st->children.size >= 2)
+      PVIPNode *v = (st->type == PVIP_NODE_MY && st->children.size >= 2 && !(st->line_number & PVIP_IS_WHEN))
                     ? st->children.nodes[1] : NULL;
       if (v) { p6_tv_note(st->children.nodes[0], v); p6_rn_declare(v); }
       if (v && v->type == PVIP_NODE_VARIABLE && v->pv && v->pv->len > 1
@@ -2979,7 +3015,7 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
           init = SRC(EXPR, PN_PUSH(PN_TUP(LIST(PN_NIL)), MSG(PN_STRN("table", 5), PN_NIL)));
         PN_PUSH(stmts, p6_decl(st, SRC2(ASSIGN, EXPR(MSG(strip_sigil(P, v), PN_NIL)), init)));
       } else if (v && v->type == PVIP_NODE_VARIABLE && v->pv && v->pv->len > 1 && v->pv->buf[0] == '$'
-                 && ((v->pv->buf[1] >= 'a' && v->pv->buf[1] <= 'z') || (v->pv->buf[1] >= 'A' && v->pv->buf[1] <= 'Z') || v->pv->buf[1] == '_')) {
+                 && (v->pv->buf[1] == '*' || (v->pv->buf[1] >= 'a' && v->pv->buf[1] <= 'z') || (v->pv->buf[1] >= 'A' && v->pv->buf[1] <= 'Z') || v->pv->buf[1] == '_')) {
         /* a bare `my $x;` declares the local as undef. Without the store the statement was the message `$x` to the
          * lobby and the first read (`$x //= 3`) saw whatever the register held: undef on x86-64, not on macOS arm64 */
         PN_PUSH(stmts, p6_decl(st, SRC2(ASSIGN, EXPR(MSG(strip_sigil(P, v), PN_NIL)), SRC(VALUE, PN_NIL))));
@@ -2995,6 +3031,19 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
       stmts = all;
     }
     free(scope);
+    if (dyn != PN_NIL) { /* the value of the block is its last statement */
+      PNType lt = NC ? node->children.nodes[NC - 1]->type : PVIP_NODE_FOR;
+      PN_SIZE n = PN_TUPLE_LEN(stmts);
+      p6_dynscope = dyn_save;
+      if (lt == PVIP_NODE_FOR || lt == PVIP_NODE_WHILE || lt == PVIP_NODE_UNTIL || lt == PVIP_NODE_LOOP || lt == PVIP_NODE_IF || lt == PVIP_NODE_UNLESS || lt == PVIP_NODE_RETURN || lt == PVIP_NODE_MY || lt == PVIP_NODE_STATEMENTS || lt == PVIP_NODE_CATCH)
+        PN_PUSH(stmts, CALL(PN_STRN("p6_dynpop", 9), LIST(TUP2(EXPR(MSG(dynv, PN_NIL)), SRC(VALUE, PN_NIL)))));
+      else {
+        PN all = PN_TUP0();
+        PN_SIZE q;
+        for (q = 0; q + 1 < n; q++) all = PN_PUSH(all, PN_TUPLE_AT(stmts, q));
+        stmts = PN_PUSH(all, CALL(PN_STRN("p6_dynpop", 9), LIST(TUP2(EXPR(MSG(dynv, PN_NIL)), p6_arg(P, node, PN_TUPLE_AT(stmts, n - 1))))));
+      }
+    }
     p6_catchd -= has_catch;
     if (has_catch) p6_lp_out(lpc);
     if (catchn) stmts = p6_catch_wrap(P, stmts, catchn, cj);
@@ -3404,6 +3453,14 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
     return EXPR(SRC(LIST, items));
   }
   case PVIP_NODE_FUNC: {
+    if (p6_dynscope) { /* a routine of its own */
+      int s = p6_dynscope;
+      PN f;
+      p6_dynscope = 0;
+      f = pvip_to_pn(P, node);
+      p6_dynscope = s;
+      return f;
+    }
     if (NC >= 4) p6_tailif(node->children.nodes[3]);
     if (NC > 1) p6_item_params(node->children.nodes[1], 1);
     /* grammar: children4(FUNC, name, params, export_or_NOP, body) [+ return type, trait list] */
@@ -3613,6 +3670,16 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
     }
     /* IO builtins are messages on the value, as in the p5 grammar:
      * say "x"  =>  expr ("x", msg("say")) */
+    if (p6_out_used && !p6_is_subname(fn) && (p6_name_is(fn, "say") || p6_name_is(fn, "print") || p6_name_is(fn, "put") || p6_name_is(fn, "note") || p6_name_is(fn, "printf"))) { /* the program may have an $*OUT */
+      PN items = PN_TUP0();
+      for (i = 0; i < argc; i++) {
+        PVIPNode *a = argn->children.nodes[i];
+        PN v = p6_arg(P, node, pvip_to_pn(P, a));
+        if ((p6_name_is(fn, "say") || p6_name_is(fn, "note")) && a->type == PVIP_NODE_VARIABLE && a->pv && a->pv->len > 1 && a->pv->buf[0] == '@') v = CALL(PN_STRN("p6_gistof", 9), LIST(TUP2(v, SRC(VALUE, PN_TRUE))));
+        items = PN_PUSH(items, v);
+      }
+      return CALL(PN_STRN("p6_outfn", 8), LIST(TUP2(SRC(VALUE, PN_STRN(fn->pv->buf, fn->pv->len)), EXPR(SRC(LIST, items)))));
+    }
     if ((fn->pv->len == 3 && !memcmp(fn->pv->buf, "put", 3)) ||
         (fn->pv->len == 5 && !memcmp(fn->pv->buf, "print", 5))) {
       /* print / put ARGS: the Str of each argument (a list: the items joined by a space), put adds a newline */
@@ -3716,6 +3783,9 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
       return pvip_send(P, node, CHILD(0), PN_STRN("p6_ennew", 8), PN_NIL);
     if (p6_name_is(mn, "endian") && p6_name_is(node->children.nodes[0], "Kernel")) /* Kernel.endian */
       return EXPR(MSG(PN_STRN("p6_endian", 9), LIST(PN_TUP(SRC(VALUE, PN_NIL)))));
+    if (p6_out_used && (p6_name_is(mn, "say") || p6_name_is(mn, "print") || p6_name_is(mn, "put") || p6_name_is(mn, "note"))
+        && (NC < 3 || node->children.nodes[2]->type == PVIP_NODE_NOP || node->children.nodes[2]->children.size == 0)) /* X.say */
+      return CALL(PN_STRN("p6_outm", 7), LIST(TUP2(SRC(VALUE, PN_STRN(mn->pv->buf, mn->pv->len)), p6_arg(P, node, CHILD(0)))));
     if (p6_name_is(mn, "defined") && (NC < 3 || node->children.nodes[2]->type == PVIP_NODE_NOP || node->children.nodes[2]->children.size == 0))
       return CALL(PN_STRN("p6_isdef", 8), LIST(PN_TUP(CHILD(0))));
     if ((p6_name_is(mn, "raku") || p6_name_is(mn, "perl"))
@@ -3956,6 +4026,11 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
   }
   case PVIP_NODE_RETURN: {
     PN val = NC > 0 ? CHILD(0) : SRC(VALUE, PN_NIL);
+    if (p6_dynscope) { /* leaves a block with dynamic variables */
+      char b[24];
+      int bl = snprintf(b, sizeof b, "$__dyn%d", p6_dynscope);
+      val = CALL(PN_STRN("p6_dynpop", 9), LIST(TUP2(EXPR(MSG(PN_STRN(b, bl), PN_NIL)), p6_arg(P, node, val))));
+    }
     if (p6_catchd > 0) /* inside a CATCH-wrapped body: leave its closure with the boxed value */
       return CALL(PN_return, LIST(PN_TUP(CALL(PN_STRN("p6_retbox", 9), LIST(PN_TUP(val))))));
     return CALL(PN_return, LIST(PN_TUP(val)));
@@ -5052,25 +5127,25 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
   case PVIP_NODE_UNICODE_CHAR:return p6_call_str(P, node, "p6_chr");
 
   /* --- magic/special variables --- */
-  case PVIP_NODE_STDOUT:   return CALL(PN_STRN("p6_stdout",  9), PN_NIL);
-  case PVIP_NODE_STDERR:   return CALL(PN_STRN("p6_stderr",  9), PN_NIL);
-  case PVIP_NODE_CLARGS:   return CALL(PN_STRN("p6_argv",    7), PN_NIL);
-  case PVIP_NODE_TW_INC:   return CALL(PN_STRN("p6_inc",     6), PN_NIL);
+  case PVIP_NODE_STDOUT: return p6_dynb(P, node, "$*OUT", CALL(PN_STRN("p6_stdout", 9), PN_NIL));
+  case PVIP_NODE_STDERR: return p6_dynb(P, node, "$*ERR", CALL(PN_STRN("p6_stderr", 9), PN_NIL));
+  case PVIP_NODE_CLARGS: return p6_dynb(P, node, "@*ARGS", CALL(PN_STRN("p6_argv", 7), PN_NIL));
+  case PVIP_NODE_TW_INC: return p6_dynb(P, node, "@*INC", CALL(PN_STRN("p6_inc", 6), PN_NIL));
   case PVIP_NODE_TW_ENV:   return CALL(PN_STRN("p6_env",     6), PN_NIL);
-  case PVIP_NODE_TW_TMPDIR:return CALL(PN_STRN("p6_tmpdir",  9), PN_NIL);
+  case PVIP_NODE_TW_TMPDIR: return p6_dynb(P, node, "$*TMPDIR", CALL(PN_STRN("p6_tmpdir", 9), PN_NIL));
   case PVIP_NODE_TW_VM:    return CALL(PN_STRN("p6_vm",      5), PN_NIL);
   case PVIP_NODE_TW_OS:    return CALL(PN_STRN("p6_os",      5), PN_NIL);
-  case PVIP_NODE_TW_EXECUTABLE: return CALL(PN_STRN("p6_executable", 13), PN_NIL);
-  case PVIP_NODE_TW_DISTRO: return CALL(PN_STRN("p6_distro", 9), PN_NIL);
+  case PVIP_NODE_TW_EXECUTABLE: return p6_dynb(P, node, "$*EXECUTABLE", CALL(PN_STRN("p6_executable", 13), PN_NIL));
+  case PVIP_NODE_TW_DISTRO: return p6_dynb(P, node, "$*DISTRO", CALL(PN_STRN("p6_distro", 9), PN_NIL));
   case PVIP_NODE_TW_PID:   return CALL(PN_STRN("p6_pid",     6), PN_NIL);
-  case PVIP_NODE_TW_CWD:   return CALL(PN_STRN("p6_cwd",     6), PN_NIL);
+  case PVIP_NODE_TW_CWD: return p6_dynb(P, node, "$*CWD", CALL(PN_STRN("p6_cwd", 6), PN_NIL));
   case PVIP_NODE_TW_PERLVER: return CALL(PN_STRN("p6_perlver",10), PN_NIL);
   case PVIP_NODE_TW_OSVER:   return CALL(PN_STRN("p6_osver",  8), PN_NIL);
   case PVIP_NODE_TW_EXECUTABLE_NAME: return CALL(PN_STRN("p6_exename", 10), PN_NIL);
   case PVIP_NODE_TW_PROGRAM_NAME: return CALL(PN_STRN("p6_program_name", 15), PN_NIL);
   /* $*PROGRAM is an IO::Path of the same full path as $*PROGRAM-NAME: `use lib $*PROGRAM.parent(2)...`,
    * `$*PROGRAM.sibling('test-data')` */
-  case PVIP_NODE_TW_PROGRAM: return CALL(PN_STRN("p6_program", 10), PN_NIL);
+  case PVIP_NODE_TW_PROGRAM: return p6_dynb(P, node, "$*PROGRAM", CALL(PN_STRN("p6_program", 10), PN_NIL));
   case PVIP_NODE_TW_ROUTINE: return CALL(PN_STRN("p6_routine",10), PN_NIL);
   case PVIP_NODE_TW_PACKAGE: /* $?CLASS / ::?CLASS in a method: the class object; elsewhere still a stub */
   case PVIP_NODE_TW_CLASS:

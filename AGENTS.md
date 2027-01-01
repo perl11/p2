@@ -223,11 +223,15 @@ to this metric — it undercounts remaining semantic bugs. Prefer `prove`
     (`target = 999`), shaped arrays (`my @a[2;2]`: `.shape`, bounds).
   - GOTCHA: a sub named like a sigilless parameter anywhere in the file (`sub h`, `-> \h { h<a> }`) makes `h<a>` a call of the sub.
   - `p6time.c`: Date, DateTime, Instant, Duration: two ivars, the fields (a tuple) and the formatter; the ivars of a subclass come first, use `P6D_IV`.
-    Seconds are an integer and a fraction (9 digits), Instants TAI. Open: `$*TZ` (the system timezone is used), a daylight saving change, years
+    Seconds are an integer and a fraction (9 digits), Instants TAI. Open: a daylight saving change (`$*TZ` is a fixed offset), years
     beyond 64-bit seconds, `BarDate.today` with computed attribute defaults.
   - `p6version.c`: Version, the literal `v1.2.3` (any `v` and digit is one: no sub or term `v1`).
   - A named sub that uses no variable, constant, class or enum of its scope is defined before the first statement (`p6_scope_used`): it can be called
-    above its text. One that does is only defined where it stands. `my $*FOO` is not seen in called subs (no dynamic scope yet).
+    above its text. One that does is only defined where it stands.
+  - Dynamic variables (`$*x`, `@*x`, `&*x` is `$*x`) are lobby globals (core/compile.c AST_ASSIGN); a block that declares one (`my`, `temp`) saves the hidden
+    value (`p6_dynmark`) and puts it back at its end, at a `return` and after a die (`p6_dynpop`, `p6_eval`). `$*OUT`, `$*CWD` .. are the global when
+    the program set it, else the built-in value (`p6_dynb`); say/print go through `p6_outfn` only when the source assigns `$*OUT`/`$*ERR`. Open: a
+    block left by `next`/`last` keeps its value until an outer block ends, `temp` of other variables and elements, `$*x` as a parameter.
   - List context (`p6_is_item`): a scalar declared with `my $x` or a sub parameter is one item for `for $x` and `@a = $x`; the `-> $x` of a block and a `:=`
     binding are not. `for @a { $_++ }` stores the variable back in the loop test (`p6_for_wb`), only for `@a`, `@a.values` and a list of scalars.
   - GOTCHA: a named argument in front of a positional one shifts the slots: `p6_named_last` reorders literal pairs, computed ones (`|%h`) are not.
