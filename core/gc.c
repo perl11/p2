@@ -85,7 +85,9 @@ static PN_SIZE pngc_mark_array(Potion *P, register _PN *x, register long n, int 
 
   while (n--) {
     v = *x;
-    if (IS_GC_PROTECTED(v) || IN_BIRTH_REGION(v) || IN_OLDER_REGION(v)) {
+    /* (objects are 8 byte aligned. Without this test first, the header of a word like ..ffffff at the end of a region was
+       read across its end, into unmapped memory) */
+    if (!(v & 7) && (IS_GC_PROTECTED(v) || IN_BIRTH_REGION(v) || IN_OLDER_REGION(v))) {
       v = potion_fwd(v);
       switch (type) {
         case 0: // count only
