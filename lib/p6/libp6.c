@@ -87,6 +87,10 @@ static int p6_isarr(PN v);
 static PN p6_mkarr(PN v);
 static int p6x_is(Potion *P, PN v);
 static int p6d_kind(Potion *P, PN v);
+static int p6v_is(Potion *P, PN v);
+static int p6v_order(Potion *P, PN *a, PN *b);
+static PN p6v_accepts(Potion *P, PN a, PN v);
+static PN p6v_str(Potion *P, PN cl, PN self);
 static PN p6d_num(Potion *P, PN v);
 static PN p6d_op(Potion *P, char op, PN a, PN b);
 static int p6d_same(Potion *P, PN a, PN b);
@@ -407,6 +411,7 @@ static const char *p6_coerce_str(Potion *P, PN v, char *buf, size_t bufsz) {
   if (v == PN_NIL)   return "";
   if (p6_is_enum(P, v)) return PN_STR_PTR(p6_en_str(P, PN_NIL, v));
   if (p6x_is(P, v)) { snprintf(buf, bufsz, "%s", PN_STR_PTR(p6x_str(P, PN_NIL, v))); return buf; }
+  if (p6v_is(P, v)) { snprintf(buf, bufsz, "%s", PN_STR_PTR(p6v_str(P, PN_NIL, v))); return buf; }
   if (p6d_kind(P, v)) { snprintf(buf, bufsz, "%s", PN_STR_PTR(p6d_str(P, PN_NIL, v))); return buf; }
   if (PN_IS_PTR(v) && PN_TYPE(v) >= PN_TUSER && p6e_isa(P, v, "Exception")) { /* kept in a root: the caller holds the C string */
     static PN keep[2];
@@ -852,6 +857,7 @@ PN p6_val_eq(Potion *P, PN cl, PN self, PN a, PN b) {
     return PN_STR_LEN(a) == PN_STR_LEN(b) && !memcmp(PN_STR_PTR(a), PN_STR_PTR(b), PN_STR_LEN(a)) ? PN_TRUE : PN_FALSE;
   if (p6x_is(P, a) && p6x_is(P, b)) return PN_BOOL(p6x_eq(P, a, b));
   if (p6d_kind(P, a) && p6d_kind(P, b)) return PN_BOOL(p6d_same(P, a, b));
+  if (p6v_order(P, &a, &b)) return PN_BOOL(a == b);
   if (PN_IS_PTR(a) && PN_IS_PTR(b) && PN_TYPE(a) == PN_TBIGINT && PN_TYPE(b) == PN_TBIGINT)
     return potion_send(a, PN_cmp, b) == PN_ZERO ? PN_TRUE : PN_FALSE;
   return PN_FALSE;
@@ -870,6 +876,7 @@ PN p6_eqv(Potion *P, PN cl, PN self, PN a, PN b) {
   if (p6n_isbuf(P, a) && p6n_isbuf(P, b)) return PN_BOOL(p6n_buf_same(P, a, b));
   if (p6x_is(P, a) || p6x_is(P, b)) return PN_BOOL(p6x_is(P, a) && p6x_is(P, b) && p6x_eq(P, a, b));
   if (p6d_kind(P, a) || p6d_kind(P, b)) return PN_BOOL(p6d_kind(P, a) && p6d_kind(P, b) && p6d_same(P, a, b));
+  if (p6v_order(P, &a, &b)) return PN_BOOL(a == b);
   if (p6_isrng(a) || p6_isrng(b)) return PN_BOOL(p6_rng_same(P, a, b));
   if (p6s_kind(a) >= 0 && p6s_kind(b) >= 0) return p6s_eq(P, a, b);
   return potion_send(a, PN_cmp, b) == PN_ZERO ? PN_TRUE : PN_FALSE;
@@ -883,6 +890,7 @@ PN p6_leg(Potion *P, PN cl, PN self, PN a, PN b) {
 PN p6_cmp(Potion *P, PN cl, PN self, PN a, PN b) {
   if (p6n_isbuf(P, a) && p6n_isbuf(P, b)) return potion_send(a, PN_cmp, b);
   int c;
+  if (p6v_order(P, &a, &b)) return a;
   a = p6_ev(P, a); b = p6_ev(P, b);
   if (PN_IS_PTR(a) && PN_TYPE(a) >= PN_TUSER) a = p6_nv(P, a);
   if (PN_IS_PTR(b) && PN_TYPE(b) >= PN_TUSER) b = p6_nv(P, b);
@@ -938,6 +946,7 @@ PN p6_smartmatch(Potion *P, PN cl, PN self, PN a, PN b) {
   if (PN_IS_STR(b) && PN_IS_PTR(a) && PN_TYPE(a) >= PN_TUSER && p6e_isa(P, a, "Exception")) a = p6e_str(P, cl, a); /* when 'text' */
   if (p6_isrng(b)) return PN_BOOL(p6_rng_has(P, a, b));
   if (p6s_kind(b) >= 0) return p6s_accepts(P, a, b);
+  if (p6v_is(P, b)) return p6v_accepts(P, a, b);
   if (p6d_kind(P, a) == 2 && p6d_kind(P, b) == 1) return PN_BOOL(p6_cmp(P, cl, self, potion_send(a, PN_STR("Date")), b) == PN_ZERO); /* a DateTime of that Date */
   if (p6d_kind(P, b)) return PN_BOOL(p6d_kind(P, a) && !PN_IS_STR(a) && p6_cmp(P, cl, self, a, b) == PN_ZERO);
   if (p6x_is(P, b) || (p6x_is(P, a) && PN_IS_NUM(b))) return PN_BOOL((p6x_is(P, a) || PN_IS_NUM(a) || PN_IS_STR(a)) && p6x_eq(P, a, b));
@@ -3103,6 +3112,7 @@ PN p6_redo(Potion *P, PN cl, PN self) {
 #include "p6complex.c"
 #include "p6exc.c"
 #include "p6time.c"
+#include "p6version.c"
 static PN p6d_subinit(Potion *P, PN cl, PN self, PN o, PN l, PN now) { /* the date of an object of a subclass: new(LIST), today/now */
   int k = p6d_kind(P, o);
   PN d;
@@ -4879,6 +4889,7 @@ void Potion_Init_libp6(Potion *P) {
   p6_types_init(P);
   p6x_init(P);
   p6d_init(P);
+  p6v_init(P);
   potion_method(P->lobby, "p6d_subinit", p6d_subinit, "o=o,l=o,now=o");
   potion_method(P->lobby, "p6_dcoerce", p6_dcoerce, "k=o,v=o");
   p6e_init(P);

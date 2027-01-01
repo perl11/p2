@@ -63,6 +63,7 @@ static PN p6ty_named(PN l, const char *k) { /* the value of the named argument K
   return PN_P5NOARG;
 }
 /* Array.new(1, 2), Pair.new('a', 1), Range.new(1, 3, :excludes-max) ..: the value of the core type, or an object of the class */
+static PN p6_version(Potion *P, PN cl, PN self, PN s);
 static PN p6_corenew(Potion *P, PN cl, PN self, PN name, PN l) {
   const char *n = PN_STR_PTR(name);
   size_t k = strcspn(n, "[");
@@ -90,6 +91,7 @@ static PN p6_corenew(Potion *P, PN cl, PN self, PN name, PN l) {
   { static const char *t[] = { "Date", "DateTime", "Instant", "Duration" };
     int i;
     for (i = 0; i < 4; i++) if (!strcmp(n, t[i])) return p6d_create(P, p6ty(P, t[i]), i + 1, l); }
+  if (P6TY_IS("Version")) return p6_version(P, cl, self, a == PN_NIL ? PN_STR("") : a);
   if (p6e_family(n)) return p6e_create(P, n, l);
   return potion_object_new(P, PN_NIL, p6_coretype(P, cl, self, name));
 }

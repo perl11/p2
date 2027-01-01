@@ -138,6 +138,7 @@ P6_NUMOP(p6_num_div, 0)
 P6_NUMOP(p6_num_rem, 1)
 P6_NUMOP(p6_num_cmp, 2)
 static PN p6_num_eq(Potion *P, PN cl, PN self, PN a, PN b) {
+  if (p6v_order(P, &a, &b)) return PN_BOOL(a == b);
   if (PN_IS_PTR(a) && PN_TYPE(a) >= PN_TUSER) a = p6_nv(P, a);
   if (PN_IS_PTR(b) && PN_TYPE(b) >= PN_TUSER) b = p6_nv(P, b);
   if (p6x_is(P, a) || p6x_is(P, b)) return PN_BOOL(p6x_eq(P, a, b));
@@ -146,7 +147,7 @@ static PN p6_num_eq(Potion *P, PN cl, PN self, PN a, PN b) {
 static PN (*p6_numcmp_prev)(Potion *P, PN a, PN b, const char *op, int *handled);
 static PN p6_numcmp_hook(Potion *P, PN a, PN b, const char *op, int *handled) {
   if (p6_is_enum(P, a) || p6_is_enum(P, b) || PN_IS_TUPLE(a) || PN_IS_TUPLE(b) || PN_IS_TABLE(a) || PN_IS_TABLE(b) || (PN_IS_PTR(a) && PN_TYPE(a) >= PN_TUSER) || (PN_IS_PTR(b) && PN_TYPE(b) >= PN_TUSER)) {
-    a = p6_nv(P, a); b = p6_nv(P, b);
+    if (!p6v_order(P, &a, &b)) { a = p6_nv(P, a); b = p6_nv(P, b); }
     if ((PN_IS_PTR(a) && PN_TYPE(a) >= PN_TUSER && !p6x_is(P, a)) || (PN_IS_PTR(b) && PN_TYPE(b) >= PN_TUSER && !p6x_is(P, b))) /* no number: it would come back here */
       return p6_numcmp_prev ? p6_numcmp_prev(P, a, b, op, handled) : PN_NIL;
     if (p6x_is(P, a)) a = p6x_m_real(P, PN_NIL, a);
@@ -304,6 +305,7 @@ static PN p6_oleg(Potion *P, PN cl, PN self, PN a, PN b) { return p6_order(P, cl
 /* a <=> b: by number; Nil when one is NaN */
 static PN p6_ncmp(Potion *P, PN cl, PN self, PN a, PN b) {
   double x, y;
+  if (p6v_order(P, &a, &b)) return p6_order(P, cl, self, a);
   if (PN_IS_STR(a)) a = p6c_strnum(P, a);
   if (PN_IS_STR(b)) b = p6c_strnum(P, b);
   a = p6_nv(P, a); b = p6_nv(P, b);

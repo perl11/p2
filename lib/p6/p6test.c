@@ -132,6 +132,7 @@ static int p6t_deep(Potion *P, PN a, PN b) {
   char *sa, *sb;
   int eq;
   PN_SIZE i;
+  if (p6v_is(P, a) && p6v_is(P, b)) return p6_eqv(P, PN_NIL, PN_NIL, a, b) == PN_TRUE;
   if (p6d_kind(P, a) && p6d_kind(P, b)) return p6d_same(P, a, b); /* the formatter does not count */
   if (PN_IS_TUPLE(a) || PN_IS_TUPLE(b)) {
     if (!(PN_IS_TUPLE(a) && PN_IS_TUPLE(b)) || PN_TUPLE_LEN(a) != PN_TUPLE_LEN(b)) return 0;

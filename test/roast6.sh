@@ -32,6 +32,7 @@ S02-literals/subscript.t
 S02-magicals/file_line.t
 S02-one-pass-parsing/less-than.t
 S02-types/parsing-bool.t
+S02-types/version-stress.t
 S03-binding/closure.t
 S03-buf/read-int.t
 S03-buf/read-num.t

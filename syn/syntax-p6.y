@@ -1897,6 +1897,9 @@ term =
     | complex
     | '<' < ( [-+]? ( [0-9_]+ ( '.' [0-9]+ )? | '.' [0-9]+ | 'Inf' | 'NaN' ) ( [eE] [-+]? [0-9]+ )? )? [-+]? ( ( [0-9_]+ ( '.' [0-9]+ )? | '.' [0-9]+ ) ( [eE] [-+]? [0-9]+ )? | ( 'Inf' | 'NaN' ) '\\' ) 'i' > '>' { /* <1+2i> */
         $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_FUNCALL, PVIP_node_new_string(&(G->data), PVIP_NODE_IDENT, "p6x_lit", 7), PVIP_node_new_children1(&(G->data), PVIP_NODE_ARGS, PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, yytext, yyleng))); }
+    | 'v' < [0-9]+ ( '.' ( '*' | [A-Za-z0-9_]+ ) )* '+'? > ![-A-Za-z0-9_(] !( ws* '=>' ) {
+        $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_FUNCALL, PVIP_node_new_string(&(G->data), PVIP_NODE_IDENT, "p6_version", 10),
+                                     PVIP_node_new_children1(&(G->data), PVIP_NODE_ARGS, PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, yytext, yyleng))); }
     | 'i' ![-A-Za-z0-9_'(:] !( ws* '=>' ) &{ p6_i_term() } { $$ = PVIP_node_new_number(&(G->data), PVIP_NODE_COMPLEX, "1", 1); }
     | integer
     | path

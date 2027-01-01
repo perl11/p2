@@ -461,6 +461,7 @@ static PN p6c_reduce(Potion *P, PN cl, PN self, PN block) {
 static int p6c_cmp_default(Potion *P, PN a, PN b) {
   PN sa, sb;
   a = p6_ev(P, a); b = p6_ev(P, b);
+  if ((PN_IS_PTR(a) && PN_TYPE(a) >= PN_TUSER) || (PN_IS_PTR(b) && PN_TYPE(b) >= PN_TUSER)) return (int)PN_INT(p6_cmp(P, PN_NIL, P->lobby, a, b)); /* Date, Version .. */
   if (PN_IS_NUM(a) && PN_IS_NUM(b)) { double x = PN_DBL(a), y = PN_DBL(b); return x < y ? -1 : x > y ? 1 : 0; }
   if (PN_IS_TUPLE(a) && PN_IS_TUPLE(b)) { /* a Pair (the key, then the value) or a list: element by element */
     PN_SIZE i;
