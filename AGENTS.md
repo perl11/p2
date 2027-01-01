@@ -199,17 +199,29 @@ to this metric — it undercounts remaining semantic bugs. Prefer `prove`
   A bare word that names a sub declared in the file (`say f;`, `my $x = f;`) calls it (`p6_subnames`, never reset: a later
   sigilless variable or enum value of the same name is taken for the call). `Less`/`Same`/`More` are the
   core enum Order (`p6_ocmp`, `p6_oleg`, `p6_ncmp` in `lib/p6/p6enum.c`); the natives `p6_cmp`/`p6_leg` give -1/0/1.
-- **p6 runtime files** (all included by `lib/p6/libp6.c`, test/p6/{unicode,ranges,list-methods,sets,buf,core-types,order-enum,increment,class-methods,object-gist}.p6):
+- **p6 runtime files** (all included by `lib/p6/libp6.c`, test/p6/{unicode,ranges,list-methods,sets,buf,core-types,order-enum,increment,class-methods,object-gist,complex,failures,slices-items,for-rw,metaops-quotes,collate}.p6):
   - `p6uni.c`: a string is UTF-8 in NFC (literals, decoded and joined text from U+0300 on go through `p6u_nfc`), positions count graphemes
     (`p6u_gnext`, UAX #29); Uni/NFC/NFD/NFKC/NFKD objects, full case mappings. Tables `p6uni.h`: `tools/gen-p6uni.py` (python and raku of the
-    same Unicode version). Open: `uniname`/`uniprop`/`unival`, `collate`, graphemes in regexes, file contents are not normalized (`slurp`).
+    same Unicode version). `unicmp`/`.collate` use `p6coll.h` (`tools/gen-p6coll.py` from the UCA allkeys.txt).
+    Open: `uniname`/`uniprop`/`unival`, graphemes in regexes, file contents are not normalized (`slurp`).
   - `p6range.c`: `a..b` is the eager list of its elements, marked as Range by its uniq (`P6_RNG0` + a slot of end points); an endless or huge one is
     the counting range `(mark, first, count)`, `.map`/`.grep`/`.roll(*)` on it the lazy list `P6_LAZY_FN` (`p6_lazyat` computes on demand): natives
     must test `p6_is_lazy` before they read a tuple. An Array has the uniq `P6_ARRUNIQ` (`[..]`, `@a = LIST` copies, `@a := @b` does not).
+    `p6z` (libp6.c) is every `Z`/`X`/zip/cross, lazy when all its lists (or one of a cross) are endless.
     Open: `lazy`, `1, 2 ... *` (10000 elements) and `gather` are eager, arithmetic on ranges (`(1..3) + 1`).
   - `p6list.c` list and number methods with adverbs (named arguments arrive as pairs: `p6l_pair`), `p6set.c` Set/Bag/Mix and their operators (the
     grammar makes `p6_setop(OP, (A, B))`; open: hyper operators, `%h is SetHash`, `Set[Int]`, Failure operands), `p6native.c` Buf/Blob (a class
     per kind, `p6n_buf_class`; `buf8` is `Buf[uint8]`), `p6types.c` the type objects of the other core classes, made when mentioned.
+  - `p6complex.c`: a Complex is an object of two ivars; the number methods + - * / ** and the functions of one number (`P6C_NUM1`) go there when an
+    operand is one. An operand that is an object counts as its `Numeric`/`Bridge` (`p6_nv`), a string as the number in it (`p6c_strnum`, dies if none).
+    There is no Rat type: `1/3` and `.Rat` are doubles printed with 15 digits (Num literals print 15 digits too, raku 17).
+  - `p6exc.c`: `$!` is always an object (an X::.. of `p6ty`, chosen by the text of a p2 error: `p6e_typeof`); `die`/`fail` are `p6_dief`/`p6_failure`. A Failure is
+    undefined and false, `p6_nv`/`string` throw it. Open: `use fatal`, `.resume`, `CX::Warn`, backtraces, a Failure sunk by a statement is not thrown,
+    throws-like does not check the type.
+  - List context (`p6_is_item`): a scalar declared with `my $x` or a sub parameter is one item for `for $x` and `@a = $x`; the `-> $x` of a block and a `:=`
+    binding are not. `for @a { $_++ }` stores the variable back in the loop test (`p6_for_wb`), only for `@a`, `@a.values` and a list of scalars.
+  - GOTCHA: a named argument in front of a positional one shifts the slots: `p6_named_last` reorders literal pairs, computed ones (`|%h`) are not.
+  - GOTCHA: in the grammar `< 'a' | 'b' >` closes the capture only for the last alternative: write `< ( 'a' | 'b' ) >`.
   - GOTCHA: a native may take at most 7 parameters besides P, cl, self: a call site pads 10 C arguments, more read garbage.
   - A method sent to a type object finds the methods of its class written in p6 (`potion_bind`); natives are only found on the
     metaclass (they expect an instance): a native class for which `T.meth` must work registers them on both (`p6_set_init`).
@@ -529,8 +541,7 @@ to this metric — it undercounts remaining semantic bugs. Prefer `prove`
   the block run as a closure under an eval frame, the handler (a once-loop, so `when`/`default` `next` works) gets `$!`/`$_`.
   A handler that no `when`/`default` leaves rethrows (its unhandled flag, `p6_catch`); `$!` is the message without the
   newline p6's die appends, `.message` of a string is itself. A `return` in a wrapped body returns a box (`p6_retbox`, translator depth `p6_catchd`) that the code after the
-  `p6_catch` call returns from the routine. Open: `return` in the handler itself, typed `when X::Foo`, exception
-  objects. An uncaught exception exits 1 like raku (`p5_die`, the p6 mode test).
+  `p6_catch` call returns from the routine. Open: `return` in the handler itself. An uncaught exception exits 1 like raku (`p5_die`, the p6 mode test).
 - **`PVIP_NODE_PERL`** node type is entirely unhandled (falls to
   `default:`, returns bare `PN_NIL`). `perl:5<...>`-style embedding, rare.
 - GOTCHA (C linking only): libp6.so has no link-time dependency on libp5.so, and libp5 is dlopen'ed without

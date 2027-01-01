@@ -12,6 +12,8 @@ static void p6_uni_warn_at(const char *file, long line, const char *name, int le
 #define p6_uni_warn(n, l) p6_uni_warn_at(G->filename, G->lineno, n, l)
 static int p6_sl_name(const char *name);
 static int p6_term_name(const char *name);
+static int p6_after_close(struct _GREG *G);
+static int p6_i_term(void);
 static int p6_uop_mark(struct _GREG *G);
 static int p6_uop_step(struct _GREG *G, int kind);
 static int p6_uop_done(struct _GREG *G, int kind);
@@ -208,6 +210,16 @@ static PVIPNode *p6_qstr(PVIPParserContext *c, const char *s, int n, int kind) {
     return i == n ? PVIP_node_new_string(c, PVIP_NODE_STRING, s, n) : p6_qcode(c, s, n, "");
 }
 /* the value of a decimal digit of another script (Nd, one UTF-8 character) */
+/* the closing character of q〝..〞: the pairs of brackets beyond ASCII (of 3 bytes), any other symbol closes itself */
+static char p6_uq_cl[4];
+static int p6_uq_open(const char *s) {
+    static const char *p = "〈〉《》「」『』【】〔〕〖〗〘〙〚〛〝〞⁅⁆⁽⁾₍₎〈〉❨❩❪❫❬❭❮❯❰❱❲❳❴❵⟅⟆⟦⟧⟨⟩⟪⟫⟬⟭⟮⟯⦃⦄⦅⦆⦇⦈⦉⦊⦋⦌⦑⦒⦓⦔⦕⦖⦗⦘⧘⧙⧚⧛⧼⧽⸢⸣⸤⸥⸦⸧⸨⸩（）［］｛｝｟｠｢｣‘’“”‹›⸂⸃⸄⸅⸉⸊⸌⸍⸜⸝⸠⸡≤≥≪≫≮≯≰≱⊂⊃⊆⊇∈∋⌈⌉⌊⌋";
+    size_t i;
+    memcpy(p6_uq_cl, s, 3);
+    for (i = 0; p[i]; i += 6) if (!memcmp(p + i, s, 3)) { memcpy(p6_uq_cl, p + i + 3, 3); break; }
+    return 1;
+}
+static int p6_uq_at(struct _GREG *G);
 static int p6_ndigit(const char *s, int n) {
     static const int z[] = { 0x660, 0x6f0, 0x7c0, 0x966, 0x9e6, 0xa66, 0xae6, 0xb66, 0xbe6, 0xc66, 0xce6, 0xd66, 0xde6, 0xe50, 0xed0, 0xf20, 0x1040, 0x1090, 0x17e0, 0x1810, 0xff10, 0 };
     const unsigned char *u = (const unsigned char *)s;
@@ -254,6 +266,38 @@ static PVIPNode *p6_qform(PVIPParserContext *c, PVIPNode *k, PVIPNode *adv, cons
     if (words) r = PVIP_node_new_children2(c, PVIP_NODE_METHODCALL, r, PVIP_node_new_string(c, PVIP_NODE_IDENT, "words", 5));
     if (ex) r = PVIP_node_new_children2(c, PVIP_NODE_FUNCALL, PVIP_node_new_string(c, PVIP_NODE_IDENT, "readpipe", 8), PVIP_node_new_children1(c, PVIP_NODE_ARGS, r));
     return r;
+}
+/* q〝..〞: \〞 is the delimiter itself */
+static PVIPNode *p6_uqform(PVIPParserContext *c, PVIPNode *k, PVIPNode *a, PVIPNode *o, const char *s, int n) {
+    char *b = malloc((size_t)n + 1);
+    int i, m = 0;
+    PVIPNode *r;
+    p6_uq_open(o->pv->buf);
+    for (i = 0; i < n; i++) {
+        if (s[i] == '\\' && i + 3 < n && (!memcmp(s + i + 1, p6_uq_cl, 3) || !memcmp(s + i + 1, o->pv->buf, 3))) continue;
+        b[m++] = s[i];
+    }
+    r = p6_qform(c, k, a, b, m, 0);
+    free(b);
+    return r;
+}
+/* does N compute something new each time: a call, [..], $x++ */
+static int p6_thunky(PVIPNode *n) {
+    int i;
+    switch (n->type) {
+    case PVIP_NODE_FUNCALL: case PVIP_NODE_METHODCALL: case PVIP_NODE_IT_METHODCALL: case PVIP_NODE_POSTINC: case PVIP_NODE_PREINC: case PVIP_NODE_POSTDEC: case PVIP_NODE_PREDEC: case PVIP_NODE_ARRAY: case PVIP_NODE_HASH:
+    case PVIP_NODE_DO_EXPR: return 1;
+    case PVIP_NODE_LAMBDA: case PVIP_NODE_FUNC: return 0;
+    default: break;
+    }
+    if (PVIP_node_category(n->type) != PVIP_CATEGORY_CHILDREN) return n->type == PVIP_NODE_IDENT && n->pv->len == 4 && !memcmp(n->pv->buf, "rand", 4);
+    for (i = 0; i < (int)n->children.size; i++) if (p6_thunky(n->children.nodes[i])) return 1;
+    return 0;
+}
+static PVIPNode *p6_xxnode(PVIPParserContext *c, PVIPNode *l, PVIPNode *r) {
+    int t = p6_thunky(l);
+    if (t) { l = PVIP_node_new_children1(c, PVIP_NODE_LAMBDA, PVIP_node_new_children1(c, PVIP_NODE_BLOCK, PVIP_node_new_children1(c, PVIP_NODE_STATEMENTS, l))); l->line_number |= PVIP_OUTER_TOPIC; }
+    return PVIP_node_new_children2(c, PVIP_NODE_FUNCALL, PVIP_node_new_string(c, PVIP_NODE_IDENT, t ? "p6_xxt" : "p6_xx", t ? 6 : 5), PVIP_node_new_children2(c, PVIP_NODE_ARGS, l, r));
 }
 /* EXPR as the closure { EXPR } of the topic */
 static PVIPNode *p6_thunk(PVIPParserContext *c, PVIPNode *e) {
@@ -1064,7 +1108,7 @@ list_prefix_expr =
         }
         |
         # infix:<=>, list assignment
-        - '=' !'=' - r:list_prefix_expr {
+        - '⚛'? '=' !'=' - r:list_prefix_expr {
             l = CHILDREN2(PVIP_NODE_LIST_ASSIGNMENT, l, r);
             $$=l;
         }
@@ -1130,6 +1174,7 @@ list_infix_rest = &{1} { a = p6_lil; z = NULL; $$ = a; } (
             a=$$;
         }
         # the sequence operator
+        | - ( 'R...' | 'R…' ) ![.^] - b:comma_operator_expr { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_SEQUENCE, b, a); a=$$; }
         | - ( '...^' | '…^' ) - b:comma_operator_expr {
             $$ = PVIP_node_new_children3(&(G->data), PVIP_NODE_SEQUENCE, a, b, PVIP_node_new_children(&(G->data), PVIP_NODE_TRUE));
             a=$$;
@@ -1202,15 +1247,17 @@ item_assignment_expr =
     | a:conditional_expr (
         - (
               '=>'  - b:item_assignment_expr { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_PAIR,             a, b); a=$$; }
+            | '⚛+=' - b:item_assignment_expr { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_INPLACE_ADD, a, b); a=$$; }
+            | ( '⚛-=' | '⚛−=' ) - b:item_assignment_expr { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_INPLACE_SUB, a, b); a=$$; }
             | '+='  - b:item_assignment_expr { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_INPLACE_ADD,      a, b); a=$$; }
             | '-='  - b:item_assignment_expr { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_INPLACE_SUB,      a, b); a=$$; }
             | '*='  - b:item_assignment_expr { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_INPLACE_MUL,      a, b); a=$$; }
             | '/='  - b:item_assignment_expr { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_INPLACE_DIV,      a, b); a=$$; }
             | '%='  - b:item_assignment_expr { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_INPLACE_MOD,      a, b); a=$$; }
             | '**=' - b:item_assignment_expr { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_INPLACE_POW,      a, b); a=$$; }
-            | '//=' - b:item_assignment_expr { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_INPLACE_EXPR, a, PVIP_node_new_children2(&(G->data), PVIP_NODE_DOR, a, b)); a=$$; }
-            | '||=' - b:item_assignment_expr { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_INPLACE_EXPR, a, PVIP_node_new_children2(&(G->data), PVIP_NODE_LOGICAL_OR, a, b)); a=$$; }
-            | '&&=' - b:item_assignment_expr { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_INPLACE_EXPR, a, PVIP_node_new_children2(&(G->data), PVIP_NODE_LOGICAL_AND, a, b)); a=$$; }
+            | '//=' - ( &( ( 'so' | 'not' ) ws ) b:loose_unary_expr | b:item_assignment_expr ) { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_INPLACE_EXPR, a, PVIP_node_new_children2(&(G->data), PVIP_NODE_DOR, a, b)); a=$$; }
+            | '||=' - ( &( ( 'so' | 'not' ) ws ) b:loose_unary_expr | b:item_assignment_expr ) { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_INPLACE_EXPR, a, PVIP_node_new_children2(&(G->data), PVIP_NODE_LOGICAL_OR, a, b)); a=$$; }
+            | '&&=' - ( &( ( 'so' | 'not' ) ws ) b:loose_unary_expr | b:item_assignment_expr ) { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_INPLACE_EXPR, a, PVIP_node_new_children2(&(G->data), PVIP_NODE_LOGICAL_AND, a, b)); a=$$; }
             | '+|=' - b:item_assignment_expr { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_INPLACE_BIN_OR,   a, b); a=$$; }
             | '+&=' - b:item_assignment_expr { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_INPLACE_BIN_AND,  a, b); a=$$; }
             | '+^=' - b:item_assignment_expr { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_INPLACE_BIN_XOR,  a, b); a=$$; }
@@ -1278,6 +1325,8 @@ chaining_infix_expr = f1:structural_infix_expr { $$ = PVIP_node_new_children1(&(
         | - '!>' - f2:structural_infix_expr { PVIPNode* tmp = PVIP_node_new_children1(&(G->data), PVIP_NODE_LE, f2); PVIP_node_push_child(f1, tmp); }
         | - '!eq' ![a-zA-Z0-9_] - f2:structural_infix_expr { PVIPNode* tmp = PVIP_node_new_children1(&(G->data), PVIP_NODE_STRNE, f2); PVIP_node_push_child(f1, tmp); }
         | - '!ne' ![a-zA-Z0-9_] - f2:structural_infix_expr { PVIPNode* tmp = PVIP_node_new_children1(&(G->data), PVIP_NODE_STREQ, f2); PVIP_node_push_child(f1, tmp); }
+        | - ( '≅' | '=~=' ) - f2:structural_infix_expr { if (f1->type == PVIP_NODE_CHAIN && f1->children.size == 1) f1 = f1->children.nodes[0];
+              f1 = PVIP_node_new_children1(&(G->data), PVIP_NODE_CHAIN, PVIP_node_new_children2(&(G->data), PVIP_NODE_FUNCALL, PVIP_node_new_string(&(G->data), PVIP_NODE_IDENT, "p6x_approx", 10), PVIP_node_new_children2(&(G->data), PVIP_NODE_ARGS, f1, f2))); }
         | - '==' !'=' - f2:structural_infix_expr { PVIPNode* tmp = PVIP_node_new_children1(&(G->data), PVIP_NODE_EQ,          f2); PVIP_node_push_child(f1, tmp); }
         | - ( '!=' | '≠' )  - f2:structural_infix_expr { PVIPNode* tmp = PVIP_node_new_children1(&(G->data), PVIP_NODE_NE,          f2); PVIP_node_push_child(f1, tmp); }
         | - '<' !'->' - f2:structural_infix_expr { PVIPNode* tmp = PVIP_node_new_children1(&(G->data), PVIP_NODE_LT,          f2); PVIP_node_push_child(f1, tmp); }
@@ -1355,7 +1404,7 @@ funcall_inv = !slname !( 'q' 'q'? ws+ ':' ) !termname !uprefix !reserved i:ident
 
 #  L  Named unary       temp let
 named_unary_expr =
-    ('my' | 'our') ws+ c:class !'.' { $$ = c; }   # my class / my role: a package (not lexically scoped here)
+    ( 'my' | 'our' ) ws+ c:class !'.' { $$ = c; }   # my class / my role: a package (not lexically scoped here)
     # my $ = EXPR: an anonymous variable, its value
     | 'my' ws+ ( ident ws* )? ( ws+ 'is' ws+ trait_name ( '(' - expr? - ')' )? )* < [$@%&] > ( '{' [^}]* '}' )? ![A-Za-z0-9_] &( - [,;)}] | ws+ 'is' ws ) ( ws+ 'is' ws+ trait_name ( '(' - expr? - ')' )? )* { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_MY, NOP(), p6_anon_param(&(G->data), yytext[0] == '&' ? '$' : yytext[0])); }
     | 'my' ws+ ( ident ws* )? [$@%&] ( '[' [^\]]* ']' | '{' ident '}' )? ![-A-Za-z0-9_^.!*?:<({[] - ':'? '=' !'=' - e:item_assignment_expr { $$ = e; }
@@ -1374,6 +1423,8 @@ named_unary_expr =
         | '--' { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_POSTDEC, v); } )?
     | ( 'my' | 'our' | 'state' ) ws+ ( ident ws+ )? '\\' v:sigilless { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_MY, NOP(), v); } # my \x = 5: read as x
     | {type=NULL; } 'my' ws+ type:ptype? - a:junctive_or_expr { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_MY, MAYBE(type), a); }
+    | 'our' ws+ ident ws+ &( 'sub' ws ) a:funcdef { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_OUR, a); }
+    | 'our' ws+ ident ws+ &( [$@%&] [A-Za-z_(] | '(' ) a:junctive_or_expr { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_OUR, a); }
     | 'our' ws+ a:junctive_or_expr { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_OUR, a); }
     # a type name takes no block: if $x ~~ Int { .. }
     | &( ident ws+ [$@%&A-Z] ) funcall_inv
@@ -1416,9 +1467,8 @@ concatenation_expr =
 replication_expr =
     l:additive_expr (
         - (
-            'xx' ![a-zA-Z0-9_] - r:additive_expr { /* LIST xx N: the list of N copies (p6_xx) */
-                $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_FUNCALL, PVIP_node_new_string(&(G->data), PVIP_NODE_IDENT, "p6_xx", 5),
-                                             PVIP_node_new_children2(&(G->data), PVIP_NODE_ARGS, l, r));
+            'xx' ![a-zA-Z0-9_] - r:additive_expr { /* LIST xx N: the list of N copies (p6_xx); of a call N calls */
+                $$ = p6_xxnode(&(G->data), l, r);
                 l=$$;
             }
             | 'x'  ![a-zA-Z0-9_] - r:additive_expr {
@@ -1465,6 +1515,8 @@ additive_expr =
             $$ = PVIP_node_new_children4(&(G->data), PVIP_NODE_METAOP, PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, kb, 3), o, l, r1);
             l = $$;
           }
+        | - 'R' o:uinfix - r1:multiplicative_expr {
+            $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_FUNCALL, o, PVIP_node_new_children2(&(G->data), PVIP_NODE_ARGS, r1, l)); l = $$; }
         | - 'R' o:metaop_base - r1:multiplicative_expr {
             $$ = PVIP_node_new_children4(&(G->data), PVIP_NODE_METAOP, PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, "R", 1), o, l, r1);
             l = $$;
@@ -1500,11 +1552,12 @@ additive_expr =
 
 multiplicative_expr =
     l:dotty_expr (
-        - ( '*' | '×' ) - r:symbolic_unary {
+        ws+ '.' ws+ r:ident ![-A-Za-z0-9_(] { l = PVIP_node_new_children2(&(G->data), PVIP_NODE_METHODCALL, l, r); $$ = l; }
+        | - ( '*' | '×' ) - r:infix_dot {
             $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_MUL, l, r);
             l = $$;
         }
-        | - ( '/' !'/' | '÷' ) - r:symbolic_unary {
+        | - ( '/' !'/' | '÷' ) - r:infix_dot {
             $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_DIV, l, r);
             l = $$;
         }
@@ -1555,6 +1608,8 @@ dotty_expr = f1:symbolic_unary (
     )* { $$ = f1; }
 
 #  L  Symbolic unary    ! + - ~ ? | || +^ ~^ ?^ ^
+# -1 . abs: looser than the prefix operators
+infix_dot = f1:symbolic_unary ( ws+ '.' ws+ f2:ident ![-A-Za-z0-9_(] { f1 = PVIP_node_new_children2(&(G->data), PVIP_NODE_METHODCALL, f1, f2); } )* { $$ = f1; }
 symbolic_unary =
     op:uprefix - f1:symbolic_unary { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_FUNCALL, op, PVIP_node_new_children1(&(G->data), PVIP_NODE_ARGS, f1)); }
     # +my @a := LIST / +my @a = LIST: the count of the declared array (plan +my @tests = ..)
@@ -1601,11 +1656,20 @@ autoincrement_expr =
       '++' '$' ![-A-Za-z0-9_^.!*?:<({\[/@%$&=] { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_PREINC, PVIP_node_new_children2(&(G->data), PVIP_NODE_STATE, p6_anon_param(&(G->data), '$'), PVIP_node_new_int(&(G->data), PVIP_NODE_INT, 1))); }
     | '++' &( 'state' ws ) v:named_unary_expr { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_PREINC, v); }
     | '--' '$' ![-A-Za-z0-9_^.!*?:<({\[/@%$&=] { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_PREDEC, PVIP_node_new_children2(&(G->data), PVIP_NODE_STATE, p6_anon_param(&(G->data), '$'), PVIP_node_new_int(&(G->data), PVIP_NODE_INT, 1))); }
+    | '++⚛' v:method_postfix_expr { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_PREINC, v); }
+    | '--⚛' v:method_postfix_expr { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_PREDEC, v); }
+    | '⚛' &[$@] v:method_postfix_expr { $$ = v; }
+    | '++' v:method_postfix_expr < supdigits > { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_POW, PVIP_node_new_children1(&(G->data), PVIP_NODE_PREINC, v), PVIP_node_new_int(&(G->data), PVIP_NODE_INT, p6_supint(yytext, yyleng))); }
     | '++' v:method_postfix_expr { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_PREINC, v); }   # ++$x, ++@a[1], ++%h<k>
     | '--' v:method_postfix_expr { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_PREDEC, v); }
     | n:method_postfix_expr (
-        '.'? '++' { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_POSTINC, n); }
+        '⚛++' { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_POSTINC, n); }   # the atomic forms: p2 has one thread
+        | '⚛--' { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_POSTDEC, n); }
+        | '.'? '++' { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_POSTINC, n); }
         | '.'? '--' { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_POSTDEC, n); }
+        | < supdigits > { o = PVIP_node_new_int(&(G->data), PVIP_NODE_INT, p6_supint(yytext, yyleng)); } '(' - a:expr - ')' { /* *²(3) */
+            $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_FUNCALL, PVIP_node_new_children2(&(G->data), PVIP_NODE_POW, n, o), PVIP_node_new_children1(&(G->data), PVIP_NODE_ARGS, a)); }
+        | &{0} o:ident
         | < supdigits > { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_POW, n, PVIP_node_new_int(&(G->data), PVIP_NODE_INT, p6_supint(yytext, yyleng))); }
         | '' { $$=n; }
     )
@@ -1645,8 +1709,8 @@ method_postfix_expr =
                        PVIP_node_new_children1(&(G->data), PVIP_NODE_ARGS, lam));
                 f1=$$;
             }
-            | ( '>>' | '»' ) '.' f2:ident ':' ![:] ws+ f3:bare_args { $$ = p6_hypermap(&(G->data), f1, PVIP_node_new_children3(&(G->data), PVIP_NODE_METHODCALL, p6_topicvar(&(G->data)), f2, f3)); f1=$$; }
-            | ( '>>' | '»' ) '.' f2:ident { f3 = NULL; } f3:paren_args? {
+            | '.'? ( '>>' | '»' ) '.' f2:ident ':' ![:] ws+ f3:bare_args { $$ = p6_hypermap(&(G->data), f1, PVIP_node_new_children3(&(G->data), PVIP_NODE_METHODCALL, p6_topicvar(&(G->data)), f2, f3)); f1=$$; }
+            | '.'? ( '>>' | '»' ) '.' f2:ident { f3 = NULL; } f3:paren_args? {
                 /* @a>>.m(args) / @a».m: the alternate hyper form (>>/» BEFORE
                  * the dot). Same AST as the .» / .>> form above. */
                 PVIPNode *topic = PVIP_node_new_string(&(G->data), PVIP_NODE_VARIABLE, "$_", 2);
@@ -1663,25 +1727,28 @@ method_postfix_expr =
             # x.&f(args), x.&{ .. }(args), x.&(EXPR)(args): the call f(x, args); with >> for every element
             | '.&' < [!.] [a-zA-Z_] [-a-zA-Z0-9_]* > { f3 = NULL; f2 = PVIP_node_new_string(&(G->data), PVIP_NODE_ATTRIBUTE_VARIABLE, "&", 1); f2 = PVIP_node_append_string(&(G->data), f2, yytext, yyleng); } f3:paren_args? {
                 $$ = p6_ampcall(&(G->data), f1, f2, f3); f1=$$; }
-            | '.&' ( f2:ident | b:block { f2 = PVIP_node_new_children1(&(G->data), PVIP_NODE_LAMBDA, b); } | '(' - f2:expr - ')' ) { f3 = NULL; } f3:paren_args? {
+            | '.&' ( f2:ident | b:block_core { f2 = PVIP_node_new_children1(&(G->data), PVIP_NODE_LAMBDA, b); } | '(' - f2:expr - ')' ) { f3 = NULL; } f3:paren_args? {
                 $$ = p6_ampcall(&(G->data), f1, f2, f3); f1=$$; }
-            | ( '>>' | '»' ) '.&' ( f2:ident | b:block { f2 = PVIP_node_new_children1(&(G->data), PVIP_NODE_LAMBDA, b); } | '(' - f2:expr - ')' ) { f3 = NULL; } f3:paren_args? {
+            | '.'? ( '>>' | '»' ) '.&' ( f2:ident | b:block_core { f2 = PVIP_node_new_children1(&(G->data), PVIP_NODE_LAMBDA, b); } | '(' - f2:expr - ')' ) { f3 = NULL; } f3:paren_args? {
                 $$ = p6_hypermap(&(G->data), f1, p6_ampcall(&(G->data), p6_topicvar(&(G->data)), f2, f3)); f1=$$; }
             # @a>>++, @a>>--: every element is replaced
             | '.'? ( '>>' | '»' ) ( '\\' ws* )? '.'? ( '++' { f2 = PVIP_node_new_children2(&(G->data), PVIP_NODE_ADD, p6_topicvar(&(G->data)), PVIP_node_new_int(&(G->data), PVIP_NODE_INT, 1)); }
                               | '--' { f2 = PVIP_node_new_children2(&(G->data), PVIP_NODE_SUB, p6_topicvar(&(G->data)), PVIP_node_new_int(&(G->data), PVIP_NODE_INT, 1)); } ) {
                 $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_LIST_ASSIGNMENT, f1->type == PVIP_NODE_LIST_ASSIGNMENT ? f1->children.nodes[0] : f1, p6_hypermap(&(G->data), f1, f2)); f1=$$; }
+            # (EXPR)i, 3\i, Inf\i: an imaginary number
+            | ( '\\i' | &{ p6_after_close(G) } 'i' ) ![-a-zA-Z0-9_'(] { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_FUNCALL, PVIP_node_new_string(&(G->data), PVIP_NODE_IDENT, "p6x_ipost", 9), PVIP_node_new_children1(&(G->data), PVIP_NODE_ARGS, f1)); f1=$$; }
+            | '.'? ( '>>' | '»' ) 'i' ![-a-zA-Z0-9_'(] { $$ = p6_hypermap(&(G->data), f1, PVIP_node_new_children2(&(G->data), PVIP_NODE_FUNCALL, PVIP_node_new_string(&(G->data), PVIP_NODE_IDENT, "p6x_ipost", 9), PVIP_node_new_children1(&(G->data), PVIP_NODE_ARGS, p6_topicvar(&(G->data))))); f1=$$; }
             | ( '>>' | '»' ) < supdigits > { $$ = p6_hypermap(&(G->data), f1, PVIP_node_new_children2(&(G->data), PVIP_NODE_POW, p6_topicvar(&(G->data)), PVIP_node_new_int(&(G->data), PVIP_NODE_INT, p6_supint(yytext, yyleng)))); f1=$$; }
-            | ( '>>' | '»' ) '.'? f3:paren_args { $$ = p6_hypermap(&(G->data), f1, PVIP_node_new_children2(&(G->data), PVIP_NODE_FUNCALL, p6_topicvar(&(G->data)), f3)); f1=$$; }
-            | ( '>>' | '»' ) '.' f2:string f3:paren_args { $$ = p6_hypermap(&(G->data), f1, PVIP_node_new_children3(&(G->data), PVIP_NODE_METHODCALL, p6_topicvar(&(G->data)), f2, f3)); f1=$$; }
-            | ( '>>' | '»' ) '.^' f2:ident { f3 = NULL; } f3:paren_args? { $$ = p6_hypermap(&(G->data), f1, PVIP_node_new_children3(&(G->data), PVIP_NODE_META_METHOD_CALL, p6_topicvar(&(G->data)), f2, MAYBE(f3))); f1=$$; }
-            | ( '>>' | '»' ) '.?' f2:ident { f3 = NULL; } f3:paren_args? { $$ = p6_hypermap(&(G->data), f1, PVIP_node_new_children3(&(G->data), PVIP_NODE_SAFE_METHODCALL, p6_topicvar(&(G->data)), f2, MAYBE(f3))); f1=$$; }
+            | '.'? ( '>>' | '»' ) '.'? f3:paren_args { $$ = p6_hypermap(&(G->data), f1, PVIP_node_new_children2(&(G->data), PVIP_NODE_FUNCALL, p6_topicvar(&(G->data)), f3)); f1=$$; }
+            | '.'? ( '>>' | '»' ) '.' f2:string f3:paren_args { $$ = p6_hypermap(&(G->data), f1, PVIP_node_new_children3(&(G->data), PVIP_NODE_METHODCALL, p6_topicvar(&(G->data)), f2, f3)); f1=$$; }
+            | '.'? ( '>>' | '»' ) '.^' f2:ident { f3 = NULL; } f3:paren_args? { $$ = p6_hypermap(&(G->data), f1, PVIP_node_new_children3(&(G->data), PVIP_NODE_META_METHOD_CALL, p6_topicvar(&(G->data)), f2, MAYBE(f3))); f1=$$; }
+            | '.'? ( '>>' | '»' ) '.?' f2:ident { f3 = NULL; } f3:paren_args? { $$ = p6_hypermap(&(G->data), f1, PVIP_node_new_children3(&(G->data), PVIP_NODE_SAFE_METHODCALL, p6_topicvar(&(G->data)), f2, MAYBE(f3))); f1=$$; }
             # @a»[0], @a>>.[0], @a»<k>, @a»{$k}: the element of every element
-            | ( '>>' | '»' ) '.'? '[' - f2:expr - ']' {
+            | '.'? ( '>>' | '»' ) '.'? '[' - f2:expr - ']' {
                 $$ = p6_hypermap(&(G->data), f1, PVIP_node_new_children2(&(G->data), PVIP_NODE_ATPOS, p6_topicvar(&(G->data)), f2)); f1=$$; }
-            | ( '>>' | '»' ) '.'? '<' - k:atkey_key - '>' {
+            | '.'? ( '>>' | '»' ) '.'? '<' - k:atkey_key - '>' {
                 $$ = p6_hypermap(&(G->data), f1, PVIP_node_new_children2(&(G->data), PVIP_NODE_ATKEY, p6_topicvar(&(G->data)), k)); f1=$$; }
-            | ( '>>' | '»' ) '.'? '{' - k:expr - '}' {
+            | '.'? ( '>>' | '»' ) '.'? '{' - k:expr - '}' {
                 $$ = p6_hypermap(&(G->data), f1, PVIP_node_new_children2(&(G->data), PVIP_NODE_ATKEY, p6_topicvar(&(G->data)), k)); f1=$$; }
             | '.?' f2:ident { f3 = NULL; } f3:paren_args? {
                 /* $x.?m(args): the method if the invocant has one, else Nil */
@@ -1792,6 +1859,9 @@ term =
     | 'do' ![-a-zA-Z0-9_] - b:loop_stmt { $$ = p6_do_stmt(&(G->data), b); }
     | 'do' ws+ b:item_assignment_expr { $$ = b; }
     | complex
+    | '<' < ( [-+]? ( [0-9_]+ ( '.' [0-9]+ )? | '.' [0-9]+ | 'Inf' | 'NaN' ) ( [eE] [-+]? [0-9]+ )? )? [-+]? ( ( [0-9_]+ ( '.' [0-9]+ )? | '.' [0-9]+ ) ( [eE] [-+]? [0-9]+ )? | ( 'Inf' | 'NaN' ) '\\' ) 'i' > '>' { /* <1+2i> */
+        $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_FUNCALL, PVIP_node_new_string(&(G->data), PVIP_NODE_IDENT, "p6x_lit", 7), PVIP_node_new_children1(&(G->data), PVIP_NODE_ARGS, PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, yytext, yyleng))); }
+    | 'i' ![-A-Za-z0-9_'(:] !( ws* '=>' ) &{ p6_i_term() } { $$ = PVIP_node_new_number(&(G->data), PVIP_NODE_COMPLEX, "1", 1); }
     | integer
     | path
     | dec_number
@@ -1943,6 +2013,7 @@ twvars =
     | '$*PROGRAM' { $$ = PVIP_node_new_children(&(G->data), PVIP_NODE_TW_PROGRAM); }
     | '&?ROUTINE' { $$ = PVIP_node_new_children(&(G->data), PVIP_NODE_TW_ROUTINE); }
     | '%*ENV' { $$ = PVIP_node_new_children(&(G->data), PVIP_NODE_TW_ENV); }
+    | 'my' ws+ v:variable !( - ( '=' | ':=' | '.=' ) ) { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_MY, NOP(), v); }
     | ( 'my' | 'our' ) ws+ c:class &'.' { $$ = c; }   # my class X {}.new
     | '$^a' ![a-zA-Z0-9_] { $$ = PVIP_node_new_children(&(G->data), PVIP_NODE_TW_A); }
     | '$^b' ![a-zA-Z0-9_] { $$ = PVIP_node_new_children(&(G->data), PVIP_NODE_TW_B); }
@@ -2328,7 +2399,7 @@ param_term =
     '**' v:array_var { $$ = CHILDREN2(PVIP_NODE_VARGS, v, PVIP_node_new_int(&(G->data), PVIP_NODE_INT, 2)); }
     | '+' v:array_var { $$ = CHILDREN2(PVIP_NODE_VARGS, v, PVIP_node_new_int(&(G->data), PVIP_NODE_INT, 3)); }
     | '*' v:array_var { $$ = CHILDREN1(PVIP_NODE_VARGS, v); }
-    | '*' < [@%] > &( - [,;)\]{] | [!.] [a-z] ) { $$ = CHILDREN1(PVIP_NODE_VARGS, p6_anon_param(&(G->data), yytext[0])); }
+    | '*' < [@%] > &( - [,;)\]{(] | [!.] [a-z] ) { $$ = CHILDREN1(PVIP_NODE_VARGS, p6_anon_param(&(G->data), yytext[0])); }
     | '*' v:hash_var { $$ = CHILDREN1(PVIP_NODE_VARGS, v); } # *%rest: the named arguments nobody else took
     | '\\' < varname > { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_VARIABLE, yytext, yyleng); } # sigilless: sub f(\x) { x + 1 }
     | '|' < [a-zA-Z_] ( [a-zA-Z0-9_] | '-' [a-zA-Z_] )* > { /* |c: the sigilless capture `c`, the list of the arguments (kind 4) */
@@ -2423,15 +2494,30 @@ dec_number =
     $$ = PVIP_node_new_intf(&(G->data), PVIP_NODE_INT, yytext, yyleng, 10);
 }
 
-vulgar = '½' { $$ = PVIP_node_new_number(&(G->data), PVIP_NODE_NUMBER, "0.5", 3); }
+vulgar = '⅓' { $$ = PVIP_node_new_number(&(G->data), PVIP_NODE_NUMBER, "0.33333333333333333", 19); }
+    | '⅔' { $$ = PVIP_node_new_number(&(G->data), PVIP_NODE_NUMBER, "0.66666666666666667", 19); }
+    | '⅕' { $$ = PVIP_node_new_number(&(G->data), PVIP_NODE_NUMBER, "0.2", 3); }
+    | '⅖' { $$ = PVIP_node_new_number(&(G->data), PVIP_NODE_NUMBER, "0.4", 3); }
+    | '⅗' { $$ = PVIP_node_new_number(&(G->data), PVIP_NODE_NUMBER, "0.6", 3); }
+    | '⅘' { $$ = PVIP_node_new_number(&(G->data), PVIP_NODE_NUMBER, "0.8", 3); }
+    | '⅙' { $$ = PVIP_node_new_number(&(G->data), PVIP_NODE_NUMBER, "0.16666666666666667", 19); }
+    | '⅚' { $$ = PVIP_node_new_number(&(G->data), PVIP_NODE_NUMBER, "0.83333333333333333", 19); }
+    | '⅛' { $$ = PVIP_node_new_number(&(G->data), PVIP_NODE_NUMBER, "0.125", 5); }
+    | '⅜' { $$ = PVIP_node_new_number(&(G->data), PVIP_NODE_NUMBER, "0.375", 5); }
+    | '⅝' { $$ = PVIP_node_new_number(&(G->data), PVIP_NODE_NUMBER, "0.625", 5); }
+    | '⅞' { $$ = PVIP_node_new_number(&(G->data), PVIP_NODE_NUMBER, "0.875", 5); }
+    | '⅐' { $$ = PVIP_node_new_number(&(G->data), PVIP_NODE_NUMBER, "0.14285714285714285", 19); }
+    | '⅑' { $$ = PVIP_node_new_number(&(G->data), PVIP_NODE_NUMBER, "0.11111111111111111", 19); }
+    | '⅒' { $$ = PVIP_node_new_number(&(G->data), PVIP_NODE_NUMBER, "0.1", 3); }
+    | '½' { $$ = PVIP_node_new_number(&(G->data), PVIP_NODE_NUMBER, "0.5", 3); }
     | '¼' { $$ = PVIP_node_new_number(&(G->data), PVIP_NODE_NUMBER, "0.25", 4); }
     | '¾' { $$ = PVIP_node_new_number(&(G->data), PVIP_NODE_NUMBER, "0.75", 4); }
 
 complex =
     < (
-        [0-9]+ ('.' [0-9]+)?
+        [0-9_]+ ('.' [0-9_]+)?
         | ('.' [0-9]+)
-    ) > 'i' { $$ = PVIP_node_new_number(&(G->data), PVIP_NODE_COMPLEX, yytext, yyleng); }
+    ) ( [eE] [-+]? [0-9]+ )? > 'i' ![-a-zA-Z0-9_] { $$ = PVIP_node_new_number(&(G->data), PVIP_NODE_COMPLEX, yytext, yyleng); }
 
 integer =
     '0b' <[01_]+> {
@@ -2472,7 +2558,7 @@ integer_int =
 
 string = dq_string | sq_string | cq_string | tq_string | qform
 # the typographic quotes
-tq_string = ( '‘' | '‚' ) < ( cm_brace | !'’' !'‘' . )* > ( '’' | '‘' ) { $$ = p6_qstr(&(G->data), yytext, yyleng, 1); }
+tq_string = ( '‘' | '‚' | '’' ) < ( cm_brace | !'’' !'‘' . )* > ( '’' | '‘' ) { $$ = p6_qstr(&(G->data), yytext, yyleng, 1); }
     | ( '“' | '”' | '„' ) < ( cm_brace | !'”' !'“' . )* > ( '”' | '“' ) { $$ = p6_qstr(&(G->data), yytext, yyleng, 2); }
 
 # ｢...｣ (Q): a literal string, no escapes and no interpolation; nested ｢｣ pairs are part of it
@@ -2587,6 +2673,9 @@ subst_lit =
     | sf:subst_kw ( &':' a:subst_advs < [,#] > | a:subst_advs < [!|%~@] > ) &{ p6_rx_push(G, yytext[0]) } sp:rx_qbody qq_close sr:rx_qbody qq_close &{ p6_qq_pop() } {
         $$ = PVIP_node_new_children4(&(G->data), PVIP_NODE_SUBST, PVIP_node_new_string(&(G->data), PVIP_NODE_VARIABLE, "$_", 2), sp, sr, PVIP_node_append_string(&(G->data), a, sf->pv->buf, sf->pv->len)); }
     | &{ p6_qq_drop(G) }
+    | fl:tr_kw - < [{[(] > &{ p6_rx_push(G, yytext[0]) } sp:rx_qbody qq_close &{ p6_qq_pop() } - < [{[(] > &{ p6_rx_push(G, yytext[0]) } sr:rx_qbody qq_close &{ p6_qq_pop() } {
+        $$ = PVIP_node_new_children4(&(G->data), PVIP_NODE_SUBST, PVIP_node_new_string(&(G->data), PVIP_NODE_VARIABLE, "$_", 2), sp, sr, fl); }
+    | &{ p6_qq_drop(G) }
     | fl:tr_kw < [!|,#%~@] > &{ p6_rx_push(G, yytext[0]) } sp:rx_qbody qq_close sr:rx_qbody qq_close &{ p6_qq_pop() } {
         $$ = PVIP_node_new_children4(&(G->data), PVIP_NODE_SUBST, PVIP_node_new_string(&(G->data), PVIP_NODE_VARIABLE, "$_", 2), sp, sr, fl); }
     | &{ p6_qq_drop(G) }
@@ -2602,7 +2691,7 @@ subst_lit =
         $$ = PVIP_node_new_children4(&(G->data), PVIP_NODE_SUBST, PVIP_node_new_string(&(G->data), PVIP_NODE_VARIABLE, "$_", 2), sp, sr, fl);
     }
 
-tr_kw = < ( 'tr' | 'TR' ) > &[/!|,#%~@] { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, yytext[0] == 't' ? ":__tr " : ":__TR ", 6); }
+tr_kw = < ( 'tr' | 'TR' ) > &( [/!|,#%~@[{] | ws* [[{] ) { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, yytext[0] == 't' ? ":__tr " : ":__TR ", 6); }
 
 subst_kw = 'ss' ![-a-zA-Z0-9_(] { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, ":s ", 3); }
     | 's' ![-a-zA-Z0-9_(] { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, "", 0); }
@@ -2683,6 +2772,9 @@ qform =
     | k:qkind a:subst_advs ws+ '((' < ( !'))' . )* > '))' { $$ = p6_qform(&(G->data), k, a, yytext, yyleng, 0); }
     | k:qkind a:subst_advs ws+ < '(' > &{ p6_rx_push(G, '(') } b:qbody d:qclose &{ p6_qq_pop() } { $$ = p6_qform(&(G->data), k, a, b->pv->buf, b->pv->len, 0); }
     | &{ p6_qq_drop(G) } k:qkind
+    # q〝..〞, q♥..♥: any other opening bracket (its closing one ends the text) or symbol
+    | k:qkind a:subst_advs ws* < [\342\343\357] [\200-\277] [\200-\277] > &{ p6_uq_open(yytext) } { o = PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, yytext, yyleng); } < ( esc . | &( . . . ) &{ !p6_uq_at(G) } . )* > &{ p6_uq_at(G) } . . . { $$ = p6_uqform(&(G->data), k, a, o, yytext, yyleng); }
+    | &{0} o:ident
     | k:qkind a:subst_advs '««' < ( !'»»' . )* > '»»' { $$ = p6_qform(&(G->data), k, a, yytext, yyleng, 0); }
     | k:qkind a:subst_advs ws* '『' < ( !'』' . )* > '』' { $$ = p6_qform(&(G->data), k, a, yytext, yyleng, 0); }
     | k:qkind a:subst_advs ws* '“' < ( !'”' . )* > '”' { $$ = p6_qform(&(G->data), k, a, yytext, yyleng, 0); }
@@ -2692,7 +2784,7 @@ qform =
     | k:qkind a:subst_advs '｢' < ( !'｣' . )* > '｣' { $$ = p6_qform(&(G->data), k, a, yytext, yyleng, 0); }
 q_angle2 = '<<' ( q_angle2 | !'>>' . )* '>>'
 q_curly2 = '{{' ( q_curly2 | &'}}}' '}' | !'}}' . )* '}}'
-qkind = < ( 'qq' | 'q' | 'Q' ) ( 'ww' | [sahfcbwx] )+ > &[^-A-Za-z0-9_ \t\n\r(),;:.=>)}\]] { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, yytext, yyleng); }   # qa".." Qc{..} qqww<..>
+qkind = < ( 'qq' | 'q' | 'Q' ) ( 'ww' | [sahfcbwx] )+ > &( [^-A-Za-z0-9_ \t\n\r(),;:.=>)}\]] | ':' [a-z!] ) { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, yytext, yyleng); }   # qa".." Qc{..} qqww<..>
     | < ( 'qqw' | 'qqx' | 'qq' | 'qw' | 'qx' | 'q' | 'Q' ) > ![-A-Za-z0-9_] { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, yytext, yyleng); }
 qbody = < ( !qq_close q_unit )* > { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, yytext, yyleng); }
 qclose = < qq_close > { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, yytext, yyleng); }
@@ -2928,6 +3020,11 @@ static int p6_tn_bsl(const char *s, int i) {
   return k < j && (isupper((unsigned char)s[k]) || (j - k == 2 && !memcmp(s + k, "my", 2)) || (j - k == 3 && (!memcmp(s + k, "our", 3) || !memcmp(s + k, "int", 3)))
                    || (j - k == 5 && !memcmp(s + k, "state", 5)));
 }
+static int p6_has_word(const char *s, int len, const char *w) {
+  int i, l = (int)strlen(w);
+  for (i = 0; i + l < len; i++) if (!memcmp(s + i, w, l) && !p6_idch(s[i + l]) && (!i || !p6_idch(s[i - 1]))) return 1;
+  return 0;
+}
 static void p6_tn_scan(const char *s, int len) {
   int i, j, k, depth;
   for (i = 0; i + 9 < len; i++) {
@@ -2975,7 +3072,18 @@ static void p6_tn_scan(const char *s, int len) {
     }
   }
 }
+/* the character in front of the parser is the end of a term: (..)i, 3i */
+static int p6_after_close(struct _GREG *G) { char c = G->pos > 0 ? G->buf[G->pos - 1] : 0; return c == ')' || c == ']' || (c >= '0' && c <= '9'); }
+/* `i` alone is the imaginary unit unless the program declares a sub, constant or sigilless i */
+static int p6_uq_at(struct _GREG *G) { return G->pos + 3 <= G->limit && !memcmp(G->buf + G->pos, p6_uq_cl, 3); }
+static int p6_i_decl; /* the program has a sub, constant or enum key i */
+static int p6_i_term(void) {
+  int k;
+  for (k = 0; k < p6_tn_n; k++) if (!strcmp(p6_tn_names[k], "i")) return 0;
+  return !p6_sl_name("i") && !p6_i_decl;
+}
 static int p6_term_name(const char *name) { /* NAME or Enum::NAME */
+  if (name[0] == 'i' && !p6_idch(name[1]) && p6_i_term()) return 1;
   int i;
   for (i = 0; name[i]; i++) if (name[i] == ':' && name[i + 1] == ':' && p6_term_name(name + i + 2)) return 1;
   for (i = 0; i < p6_tn_n; i++) {
@@ -2997,6 +3105,7 @@ PVIPNode * PVIP_parse_string(pvip_t* pvip, const char *string, int len, int debu
     PVIPNode *root = NULL;
     p6_sl_scan(string, len);
     p6_tn_scan(string, len);
+    p6_i_decl = p6_has_word(string, len, "sub i");
     p6_uops_scan(string, len);
     p6_qq_depth = 0;
     p6_lit_sp = 0;

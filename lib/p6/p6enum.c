@@ -42,8 +42,19 @@ static PN p6_nv(Potion *P, PN v) {
     t = potion_send(v, potion_str(P, "keys"));
     return PN_NUM(PN_IS_TUPLE(t) ? PN_TUPLE_LEN(t) : 0);
   }
+  if (p6x_is(P, v)) return v;
+  if (p6f_is(P, v)) return p6f_throw(P, PN_NIL, v);
   if (p6n_isbuf(P, v)) return potion_send(v, potion_str(P, "elems"));
   if (p6s_kind(v) >= 0) return potion_send(v, potion_str(P, "total"));
+  if (PN_TYPE(v) >= PN_TUSER && !p6_is_enum(P, v)) { /* an object that is Cool or Real */
+    static const char *m[] = { "Numeric", "Bridge", 0 };
+    int i;
+    for (i = 0; m[i]; i++) {
+      PN f = p6_ownmeth(P, v, m[i]);
+      if (f != PN_NIL) { PN r = potion_send(v, potion_str(P, m[i])); return PN_IS_NUM(r) || PN_IS_BIG(r) || p6x_is(P, r) ? r : PN_IS_STR(r) ? p6c_num(P, p6c_dbl(r)) : v; }
+    }
+    return v;
+  }
   return p6_ev(P, v);
 }
 
@@ -126,11 +137,19 @@ P6_NUMOP(p6_num_div, 0)
 P6_NUMOP(p6_num_rem, 1)
 P6_NUMOP(p6_num_cmp, 2)
 static PN p6_num_eq(Potion *P, PN cl, PN self, PN a, PN b) {
+  if (PN_IS_PTR(a) && PN_TYPE(a) >= PN_TUSER) a = p6_nv(P, a);
+  if (PN_IS_PTR(b) && PN_TYPE(b) >= PN_TUSER) b = p6_nv(P, b);
+  if (p6x_is(P, a) || p6x_is(P, b)) return PN_BOOL(p6x_eq(P, a, b));
   return ((PN (*)(Potion *, PN, PN, PN, PN))p6_numeq_core)(P, cl, self, P6_NUMARG(a), P6_NUMARG(b));
 }
 static PN (*p6_numcmp_prev)(Potion *P, PN a, PN b, const char *op, int *handled);
 static PN p6_numcmp_hook(Potion *P, PN a, PN b, const char *op, int *handled) {
-  if (p6_is_enum(P, a) || p6_is_enum(P, b) || PN_IS_TUPLE(a) || PN_IS_TUPLE(b) || PN_IS_TABLE(a) || PN_IS_TABLE(b)) {
+  if (p6_is_enum(P, a) || p6_is_enum(P, b) || PN_IS_TUPLE(a) || PN_IS_TUPLE(b) || PN_IS_TABLE(a) || PN_IS_TABLE(b) || (PN_IS_PTR(a) && PN_TYPE(a) >= PN_TUSER) || (PN_IS_PTR(b) && PN_TYPE(b) >= PN_TUSER)) {
+    a = p6_nv(P, a); b = p6_nv(P, b);
+    if ((PN_IS_PTR(a) && PN_TYPE(a) >= PN_TUSER && !p6x_is(P, a)) || (PN_IS_PTR(b) && PN_TYPE(b) >= PN_TUSER && !p6x_is(P, b))) /* no number: it would come back here */
+      return p6_numcmp_prev ? p6_numcmp_prev(P, a, b, op, handled) : PN_NIL;
+    if (p6x_is(P, a)) a = p6x_m_real(P, PN_NIL, a);
+    if (p6x_is(P, b)) b = p6x_m_real(P, PN_NIL, b);
     a = p6_nv(P, a); b = p6_nv(P, b);
     *handled = 1;
     if (op[0] == '<') return op[1] == '=' ? potion_vm_lte(P, a, b) : potion_vm_lt(P, a, b);
@@ -284,7 +303,10 @@ static PN p6_oleg(Potion *P, PN cl, PN self, PN a, PN b) { return p6_order(P, cl
 /* a <=> b: by number; Nil when one is NaN */
 static PN p6_ncmp(Potion *P, PN cl, PN self, PN a, PN b) {
   double x, y;
+  if (PN_IS_STR(a)) a = p6c_strnum(P, a);
+  if (PN_IS_STR(b)) b = p6c_strnum(P, b);
   a = p6_nv(P, a); b = p6_nv(P, b);
+  if (p6x_is(P, a) || p6x_is(P, b)) { a = p6x_is(P, a) ? p6x_m_real(P, cl, a) : a; b = p6x_is(P, b) ? p6x_m_real(P, cl, b) : b; }
   if (!(PN_IS_INT(a) || PN_IS_BIG(a)) || !(PN_IS_INT(b) || PN_IS_BIG(b))) {
     x = p6c_dbl(a); y = p6c_dbl(b);
     if (isnan(x) || isnan(y)) return PN_NIL;
@@ -295,6 +317,7 @@ static PN p6_ncmp(Potion *P, PN cl, PN self, PN a, PN b) {
 /* +$x: the number of a value, the elements of a list, hash or Buf */
 static PN p6_plus(Potion *P, PN cl, PN self, PN a) {
   PN v = p6_nv(P, p6_matchstr(P, cl, self, a));
+  if (PN_IS_STR(v)) return p6c_strnum_(P, v, 1);
   return PN_IS_NUM(v) || PN_IS_BIG(v) ? v : potion_send(v, PN_STR("+"), PN_ZERO);
 }
 
@@ -317,6 +340,7 @@ static PN p6_pred(Potion *P, PN cl, PN self, PN v) { return p6_step(P, v, 0); }
 /* the value of $x++: what $x was, 0 if it was undefined (the assignment is the second argument) */
 static PN p6_wasval(Potion *P, PN cl, PN self, PN old, PN nw) { return old == PN_NIL || (PN_IS_PTR(old) && PN_TYPE(old) == PN_TVTABLE) ? PN_ZERO : old; }
 
+static PN p6_second(Potion *P, PN cl, PN self, PN a, PN b) { return b; }
 /* Kernel.endian */
 static PN p6_endian(Potion *P, PN cl, PN self, PN x) {
   static const unsigned short one = 1;
@@ -507,6 +531,7 @@ static void p6_enum_init(Potion *P) {
   potion_method(P->lobby, "p6_oleg", p6_oleg, "a=o,b=o");
   potion_method(P->lobby, "p6_ncmp", p6_ncmp, "a=o,b=o");
   potion_method(P->lobby, "p6_plus", p6_plus, "a=o");
+  potion_method(P->lobby, "p6_second", p6_second, "a=o,b=o");
   potion_method(P->lobby, "p6_succ", p6_succ, "v=o");
   potion_method(P->lobby, "p6_pred", p6_pred, "v=o");
   potion_method(P->lobby, "p6_wasval", p6_wasval, "old=o,nw=o");

@@ -336,42 +336,8 @@ static PN p6_list_maxpairs(Potion *P, PN cl, PN self) { return p6l_ends(P, self,
 static PN p6_f_produce(Potion *P, PN cl, PN self, PN f, PN l) { return p6_list_produce(P, cl, PN_IS_TUPLE(l) ? l : PN_TUP(l), f); }
 static PN p6_scalar_list(Potion *P, PN cl, PN self) { return self == PN_NIL ? PN_TUP0() : PN_TUP(self); }
 
-/* [Z] LISTS: the tuples of the first, second .. elements; [X] LISTS: every combination */
-static PN p6l_zipn(Potion *P, PN ls) {
-  long n = (long)PN_TUPLE_LEN(ls), i, k, len = LONG_MAX;
-  PN out = PN_TUP0(), row;
-  for (k = 0; k < n; k++) {
-    PN l = PN_TUPLE_AT(ls, k);
-    long q = !PN_IS_TUPLE(l) || p6l_ispair(l) ? 1 : p6_is_lazy(l) ? LONG_MAX : (long)PN_TUPLE_LEN(l);
-    if (q < len) len = q;
-  }
-  if (len == LONG_MAX) return p6_die(P, PN_NIL, PN_NIL, PN_STR("p2 cannot zip endless lists only"));
-  for (i = 0; n && i < len; i++) {
-    row = PN_TUP0();
-    for (k = 0; k < n; k++) { PN l = PN_TUPLE_AT(ls, k); l = !PN_IS_TUPLE(l) || p6l_ispair(l) ? l : p6_is_lazy(l) ? p6_lazyat(P, l, i) : PN_TUPLE_AT(l, i); row = PN_PUSH(row, l); }
-    out = PN_PUSH(out, row);
-  }
-  return out;
-}
-static PN p6l_crossn(Potion *P, PN ls) {
-  long n = (long)PN_TUPLE_LEN(ls), i, k;
-  PN out = PN_TUP(PN_TUP0()), next, row;
-  if (!n) return PN_TUP0();
-  for (k = 0; k < n; k++) {
-    next = PN_TUP0();
-    for (i = 0; i < (long)PN_TUPLE_LEN(out); i++) {
-      PN l = PN_TUPLE_AT(ls, k);
-      long j, m = !PN_IS_TUPLE(l) || p6l_ispair(l) ? -1 : (long)PN_TUPLE_LEN(l);
-      for (j = 0; j < (m < 0 ? 1 : m); j++) {
-        row = p6l_slice(P, PN_TUPLE_AT(out, i), 0, k);
-        row = PN_PUSH(row, (m < 0 ? l : PN_TUPLE_AT(PN_TUPLE_AT(ls, k), j)));
-        next = PN_PUSH(next, row);
-      }
-    }
-    out = next;
-  }
-  return out;
-}
+static PN p6l_zipn(Potion *P, PN ls) { return p6z(P, ls, PN_NIL, 0); }
+static PN p6l_crossn(Potion *P, PN ls) { return p6z(P, ls, PN_NIL, 1); }
 /* zip(A, B, :with(&op)), cross(..) */
 static PN p6l_zc(Potion *P, PN items, int cross) {
   PN ls = PN_TUP0(), with = PN_NIL, v, r, out;
@@ -435,17 +401,22 @@ static PN p6n_expmod(Potion *P, PN cl, PN self, PN e, PN m) {
 }
 /* 120.polymod(60, 24): the remainders, the last quotient */
 static PN p6n_polymod(Potion *P, PN cl, PN self, PN a, PN b, PN c, PN d, PN e, PN f) {
-  PN in[6] = { a, b, c, d, e, f }, ms = PN_TUP0(), out = PN_TUP0(), v = self;
+  PN in[6] = { a, b, c, d, e, f }, ms = PN_TUP0(), out = PN_TUP0(), v = self, endless = PN_NIL;
   PN_SIZE i;
   int k;
   for (k = 0; k < 6; k++) {
     if (in[k] == PN_NIL || in[k] == PN_P5NOARG) continue;
+    if (p6_is_lazy(in[k])) { endless = in[k]; break; } /* until nothing is left */
     if (PN_IS_TUPLE(in[k])) for (i = 0; i < PN_TUPLE_LEN(in[k]); i++) ms = PN_PUSH(ms, PN_TUPLE_AT(in[k], i));
     else ms = PN_PUSH(ms, in[k]);
   }
-  for (i = 0; i < PN_TUPLE_LEN(ms); i++) {
-    PN m = p6_nv(P, PN_TUPLE_AT(ms, i)), r;
+  if (p6_negint(p6_bigint(P, v))) return p6_die(P, cl, self, PN_STR("Invocant to polymod must be a non-negative number"));
+  for (i = 0; i < PN_TUPLE_LEN(ms) || endless != PN_NIL; i++) {
+    PN m, r;
+    if (i >= PN_TUPLE_LEN(ms) && p6c_dbl(v) == 0) return out;
+    m = p6_nv(P, i < PN_TUPLE_LEN(ms) ? PN_TUPLE_AT(ms, i) : p6_lazyat(P, endless, (long)(i - PN_TUPLE_LEN(ms))));
     if (p6c_dbl(m) == 0) return p6_die(P, cl, self, PN_STR("Attempt to divide by zero using polymod"));
+    if (i >= PN_TUPLE_LEN(ms) && p6c_dbl(m) == 1) return PN_PUSH(out, v); /* nothing would change any more */
     if (PN_IS_DBL(v) || PN_IS_DBL(m)) { double x = p6c_dbl(v), y = p6c_dbl(m), q = floor(x / y); r = p6c_num(P, x - q * y); v = p6c_num(P, q); }
     else { r = potion_big_mod(P, v, m); v = potion_big_div(P, potion_big_sub(P, v, r), m); }
     out = PN_PUSH(out, r);

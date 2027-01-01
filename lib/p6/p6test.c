@@ -180,8 +180,17 @@ PN p6t_cmp_ok(Potion *P, PN cl, PN self, PN got, PN op, PN expected, PN desc) {
   return ok ? PN_TRUE : PN_FALSE;
 }
 PN p6t_is_approx(Potion *P, PN cl, PN self, PN got, PN expected, PN desc) {
-  double a = PN_IS_NUM(got) ? PN_DBL(got) : 0, b = PN_IS_NUM(expected) ? PN_DBL(expected) : 0, d = a - b;
-  int ok = (d < 0 ? -d : d) < 1e-5 * (b < 0 ? -b : (b == 0 ? 1 : b));
+  double a, b, d, m;
+  int ok;
+  got = p6_nv(P, got); expected = p6_nv(P, expected);
+  if (p6x_is(P, got) || p6x_is(P, expected)) { /* the distance in the plane */
+    d = p6x_dist(P, got, expected, &m);
+    ok = d <= 1e-5 * (m > 1 ? m : 1);
+    p6t_report(ok, desc);
+    return ok ? PN_TRUE : PN_FALSE;
+  }
+  a = PN_IS_NUM(got) ? PN_DBL(got) : 0; b = PN_IS_NUM(expected) ? PN_DBL(expected) : 0; d = a - b;
+  ok = (d < 0 ? -d : d) < 1e-5 * (b < 0 ? -b : (b == 0 ? 1 : b));
   p6t_report(ok, desc);
   return ok ? PN_TRUE : PN_FALSE;
 }
@@ -246,9 +255,9 @@ static int p6t_dies(Potion *P, PN block) {
   if (!PN_IS_CLOSURE(block)) return 0;
   potion_define_global(P, potion_str(P, "$@"), potion_str(P, ""));
   r = potion_send(P->lobby, potion_str(P, "p5eval"), block);
-  (void)r;
   { PN err = potion_send(P->lobby, potion_str(P, "$@"));
-    return PN_IS_STR(err) && PN_STR_LEN(err) > 0; }
+    if (!p6e_any(err) && p6f_is(P, r)) { err = p6f_exception(P, PN_NIL, r); potion_define_global(P, potion_str(P, "$@"), err); } /* an unhandled Failure */
+    return p6e_any(err); }
 }
 PN p6t_lives_ok(Potion *P, PN cl, PN self, PN block, PN desc) { int ok = !p6t_dies(P, block); p6t_report(ok, desc); return ok ? PN_TRUE : PN_FALSE; }
 PN p6t_dies_ok(Potion *P, PN cl, PN self, PN block, PN desc) { int ok = p6t_dies(P, block); p6t_report(ok, desc); return ok ? PN_TRUE : PN_FALSE; }
@@ -262,6 +271,7 @@ static PN p6t_throws(Potion *P, PN cl, PN self, PN code, PN type, PN a, PN b, PN
   args[0] = a; args[1] = b; args[2] = c; args[3] = d;
   ok = p6t_dies(P, code);
   err = potion_send(P->lobby, potion_str(P, "$@"));
+  if (ok && !PN_IS_STR(err)) err = p6_strval(P, err);
   for (i = 0; i < 4; i++) {
     PN x = args[i];
     if (x == PN_NIL) continue;
@@ -306,6 +316,7 @@ PN p6t_subtest(Potion *P, PN cl, PN self, PN block, PN desc) {
     potion_send(P->lobby, potion_str(P, "p5eval"), block);
     err = potion_send(P->lobby, potion_str(P, "$@"));
     fflush(stdout);
+    if (p6e_any(err) && !PN_IS_STR(err)) err = p6_strval(P, err);
     if (PN_IS_STR(err) && PN_STR_LEN(err)) { /* raku stops the program here; the tests after it are more useful */
       fprintf(stderr, "# the subtest died: %s%s", PN_STR_PTR(err), PN_STR_PTR(err)[PN_STR_LEN(err) - 1] == '\n' ? "" : "\n");
       all_ok = 0;

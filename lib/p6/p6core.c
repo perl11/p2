@@ -6,45 +6,81 @@ static PN p6c_num(Potion *P, double d) {
 }
 static double p6c_dbl_(Potion *P, PN v) {
   if (PN_IS_PTR(v) && !PN_IS_NUM(v) && !PN_IS_STR(v)) v = p6_nv(P, v);
+  if (p6x_is(P, v)) { v = p6x_m_real(P, PN_NIL, v); }
   return PN_IS_NUM(v) ? PN_DBL(v) : (PN_IS_STR(v) ? atof(PN_STR_PTR(v)) : 0);
 }
 
+static PN p6c_strnum_(Potion *P, PN s, int fail);
+#define P6C_STRARGS if (PN_IS_STR(self)) self = p6c_strnum(P, self); if (PN_IS_STR(x)) x = p6c_strnum(P, x);
 /* Raku + - *: integer operands stay integers of arbitrary size (never a UV
  * clamp, never a silent double); a Num operand makes it a Num. The VM/JIT
  * handle int/int inline and only dispatch here on overflow or a non-int
  * operand, so the tagged fast path is unchanged. */
 static PN p6c_add(Potion *P, PN cl, PN self, PN x) {
+  P6C_STRARGS
   if (PN_IS_INT(self) && PN_IS_INT(x)) {
     intptr_t r;
     if (!__builtin_add_overflow(PN_INT(self), PN_INT(x), &r) && r >= -(INTPTR_MAX >> 1) - 1 && r <= (INTPTR_MAX >> 1)) return PN_NUM(r);
     return potion_big_add(P, self, x);
   }
   if ((PN_IS_INT(self) || PN_IS_BIG(self)) && (PN_IS_INT(x) || PN_IS_BIG(x))) return potion_big_add(P, self, x);
+  x = p6_nv(P, x);
+  if (p6x_is(P, x)) return p6x_op(P, '+', self, x);
   return p6c_num(P, p6c_dbl(self) + p6c_dbl(x));
 }
 static PN p6c_sub(Potion *P, PN cl, PN self, PN x) {
+  P6C_STRARGS
   if (PN_IS_INT(self) && PN_IS_INT(x)) {
     intptr_t r;
     if (!__builtin_sub_overflow(PN_INT(self), PN_INT(x), &r) && r >= -(INTPTR_MAX >> 1) - 1 && r <= (INTPTR_MAX >> 1)) return PN_NUM(r);
     return potion_big_sub(P, self, x);
   }
   if ((PN_IS_INT(self) || PN_IS_BIG(self)) && (PN_IS_INT(x) || PN_IS_BIG(x))) return potion_big_sub(P, self, x);
+  x = p6_nv(P, x);
+  if (p6x_is(P, x)) return p6x_op(P, '-', self, x);
   return p6c_num(P, p6c_dbl(self) - p6c_dbl(x));
 }
 static PN p6c_mul(Potion *P, PN cl, PN self, PN x) {
+  P6C_STRARGS
   if (PN_IS_INT(self) && PN_IS_INT(x)) {
     intptr_t r;
     if (!__builtin_mul_overflow(PN_INT(self), PN_INT(x), &r) && r >= -(INTPTR_MAX >> 1) - 1 && r <= (INTPTR_MAX >> 1)) return PN_NUM(r);
     return potion_big_mul(P, self, x);
   }
   if ((PN_IS_INT(self) || PN_IS_BIG(self)) && (PN_IS_INT(x) || PN_IS_BIG(x))) return potion_big_mul(P, self, x);
+  x = p6_nv(P, x);
+  if (p6x_is(P, x)) return p6x_op(P, '*', self, x);
   return p6c_num(P, p6c_dbl(self) * p6c_dbl(x));
 }
+/* x % y: the remainder has the sign of y */
+static PN p6c_mod(Potion *P, PN cl, PN self, PN x) {
+  double a, b;
+  if (!PN_IS_INT(x) && !PN_IS_BIG(x)) x = p6_nv(P, x);
+  if (PN_IS_INT(self) && PN_IS_INT(x) && x != PN_ZERO) {
+    intptr_t n = PN_INT(self), d = PN_INT(x), m = n % d;
+    return PN_NUM(m && (m < 0) != (d < 0) ? m + d : m);
+  }
+  if ((PN_IS_INT(self) || PN_IS_BIG(self)) && (PN_IS_INT(x) || PN_IS_BIG(x)) && x != PN_ZERO) {
+    PN m = potion_big_mod(P, self, x);
+    return potion_big_cmp(m, PN_ZERO) && (potion_big_cmp(m, PN_ZERO) < 0) != (potion_big_cmp(x, PN_ZERO) < 0) ? potion_big_add(P, m, x) : m;
+  }
+  if (p6x_is(P, x)) return p6_die(P, cl, self, PN_STR("Cannot use % with a Complex number"));
+  a = p6c_dbl(self); b = p6c_dbl(x);
+  if (b == 0) return p6_die(P, cl, self, PN_STR("Modulus by zero"));
+  return p6c_num(P, a - b * floor(a / b));
+}
+static PN p6c_num0(PN v) { return v == PN_TRUE ? PN_NUM(1) : PN_ZERO; }
+static PN p6c_add0(Potion *P, PN cl, PN self, PN x) { return p6c_add(P, cl, p6c_num0(self), x); }
+static PN p6c_sub0(Potion *P, PN cl, PN self, PN x) { return p6c_sub(P, cl, p6c_num0(self), x); }
+static PN p6c_mul0(Potion *P, PN cl, PN self, PN x) { return p6c_mul(P, cl, p6c_num0(self), x); }
 /* raku **: integer base and non-negative integer exponent give an exact
  * integer of any size; anything else is a Num */
 static PN p6c_pow(Potion *P, PN cl, PN self, PN x) {
+  P6C_STRARGS
   if ((PN_IS_INT(self) || PN_IS_BIG(self)) && PN_IS_INT(x) && PN_INT(x) >= 0)
     return potion_big_pow(P, self, (unsigned long)PN_INT(x));
+  x = p6_nv(P, x);
+  if (p6x_is(P, x)) return p6x_op(P, '^', self, x);
   return p6c_num(P, pow(p6c_dbl(self), p6c_dbl(x)));
 }
 static PN p6c_str(Potion *P, PN v) {
@@ -55,9 +91,11 @@ static PN p6c_str(Potion *P, PN v) {
 }
 
 /* ---- numbers ---- */
-#define P6C_NUM1(name, expr) static PN name(Potion *P, PN cl, PN self) { double x = p6c_dbl(self); return p6c_num(P, (expr)); }
+#define P6C_NUM1(name, expr) static PN name(Potion *P, PN cl, PN self) { double x; self = p6_nv(P, self); if (p6x_is(P, self)) return p6x_math(P, #name, self); x = p6c_dbl(self); return p6c_num(P, (expr)); }
 static PN p6c_abs(Potion *P, PN cl, PN self) { /* of the type of its argument: 100e0.abs is a Num */
-  double x = p6c_dbl(self);
+  double x;
+  if (p6x_is(P, self)) return p6x_m_abs(P, cl, self);
+  x = p6c_dbl(self);
   return PN_IS_DBL(self) ? potion_double(P, fabs(x)) : p6c_num(P, fabs(x));
 }
 P6C_NUM1(p6c_floor, floor(x))
@@ -101,6 +139,9 @@ P6C_NUM1(p6c_sec_, 1/cos(x))
 static PN p6c_f_sec(Potion *P, PN cl, PN self, PN a) { return p6c_sec_(P, cl, a); }
 P6C_NUM1(p6c_cosec_, 1/sin(x))
 static PN p6c_f_cosec(Potion *P, PN cl, PN self, PN a) { return p6c_cosec_(P, cl, a); }
+#define P6C_TRIG(n, expr) P6C_NUM1(p6c_##n##_, expr) static PN p6c_f_##n(Potion *P, PN cl, PN self, PN a) { return p6c_##n##_(P, cl, a); }
+P6C_TRIG(sech, 1 / cosh(x)) P6C_TRIG(cosech, 1 / sinh(x)) P6C_TRIG(cotanh, 1 / tanh(x)) P6C_TRIG(asec, acos(1 / x)) P6C_TRIG(acosec, asin(1 / x)) P6C_TRIG(acotan, atan(1 / x))
+P6C_TRIG(asech, acosh(1 / x)) P6C_TRIG(acosech, asinh(1 / x)) P6C_TRIG(acotanh, atanh(1 / x))
 /* Hash (a table) methods */
 static PN p6c_tbl_elems(Potion *P, PN cl, PN self) { PN k = potion_send(self, potion_str(P, "keys")); return PN_IS_TUPLE(k) ? PN_NUM(PN_TUPLE_LEN(k)) : PN_NUM(0); }
 static PN p6c_tbl_kv(Potion *P, PN cl, PN self) {
@@ -146,9 +187,83 @@ static PN p6c_list_kv(Potion *P, PN cl, PN self) {
   for (i = 0; i < PN_TUPLE_LEN(self); i++) { out = PN_PUSH(out, PN_NUM(i)); out = PN_PUSH(out, PN_TUPLE_AT(self, i)); }
   return out;
 }
-static PN p6c_f_atan2(Potion *P, PN cl, PN self, PN a, PN b) { return p6c_num(P, atan2(p6c_dbl(a), p6c_dbl(b))); }
+static PN p6c_f_atan2(Potion *P, PN cl, PN self, PN a, PN b) { return p6c_num(P, atan2(p6c_dbl(a), b == PN_NIL || b == PN_P5NOARG ? 1 : p6c_dbl(b))); }
 static PN p6c_f_truncate(Potion *P, PN cl, PN self, PN a) { return p6c_truncate(P, cl, a); }
-static PN p6c_log_(Potion *P, PN cl, PN self) { double x = p6c_dbl(self); return x > 0 ? p6c_num(P, log(x)) : potion_double(P, NAN); }
+static PN p6c_rat(Potion *P, PN cl, PN self) { return PN_IS_STR(self) ? p6c_num(P, p6c_dbl(self)) : self; } /* there is no Rat type */
+static PN p6c_atan2_(Potion *P, PN cl, PN self, PN b) { return p6c_num(P, atan2(p6c_dbl(self), b == PN_NIL || b == PN_P5NOARG ? 1 : p6c_dbl(b))); }
+/* the number in a string: an integer of any size, a Num, a Complex; not one: dies */
+static PN p6c_strnum(Potion *P, PN s) { return p6c_strnum_(P, s, 0); }
+static PN p6c_strnum_(Potion *P, PN s, int fail) { /* FAIL: a Failure instead of dying */
+  const char *p = PN_STR_PTR(s), *q;
+  double re, im;
+  char e[200], ub[128];
+  if (strchr(p, '_') && PN_STR_LEN(s) < sizeof ub) { /* 1_000: single ones between digits */
+    size_t k = 0;
+    for (q = p; *q; q++) { if (*q == '_' && q > p && isxdigit((unsigned char)q[-1]) && isxdigit((unsigned char)q[1])) continue; ub[k++] = *q; }
+    ub[k] = 0;
+    p = ub;
+  }
+  while (isspace((unsigned char)*p)) p++;
+  if (!*p) return PN_ZERO;
+  q = p + (*p == '-' || *p == '+');
+  while (isdigit((unsigned char)*q)) q++;
+  if (!*q && q - p > 17) return potion_big_from_str(P, *p == '+' ? p + 1 : p, 10);
+  { int neg = *p == '-'; /* 0x1F, :16<1F>, 1/3 */
+    const char *z = p + (*p == '-' || *p == '+'), *sl = strchr(z, '/');
+    char *e1, *e2;
+    if ((z[0] == '0' && z[1] && strchr("xobd", z[1])) || z[0] == ':') {
+      int b = z[0] == ':' ? atoi(z + 1) : z[1] == 'x' ? 16 : z[1] == 'o' ? 8 : z[1] == 'b' ? 2 : 10, any = 0;
+      for (q = z[0] == ':' ? strchr(z, '<') ? strchr(z, '<') + 1 : "" : z + 2; *q && *q != '>'; q++, any = 1) {
+        int d = isdigit((unsigned char)*q) ? *q - '0' : isalpha((unsigned char)*q) ? tolower((unsigned char)*q) - 'a' + 10 : *q == '.' || *q == '_' ? 0 : 99;
+        if (d >= b) break;
+      }
+      if (!any || (z[0] == ':' ? *q != '>' || q[1] : *q)) {
+        snprintf(e, sizeof e, "Cannot convert string to number: malformed base-%d number in '%.100s'", b, PN_STR_PTR(s));
+        return fail ? p6f_msg(P, e) : p6_die(P, PN_NIL, PN_NIL, potion_str(P, e));
+      }
+      PN r = z[0] == ':' ? p6_radix(P, PN_NIL, PN_NIL, PN_NUM(10), potion_str(P, z)) : p6_radix(P, PN_NIL, PN_NIL, PN_NUM(10), potion_str(P, z));
+      return neg ? potion_big_sub(P, PN_ZERO, r) : r;
+    }
+    if (sl) {
+      double a = strtod(z, &e1), b = strtod(sl + 1, &e2);
+      if (e1 == sl && e2 > sl + 1 && !*e2) return p6c_num(P, (neg ? -a : a) / b);
+    } }
+  if (!strchr(p, 'i') && strpbrk(p, "eE") && p6x_parse(p, &re, &im)) return potion_double(P, re); /* 123e0 is a Num */
+  if (p6x_parse(p, &re, &im)) return strchr(p, 'i') && !strstr(p, "Inf") ? p6x_mk(P, re, im) : p6c_num(P, re);
+  snprintf(e, sizeof e, "Cannot convert string to number: base-10 number must begin with valid digits or '.' in '%.100s'", PN_STR_PTR(s));
+  return fail ? p6f_msg(P, e) : p6_die(P, PN_NIL, PN_NIL, potion_str(P, e));
+}
+/* METHOD of an object: of its number */
+static PN p6c_cool(Potion *P, PN cl, PN self, PN a, PN b) {
+  PN m = PN_CLOSURE(cl)->data[0], v = PN_IS_STR(self) ? p6c_strnum(P, self) : p6_nv(P, self);
+  const char *n;
+  char e[200];
+  if (v != self) return a == PN_NIL || a == PN_P5NOARG ? potion_send(v, m) : b == PN_NIL || b == PN_P5NOARG ? potion_send(v, m, a) : potion_send(v, m, a, b);
+  n = PN_STR_PTR(m);
+  if (isupper((unsigned char)*n)) return self == P->lobby ? p6ty(P, n) : potion_send(P->lobby, m); /* the type Int mentioned in a method */
+  if (!isalpha((unsigned char)*n)) { /* + - ..: a user operator */
+    snprintf(e, sizeof e, "infix:<%s>", n);
+    v = potion_send(P->lobby, potion_str(P, e));
+    if (PN_IS_CLOSURE(v)) return p6_invoke(P, v, P->lobby, PN_PUSH(PN_TUP(self), a));
+  }
+  return PN_NIL; /* as for any other method the object does not have */
+}
+/* log(X, BASE), exp(X, BASE) */
+static PN p6c_expb(Potion *P, PN cl, PN self, PN b) {
+  if (b != PN_NIL && b != PN_P5NOARG) b = PN_IS_STR(b) ? p6c_strnum(P, b) : p6_nv(P, b);
+  if (p6x_is(P, self) || p6x_is(P, b)) return p6x_expb(P, cl, self, b);
+  return b == PN_NIL || b == PN_P5NOARG ? p6c_exp_(P, cl, self) : p6c_num(P, pow(p6c_dbl(b), p6c_dbl(self)));
+}
+static PN p6c_log_(Potion *P, PN cl, PN self);
+static PN p6c_logb(Potion *P, PN cl, PN self, PN b) {
+  double x;
+  if (b != PN_NIL && b != PN_P5NOARG) b = PN_IS_STR(b) ? p6c_strnum(P, b) : p6_nv(P, b);
+  if (p6x_is(P, self) || p6x_is(P, b)) return p6x_logb(P, cl, self, b);
+  if (b == PN_NIL || b == PN_P5NOARG) return p6c_log_(P, cl, self);
+  x = p6c_dbl(self);
+  return x > 0 ? p6c_num(P, p6c_dbl(b) == 10 ? log10(x) : p6c_dbl(b) == 2 ? log2(x) : log(x) / log(p6c_dbl(b))) : p6c_num(P, log(x));
+}
+static PN p6c_log_(Potion *P, PN cl, PN self) { double x; if (p6x_is(P, self)) return p6x_logb(P, cl, self, PN_NIL); x = p6c_dbl(self); return x == 0 ? potion_double(P, -HUGE_VAL) : x > 0 ? p6c_num(P, log(x)) : potion_double(P, NAN); }
 static PN p6c_gcd_(Potion *P, PN cl, PN self, PN o) { long a = labs((long)p6c_dbl(self)), b = labs((long)p6c_dbl(o)); while (b) { long t = a % b; a = b; b = t; } return PN_NUM(a); }
 static PN p6c_lcm_(Potion *P, PN cl, PN self, PN o) { long a = labs((long)p6c_dbl(self)), b = labs((long)p6c_dbl(o)), g = a, h = b; while (h) { long t = g % h; g = h; h = t; } return PN_NUM(g ? a / g * b : 0); }
 static PN p6c_chr_(Potion *P, PN cl, PN self) {
@@ -173,7 +288,10 @@ static long p6c_u8off(PN s, long charidx) { /* byte offset of the CHARIDX-th cha
 static long p6c_charidx(PN s, long byteoff) { size_t i = 0; long c = 0; while (i < (size_t)byteoff) { i += p6u_gnext((const unsigned char *)PN_STR_PTR(s) + i, PN_STR_LEN(s) - i); c++; } return c; }
 static long p6c_nchars(PN s) { return p6c_charidx(s, (long)PN_STR_LEN(s)); }
 static PN p6c_substr(Potion *P, PN cl, PN self, PN from, PN len) {
-  long n = p6c_nchars(self), f = (long)p6c_dbl(from), l;
+  long n = p6c_nchars(self), f, l;
+  if (PN_IS_CLOSURE(from)) from = p6_call1(P, from, PN_NUM(n)); /* *-3 */
+  f = (long)p6c_dbl(from);
+  if (PN_IS_CLOSURE(len)) len = p6_call1(P, len, PN_NUM(n - f));
   if (f < 0) f += n;
   if (f < 0 || f > n) return PN_NIL;
   l = len == PN_NIL ? n - f : (long)p6c_dbl(len);
@@ -438,8 +556,8 @@ static PN p6_imax(Potion *P, PN cl, PN self, PN a, PN b) { return p6c_less(P, a,
 static PN p6c_f_gcd(Potion *P, PN cl, PN self, PN a, PN b) { return p6c_gcd_(P, cl, a, b); }
 static PN p6c_f_lcm(Potion *P, PN cl, PN self, PN a, PN b) { return p6c_lcm_(P, cl, a, b); }
 static PN p6c_f_sqrt(Potion *P, PN cl, PN self, PN a) { return p6c_sqrt_(P, cl, a); }
-static PN p6c_f_exp(Potion *P, PN cl, PN self, PN a) { return p6c_exp_(P, cl, a); }
-static PN p6c_f_log(Potion *P, PN cl, PN self, PN a) { return p6c_log_(P, cl, a); }
+static PN p6c_f_exp(Potion *P, PN cl, PN self, PN a, PN b) { return p6c_expb(P, cl, a, b); }
+static PN p6c_f_log(Potion *P, PN cl, PN self, PN a, PN b) { return p6c_logb(P, cl, a, b); }
 static PN p6c_f_sin(Potion *P, PN cl, PN self, PN a) { return p6c_sin_(P, cl, a); }
 static PN p6c_f_cos(Potion *P, PN cl, PN self, PN a) { return p6c_cos_(P, cl, a); }
 static PN p6c_f_time(Potion *P, PN cl, PN self) { return PN_NUM((long)time(NULL)); }
@@ -662,7 +780,25 @@ static void p6c_init(Potion *P) {
     potion_method(av[i], "-", p6c_sub, "value=o");
     potion_method(av[i], "*", p6c_mul, "value=o");
     potion_method(av[i], "**", p6c_pow, "value=o");
+    potion_method(av[i], "%", p6c_mod, "value=o");
   }
+  { /* an object with a Numeric or Bridge method: the methods and operators of its number */
+    static const char *m[] = { "+", "-", "*", "/", "%", "**", "sqrt", "exp", "log", "log10", "log2", "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh", "asinh", "acosh", "atanh", "sec", "cosec", "cotan",
+      "sech", "cosech", "cotanh", "asec", "acosec", "acotan", "asech", "acosech", "acotanh", "abs", "floor", "ceiling", "round", "truncate", "sign", "succ", "pred", "cis", "unpolar", "polar", "roots", "Complex",
+      "atan2", "rand", "conj", "re", "im", "reals", "isNaN", "Int", "Num", "Rat", "FatRat", "chr", "base", 0 };
+    int k;
+    for (k = 0; m[k]; k++) {
+      PN c = potion_closure_new(P, (PN_F)p6c_cool, potion_sig(P, "|a=o,b=o"), 1);
+      PN_CLOSURE(c)->data[0] = potion_str(P, m[k]);
+      PN_TOUCH(c);
+      potion_def_method(P, PN_NIL, PN_VTABLE(PN_TOBJECT), potion_str(P, m[k]), c);
+      if (k >= 6 && strcmp(m[k], "succ") && strcmp(m[k], "pred") && strcmp(m[k], "Int") && strcmp(m[k], "Num") && strcmp(m[k], "chr")) /* "0.5".sin */
+        potion_def_method(P, PN_NIL, nv[3], potion_str(P, m[k]), c);
+      else if (k < 6 && k != 4) { static const PN_F f[] = { (PN_F)p6c_add, (PN_F)p6c_sub, (PN_F)p6c_mul, 0, 0, (PN_F)p6c_pow }; if (f[k]) potion_method(nv[3], m[k], f[k], "value=o"); }
+    } }
+  { PN vt0[2] = { PN_VTABLE(PN_TNIL), PN_VTABLE(PN_TBOOLEAN) }; /* an undefined value is 0 */
+    for (i = 0; i < 2; i++) { potion_method(vt0[i], "+", p6c_add0, "value=o"); potion_method(vt0[i], "-", p6c_sub0, "value=o"); potion_method(vt0[i], "*", p6c_mul0, "value=o"); } }
+  for (i = 0; i < 4; i++) { potion_method(nv[i], "Rat", p6c_rat, 0); potion_method(nv[i], "FatRat", p6c_rat, 0); potion_method(nv[i], "Bridge", p6c_rat, 0); potion_method(nv[i], "atan2", p6c_atan2_, "|b=o"); }
   for (i = 0; i < 3; i++) {
     potion_method(nv[i], "succ", p6c_succ, 0);
     potion_method(nv[i], "pred", p6c_pred, 0);
@@ -672,8 +808,8 @@ static void p6c_init(Potion *P) {
     potion_method(nv[i], "round", p6c_round, 0);
     potion_method(nv[i], "truncate", p6c_truncate, 0);
     potion_method(nv[i], "sqrt", p6c_sqrt_, 0);
-    potion_method(nv[i], "exp", p6c_exp_, 0);
-    potion_method(nv[i], "log", p6c_log_, 0);
+    potion_method(nv[i], "exp", p6c_expb, "|b=o");
+    potion_method(nv[i], "log", p6c_logb, "|b=o");
     potion_method(nv[i], "sin", p6c_sin_, 0);
     potion_method(nv[i], "cos", p6c_cos_, 0);
     potion_method(nv[i], "tan", p6c_tan_, 0);
@@ -687,6 +823,15 @@ static void p6c_init(Potion *P) {
     potion_method(nv[i], "acosh", p6c_acosh_, 0);
     potion_method(nv[i], "atanh", p6c_atanh_, 0);
     potion_method(nv[i], "log10", p6c_log10_, 0);
+    potion_method(nv[i], "sech", p6c_sech_, 0);
+    potion_method(nv[i], "cosech", p6c_cosech_, 0);
+    potion_method(nv[i], "cotanh", p6c_cotanh_, 0);
+    potion_method(nv[i], "asec", p6c_asec_, 0);
+    potion_method(nv[i], "acosec", p6c_acosec_, 0);
+    potion_method(nv[i], "acotan", p6c_acotan_, 0);
+    potion_method(nv[i], "asech", p6c_asech_, 0);
+    potion_method(nv[i], "acosech", p6c_acosech_, 0);
+    potion_method(nv[i], "acotanh", p6c_acotanh_, 0);
     potion_method(nv[i], "rand", p6c_rand_, 0);
     potion_method(nv[i], "log2", p6c_log2_, 0);
     potion_method(nv[i], "cotan", p6c_cotan_, 0);
@@ -762,8 +907,8 @@ static void p6c_init(Potion *P) {
   potion_method(P->lobby, "gcd", p6c_f_gcd, "a=o,b=o");
   potion_method(P->lobby, "lcm", p6c_f_lcm, "a=o,b=o");
   potion_method(P->lobby, "sqrt", p6c_f_sqrt, "a=o");
-  potion_method(P->lobby, "exp", p6c_f_exp, "a=o");
-  potion_method(P->lobby, "log", p6c_f_log, "a=o");
+  potion_method(P->lobby, "exp", p6c_f_exp, "a=o|b=o");
+  potion_method(P->lobby, "log", p6c_f_log, "a=o|b=o");
   potion_method(P->lobby, "sin", p6c_f_sin, "a=o");
   potion_method(P->lobby, "tan", p6c_f_tan, "a=o");
   potion_method(P->lobby, "asin", p6c_f_asin, "a=o");
@@ -779,8 +924,17 @@ static void p6c_init(Potion *P) {
   potion_method(P->lobby, "log2", p6c_f_log2, "a=o");
   potion_method(P->lobby, "cotan", p6c_f_cotan, "a=o");
   potion_method(P->lobby, "sec", p6c_f_sec, "a=o");
+  potion_method(P->lobby, "sech", p6c_f_sech, "a=o");
+  potion_method(P->lobby, "cosech", p6c_f_cosech, "a=o");
+  potion_method(P->lobby, "cotanh", p6c_f_cotanh, "a=o");
+  potion_method(P->lobby, "asec", p6c_f_asec, "a=o");
+  potion_method(P->lobby, "acosec", p6c_f_acosec, "a=o");
+  potion_method(P->lobby, "acotan", p6c_f_acotan, "a=o");
+  potion_method(P->lobby, "asech", p6c_f_asech, "a=o");
+  potion_method(P->lobby, "acosech", p6c_f_acosech, "a=o");
+  potion_method(P->lobby, "acotanh", p6c_f_acotanh, "a=o");
   potion_method(P->lobby, "cosec", p6c_f_cosec, "a=o");
-  potion_method(P->lobby, "atan2", p6c_f_atan2, "a=o,b=o");
+  potion_method(P->lobby, "atan2", p6c_f_atan2, "a=o|b=o");
   potion_method(P->lobby, "truncate", p6c_f_truncate, "a=o");
   potion_method(P->lobby, "cos", p6c_f_cos, "a=o");
   potion_method(P->lobby, "reverse", p6c_f_reverse, "a=o");

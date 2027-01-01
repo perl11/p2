@@ -180,7 +180,7 @@ static PN p6_strstep(Potion *P, PN self, int up) {
     }
     c[i] = up ? p6_mag[k].lo : p6_mag[k].hi;
     if (i == st) {
-      if (!up) { free(c); return p6_die(P, PN_NIL, PN_NIL, PN_STR("Decrement out of range")); }
+      if (!up) { free(c); return p6f_msg(P, "Decrement out of range"); }
       ins = c[i] == '0' || (p6_mag[k].hi - p6_mag[k].lo == 9 && c[i] > 0x600) ? c[i] + 1 : c[i]; /* "99" -> "100", "zz" -> "aaa" */
     }
   }

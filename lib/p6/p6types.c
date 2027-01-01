@@ -12,6 +12,14 @@ static const char *p6ty_parent(const char *n) {
   const char *b = strchr(n, '[');
   static char base[64];
   if (b) { snprintf(base, sizeof base, "%.*s", (int)(b - n), n); return base; }
+  if (!strncmp(n, "X::", 3) || !strncmp(n, "CX::", 4)) { /* X::TypeCheck::Binding is an X::TypeCheck, X::AdHoc an Exception */
+    const char *q = n, *last = 0;
+    if (!strcmp(n, "X::Syntax") || !strcmp(n, "X::Undeclared") || !strcmp(n, "X::Redeclaration")) return "X::Comp";
+    while ((q = strstr(q, "::"))) { last = q; q += 2; }
+    if (!last || last - n < 3) return "Exception";
+    snprintf(base, sizeof base, "%.*s", (int)(last - n), n);
+    return base;
+  }
   for (i = 0; t[i].n; i++) if (!strcmp(t[i].n, n)) return t[i].p;
   return "Any";
 }
@@ -35,7 +43,8 @@ static PN p6ty(Potion *P, const char *name) {
   if (vt != PN_NIL) return vt;
   p = p6ty_parent(nb);
   if (p && strcmp(p, "Int") && strcmp(p, "Num")) { char pb[64]; snprintf(pb, sizeof pb, "%s", p); par = p6ty(P, pb); }
-  vt = potion_class(P, 0, par == PN_NIL ? 0 : par, PN_NIL);
+  { PN iv = !strcmp(nb, "Exception") || !strcmp(nb, "Failure") ? PN_PUSH(PN_TUP(PN_STR("__exc")), PN_STR("__attr")) : PN_NIL;
+    vt = potion_class(P, 0, par == PN_NIL ? 0 : par, iv); }
   nm = potion_str(P, nb);
   ((struct PNVtable *)potion_fwd(vt))->name = nm;
   PN_TOUCH(vt);
@@ -74,9 +83,11 @@ static PN p6_corenew(Potion *P, PN cl, PN self, PN name, PN l) {
     return f ? p6_range_x(P, cl, self, a, b, PN_NUM(f)) : p6_range(P, cl, self, a, b);
   }
   if (P6TY_IS("Int")) return a == PN_NIL ? PN_ZERO : p6_bigint(P, a);
+  if (P6TY_IS("Complex")) return p6x_mk(P, a == PN_NIL ? 0 : p6c_dbl(a), b == PN_NIL ? 0 : p6c_dbl(b));
   if (P6TY_IS("Num")) return a == PN_NIL ? p6c_num(P, 0) : p6c_num(P, p6c_dbl(a));
   if (P6TY_IS("Str")) return (v = p6ty_named(l, "value")) != PN_P5NOARG ? p6_strval(P, v) : PN_STR("");
   if (P6TY_IS("Rat") || P6TY_IS("FatRat")) return a == PN_NIL ? PN_ZERO : p6c_num(P, p6c_dbl(a) / (b == PN_NIL ? 1 : p6c_dbl(b)));
+  if (p6e_family(n)) return p6e_create(P, n, l);
   return potion_object_new(P, PN_NIL, p6_coretype(P, cl, self, name));
 }
 static int p6ty_whatevercode(PN v) { PN s = PN_CLOSURE(v)->sig; return PN_IS_TUPLE(s) && PN_TUPLE_LEN(s) && PN_IS_STR(PN_TUPLE_AT(s, 0)) && !strncmp(PN_STR_PTR(PN_TUPLE_AT(s, 0)), "$__w", 4); }
