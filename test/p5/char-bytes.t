@@ -28,7 +28,7 @@ open($i, "<", $f); print read($i, $l, 3), " ", length($l), "\n"; close $i; unlin
 print length("é"), "é" eq "\xc3\xa9" ? 1 : 0; { use utf8; print length("é"); } print length("é"), "\n";
 my $s = "\x{100}a"; { use bytes; print length($s), ord($s); } print length($s), "\n";
 my $v = ''; vec($v, 1, 8) = 200; print h($v), " ", vec("\xe9", 0, 8), "\n";
-my $d = <DATA>; chomp $d; print length($d), "\n";
+my $d = <DATA>; $d =~ s{\s+\z}{}; print length($d), "\n";
 print "é\n"; binmode STDOUT, ":utf8"; print "\xe9\n";
 __DATA__
 dä
