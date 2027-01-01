@@ -2702,6 +2702,7 @@ static void p6_slurpy_push(Potion *P, PN *out, PN v, int flat) {
 }
 /* (a, b) of an operator closure called with two, one or no arguments */
 static PN p6_optagg(Potion *P, PN cl, PN self, PN v, PN h) { return v != PN_P5NOARG && v != PN_NIL ? v : h == PN_TRUE ? potion_table_empty(P) : p6_mkarr(PN_TUP0()); } /* @a?, %h? not passed */
+static PN p6_ouragg(Potion *P, PN cl, PN self, PN v, PN h) { return PN_IS_TUPLE(v) || PN_IS_TABLE(v) ? v : h == PN_TRUE ? potion_table_empty(P) : p6_mkarr(PN_TUP0()); }
 static PN p6_opargs(Potion *P, PN cl, PN self, PN a, PN b) { PN l = PN_TUP0(); if (a != PN_NIL || b != PN_NIL) l = PN_PUSH(l, a); return b == PN_NIL ? l : PN_PUSH(l, b); }
 static PN p6_slurpy(Potion *P, PN cl, PN self, PN kind, PN slots) {
   PN out = PN_TUP0();
@@ -4759,6 +4760,7 @@ void Potion_Init_libp6(Potion *P) {
   { PN vt[2] = { PN_VTABLE(PN_TTUPLE), PN_VTABLE(PN_TTABLE) };
     int k;
     for (k = 0; k < 2; k++) { potion_method(vt[k], "deepmap", p6_deepmap, "f=o"); potion_method(vt[k], "nodemap", p6_nodemap, "f=o"); } }
+  potion_method(P->lobby, "p6_ouragg", p6_ouragg, "v=o,h=o");
   potion_method(P->lobby, "p6_dynb", p6_dynb, "name=o,v=o");
   potion_method(P->lobby, "p6_outfn", p6_outfn, "how=o,items=o");
   potion_method(P->lobby, "p6_outm", p6_outm, "how=o,v=o");

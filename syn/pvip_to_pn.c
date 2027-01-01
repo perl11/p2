@@ -819,6 +819,60 @@ static void p6_tree_numv(PVIPNode *n, int param) {
   }
   for (i = 0; i < (int)n->children.size; i++) p6_tree_numv(n->children.nodes[i], param);
 }
+/* `our $x` of a package, module or class is the lobby global $Pkg::x: every $x in its body (also in the packages in it)
+ * is renamed in the parse tree before the translation. An inner package goes first, so its own `our $x` wins. */
+#define P6_OURMAX 64
+static int p6_our_pkg(PVIPNode *n) {
+  return (n->type == PVIP_NODE_MODULE || n->type == PVIP_NODE_PACKAGE || n->type == PVIP_NODE_CLASS || n->type == PVIP_NODE_ROLE) && n->children.size > 1
+         && n->children.nodes[0] && n->children.nodes[0]->type != PVIP_NODE_NOP && PVIP_node_category(n->children.nodes[0]->type) == PVIP_CATEGORY_STRING && n->children.nodes[0]->pv;
+}
+static void p6_our_collect(PVIPNode *n, PVIPNode **v, int *nv) {
+  int i;
+  if (!n || PVIP_node_category(n->type) != PVIP_CATEGORY_CHILDREN) return;
+  for (i = 0; i < (int)n->children.size; i++) {
+    PVIPNode *c = n->children.nodes[i];
+    if (!c || p6_our_pkg(c)) continue;
+    if (n->type == PVIP_NODE_OUR && c->type == PVIP_NODE_VARIABLE && c->pv && c->pv->len > 1 && strchr("$@%", c->pv->buf[0])
+        && (isalpha((unsigned char)c->pv->buf[1]) || c->pv->buf[1] == '_') && *nv < P6_OURMAX) {
+      size_t k;
+      for (k = 0; k + 1 < c->pv->len && !(c->pv->buf[k] == ':' && c->pv->buf[k + 1] == ':'); k++) ;
+      if (k + 1 >= c->pv->len) v[(*nv)++] = c;
+    }
+    p6_our_collect(c, v, nv);
+  }
+}
+static void p6_our_rename(PVIPNode *n, char (*nm)[64], int nv, const char *pkg) {
+  int i;
+  if (!n) return;
+  if (PVIP_node_category(n->type) == PVIP_CATEGORY_STRING) {
+    if (n->type == PVIP_NODE_VARIABLE && n->pv)
+      for (i = 0; i < nv; i++) if (strlen(nm[i]) == n->pv->len && !memcmp(nm[i], n->pv->buf, n->pv->len)) {
+        PVIPString *s = PVIP_string_new();
+        PVIP_string_concat(s, nm[i], 1);
+        PVIP_string_concat(s, pkg, strlen(pkg));
+        PVIP_string_concat(s, "::", 2);
+        PVIP_string_concat(s, nm[i] + 1, strlen(nm[i]) - 1);
+        PVIP_string_destroy(n->pv);
+        n->pv = s;
+        return;
+      }
+    return;
+  }
+  if (PVIP_node_category(n->type) != PVIP_CATEGORY_CHILDREN) return;
+  for (i = 0; i < (int)n->children.size; i++) p6_our_rename(n->children.nodes[i], nm, nv, pkg);
+}
+static void p6_our_walk(PVIPNode *n, const char *outer) {
+  char pkg[200];
+  int i;
+  if (!n || PVIP_node_category(n->type) != PVIP_CATEGORY_CHILDREN) return;
+  if (!p6_our_pkg(n)) { for (i = 0; i < (int)n->children.size; i++) p6_our_walk(n->children.nodes[i], outer); return; }
+  if (snprintf(pkg, sizeof pkg, "%s%s%.*s", outer, outer[0] ? "::" : "", (int)n->children.nodes[0]->pv->len, n->children.nodes[0]->pv->buf) >= (int)sizeof pkg) return;
+  for (i = 1; i < (int)n->children.size; i++) p6_our_walk(n->children.nodes[i], pkg);
+  { PVIPNode *v[P6_OURMAX]; char nm[P6_OURMAX][64]; int nv = 0, k = 0;
+    for (i = 1; i < (int)n->children.size; i++) p6_our_collect(n->children.nodes[i], v, &nv);
+    for (i = 0; i < nv; i++) if (v[i]->pv->len < 64) { memcpy(nm[k], v[i]->pv->buf, v[i]->pv->len); nm[k++][v[i]->pv->len] = 0; }
+    if (k) for (i = 1; i < (int)n->children.size; i++) p6_our_rename(n->children.nodes[i], nm, k, pkg); }
+}
 static int p6_tree_junction(PVIPNode *n) {
   int i;
   if (!n) return 0;
@@ -5142,6 +5196,12 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
                                                                  EXPR(MSG(PN_STRN(f->children.nodes[0]->pv->buf, f->children.nodes[0]->pv->len), PN_NIL))))));
       return SRC(CODE, stmts);
     }
+    if (NC == 1 && node->children.nodes[0]->type == PVIP_NODE_VARIABLE && node->children.nodes[0]->pv && node->children.nodes[0]->pv->len > 3
+        && strchr("@%", node->children.nodes[0]->pv->buf[0]) && memchr(node->children.nodes[0]->pv->buf, ':', node->children.nodes[0]->pv->len)) {
+      /* our @a; in a package: an empty array unless the package was entered before */
+      PN nm = strip_sigil(P, node->children.nodes[0]);
+      return SRC2(ASSIGN, EXPR(MSG(nm, PN_NIL)), CALL(PN_STRN("p6_ouragg", 9), LIST(TUP2(EXPR(MSG(nm, PN_NIL)), SRC(VALUE, PN_BOOL(PN_STR_PTR(nm)[0] == '%'))))));
+    }
     if (NC == 1 && PVIP_node_category(node->children.nodes[0]->type) == PVIP_CATEGORY_STRING) return CHILD(0); /* our $x: a variable of the file */
     return p6_call(P, node, "p6_our");
   case PVIP_NODE_SLANGS:               return p6_call_str(P, node, "p6_slang");
@@ -5505,6 +5565,7 @@ PN syntax_parse(Potion *P, PN src, const char *filename) {
   }
   if (getenv("P2_PVIP_DUMP")) PVIP_node_dump_sexp(tree); /* the parse tree, for translator work */
   if (p6_tree_junction(tree)) p6_junc_used = 1;
+  p6_our_walk(tree, "");
   p6_tree_numv(tree, 0);
   result = pvip_to_pn(P, tree);
   /* top-level must be AST_CODE/AST_BLOCK (potion_source_compile rejects

@@ -230,6 +230,8 @@ to this metric — it undercounts remaining semantic bugs. Prefer `prove`
     (`p6_asgop`) only a hyper assigns with (`p6_hkeep`); a sub cannot assign to a `\a` parameter. Open: `(1, *) >>op>> ..` (the star makes a closure).
   - `p6which.c`: `.WHICH`; `p6names.h` the core type names `::("Name")` knows. Nil and Any are one value: `Nil.raku` is Any.
   - The items of an Array are containers: `.flat`, `*@rest` and `join` do not go into a list that is one (`p6_isarr`), a List's items are flattened.
+  - `our $x` (`@x`, `%x`) in a package, module or class is the lobby global `$Pkg::x`: `p6_our_walk` (syn/pvip_to_pn.c) renames the variables in the
+    parse tree, core/compile.c stores names with `::` as globals. Open: `our` outside of a package (`$OUR::x`), the pseudo packages (`MY::`, `CALLER::`, `::<$x>`).
   - `p6version.c`: Version, the literal `v1.2.3` (any `v` and digit is one: no sub or term `v1`).
   - A named sub that uses no variable, constant, class or enum of its scope is defined before the first statement (`p6_scope_used`): it can be called
     above its text. One that does is only defined where it stands.

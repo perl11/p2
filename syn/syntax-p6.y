@@ -121,6 +121,7 @@ static int node_all_children_are(PVIPNode * node, PVIP_node_type_t type) {
 }
 
 PVIPNode *p6_anon_param(PVIPParserContext *c, char sigil);
+PVIPNode *p6_indirect_node(PVIPParserContext *d, PVIPNode *sigil, PVIPNode *pre, PVIPNode *e, PVIPNode *post);
 static PVIPNode *p6_uopname(PVIPParserContext *c, PVIPNode *op, int tri);
 static PVIPNode *p6_topicvar(PVIPParserContext *c);
 /* the `next` that ends a when / default: it leaves the innermost given or for, a `next` of the program the loop */
@@ -1441,7 +1442,7 @@ funcall =
     | funcall_inv
     | funcall_blk
     # `Foo !! 3`: the else of ?? !!, no call of Foo
-    | !slname !termname !uprefix !reserved !( 'gather' ws+ !'{' ) !( 'q' 'q'? ws+ ':' ) !( [A-Z] [-A-Za-z0-9_:]* ws+ '->' ) i:ident ws+ !'{' !( '!!' ws ) a:bare_args {
+    | !slname !termname !uprefix !reserved !( 'gather' ws+ !'{' ) !( 'q' 'q'? ws+ ':' ) !( [A-Z] [-A-Za-z0-9_:]* ws+ ( '->' | '<' ws ) ) i:ident ws+ !'{' !( '!!' ws ) a:bare_args {
         $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_FUNCALL, i, a);
     }
 
@@ -1454,6 +1455,7 @@ funcall_inv = !slname !( 'q' 'q'? ws+ ':' ) !termname !uprefix !reserved i:ident
 named_unary_expr =
     'temp' ws+ v:dyn_var ![<{[] { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_MY, NOP(), v); $$->line_number |= PVIP_IS_WHEN; }   # temp $*CWD = ..: put back at the end of the block
     | ( 'my' | 'our' ) ws+ c:class !'.' { $$ = c; }   # my class / my role: a package (not lexically scoped here)
+    | &( ( 'my' | 'our' ) ws+ 'class' ws ) a:method_postfix_expr { $$ = a; }   # my class / our class X {}.new
     # my $ = EXPR: an anonymous variable, its value
     | 'my' ws+ ( ident ws* )? ( ws+ 'is' ws+ trait_name ( '(' - expr? - ')' )? )* < [$@%&] > ( '{' [^}]* '}' )? ![A-Za-z0-9_] &( - [,;)}] | ws+ 'is' ws ) ( ws+ 'is' ws+ trait_name ( '(' - expr? - ')' )? )* { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_MY, NOP(), p6_anon_param(&(G->data), yytext[0] == '&' ? '$' : yytext[0])); }
     | 'my' ws+ ( ident ws* )? [$@%&] ( '[' [^\]]* ']' | '{' ident '}' )? ![-A-Za-z0-9_^.!*?:<({[] - ':'? '=' !'=' - e:item_assignment_expr { $$ = e; }
@@ -1478,7 +1480,7 @@ named_unary_expr =
     # a type name takes no block: if $x ~~ Int { .. }
     | &( ident ws+ [$@%&A-Z] ) funcall_inv
     | &( ident ws+ '{' ) funcall_blk
-    | !slname !termname !uprefix !reserved !( 'gather' ws+ !'{' ) !( 'q' 'q'? ws+ ':' ) !( [A-Z] [-A-Za-z0-9_:]* ws+ ( '{' | '->' ) ) i:ident ws+ !( '!!' ws ) a:bare_args { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_FUNCALL, i, a); }
+    | !slname !termname !uprefix !reserved !( 'gather' ws+ !'{' ) !( 'q' 'q'? ws+ ':' ) !( [A-Z] [-A-Za-z0-9_:]* ws+ ( '{' | '->' | '<' ws ) ) i:ident ws+ !( '!!' ws ) a:bare_args { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_FUNCALL, i, a); }
     | junctive_or_expr
 
 set_asg = < ( '(|)' | '(^)' | '(+)' | '(-)' | '∪' | '⊖' | '⊎' | '∖' | '(&)' | '(.)' | '∩' | '⊍' ) > { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, yytext, yyleng); }
@@ -1964,11 +1966,14 @@ term =
     # ::('Name'), ::($name): the class of that name; $::('x'), &::('f'): the global variable or function
     # Day::<Mon>, Day::.keys: the symbols of a package (the values of an enum)
     | < [A-Za-z_] [A-Za-z0-9_]* ( '::' [A-Za-z_] [A-Za-z0-9_]* )* > '::' ![A-Za-z_(?] { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_FUNCALL, PVIP_node_new_string(&(G->data), PVIP_NODE_IDENT, "p6_stash", 8), PVIP_node_new_children1(&(G->data), PVIP_NODE_ARGS, PVIP_node_new_string(&(G->data), PVIP_NODE_IDENT, yytext, yyleng))); }
+    # $A::($b)::c, $::($b)::c: the variable c of a package with a computed name
+    | t:indirect_sigil u:indirect_pre '::(' - e:expr - ')' f:indirect_post { $$ = p6_indirect_node(&(G->data), t, u, e, f); }
+    | t:indirect_sigil '::'? u:ident '::(' - e:expr - ')' f:indirect_post { $$ = p6_indirect_node(&(G->data), t, u, e, f); }
     | '::(' - e:expr - ')' { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_FUNCALL, PVIP_node_new_string(&(G->data), PVIP_NODE_IDENT, "p6_indirect", 11), PVIP_node_new_children1(&(G->data), PVIP_NODE_ARGS, e)); }
     | < [$@%&] > '::(' - e:expr - ')' { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_FUNCALL, PVIP_node_new_string(&(G->data), PVIP_NODE_IDENT, "p6_indirect", 11), PVIP_node_new_children2(&(G->data), PVIP_NODE_ARGS, e, PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, yytext, yyleng))); }
     | variable
     | array
-    | class
+    | ( ( 'my' | 'our' ) ws+ )? c:class { $$ = c; }   # my class X {}.new
     | role
     | funcall
     # <a b>: one item in a list, <a b>, <c d> has two; <a> is the string
@@ -2089,7 +2094,6 @@ twvars =
     | '&?ROUTINE' { $$ = PVIP_node_new_children(&(G->data), PVIP_NODE_TW_ROUTINE); }
     | '%*ENV' { $$ = PVIP_node_new_children(&(G->data), PVIP_NODE_TW_ENV); }
     | 'my' ws+ v:variable !( - ( '=' | ':=' | '.=' ) ) { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_MY, NOP(), v); }
-    | ( 'my' | 'our' ) ws+ c:class &'.' { $$ = c; }   # my class X {}.new
     | '$^a' ![a-zA-Z0-9_] { $$ = PVIP_node_new_children(&(G->data), PVIP_NODE_TW_A); }
     | '$^b' ![a-zA-Z0-9_] { $$ = PVIP_node_new_children(&(G->data), PVIP_NODE_TW_B); }
     | '$^c' ![a-zA-Z0-9_] { $$ = PVIP_node_new_children(&(G->data), PVIP_NODE_TW_C); }
@@ -2160,6 +2164,10 @@ role =
 class =
     'augment' ws+ c:class_declare { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_AUGMENT, c); }
     | class_declare
+
+indirect_sigil = < [$@%&] > { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, yytext, yyleng); }
+indirect_pre = < '' > { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, "", 0); }
+indirect_post = < ( '::' [A-Za-z_] ( [A-Za-z0-9_] | '-' [A-Za-z_] )* )* > { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, yytext, yyleng); }
 
 class_declare =
     { i=NULL; is=NULL; } 'class'  (
@@ -2837,6 +2845,7 @@ esc = '\\'
 sq_string = "'" { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, "", 0); } (
         "\n" { G->data.line_number++; $$=PVIP_node_append_string(&(G->data), $$, "\n", 1); }
         | < [^'\\\n]+ > { $$=PVIP_node_append_string(&(G->data), $$, yytext, yyleng); }
+        | < "'" ( '\314' [\200-\277] | '\315' [\200-\257] ) > { $$=PVIP_node_append_string(&(G->data), $$, yytext, yyleng); }   # a quote with a combining mark is another character
         | esc "'" { $$=PVIP_node_append_string(&(G->data), $$, "'", 1); }
         | esc esc { $$=PVIP_node_append_string(&(G->data), $$, "\\", 1); }
         | < esc . > { $$=PVIP_node_append_string(&(G->data), $$, yytext, yyleng); }
@@ -3023,6 +3032,13 @@ static void p6_sl_scan(const char *s, int len) {
   }
 }
 /* user operators: `sub infix:<plus>`, `multi sub prefix:<!!>`, ... the parser must know them while it parses */
+/* $PRE::(E)POST: p6_indirect(PRE ~ "::" ~ E ~ POST, SIGIL) */
+PVIPNode *p6_indirect_node(PVIPParserContext *d, PVIPNode *sigil, PVIPNode *pre, PVIPNode *e, PVIPNode *post) {
+  PVIPNode *a = e;
+  if (pre->pv->len) a = PVIP_node_new_children2(d, PVIP_NODE_STRING_CONCAT, PVIP_node_new_children2(d, PVIP_NODE_STRING_CONCAT, PVIP_node_new_string(d, PVIP_NODE_STRING, pre->pv->buf, pre->pv->len), PVIP_node_new_string(d, PVIP_NODE_STRING, "::", 2)), a);
+  if (post->pv->len) a = PVIP_node_new_children2(d, PVIP_NODE_STRING_CONCAT, a, post);
+  return PVIP_node_new_children2(d, PVIP_NODE_FUNCALL, PVIP_node_new_string(d, PVIP_NODE_IDENT, "p6_indirect", 11), PVIP_node_new_children2(d, PVIP_NODE_ARGS, a, sigil));
+}
 static void p6_uops_scan(const char *s, int len) {
   static const char *kinds[] = { "prefix:", "postfix:", "infix:" };
   static const int kv[] = { 0, 1, 2 };
