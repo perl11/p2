@@ -1071,6 +1071,11 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   iteration and after the loop, so `next`/`last` work). Only for a plain `@name` list: no `@$r`, slices, `keys`, several lists, hash
   values, `map`/`grep` `$_`, and the array is not aliased while the body runs (`$a[0]` still has the old value there). A global loop
   variable (no `my`) is saved before and restored after the loop.
+- **GC stress, what CI crashes usually are**: run every test/p5 and test/p6 file with `-B` at many N (1..60, some primes up to 90) and
+  compare the exit codes; most bugs show at one N only. Kinds found so far: a raw `PN_STR_PTR` read after an allocation, a static `PN`
+  without `potion_gc_root`, a `malloc`ed array of `PN` (not scanned), two stores into a new object with an allocation between
+  them and `PN_TOUCH` only at the end, and a `char buf[N]` with only `buf[0] = 0` set (the stack scan rewrites the stale
+  pointer under it: clear whole words).
 - **GC stress**: build with `-DP2_GCSTRESS` (all objects, `touch` the sources: the header is not a make dependency) and run with
   `P2_GCSTRESS=N` (a collection at every Nth allocation after `potion_init`; during init the boot page is not collected, its
   objects are protected by `GC_PROTECT`). The RUNPATHs are relative ($ORIGIN, `RPATH_BIN`/`RPATH_LIB`/`RPATH_SUB`

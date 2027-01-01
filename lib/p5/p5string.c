@@ -329,23 +329,21 @@ static unsigned long long p5_utf8_next(const char *p, size_t len, size_t *i) {
  * width / precision (also *), explicit argument index %N$, size letters ignored */
 static PN p5_sprintf(Potion *P, PN cl, PN self, PN fmt, PN a, PN b, PN c, PN d, PN e, PN f) {
   p5buf out = {0, 0, 0};
-  PN fixed[6] = { a, b, c, d, e, f }, *args = fixed;
-  PN_SIZE nargs = 6, k;
+  PN fixed[6] = { a, b, c, d, e, f };
+  int packed = PN_IS_TUPLE(a) && b == PN_NIL && c == PN_NIL; /* sprintf FMT, @list: any number of arguments, read from the
+                                                                list itself: a malloc'ed copy is not seen by the collector */
+  PN_SIZE nargs = 6;
   long ai = 0, missing = 0;
   const char *p;
   PN r;
-  if (PN_IS_TUPLE(a) && b == PN_NIL && c == PN_NIL) { /* sprintf FMT, @list: any number of arguments */
-    nargs = PN_TUPLE_LEN(a);
-    args = (PN *)malloc((nargs ? nargs : 1) * sizeof(PN));
-    if (!args) potion_allocation_error();
-    for (k = 0; k < nargs; k++) args[k] = PN_TUPLE_AT(a, k);
-  }
-  if (!PN_IS_STR(fmt)) { if (args != fixed) free((void *)args); return PN_NIL; }
+  if (packed) nargs = PN_TUPLE_LEN(a);
+  if (!PN_IS_STR(fmt)) return PN_NIL;
   p5buf_add(&out, "", 0);
-#define P5_NEXTARG() (ai < (long)nargs ? args[ai++] : (ai++, missing++, PN_NIL))
+#define P5_ARG(k) (packed ? ((PN_SIZE)(k) < PN_TUPLE_LEN(a) ? PN_TUPLE_AT(a, k) : PN_NIL) : fixed[k])
+#define P5_NEXTARG() (ai < (long)nargs ? (ai++, P5_ARG(ai - 1)) : (ai++, missing++, PN_NIL))
 /* * or *N$ (an explicit argument index) of a width or precision; p is at the * */
 #define P5_STARARG(dst) do { const char *q_ = p + 1; long n_ = 0; while (isdigit((unsigned char)*q_)) n_ = n_ * 10 + (*q_++ - '0'); \
-    if (q_ > p + 1 && *q_ == '$') { dst = n_ > 0 && n_ <= (long)nargs ? args[n_ - 1] : (missing++, PN_NIL); p = q_ + 1; } else { dst = P5_NEXTARG(); p++; } } while (0)
+    if (q_ > p + 1 && *q_ == '$') { dst = n_ > 0 && n_ <= (long)nargs ? P5_ARG(n_ - 1) : (missing++, PN_NIL); p = q_ + 1; } else { dst = P5_NEXTARG(); p++; } } while (0)
   char *fcopy = malloc(PN_STR_LEN(fmt) + 1); /* the format: a collection (a stringification, a warn handler) moves the string */
   if (!fcopy) potion_allocation_error();
   memcpy(fcopy, PN_STR_PTR(fmt), PN_STR_LEN(fmt)); fcopy[PN_STR_LEN(fmt)] = '\0';
@@ -390,7 +388,7 @@ static PN p5_sprintf(Potion *P, PN cl, PN self, PN fmt, PN a, PN b, PN c, PN d, 
     }
     if (vec && !strchr("diuoxXbBDUO", *p)) goto invalid; /* %vs, %vf: no vector form (the argument stays) */
     if (*p == 'p' && (alt || plus || space)) goto invalid;
-    v = idx > 0 ? (idx <= (long)nargs ? args[idx - 1] : (missing++, PN_NIL)) : (strchr("csdiuoxXeEfFgGbBDUOp", *p) ? P5_NEXTARG() : PN_NIL);
+    v = idx > 0 ? (idx <= (long)nargs ? P5_ARG(idx - 1) : (missing++, PN_NIL)) : (strchr("csdiuoxXeEfFgGbBDUOp", *p) ? P5_NEXTARG() : PN_NIL);
     switch (*p) {
     case 'c': {
       unsigned long long cp = p5_fmt_int(v);
@@ -513,8 +511,7 @@ static PN p5_sprintf(Potion *P, PN cl, PN self, PN fmt, PN a, PN b, PN c, PN d, 
 #undef P5_NEXTARG
 #undef P5_STARARG
   r = potion_str2(P, out.p, out.len); free(out.p); free(fcopy);
-  if (args != fixed) free((void *)args);
-  if (missing && args != fixed && p5_warn_enabled(P)) /* the exact argument list (the parser packs it): one warning per missing one */
+  if (missing && packed && p5_warn_enabled(P)) /* the exact argument list (the parser packs it): one warning per missing one */
     while (missing-- > 0) potion_send(P->lobby, PN_STR("warn"), PN_STR("Missing argument in sprintf"));
   return r;
 }

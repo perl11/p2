@@ -228,7 +228,7 @@ PN potion_ffi_call(Potion *P, void *fn, const char *types, int argc, PN *argv, c
   const char *at = types + 1, *msg;
   char ret = types[0];
   int n = (int)strlen(at), k;
-  err[0] = 0;
+  memset(err, 0, errlen < 16 ? errlen : 16); /* whole words: the stack scan rewrites a stale pointer with a zero first byte */
   if (FFI_MAXARGS == 0) { snprintf(err, errlen, "native calls are not supported on this CPU"); return PN_NIL; }
   if (n > FFI_MAXARGS) { snprintf(err, errlen, "too many arguments for a native call (%d at most)", FFI_MAXARGS); return PN_NIL; }
   if (argc < n) { snprintf(err, errlen, "too few arguments for a native call: %d of %d", argc, n); return PN_NIL; }
@@ -378,7 +378,7 @@ void potion_ffi_callback_release(Potion *P, void *fn) {
 void *potion_ffi_callback(Potion *P, PN cl, const char *types, char *err, size_t errlen) {
 #if FFI_NCB > 0
   int k, n = (int)strlen(types) - 1, s, lo = 0, hi = FFI_NCB, free_s = -1;
-  err[0] = 0;
+  memset(err, 0, errlen < 16 ? errlen : 16); /* whole words: the stack scan rewrites a stale pointer with a zero first byte */
   if (n < 0 || n > 12 || (types[0] != 'v' && !ffi_known(types[0]))) { snprintf(err, errlen, "callback signature '%s' not supported", types); return NULL; }
   for (k = 0; k < n; k++)
     if (!ffi_known(types[1 + k])) { snprintf(err, errlen, "callback argument type '%c' not supported", types[1 + k]); return NULL; }

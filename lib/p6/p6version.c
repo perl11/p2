@@ -5,11 +5,12 @@ static int p6v_is(Potion *P, PN v) { return p6v_vt && PN_IS_PTR(v) && PN_TYPE(v)
 static PN p6v_parts(PN v) { return ((struct PNObject *)potion_fwd(v))->ivars[0]; }
 static PN p6v_plus(PN v) { return ((struct PNObject *)potion_fwd(v))->ivars[1]; }
 static PN p6v_new(Potion *P, const char *s0, size_t n) {
-  char *s = malloc(n + 1); /* the parts allocate */
-  PN parts = PN_TUP0(), o, x;
+  char *s = malloc(n + 1);
+  PN parts, o, x;
   size_t i = 0, k;
   int plus = n > 0 && s0[n - 1] == '+';
-  memcpy(s, s0, n); s[n] = 0;
+  memcpy(s, s0, n); s[n] = 0; /* before any allocation: S0 points into a GC string */
+  parts = PN_TUP0();
   while (i < n) { /* digits, a word or * ; anything else separates */
     unsigned char c = (unsigned char)s[i];
     if (isdigit(c)) {

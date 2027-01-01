@@ -1409,7 +1409,8 @@ static PN p6_hymap(Potion *P, PN cl, PN self, PN l, PN f, PN nodal) {
 static PN p6_deepmap(Potion *P, PN cl, PN self, PN f) { return p6_hymap(P, cl, P->lobby, self, f, PN_ZERO); }
 static PN p6_nodemap(Potion *P, PN cl, PN self, PN f) { return p6_hymap(P, cl, P->lobby, self, f, PN_NUM(1)); }
 static PN p6_metaop(Potion *P, PN cl, PN self, PN kind, PN op, PN fn, PN a, PN b) {
-  const char *k = PN_IS_STR(kind) ? PN_STR_PTR(kind) : "";
+  char k[8]; /* a copy: the calls and lists made below move the string */
+  snprintf(k, sizeof k, "%s", PN_IS_STR(kind) ? PN_STR_PTR(kind) : "");
   if (!PN_IS_CLOSURE(fn)) return PN_NIL;
   if (k[0] == 'I') return p6_mop2(P, fn, a, b);
   if (k[0] == 'R') return p6_mop2(P, fn, b, a);
@@ -1451,7 +1452,8 @@ static PN p6_reduce_fn(Potion *P, PN cl, PN self, PN fn, PN list, PN tri, PN nam
   PN acc, out = PN_TUP0();
   long i, n;
   int t = PN_IS_INT(tri) && PN_INT(tri);
-  const char *o = PN_IS_STR(name) ? PN_STR_PTR(name) : "";
+  char o[32]; /* a copy: the operator's calls move the string */
+  snprintf(o, sizeof o, "%s", PN_IS_STR(name) ? PN_STR_PTR(name) : "");
   if (!PN_IS_CLOSURE(fn)) return PN_NIL;
   if (!p6_mop_islist(list)) list = PN_TUP(list);
   n = (long)PN_TUPLE_LEN(list);
@@ -1499,9 +1501,10 @@ static PN p6_reduce_fn(Potion *P, PN cl, PN self, PN fn, PN list, PN tri, PN nam
 /* [op] LIST: the operands are folded with the operator named OP; comparison operators chain */
 PN p6_reduce(Potion *P, PN cl, PN self, PN op, PN list) {
   { int neg; if (PN_IS_STR(op) && p6s_op(PN_STR_PTR(op), &neg)) return p6_setop(P, cl, self, op, PN_IS_TUPLE(list) ? list : PN_TUP(list)); }
-  const char *o = PN_IS_STR(op) ? PN_STR_PTR(op) : "+";
+  char o[32]; /* a copy: the operator's calls move the string */
   PN_SIZE i, n;
   PN acc;
+  snprintf(o, sizeof o, "%s", PN_IS_STR(op) ? PN_STR_PTR(op) : "+");
   if (!PN_IS_TUPLE(list)) list = PN_TUP(list);
   n = PN_TUPLE_LEN(list);
   if (!n) return p6_op_empty(P, o);

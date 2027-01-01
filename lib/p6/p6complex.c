@@ -12,9 +12,9 @@ static double p6x_re(PN v) { return PN_DBL(((struct PNObject *)potion_fwd(v))->i
 static double p6x_im(PN v) { return PN_DBL(((struct PNObject *)potion_fwd(v))->ivars[1]); }
 static PN p6x_num(Potion *P, double d) { return p6c_num(P, d); }
 static PN p6x_mk(Potion *P, double re, double im) {
-  PN o = potion_object_new(P, PN_NIL, p6x_vt), n;
-  n = p6x_num(P, re); ((struct PNObject *)potion_fwd(o))->ivars[0] = n;
-  n = p6x_num(P, im); ((struct PNObject *)potion_fwd(o))->ivars[1] = n;
+  PN a = p6x_num(P, re), b = p6x_num(P, im), o = potion_object_new(P, PN_NIL, p6x_vt); /* (nothing allocates between the stores and PN_TOUCH) */
+  ((struct PNObject *)potion_fwd(o))->ivars[0] = a;
+  ((struct PNObject *)potion_fwd(o))->ivars[1] = b;
   PN_TOUCH(o);
   return o;
 }

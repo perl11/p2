@@ -2004,10 +2004,11 @@ static PN p6_multi_proto(Potion *P, PVIPNode *node, PN name, PVIPNode *params, P
     else chain = PN_PUSH(chain, SRC3(MSG, PN_elsif, LIST(PN_TUP(cond)), SRC(BLOCK, stmts)));
   }
   { /* no candidate: a user infix:<==> leaves the other types to the builtin operator, else the call dies */
-    const char *ns = PN_STR_PTR(name);
+    char ns[64]; /* a copy: the nodes made below move the string */
     size_t nl = PN_STR_LEN(name);
     PN none = PN_NIL;
-    if (nl > 8 && !memcmp(ns, "infix:<", 7) && maxn == 2)
+    snprintf(ns, sizeof ns, "%s", PN_STR_PTR(name));
+    if (nl > 8 && nl < sizeof ns && !memcmp(ns, "infix:<", 7) && maxn == 2)
       none = p6_builtin_infix(P, node, ns + 7, nl - 8, EXPR(MSG(PN_STRN("$__m0", 5), PN_NIL)), EXPR(MSG(PN_STRN("$__m1", 5), PN_NIL)));
     if (none == PN_NIL) {
       PN args = PN_TUP0();
