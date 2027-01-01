@@ -199,7 +199,7 @@ to this metric — it undercounts remaining semantic bugs. Prefer `prove`
   A bare word that names a sub declared in the file (`say f;`, `my $x = f;`) calls it (`p6_subnames`, never reset: a later
   sigilless variable or enum value of the same name is taken for the call). `Less`/`Same`/`More` are the
   core enum Order (`p6_ocmp`, `p6_oleg`, `p6_ncmp` in `lib/p6/p6enum.c`); the natives `p6_cmp`/`p6_leg` give -1/0/1.
-- **p6 runtime files** (all included by `lib/p6/libp6.c`, test/p6/{unicode,ranges,list-methods,sets,buf,core-types,order-enum,increment,class-methods,object-gist,complex,failures,slices-items,for-rw,metaops-quotes,collate}.p6):
+- **p6 runtime files** (all included by `lib/p6/libp6.c`, test/p6/{unicode,ranges,list-methods,sets,buf,core-types,order-enum,increment,class-methods,object-gist,datetime,sub-hoist,multislice,complex,failures,slices-items,for-rw,metaops-quotes,collate}.p6):
   - `p6uni.c`: a string is UTF-8 in NFC (literals, decoded and joined text from U+0300 on go through `p6u_nfc`), positions count graphemes
     (`p6u_gnext`, UAX #29); Uni/NFC/NFD/NFKC/NFKD objects, full case mappings. Tables `p6uni.h`: `tools/gen-p6uni.py` (python and raku of the
     same Unicode version). `unicmp`/`.collate` use `p6coll.h` (`tools/gen-p6coll.py` from the UCA allkeys.txt).
@@ -220,8 +220,13 @@ to this metric — it undercounts remaining semantic bugs. Prefer `prove`
     throws-like does not check the type.
   - `@a[0; 1, *]`, `%h{'a'; 'b'}`, `@a[|| @i]` are `p6_multi_at(OBJ, DIMS, ADVERBS, KEYED)` / `p6_multi_put` (libp6.c, `p6_md_walk`); a subscript adverb is one
     string, computed when it has a value (`:$delete`, `:k($x)`: `p6_advv`). Open: a subscript passed to a `\target` parameter is no container
-    (`target = 999`), shaped arrays (`my @a[2;2]`: `.shape`, bounds), Date/DateTime are only names (a comparison compares addresses).
+    (`target = 999`), shaped arrays (`my @a[2;2]`: `.shape`, bounds), `Version` is only a name (a comparison compares addresses).
   - GOTCHA: a sub named like a sigilless parameter anywhere in the file (`sub h`, `-> \h { h<a> }`) makes `h<a>` a call of the sub.
+  - `p6time.c`: Date, DateTime, Instant, Duration: two ivars, the fields (a tuple) and the formatter; the ivars of a subclass come first, use `P6D_IV`.
+    Seconds are an integer and a fraction (9 digits), Instants TAI. Open: `$*TZ` (the system timezone is used), a daylight saving change, years
+    beyond 64-bit seconds, `BarDate.today` with computed attribute defaults.
+  - A named sub that uses no variable, constant, class or enum of its scope is defined before the first statement (`p6_scope_used`): it can be called
+    above its text. One that does is only defined where it stands. `my $*FOO` is not seen in called subs (no dynamic scope yet).
   - List context (`p6_is_item`): a scalar declared with `my $x` or a sub parameter is one item for `for $x` and `@a = $x`; the `-> $x` of a block and a `:=`
     binding are not. `for @a { $_++ }` stores the variable back in the loop test (`p6_for_wb`), only for `@a`, `@a.values` and a list of scalars.
   - GOTCHA: a named argument in front of a positional one shifts the slots: `p6_named_last` reorders literal pairs, computed ones (`|%h`) are not.

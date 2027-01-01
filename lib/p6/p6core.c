@@ -24,6 +24,7 @@ static PN p6c_add(Potion *P, PN cl, PN self, PN x) {
     return potion_big_add(P, self, x);
   }
   if ((PN_IS_INT(self) || PN_IS_BIG(self)) && (PN_IS_INT(x) || PN_IS_BIG(x))) return potion_big_add(P, self, x);
+  if (p6d_kind(P, x)) { PN r = p6d_op(P, '+', self, x); if (r != PN_P5NOARG) return r; }
   x = p6_nv(P, x);
   if (p6x_is(P, x)) return p6x_op(P, '+', self, x);
   return p6c_num(P, p6c_dbl(self) + p6c_dbl(x));
@@ -36,6 +37,7 @@ static PN p6c_sub(Potion *P, PN cl, PN self, PN x) {
     return potion_big_sub(P, self, x);
   }
   if ((PN_IS_INT(self) || PN_IS_BIG(self)) && (PN_IS_INT(x) || PN_IS_BIG(x))) return potion_big_sub(P, self, x);
+  if (p6d_kind(P, x)) { PN r = p6d_op(P, '-', self, x); if (r != PN_P5NOARG) return r; }
   x = p6_nv(P, x);
   if (p6x_is(P, x)) return p6x_op(P, '-', self, x);
   return p6c_num(P, p6c_dbl(self) - p6c_dbl(x));
@@ -291,6 +293,10 @@ static long p6c_nchars(PN s) { return p6c_charidx(s, (long)PN_STR_LEN(s)); }
 static PN p6c_substr(Potion *P, PN cl, PN self, PN from, PN len) {
   long n = p6c_nchars(self), f, l;
   if (PN_IS_CLOSURE(from)) from = p6_call1(P, from, PN_NUM(n)); /* *-3 */
+  if (PN_IS_TUPLE(from) && len == PN_NIL) { /* substr(2..4), substr(^3) */
+    if (!p6_is_lazy(from)) { len = PN_NUM(PN_TUPLE_LEN(from)); from = PN_TUPLE_LEN(from) ? PN_TUPLE_AT(from, 0) : PN_ZERO; }
+    else from = p6_lazyat(P, from, 0);
+  }
   f = (long)p6c_dbl(from);
   if (PN_IS_CLOSURE(len)) len = p6_call1(P, len, PN_NUM(n - f));
   if (f < 0) f += n;
@@ -409,7 +415,7 @@ static PN p6c_join(Potion *P, PN cl, PN self, PN sep) {
   PN s = potion_str(P, ""), sp = sep == PN_NIL ? PN_STR("") : p6c_str(P, sep);
   PN_SIZE i;
   for (i = 0; i < PN_TUPLE_LEN(self); i++) {
-    PN item = p6c_str(P, PN_TUPLE_AT(self, i)); /* allocates: before the raw pointers are taken */
+    PN el = PN_TUPLE_AT(self, i), item = PN_IS_TUPLE(el) ? p6_strval(P, el) : p6c_str(P, el); /* allocates: before the raw pointers are taken */
     sp = sep == PN_NIL ? PN_STR("") : p6c_str(P, sep);
     if (i) s = potion_strcat(P, PN_STR_PTR(s), PN_STR_PTR(sp));
     s = potion_strcat(P, PN_STR_PTR(s), PN_STR_PTR(item));
@@ -531,11 +537,19 @@ static PN p6c_f_chars(Potion *P, PN cl, PN self, PN a) { return PN_NUM(p6c_nchar
 static PN p6c_f_flip(Potion *P, PN cl, PN self, PN a) { return p6c_flip(P, cl, p6c_str(P, a)); }
 static PN p6c_f_substr(Potion *P, PN cl, PN self, PN a, PN f, PN l) { return p6c_substr(P, cl, p6c_str(P, a), f, l); }
 static PN p6c_f_index(Potion *P, PN cl, PN self, PN a, PN n, PN pos) { return p6c_index(P, cl, p6c_str(P, a), n, pos); }
+static PN p6c_flatin(Potion *P, PN out, PN v) { /* the items of nested lists; an Array in a list is one item */
+  PN_SIZE j;
+  for (j = 0; j < PN_TUPLE_LEN(v); j++) {
+    PN x = PN_TUPLE_AT(v, j);
+    out = PN_IS_TUPLE(x) && !p6_isarr(x) && !p6l_ispair(x) && !p6_is_lazy(x) ? p6c_flatin(P, out, x) : PN_PUSH(out, x);
+  }
+  return out;
+}
 static PN p6c_f_join(Potion *P, PN cl, PN self, PN sep, PN a, PN b, PN c, PN d, PN e) {
   PN all = PN_TUP0(), xs[5] = { a, b, c, d, e }; int i;
   for (i = 0; i < 5; i++) {
     if (xs[i] == PN_P5NOARG) break;
-    if (PN_IS_TUPLE(xs[i])) { PN_SIZE j; for (j = 0; j < PN_TUPLE_LEN(xs[i]); j++) all = PN_PUSH(all, PN_TUPLE_AT(xs[i], j)); }
+    if (PN_IS_TUPLE(xs[i]) && !p6l_ispair(xs[i])) all = p6c_flatin(P, all, xs[i]);
     else if (i == 0 || xs[i] != PN_NIL) all = PN_PUSH(all, xs[i]);
   }
   return p6c_join(P, cl, all, sep);

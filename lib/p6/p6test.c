@@ -132,6 +132,7 @@ static int p6t_deep(Potion *P, PN a, PN b) {
   char *sa, *sb;
   int eq;
   PN_SIZE i;
+  if (p6d_kind(P, a) && p6d_kind(P, b)) return p6d_same(P, a, b); /* the formatter does not count */
   if (PN_IS_TUPLE(a) || PN_IS_TUPLE(b)) {
     if (!(PN_IS_TUPLE(a) && PN_IS_TUPLE(b)) || PN_TUPLE_LEN(a) != PN_TUPLE_LEN(b)) return 0;
     for (i = 0; i < PN_TUPLE_LEN(a); i++) if (!p6t_deep(P, PN_TUPLE_AT(a, i), PN_TUPLE_AT(b, i))) return 0;
@@ -157,8 +158,29 @@ PN p6t_unlike(Potion *P, PN cl, PN self, PN got, PN rx, PN desc) {
   p6t_report(ok, desc);
   return ok ? PN_TRUE : PN_FALSE;
 }
+static PN p6x_approx(Potion *P, PN cl, PN self, PN a, PN b);
+static PN p6_callv(Potion *P, PN cl, PN self, PN fn, PN args);
 PN p6t_cmp_ok(Potion *P, PN cl, PN self, PN got, PN op, PN expected, PN desc) {
   char ba[64], bb[64];
+  static const struct { const char *op; PN (*f)(Potion *, PN, PN, PN, PN); } fns[] = {
+    { "~~", p6_smartmatch }, { "===", p6_val_eq }, { "eqv", p6_eqv }, { "=:=", p6_ref_eq }, { "=~=", p6x_approx }, { "\xe2\x89\x85", p6x_approx }, { 0, 0 } };
+  int k;
+  if (PN_IS_CLOSURE(op)) { /* cmp-ok $a, &infix:<eq>, $b */
+    PN r = p6_callv(P, cl, self, op, PN_PUSH(PN_TUP(got), expected));
+    int t = p6_sm_true(r);
+    p6t_report(t, desc);
+    return PN_BOOL(t);
+  }
+  for (k = 0; PN_IS_STR(op) && fns[k].op; k++)
+    if (!strcmp(PN_STR_PTR(op), fns[k].op)) {
+      int t = p6_sm_true(fns[k].f(P, cl, self, got, expected));
+      p6t_report(t, desc);
+      return PN_BOOL(t);
+    }
+  if (!PN_IS_STR(op) || !isalpha((unsigned char)*PN_STR_PTR(op))) { /* numbers: an object counts as its Numeric */
+    if (PN_IS_PTR(got) && PN_TYPE(got) >= PN_TUSER) got = p6_nv(P, got);
+    if (PN_IS_PTR(expected) && PN_TYPE(expected) >= PN_TUSER) expected = p6_nv(P, expected);
+  }
   const char *o = PN_IS_STR(op) ? PN_STR_PTR(op) : "==";
   const char *a = p6t_str(P, got, ba, sizeof ba), *b = p6t_str(P, expected, bb, sizeof bb);
   double da = PN_IS_NUM(got) ? PN_DBL(got) : atof(a), db = PN_IS_NUM(expected) ? PN_DBL(expected) : atof(b);

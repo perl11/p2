@@ -42,7 +42,8 @@ static const char *p6e_typeof(const char *m) {
     { "Attempt to divide", "X::Numeric::DivideByZero" }, { "Illegal division by zero", "X::Numeric::DivideByZero" }, { "Division by zero", "X::Numeric::DivideByZero" }, { "Modulus by zero", "X::Numeric::DivideByZero" },
     { "Cannot convert NaN", "X::Numeric::CannotConvert" }, { "Cannot convert Inf", "X::Numeric::CannotConvert" }, { "Cannot convert -Inf", "X::Numeric::CannotConvert" }, { "Cannot convert ", "X::Numeric::Real" },
     { "Cannot modify an immutable", "X::Assignment::RO" }, { "Cannot assign to", "X::Assignment::RO" }, { "Effective index out of range", "X::OutOfRange" }, { "Stub code", "X::StubCode" },
-    { "p6 parse error", "X::Syntax::Confused" }, { "parse error", "X::Syntax::Confused" }, { "Too many positionals", "X::AdHoc" }, { 0, 0 } };
+    { "p6 parse error", "X::Syntax::Confused" }, { "parse error", "X::Syntax::Confused" }, { "Too many positionals", "X::AdHoc" }, { "out of range. Is:", "X::OutOfRange" },
+    { "Invalid Date", "X::Temporal::InvalidFormat" }, { 0, 0 } };
   int i;
   for (i = 0; tab[i].s; i++) if (strstr(m, tab[i].s) && (i >= 18 || !strncmp(m, tab[i].s, strlen(tab[i].s)))) return tab[i].t;
   return "X::AdHoc";

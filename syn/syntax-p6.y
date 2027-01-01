@@ -1002,6 +1002,7 @@ while_until =
 given_stmt =
     'given' ![-a-zA-Z0-9_] - src:expr - body:block { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_FOR, PVIP_node_new_children1(&(G->data), PVIP_NODE_LIST, src), body);
         $$->line_number |= PVIP_IS_WHEN; }
+    | 'given' ![-a-zA-Z0-9_] - src:expr - &'->' body:lambda { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_FOR, PVIP_node_new_children1(&(G->data), PVIP_NODE_LIST, src), body); } # given E -> $x {..}
 
 when_stmt =
     'when' ![-a-zA-Z0-9_] - e:expr - b:block {
@@ -2207,12 +2208,15 @@ ident0 =
 
 
 hash = '{' -
-    p1:pair { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_HASH, p1); p1=$$; } ( -  ',' - p2:pair { PVIP_node_push_child(p1, p2); $$=p1; } )*
+    ( p1:pair | !'|' p1:hash_spread ) { $$ = PVIP_node_new_children1(&(G->data), PVIP_NODE_HASH, p1); p1=$$; } ( -  ',' - ( p2:pair | p2:hash_spread ) { PVIP_node_push_child(p1, p2); $$=p1; } )*
     ','?
     - '}' { $$=p1; }
     | '{' - '}' { $$ = PVIP_node_new_children(&(G->data), PVIP_NODE_HASH); }
     | ':{' - p1:hash_item { p1 = PVIP_node_new_children1(&(G->data), PVIP_NODE_HASH, p1); $$=p1; } ( - ',' - p2:hash_item { PVIP_node_push_child(p1, p2); $$=p1; } )* ( - ',' )? - '}' { $$=p1; }
     | ':' &'{' h:hash { $$ = h; }   # :{ ... } object hash: a plain hash here (the keys are not kept as objects)
+
+# { a => 1, %h }, { |%h }: the pairs of the hash
+hash_spread = '|'? &'%' v:variable &( - ( ',' | '}' ) ) { $$ = v; }
 
 hash_item = pair | k:term - '=>' - v:item_assignment_expr { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_PAIR, k, v); }
 

@@ -86,6 +86,14 @@ static int p6_sliceidx(PN i);
 static int p6_isarr(PN v);
 static PN p6_mkarr(PN v);
 static int p6x_is(Potion *P, PN v);
+static int p6d_kind(Potion *P, PN v);
+static PN p6d_num(Potion *P, PN v);
+static PN p6d_op(Potion *P, char op, PN a, PN b);
+static int p6d_same(Potion *P, PN a, PN b);
+static PN p6d_str(Potion *P, PN cl, PN self);
+static PN p6d_create(Potion *P, PN vt, int k, PN l);
+static PN p6d_coerce(Potion *P, int k, PN v);
+static PN p6d_daterange(Potion *P, PN a, PN b, int flags);
 static int p6f_is(Potion *P, PN v);
 static PN p6_exc_msg(Potion *P, PN err);
 static PN p6f_msg(Potion *P, const char *m);
@@ -133,6 +141,7 @@ static PN p6s_exists(Potion *P, PN cl, PN self, PN key);
 static PN p6s_at(Potion *P, PN cl, PN self, PN key);
 static PN p6s_tohash(Potion *P, PN cl, PN self);
 static int p6_isarr(PN v);
+static int p6l_ispair(PN v);
 static int p6_isinf(PN v);
 static PN p6_lazyat(Potion *P, PN l, long i);
 static PN p6_firstn(Potion *P, PN l, long n);
@@ -191,15 +200,9 @@ PN p6_rand(Potion *P, PN cl, PN self) { /* a Num in [0, 1) */
   return potion_double(P, potion_rand_double());
 }
 
-PN p6_now(Potion *P, PN cl, PN self) {
-  return potion_double(P, (double)time(NULL));
-}
+PN p6_now(Potion *P, PN cl, PN self); /* p6time.c */
 
-PN p6_time(Potion *P, PN cl, PN self) {
-  struct timeval tv;
-  gettimeofday(&tv, NULL);
-  return potion_double(P, (double)tv.tv_sec + (double)tv.tv_usec / 1000000.0);
-}
+PN p6_time(Potion *P, PN cl, PN self) { return PN_NUM((int64_t)time(NULL)); }
 
 
 /* ------------------------------------------------------------------ */
@@ -404,6 +407,7 @@ static const char *p6_coerce_str(Potion *P, PN v, char *buf, size_t bufsz) {
   if (v == PN_NIL)   return "";
   if (p6_is_enum(P, v)) return PN_STR_PTR(p6_en_str(P, PN_NIL, v));
   if (p6x_is(P, v)) { snprintf(buf, bufsz, "%s", PN_STR_PTR(p6x_str(P, PN_NIL, v))); return buf; }
+  if (p6d_kind(P, v)) { snprintf(buf, bufsz, "%s", PN_STR_PTR(p6d_str(P, PN_NIL, v))); return buf; }
   if (PN_IS_PTR(v) && PN_TYPE(v) >= PN_TUSER && p6e_isa(P, v, "Exception")) { /* kept in a root: the caller holds the C string */
     static PN keep[2];
     static int at = -1;
@@ -847,6 +851,7 @@ PN p6_val_eq(Potion *P, PN cl, PN self, PN a, PN b) {
   if (PN_IS_STR(a) && PN_IS_STR(b))
     return PN_STR_LEN(a) == PN_STR_LEN(b) && !memcmp(PN_STR_PTR(a), PN_STR_PTR(b), PN_STR_LEN(a)) ? PN_TRUE : PN_FALSE;
   if (p6x_is(P, a) && p6x_is(P, b)) return PN_BOOL(p6x_eq(P, a, b));
+  if (p6d_kind(P, a) && p6d_kind(P, b)) return PN_BOOL(p6d_same(P, a, b));
   if (PN_IS_PTR(a) && PN_IS_PTR(b) && PN_TYPE(a) == PN_TBIGINT && PN_TYPE(b) == PN_TBIGINT)
     return potion_send(a, PN_cmp, b) == PN_ZERO ? PN_TRUE : PN_FALSE;
   return PN_FALSE;
@@ -864,6 +869,7 @@ PN p6_eqv(Potion *P, PN cl, PN self, PN a, PN b) {
   if (p6_is_enum(P, a) || p6_is_enum(P, b)) return PN_BOOL(a == b); /* Mon eqv 1 is False */
   if (p6n_isbuf(P, a) && p6n_isbuf(P, b)) return PN_BOOL(p6n_buf_same(P, a, b));
   if (p6x_is(P, a) || p6x_is(P, b)) return PN_BOOL(p6x_is(P, a) && p6x_is(P, b) && p6x_eq(P, a, b));
+  if (p6d_kind(P, a) || p6d_kind(P, b)) return PN_BOOL(p6d_kind(P, a) && p6d_kind(P, b) && p6d_same(P, a, b));
   if (p6_isrng(a) || p6_isrng(b)) return PN_BOOL(p6_rng_same(P, a, b));
   if (p6s_kind(a) >= 0 && p6s_kind(b) >= 0) return p6s_eq(P, a, b);
   return potion_send(a, PN_cmp, b) == PN_ZERO ? PN_TRUE : PN_FALSE;
@@ -932,6 +938,8 @@ PN p6_smartmatch(Potion *P, PN cl, PN self, PN a, PN b) {
   if (PN_IS_STR(b) && PN_IS_PTR(a) && PN_TYPE(a) >= PN_TUSER && p6e_isa(P, a, "Exception")) a = p6e_str(P, cl, a); /* when 'text' */
   if (p6_isrng(b)) return PN_BOOL(p6_rng_has(P, a, b));
   if (p6s_kind(b) >= 0) return p6s_accepts(P, a, b);
+  if (p6d_kind(P, a) == 2 && p6d_kind(P, b) == 1) return PN_BOOL(p6_cmp(P, cl, self, potion_send(a, PN_STR("Date")), b) == PN_ZERO); /* a DateTime of that Date */
+  if (p6d_kind(P, b)) return PN_BOOL(p6d_kind(P, a) && !PN_IS_STR(a) && p6_cmp(P, cl, self, a, b) == PN_ZERO);
   if (p6x_is(P, b) || (p6x_is(P, a) && PN_IS_NUM(b))) return PN_BOOL((p6x_is(P, a) || PN_IS_NUM(a) || PN_IS_STR(a)) && p6x_eq(P, a, b));
   if (PN_IS_DBL(b) && isnan(PN_DBL(b))) return PN_BOOL((PN_IS_DBL(a) && isnan(PN_DBL(a))) || (PN_IS_STR(a) && !strcmp(PN_STR_PTR(a), "NaN")));
   if (PN_IS_NUM(b)) {
@@ -1154,6 +1162,7 @@ static PN p6_range_(Potion *P, PN cl, PN self, PN a, PN b) { /* the elements */
   return t;
 }
 PN p6_range(Potion *P, PN cl, PN self, PN a, PN b) { /* a .. b */
+  if (p6d_kind(P, a) == 1 && p6d_kind(P, b) == 1) return p6d_daterange(P, a, b, 0);
   PN lo, hi;
   int f;
   a = p6_ev(P, a); b = p6_ev(P, b);
@@ -1175,6 +1184,7 @@ static int p6_range_at(Potion *P, PN v, PN end) {
 }
 /* a ^.. b (flags 1), a ..^ b (2), a ^..^ b (3): the range without the excluded endpoints */
 PN p6_range_x(Potion *P, PN cl, PN self, PN a, PN b, PN flags) {
+  if (p6d_kind(P, a) == 1 && p6d_kind(P, b) == 1) return p6d_daterange(P, a, b, (int)PN_INT(flags));
   PN t = p6_range(P, cl, self, a, b), r;
   long f = PN_IS_INT(flags) ? PN_INT(flags) : 0, lo = 0, hi, i;
   if (!PN_IS_TUPLE(t)) return t;
@@ -1395,6 +1405,7 @@ PN p6_reduce(Potion *P, PN cl, PN self, PN op, PN list) {
     else if (!strcmp(o, "**")) acc = potion_send(p6_nv(P, acc), PN_STR("**"), p6_nv(P, b));
     else if (!strcmp(o, "%")) acc = p6c_num(P, y ? fmod(x, y) : 0);
     else if (!strcmp(o, "~")) { char b1[64], b2[64]; acc = potion_strcat(P, (char*)p6t_str(P, acc, b1, sizeof b1), (char*)p6t_str(P, b, b2, sizeof b2)); }
+    else if ((acc == PN_NIL || b == PN_NIL) && (!strcmp(o, "min") || !strcmp(o, "max"))) acc = acc == PN_NIL ? b : acc; /* an undefined value does not count */
     else if (!strcmp(o, "min")) acc = p6c_less(P, b, acc) ? b : acc;
     else if (!strcmp(o, "max")) acc = p6c_less(P, acc, b) ? b : acc;
     else if (!strcmp(o, "gcd")) acc = p6c_gcd_(P, cl, acc, b);
@@ -1619,7 +1630,8 @@ PN p6_flatten(Potion *P, PN cl, PN self, PN a) {
 PN p6_slip(Potion *P, PN cl, PN self, PN a) {
   PN t = PN_TUP0();
   PN_SIZE i;
-  if (!PN_IS_TUPLE(a)) return a;
+  if (PN_IS_TABLE(a)) a = potion_send(a, PN_STR("pairs")); /* |%h */
+  if (!PN_IS_TUPLE(a) || p6l_ispair(a)) return a;
   for (i = 0; i < PN_TUPLE_LEN(a); i++) t = PN_PUSH(t, PN_TUPLE_AT(a, i));
   ((struct PNObject *)potion_fwd(t))->uniq = P6_SLIPUNIQ;
   return t;
@@ -2163,6 +2175,7 @@ static char *p6_pathdup(Potion *P, PN v) {
 static PN p6_str_io(Potion *P, PN cl, PN self) { return p6_iopath_new(P, self); }
 static PN p6_io_string(Potion *P, PN cl, PN self) { return P6_IOPATH(self); }
 static PN p6_io_self(Potion *P, PN cl, PN self) { return self; }
+static PN p6_io_gist(Potion *P, PN cl, PN self) { PN s = potion_strcat(P, "\"", PN_STR_PTR(P6_IOPATH(self))); return potion_strcat(P, PN_STR_PTR(s), "\".IO"); }
 static size_t p6_path_trim(const char *s, size_t n) { while (n > 1 && s[n - 1] == '/') n--; return n; } /* trailing slashes, not the root */
 /* the parent directory, as IO::Spec::Unix: "a/b" -> "a", "b" -> ".", "." -> "..", "/a" -> "/" */
 static char *p6_path_parent(const char *s) {
@@ -2219,10 +2232,43 @@ static PN p6_io_basename(Potion *P, PN cl, PN self) {
   free(p);
   return r;
 }
-static PN p6_io_extension(Potion *P, PN cl, PN self) {
-  PN b = p6_io_basename(P, cl, self);
-  const char *s = PN_STR_PTR(b), *dot = strrchr(s, '.');
-  return dot && dot > s ? PN_STR(dot + 1) : PN_STR("");
+static int p6l_pair(PN v, const char *key, PN *val);
+/* .extension: the text behind the last dot; :parts(N or RANGE): of so many dots, '' without them; .extension(NEW, :parts, :joiner): that
+ * replaced by JOINER ~ NEW, the same path when it has not so many */
+static PN p6_io_extension(Potion *P, PN cl, PN self, PN a0, PN a1, PN a2) {
+  PN b = p6_io_basename(P, cl, self), a[3], sub = PN_NIL, parts = PN_NIL, join = PN_NIL, v, r;
+  double lo = 1, hi = 1;
+  long n, dots = 0, len = (long)PN_STR_LEN(b), at = len, i;
+  a[0] = a0; a[1] = a1; a[2] = a2;
+  for (i = 0; i < 3; i++) {
+    if (a[i] == PN_NIL || a[i] == PN_P5NOARG) continue;
+    if (p6l_pair(a[i], "parts", &v)) parts = v;
+    else if (p6l_pair(a[i], "joiner", &v)) join = v;
+    else if (sub == PN_NIL) sub = p6_strval(P, a[i]);
+  }
+  if (PN_IS_TUPLE(parts)) {
+    if (p6_is_lazy(parts)) {
+      PN c = PN_TUPLE_AT(parts, 2);
+      lo = p6c_dbl(p6_lazyat(P, parts, 0)); hi = lo + (PN_IS_NUM(c) ? PN_DBL(c) - 1 : 1e18);
+      if (isnan(hi)) return p6_die(P, cl, self, PN_STR("Cannot use NaN as the end point of the range of parts"));
+      if (hi < lo) hi = INFINITY;
+    } else if (!PN_TUPLE_LEN(parts)) { lo = 1; hi = 0; }
+    else {
+      if (!PN_IS_NUM(PN_TUPLE_AT(parts, 0))) return p6_die(P, cl, self, PN_STR("The range of parts must be numeric"));
+      lo = PN_DBL(PN_TUPLE_AT(parts, 0)); hi = PN_DBL(PN_TUPLE_AT(parts, PN_TUPLE_LEN(parts) - 1));
+    }
+  } else if (parts != PN_NIL) lo = hi = p6c_dbl(p6_nv(P, parts));
+  else if (sub != PN_NIL) lo = 0; /* 0..1: "foo".IO.extension("x") is foo.x */
+  for (i = len - 1; i >= 0; i--) if (PN_STR_PTR(b)[i] == '.') { if (dots >= hi) break; dots++; at = i; }
+  n = dots;
+  if (sub == PN_NIL) return n < lo || n > hi || !n ? PN_STR("") : potion_str(P, PN_STR_PTR(b) + at + 1);
+  if (n < lo || n > hi) return self;
+  join = join == PN_NIL ? PN_STR(PN_STR_LEN(sub) ? "." : "") : p6_strval(P, join);
+  { PN p = P6_IOPATH(self);
+    r = potion_str2(P, PN_STR_PTR(p), PN_STR_LEN(p) - (len - at)); }
+  r = potion_strcat(P, PN_STR_PTR(r), PN_STR_PTR(join));
+  r = potion_strcat(P, PN_STR_PTR(r), PN_STR_PTR(sub));
+  return p6_str_io(P, cl, r);
 }
 /* file tests: e f d s r w x l */
 static PN p6_io_test(Potion *P, PN self, char t) {
@@ -2536,6 +2582,7 @@ static void p6_slurpy_push(Potion *P, PN *out, PN v, int flat) {
   } else *out = PN_PUSH(*out, v);
 }
 /* (a, b) of an operator closure called with two, one or no arguments */
+static PN p6_optagg(Potion *P, PN cl, PN self, PN v, PN h) { return v != PN_P5NOARG && v != PN_NIL ? v : h == PN_TRUE ? potion_table_empty(P) : p6_mkarr(PN_TUP0()); } /* @a?, %h? not passed */
 static PN p6_opargs(Potion *P, PN cl, PN self, PN a, PN b) { PN l = PN_TUP0(); if (a != PN_NIL || b != PN_NIL) l = PN_PUSH(l, a); return b == PN_NIL ? l : PN_PUSH(l, b); }
 static PN p6_slurpy(Potion *P, PN cl, PN self, PN kind, PN slots) {
   PN out = PN_TUP0();
@@ -2582,6 +2629,8 @@ static PN p6_named(Potion *P, PN cl, PN self, PN mode, PN a, PN b, PN c) {
     }
     return PN_P5NOARG;
   }
+  if (PN_INT(mode) == 4) /* a positional slot that got a named argument is empty; B: a hash parameter */
+    return PN_IS_TUPLE(a) && PN_TUPLE_LEN(a) == 2 && ((struct PNObject *)potion_fwd(a))->uniq == P6_PAIRUNIQ || a == PN_P5NOARG || a == PN_NIL ? (b == PN_TRUE ? potion_table_empty(P) : PN_NIL) : a;
   return PN_INT(mode) == 0 ? p6_named_get(P, cl, self, a, b, c) : p6_named_strip(P, cl, self, a, b);
 }
 static PN p6_isa(Potion *P, PN cl, PN self, PN v, PN type) {
@@ -2630,6 +2679,8 @@ static PN p6_isa(Potion *P, PN cl, PN self, PN v, PN type) {
   if (!strncmp(t, "num", 3)) return PN_BOOL(PN_IS_NUM(v));
   if (!strcmp(t, "str")) return PN_BOOL(PN_IS_STR(v));
   if (!strcmp(t, "Int")) return PN_BOOL(PN_IS_INT(v) || PN_IS_BIG(v));
+  if (!strcmp(t, "Dateish") && PN_TYPE(v) != PN_TVTABLE) { int q = p6d_kind(P, v); return PN_BOOL(q == 1 || q == 2); }
+  if (!strcmp(t, "Real") || !strcmp(t, "Numeric")) { if (p6d_kind(P, v) >= 3) return PN_TRUE; }
   if (p6x_is(P, v)) return PN_BOOL(!strcmp(t, "Complex") || !strcmp(t, "Numeric") || !strcmp(t, "Cool") || !strcmp(t, "Any") || !strcmp(t, "Mu"));
   if (!strcmp(t, "Numeric") && PN_IS_BIG(v)) return PN_TRUE;
   if ((!strcmp(t, "Num") || !strcmp(t, "Numeric") || !strcmp(t, "Rat")) && !(PN_IS_PTR(v) && PN_TYPE(v) >= PN_TUSER)) return PN_BOOL(PN_IS_NUM(v));
@@ -2691,13 +2742,18 @@ static PN p6_table_str(Potion *P, PN cl, PN self) {
 }
 
 /* {k => v, ...}: the pairs (two element lists, other items are skipped) as a table */
+static void p6_hash_add(Potion *P, PN t, PN l) {
+  PN_SIZE i;
+  for (i = 0; i < PN_TUPLE_LEN(l); i++) {
+    PN e = PN_TUPLE_AT(l, i);
+    if (PN_IS_TABLE(e)) p6_hash_add(P, t, potion_send(e, PN_STR("pairs"))); /* { a => 1, %h } */
+    else if (PN_IS_TUPLE(e) && PN_TUPLE_LEN(e) == 2 && (((struct PNObject *)potion_fwd(e))->uniq == P6_PAIRUNIQ || !PN_IS_TUPLE(PN_TUPLE_AT(e, 0)))) potion_table_put(P, PN_NIL, t, PN_TUPLE_AT(e, 0), PN_TUPLE_AT(e, 1));
+    else if (PN_IS_TUPLE(e)) p6_hash_add(P, t, e); /* { @pairs } */
+  }
+}
 PN p6_hash(Potion *P, PN cl, PN self, PN args) {
   PN t = potion_table_empty(P);
-  PN_SIZE i;
-  for (i = 0; PN_IS_TUPLE(args) && i < PN_TUPLE_LEN(args); i++) {
-    PN e = PN_TUPLE_AT(args, i);
-    if (PN_IS_TUPLE(e) && PN_TUPLE_LEN(e) == 2) potion_table_put(P, PN_NIL, t, PN_TUPLE_AT(e, 0), PN_TUPLE_AT(e, 1));
-  }
+  if (PN_IS_TUPLE(args)) p6_hash_add(P, t, args);
   return t;
 }
 
@@ -3046,6 +3102,19 @@ PN p6_redo(Potion *P, PN cl, PN self) {
 #include "p6types.c"
 #include "p6complex.c"
 #include "p6exc.c"
+#include "p6time.c"
+static PN p6d_subinit(Potion *P, PN cl, PN self, PN o, PN l, PN now) { /* the date of an object of a subclass: new(LIST), today/now */
+  int k = p6d_kind(P, o);
+  PN d;
+  if (!k) return o;
+  if (now == PN_TRUE) l = PN_TUP(k == P6D_DATE ? p6d_c_today(P, cl, p6d_vt[k], l) : p6d_c_now(P, cl, p6d_vt[k], l));
+  d = p6d_create(P, p6d_vt[k], k, l);
+  P6D_IV(o, 0) = P6D_IV(d, 0);
+  P6D_IV(o, 1) = P6D_IV(d, 1);
+  PN_TOUCH(o);
+  return o;
+}
+static PN p6_dcoerce(Potion *P, PN cl, PN self, PN k, PN v) { return p6d_coerce(P, (int)PN_INT(k), v); }
 
 /* ---- test functions for roast6 (plan,ok,is,skip,todo) ---- */
 
@@ -3839,14 +3908,26 @@ static PN p6_indirect(Potion *P, PN cl, PN self, PN name, PN sigil) {
  * win over the class's own), or with the method Bool / Str / Int / Num returning VALUE. Only for objects of p6 classes:
  * a number, string or list has no class of its own to derive from and is returned as it is. */
 static PN p6_but_const(Potion *P, PN cl, PN self) { return PN_CLOSURE(cl)->data[0]; }
+static PN p6_callv(Potion *P, PN cl, PN self, PN fn, PN args);
 static PN p6_but(Potion *P, PN cl, PN self, PN a, PN b) {
-  PN vt, nvt, o, iv;
+  PN vt, nvt, o, iv, ro = PN_NIL, riv = PN_NIL;
   PN_SIZE i, n;
   char nb[256];
   if (!PN_IS_PTR(a) || PN_TYPE(a) < PN_TUSER || PN_TYPE(a) == PN_TVTABLE) return a;
   vt = PN_VTABLE(PN_TYPE(a));
   if (!vt) return a;
-  nvt = potion_class(P, PN_NIL, vt, PN_NIL);
+  if (PN_IS_PTR(b) && PN_TYPE(b) == PN_TVTABLE && PN_IS_TUPLE(((struct PNVtable *)potion_fwd(b))->ivars) && PN_TUPLE_LEN(((struct PNVtable *)potion_fwd(b))->ivars)) {
+    { PN ct; /* an object of the role: the defaults of its attributes */
+      ro = potion_object_new(P, PN_NIL, b);
+      ct = ((struct PNVtable *)potion_fwd(b))->ctor;
+      if (PN_IS_CLOSURE(ct)) p6_invoke(P, ct, ro, PN_TUP0()); }
+    iv = ((struct PNVtable *)potion_fwd(b))->ivars;
+    riv = PN_TUP0();
+    for (i = 0; i < PN_TUPLE_LEN(iv); i++) riv = PN_PUSH(riv, PN_TUPLE_AT(iv, i));
+    if (!PN_IS_PTR(ro) || PN_TYPE(ro) < PN_TUSER) ro = PN_NIL;
+    vt = PN_VTABLE(PN_TYPE(a));
+  }
+  nvt = potion_class(P, PN_NIL, vt, riv);
   vt = PN_VTABLE(PN_TYPE(a)); /* potion_class allocates */
   { PN pn = ((struct PNVtable *)potion_fwd(vt))->name, rn = PN_IS_PTR(b) && PN_TYPE(b) == PN_TVTABLE ? ((struct PNVtable *)potion_fwd(b))->name : PN_NIL;
     snprintf(nb, sizeof nb, "%s+{%s}", PN_IS_STR(pn) ? PN_STR_PTR(pn) : "Any", PN_IS_STR(rn) && strncmp(PN_STR_PTR(rn), "__p6_anon", 9) ? PN_STR_PTR(rn) : "<anon>"); }
@@ -3873,6 +3954,19 @@ static PN p6_but(Potion *P, PN cl, PN self, PN a, PN b) {
   o = potion_object_new(P, PN_NIL, potion_fwd(nvt));
   iv = ((struct PNVtable *)potion_fwd(PN_VTABLE(PN_TYPE(a))))->ivars;
   n = PN_IS_TUPLE(iv) ? PN_TUPLE_LEN(iv) : 0;
+  if (riv != PN_NIL) { /* the attributes of the role, then those of A */
+    PN niv = ((struct PNVtable *)potion_fwd(PN_VTABLE(PN_TYPE(o))))->ivars;
+    PN_SIZE j;
+    for (j = 0; j < PN_TUPLE_LEN(niv); j++) {
+      PN v = PN_NIL;
+      if (ro != PN_NIL && j < PN_TUPLE_LEN(((struct PNVtable *)potion_fwd(b))->ivars)) v = ((struct PNObject *)potion_fwd(ro))->ivars[j];
+      else {
+        for (i = 0; i < n && PN_TUPLE_AT(iv, i) != PN_TUPLE_AT(niv, j); i++) ;
+        if (i < n) v = ((struct PNObject *)potion_fwd(a))->ivars[i];
+      }
+      ((struct PNObject *)potion_fwd(o))->ivars[j] = v;
+    }
+  } else
   for (i = 0; i < n; i++) ((struct PNObject *)o)->ivars[i] = ((struct PNObject *)potion_fwd(a))->ivars[i];
   PN_TOUCH(o);
   return o;
@@ -4435,6 +4529,7 @@ void Potion_Init_libp6(Potion *P) {
   P6_METHOD(p6_e,        0);
   P6_METHOD(p6_rand,     0);
   P6_METHOD(p6_now,      0);
+  P6_METHOD(p6_time,     0);
   P6_METHOD(p6_stub,     0);
 
   /* 2. Special variables */
@@ -4450,6 +4545,7 @@ void Potion_Init_libp6(Potion *P) {
   P6_METHOD(p6_distro,   0);
   potion_method(PN_VTABLE(PN_TNUMBER), "exitcode", p6_int_exitcode, 0);
   P6_METHOD(p6_subadv, "obj=o,key=o,adv=o");
+  potion_method(P->lobby, "p6_optagg", p6_optagg, "v=o,h=o");
   potion_method(P->lobby, "p6_opargs", p6_opargs, "|a=o,b=o");
   potion_method(P->lobby, "p6_advv", p6_advv, "n=o,v=o");
   potion_method(P->lobby, "p6_multi_at", p6_multi_at, "obj=o,dims=o,adv=o,key=o");
@@ -4624,10 +4720,10 @@ void Potion_Init_libp6(Potion *P) {
   potion_method(P->lobby, "open", p6_open, "path=o|m1=o,m2=o,m3=o");
   potion_method(P->lobby, "p6_program", p6_program, 0);
   { static struct { const char *n; PN_F f; char *sig; } io[] = {
-      { "string", (PN_F)p6_io_string, 0 }, { "Str", (PN_F)p6_io_string, 0 }, { "path", (PN_F)p6_io_string, 0 },
+      { "string", (PN_F)p6_io_string, 0 }, { "Str", (PN_F)p6_io_string, 0 }, { "path", (PN_F)p6_io_string, 0 }, { "gist", (PN_F)p6_io_gist, 0 },
       { "IO", (PN_F)p6_io_self, 0 }, { "parent", (PN_F)p6_io_parent, "|levels=o" }, { "add", (PN_F)p6_io_add, "name=o" },
       { "child", (PN_F)p6_io_add, "name=o" }, { "sibling", (PN_F)p6_io_sibling, "name=o" },
-      { "basename", (PN_F)p6_io_basename, 0 }, { "extension", (PN_F)p6_io_extension, 0 },
+      { "basename", (PN_F)p6_io_basename, 0 }, { "extension", (PN_F)p6_io_extension, "|a=o,b=o,c=o" },
       { "e", (PN_F)p6_io_e, 0 }, { "f", (PN_F)p6_io_f, 0 }, { "d", (PN_F)p6_io_d, 0 }, { "l", (PN_F)p6_io_l, 0 },
       { "s", (PN_F)p6_io_s, 0 }, { "r", (PN_F)p6_io_r, 0 }, { "w", (PN_F)p6_io_w, 0 }, { "x", (PN_F)p6_io_x, 0 },
       { "absolute", (PN_F)p6_io_absolute, 0 }, { "slurp", (PN_F)p6_io_slurp, 0 }, { "spurt", (PN_F)p6_io_spurt, "text=o" },
@@ -4782,6 +4878,9 @@ void Potion_Init_libp6(Potion *P) {
   p6_set_init(P);
   p6_types_init(P);
   p6x_init(P);
+  p6d_init(P);
+  potion_method(P->lobby, "p6d_subinit", p6d_subinit, "o=o,l=o,now=o");
+  potion_method(P->lobby, "p6_dcoerce", p6_dcoerce, "k=o,v=o");
   p6e_init(P);
   p6_regex_init(P); /* last: it overrides methods of the table vtable */
 

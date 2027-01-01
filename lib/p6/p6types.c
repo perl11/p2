@@ -25,7 +25,7 @@ static const char *p6ty_parent(const char *n) {
 }
 static int p6ty_does(const char *n, const char *role) { /* the roles of the core types */
   static const struct { const char *n, *r; } t[] = { { "Int", " Real Numeric " }, { "Num", " Real Numeric " }, { "Rat", " Rational Real Numeric " }, { "FatRat", " Rational Real Numeric " }, { "Bool", " " },
-    { "Complex", " Numeric " }, { "Duration", " Real Numeric " }, { "Instant", " Real Numeric " }, { "Str", " Stringy " }, { "List", " Positional Iterable " }, { "Seq", " Positional Iterable Sequence " },
+    { "Complex", " Numeric " }, { "Duration", " Real Numeric " }, { "Instant", " Real Numeric " }, { "Str", " Stringy " }, { "Date", " Dateish " }, { "DateTime", " Dateish " }, { "List", " Positional Iterable " }, { "Seq", " Positional Iterable Sequence " },
     { "Range", " Positional Iterable " }, { "Map", " Associative Iterable " }, { "Pair", " Associative " }, { "Code", " Callable " }, { "array", " Positional Iterable " }, { 0, 0 } };
   int i;
   char b[70];
@@ -87,6 +87,9 @@ static PN p6_corenew(Potion *P, PN cl, PN self, PN name, PN l) {
   if (P6TY_IS("Num")) return a == PN_NIL ? p6c_num(P, 0) : p6c_num(P, p6c_dbl(a));
   if (P6TY_IS("Str")) return (v = p6ty_named(l, "value")) != PN_P5NOARG ? p6_strval(P, v) : PN_STR("");
   if (P6TY_IS("Rat") || P6TY_IS("FatRat")) return a == PN_NIL ? PN_ZERO : p6c_num(P, p6c_dbl(a) / (b == PN_NIL ? 1 : p6c_dbl(b)));
+  { static const char *t[] = { "Date", "DateTime", "Instant", "Duration" };
+    int i;
+    for (i = 0; i < 4; i++) if (!strcmp(n, t[i])) return p6d_create(P, p6ty(P, t[i]), i + 1, l); }
   if (p6e_family(n)) return p6e_create(P, n, l);
   return potion_object_new(P, PN_NIL, p6_coretype(P, cl, self, name));
 }

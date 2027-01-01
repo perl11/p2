@@ -68,6 +68,7 @@ S06-operator-overloading/semicolon.t
 S06-signature/closure-over-parameters.t
 S06-signature/passing-hashes.t
 S06-signature/unpack-object.t
+S09-subscript/multidim-assignment.t
 S11-compunit/rt126904.t
 S12-class/inheritance-class-methods.t
 S12-class/self-inheritance.t
@@ -116,6 +117,7 @@ S29-any/cmp.t
 S29-context/exit-in-if.t
 S32-array/bool.t
 S32-container/stringify.t
+S32-hash/delete-adverb.t
 S32-io/other.t
 S32-list/batch.t
 S32-list/categorize.t
@@ -145,6 +147,9 @@ S32-str/sprintf-u.t
 S32-str/sprintf-x.t
 S32-str/tc.t
 S32-str/tclc.t
+S32-temporal/Date.t
+S32-temporal/calendar.t
+S32-temporal/greg-jd-frac-seconds.t
 S32-trig/atan2.t
 S32-trig/cos.t
 S32-trig/cosec.t

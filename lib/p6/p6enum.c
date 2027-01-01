@@ -43,6 +43,7 @@ static PN p6_nv(Potion *P, PN v) {
     return PN_NUM(PN_IS_TUPLE(t) ? PN_TUPLE_LEN(t) : 0);
   }
   if (p6x_is(P, v)) return v;
+  if (p6d_kind(P, v)) return p6d_num(P, v);
   if (p6f_is(P, v)) return p6f_throw(P, PN_NIL, v);
   if (p6n_isbuf(P, v)) return potion_send(v, potion_str(P, "elems"));
   if (p6s_kind(v) >= 0) return potion_send(v, potion_str(P, "total"));
