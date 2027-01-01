@@ -532,6 +532,7 @@ static PN p5_bitres(Potion *P, uintptr_t r) {
   return potion_big_from_u64(P, (uint64_t)r); /* an integer, or a bigint beyond the tagged range */
 }
 static PN p5_numify(Potion *P, PN n);
+PN p5_tonum(Potion *P, PN v) { return p5_numify(P, p5_objnum(P, v)); }
 static Potion *p5_uv_P; /* (p5_uv has no interpreter argument: the one of p5_number_init) */
 static uintptr_t p5_uv(PN n) {
   double d;

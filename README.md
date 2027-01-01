@@ -229,7 +229,7 @@ include those of files that stop early. `perl test/roast-rates.pl [-j N] [5] [6]
 
 | corpus | files | exit 0 | files passing | tests ok / planned |
 |---|---|---|---|---|
-| roast5 (perl 5) | 482 | 428 (88.8%) | 175 (36.3%) | 58903 / 65041 (90.6%) |
+| roast5 (perl 5) | 482 | 429 (89.0%) | 175 (36.3%) | 73448 / 79745 (92.1%) |
 | roast6 (Raku) | 1463 | 1213 (82.9%) | 254 (17.4%) | 191725 / 214732 (89.3%) |
 
 `make test.p2` / `make test.roast6` run the files that pass on every CI platform (`OK_ROAST` in

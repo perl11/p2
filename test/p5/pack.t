@@ -1,7 +1,7 @@
 #!perl
 # pack/unpack builtins (lib/p5/p5pack.c). Cross-checked against perl 5.42.3.
 # Hex is shown via unpack("H*", ...) (lowercase in both). Byte inputs use \xNN.
-# @N is omitted (a no-op in perl 5.42.3) and high-byte \x80 is avoided (p2 stores
+# (@N: pack-templates.t) High-byte \x80 is avoided (p2 stores
 # it UTF-8, a byte/char limitation, not a pack bug). W>255 and U0 are omitted
 # (perl keeps the full W value / U0 unpacks empty; p2 truncates / fills).
 sub hx { unpack("H*", $_[0]) }

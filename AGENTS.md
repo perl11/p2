@@ -850,28 +850,14 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   dup modes (`>&STDOUT`), `printf FH`, `local *FH`, `$!` beyond open errors.
   Gotcha: greg predicates (`&{ }`) see a valid `yytext` but not `yyleng`.
 
-- **`pack` / `unpack`** (natives `p5pack`/`p5unpack`/`p5unpackl` in `lib/p5/p5pack.c`,
-  parser nodes `p5_pack_node`/`p5_unpack_node` in `syn/syntax-p5.y` mirroring `p5_join_node`).
-  `pack(TPL, LIST...)` → the flattened list is the receiver, the template the first arg
-  (`LIST.p5pack(TPL)`); `unpack(TPL, STR)` → `STR.p5unpack(TPL)`. Scalar vs list context via
-  the usual `p5_listctx` rename (`p5unpack`→`p5unpackl`, alongside readdir/localtime/glob/
-  match) plus `p5unpack`,`p5unpackl` in the `p5_arrayish` ops list so `p5_spread_call` flattens
-  `unpack(...)` in sub-call args (`is(unpack(...), ..)` matches perl, incl. the correct "not
-  ok" for multi-element). Types: `a A` (A pads space, A* no pad), `Z` (NUL), `C c W` (W
-  truncates to a byte; perl keeps W>255 as a wide char — p2 diverges), `S s I i L l` (native
-  little-endian on x86, `L`/`l` 4 bytes, `!` 8), `n N` big / `v V` little 16/32, `H h` (hex,
-  count in chars; H high-nibble-first, h low-first; **both unpack to LOWERCASE in perl** —
-  the docs say H is uppercase but 5.42.3 emits lowercase for both; p2 matches perl), `B b`
-  (bits; B MSB-first, b LSB-first; count in bits, `*` = all remaining bits = bytes×8), `w`
-  (bignum BER: all bytes but the last carry the high bit), `f` 4-byte / `d` 8-byte double,
-  `F` 8-byte, `q Q j J` 64 bit (bigint results), `U` a UTF-8 encoded character (a template starting with `U` gives a character string), `x N`/`X N` (advance/backtrack, `x` pads NUL).
-  Whitespace and `#` comments in a template are ignored (perl does this); a `!`/`<`/`>` after a type that
-  does not take it dies like perl ("'<' allowed only after types .."), `U0`/`C0` take no value. **`@` OFFSET is a NO-OP in perl
-  5.42.3** (verified: `pack("@100C",65)` = 1 byte, `unpack("C@0C","\x01\x02")` = (1,2)) — p2
-  makes it a no-op too, do NOT pad. Cross-checked against perl on JIT/`-B`/C backend; test
-  `test/p5/pack.t`. Not done: `m`/`p`/`u` (base64), `/` length,
-  `!` edge, high-byte inputs (p2 stores `\x80` UTF-8, a byte/char limit, not a
-  pack bug). `vec(STR, OFF, BITS)` (`p5_vec`, lib/p5/p5string.c) and `vec($x, ..) = V` (`vecasg`: `p5vecset` through `\$x`).
+- **`pack` / `unpack`** (`lib/p5/p5pack.c`, after perl's pp_pack.c: groups, `/`, `[N]`, `[template]`, `@ . x! X!`, checksums, `p P u w`, `U0`/`C0`
+  and perl's error messages; parser nodes `p5_pack_node`/`p5_unpack_node`). `unpack` is renamed by context: `p5unpackl` in a list (`p5_listctx`, also the
+  last statement of `@x = eval { .. }`), `p5unpacks` for `scalar(..)`, `p5unpackc` as the last statement of a sub (the caller's context).
+  A result with bytes >= 0x80 is a PNBytes, perl's string without the UTF-8 flag: `print` writes it raw, and `eq`/`ne` compare it with the characters
+  U+00..U+FF of a UTF-8 string (`potion_vm_byteeq`, core/vm.c). Open: most other string natives stringify it to its raw bytes, so bytes that happen to
+  be valid UTF-8 (`pack("n", 0xdead)`) count as characters there. `unpack` takes the bytes of a PNString as they are unless the template has a U or W (data read
+  from a file is such a string), so `unpack("H*", "\xe9")` is c3a9 (perl: e9): the utf8 tests of op/pack.t. `pack "p"` keeps the last 1024 strings alive.
+  `vec(STR, OFF, BITS)` (`p5_vec`, lib/p5/p5string.c) and `vec($x, ..) = V` (`vecasg`: `p5vecset` through `\$x`).
 
 - **GC hazard: a narrow C local (u8, char, bool, a byte-spilled int) live across an allocation.**
   The C stack is scanned conservatively and a word that is an object start is *rewritten* with the

@@ -57,6 +57,7 @@ void p5_at_text(char *atb, size_t n, PN at); /* "<eval> line N" -> "(eval N) lin
 PN p5_listret_scalar(PN v); /* a list result in scalar context: the count, or the last element of a (a, b) list */
 PN p5_ovl_numeq(Potion *P, PN a, PN b, int *handled); /* == through an overloaded == or <=> */
 int p5_sel_out(Potion *P, const char *s, long len); /* write to the select()ed handle: 1 if there is one */
+PN p5_tonum(Potion *P, PN v); /* V in numeric context: an integer, bigint or double (lib/p5/p5number.c) */
 PN p5_tostr(Potion *P, PN v); /* string value of v: a code reference is CODE(0x...) */
 int p5_is_sref(Potion *P, PN v); /* a scalar reference (\$x, \"str") */
 

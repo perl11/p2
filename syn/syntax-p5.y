@@ -1816,6 +1816,13 @@ static PN p5_aasign_scalar(Potion *P, long lineno, PN line, PN lhs, PN r) {
          potion_source(P, AST_MSG, PN_STR("length"), PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line));
   return potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_BLOCK, s1, PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
 }
+static int p5_is_unpack(PN n) { /* unpack(..) */
+  PN m;
+  while (PN_IS_PTR(n) && PN_VTYPE(n) == PN_TSOURCE && PN_PART(n) == AST_EXPR && PN_IS_TUPLE(PN_S(n, 0)) && PN_TUPLE_LEN(PN_S(n, 0)) == 1) n = PN_TUPLE_AT(PN_S(n, 0), 0);
+  if (!PN_IS_PTR(n) || PN_VTYPE(n) != PN_TSOURCE || PN_PART(n) != AST_EXPR || !PN_IS_TUPLE(PN_S(n, 0)) || PN_TUPLE_LEN(PN_S(n, 0)) < 2) return 0;
+  m = PN_TUPLE_AT(PN_S(n, 0), PN_TUPLE_LEN(PN_S(n, 0)) - 1);
+  return PN_IS_PTR(m) && PN_VTYPE(m) == PN_TSOURCE && PN_PART(m) == AST_MSG && PN_IS_STR(PN_S(m, 0)) && !strncmp(PN_STR_PTR(PN_S(m, 0)), "p5unpack", 8);
+}
 static PN p5_aasign(Potion *P, long lineno, PN line, PN lhs, PN r) {
   static int ctr = 0;
   if (PN_IS_TUPLE(PN_S(lhs, 0)) && PN_TUPLE_LEN(PN_S(lhs, 0)) >= 1) lhs = p5_aasign_slices(P, lineno, line, lhs);
@@ -1892,7 +1899,7 @@ static PN p5_aasign(Potion *P, long lineno, PN line, PN lhs, PN r) {
     PN_SIZE nt = PN_IS_TUPLE(PN_S(lhs, 0)) ? PN_TUPLE_LEN(PN_S(lhs, 0)) : 0;
     int firstel = nt == 1 && PN_IS_TUPLE(items) && PN_TUPLE_LEN(items) == 1 &&
                   (p5_is_callish(PN_TUPLE_AT(items, 0)) || p5_is_range(PN_TUPLE_AT(items, 0)) || p5_is_named_call(PN_TUPLE_AT(items, 0), "caller") ||
-                   p5_is_each(PN_TUPLE_AT(items, 0)));   /* my ($x) = (5..9) / caller / each @a */
+                   p5_is_each(PN_TUPLE_AT(items, 0)) || p5_is_unpack(PN_TUPLE_AT(items, 0)));   /* my ($x) = (5..9) / caller / each @a */
     PN_TUPLE_EACH(PN_S(lhs, 0), i, v, {
     if (p5_undef_target(P, v)) continue;
       PN el = p5_list_elem(P, lineno, line, r, i);
@@ -4014,7 +4021,10 @@ static PN p5_scalar_of(Potion *P, long lineno, PN line, PN e) {
       return potion_source(P, AST_EXPR, PN_PUSH(PN_TUP(potion_source(P, AST_EXPR, PN_TUPIF(u), PN_NIL, PN_NIL, lineno, line)),
                potion_source(P, AST_MSG, PN_STR("p5lastel"), PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
     if (PN_IS_PTR(last) && PN_VTYPE(last) == PN_TSOURCE && PN_PART(last) == AST_MSG && PN_IS_STR(PN_S(last, 0))
-        && (!strcmp(PN_STR_PTR(PN_S(last, 0)), "p5unpack") || !strcmp(PN_STR_PTR(PN_S(last, 0)), "glob")))
+        && !strcmp(PN_STR_PTR(PN_S(last, 0)), "p5unpack")) { PN_SRC(last)->a[0] = PN_SRC(PN_STR("p5unpacks")); PN_TOUCH(last); /* (no list context around renames it) */
+      return potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_BLOCK, PN_TUPIF(u), PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line); }
+    if (PN_IS_PTR(last) && PN_VTYPE(last) == PN_TSOURCE && PN_PART(last) == AST_MSG && PN_IS_STR(PN_S(last, 0))
+        && (!strcmp(PN_STR_PTR(PN_S(last, 0)), "p5unpacks") || !strcmp(PN_STR_PTR(PN_S(last, 0)), "glob")))
       return potion_source(P, AST_EXPR, PN_TUPIF(u), PN_NIL, PN_NIL, lineno, line);
   }
   /* u, not e: (@a) is the array, (5) / (not 1) no one element list to count */
@@ -4159,7 +4169,7 @@ static PN p5_fix_assign(Potion *P, long lineno, PN line, PN n) {
       if (PN_IS_PTR(lm) && PN_VTYPE(lm) == PN_TSOURCE && PN_PART(lm) == AST_MSG && PN_IS_STR(PN_S(lm, 0)) && !strcmp(PN_STR_PTR(PN_S(lm, 0)), "at")) konst = 1;
     }
     { /* @a = s///r / uc($x) / join(..): a string function's value is one element */
-      static const char *const sfns[] = { "p5subst", "p5substf", "uc", "lc", "ucfirst", "lcfirst", "join", "p5join", "p5concat", "sprintf", "p5sprintf", "substr", "p5substr", 0 };
+      static const char *const sfns[] = { "p5subst", "p5substf", "uc", "lc", "ucfirst", "lcfirst", "join", "p5join", "p5concat", "sprintf", "p5sprintf", "substr", "p5substr", "p5unpacks", "p5pack", 0 };
       PN lm = r;
       int k;
       if (PN_IS_PTR(r) && PN_VTYPE(r) == PN_TSOURCE && PN_PART(r) == AST_EXPR && PN_IS_TUPLE(PN_S(r, 0)) && PN_TUPLE_LEN(PN_S(r, 0)) >= 1)
@@ -5332,6 +5342,25 @@ static int p5_bg_unknown_call(Potion *P, PN b) {
   potion_ast_walk(P, b, PN_AST_NOPROTO, p5_bg_unk_cb, &unk);
   return unk;
 }
+/* BEGIN { tie $v, 'PKG' } inside package PKG (Math/BigInt.pm): TIESCALAR is a sub of the file, defined only when the program
+ * runs: the block stays in the program, whose subs are hoisted in front of it */
+static void p5_bg_tie_cb(Potion *P, PN t, void *ud) {
+  PN a;
+  PN_SIZE i;
+  if (!p5_pkg[0] || PN_PART(t) != AST_MSG || !PN_IS_STR(PN_S(t, 0)) || !strstr(PN_STR_PTR(PN_S(t, 0)), "tie")) return;
+  a = PN_S(t, 1);
+  a = PN_IS_PTR(a) && PN_VTYPE(a) == PN_TSOURCE && PN_PART(a) == AST_LIST ? PN_S(a, 0) : PN_NIL;
+  for (i = 0; PN_IS_TUPLE(a) && i < PN_TUPLE_LEN(a); i++) {
+    PN v = PN_TUPLE_AT(a, i);
+    while (PN_IS_PTR(v) && PN_VTYPE(v) == PN_TSOURCE && PN_PART(v) == AST_EXPR && PN_IS_TUPLE(PN_S(v, 0)) && PN_TUPLE_LEN(PN_S(v, 0)) == 1) v = PN_TUPLE_AT(PN_S(v, 0), 0);
+    if (PN_IS_PTR(v) && PN_VTYPE(v) == PN_TSOURCE && PN_PART(v) == AST_VALUE && PN_IS_STR(PN_S(v, 0)) && !strcmp(PN_STR_PTR(PN_S(v, 0)), p5_pkg)) *(int *)ud = 1;
+  }
+}
+static int p5_bg_own_tie(Potion *P, PN b) {
+  int own = 0;
+  potion_ast_walk(P, b, PN_AST_NOPROTO, p5_bg_tie_cb, &own);
+  return own;
+}
 /* run BEGIN block B at parse time; the statements for its place in the program */
 static int p5_soft_parse, p5_soft_failed; /* (see p5_use_module) */
 static int p5_bind_kind; /* the kind of the right side of a =~ of powerb: 1 s///, 2 tr///, 3 m// */
@@ -6064,6 +6093,8 @@ static PN p5_listret_last(Potion *P, long lineno, PN line, PN body) {
       if (PN_IS_PTR(m) && PN_VTYPE(m) == PN_TSOURCE && PN_PART(m) == AST_MSG && PN_S(m, 1) == PN_NIL && PN_IS_STR(PN_S(m, 0)) &&
           (!strcmp(PN_STR_PTR(PN_S(m, 0)), "reverse") || !strcmp(PN_STR_PTR(PN_S(m, 0)), "p5lreverse"))) {
         PN_SRC(m)->a[0] = PN_SRC(PN_STR("p5creverse")); PN_TOUCH(m);
+      } else if (PN_IS_PTR(m) && PN_VTYPE(m) == PN_TSOURCE && PN_PART(m) == AST_MSG && PN_IS_STR(PN_S(m, 0)) && !strcmp(PN_STR_PTR(PN_S(m, 0)), "p5unpack")) {
+        PN_SRC(m)->a[0] = PN_SRC(PN_STR("p5unpackc")); PN_TOUCH(m); /* sub { unpack .. }: the first value in scalar context */
       }
     }
     nb = PN_PUSH(nb, p5_listret_wrap(P, lineno, line, last, p5_is_listlit(P, last)));
@@ -9729,7 +9760,7 @@ static PN p5_matchval(Potion *P, long lineno, PN line, PN subject,
  * records the position of the statement (perl reports the line of the statement too). So does a statement
  * that may call an XSUB (when a module booted XSUBs): a croak there is a die at the caller's line. */
 /* the natives whose die/warn message carries the position: die, warn, substr (outside of string), sprintf (invalid conversion) */
-static const char *const p5_loc_names[] = { "die", "warn", "substr", "p5substrset", "sprintf", "p5sprintf", "p5ftest",
+static const char *const p5_loc_names[] = { "die", "warn", "p5pack", "p5unpack", "p5unpackl", "p5unpacks", "substr", "p5substrset", "sprintf", "p5sprintf", "p5ftest",
                                               "p5meth", "p5open3", "p5table", "p5anontable", "lstat", "chdir", "kill", NULL }; /* $o->m: "Can't locate object method .. at FILE line N." */
 static PN p5_pat_loc[sizeof p5_loc_names / sizeof p5_loc_names[0]];
 static void p5_xscall_node(Potion *P, PN node, void *ud) { /* must not allocate */
@@ -9929,6 +9960,7 @@ static PN p5_with_loc(Potion *P, const char *file, long line, PN stmt) {
             PN_NIL, line, PN_NIL)), PN_NIL, PN_NIL, line, PN_NIL);
     return PN_PUSH(PN_TUP(set), stmt);
   }
+  if (file && file[0] == '<' && !p5_caller_used && strcmp(file, "<eval>")) return PN_TUP(stmt); /* "@{[ .. ]}", s///e: the value is the first statement */
   for (k = 0; !xs && !found && p5_loc_names[k]; k++) found = potion_ast_find(P, p5_pat_loc[k], stmt, caps, 0);
   if (!xs && !found) return PN_TUP(stmt);
   set = potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5setloc"),
@@ -9963,6 +9995,12 @@ static PN p5_listctx(Potion *P, PN item) {
     st = PN_S(k, 0);
     if (PN_TUPLE_LEN(st) == 1 && PN_IS_PTR(PN_TUPLE_AT(st, 0)) && PN_VTYPE(PN_TUPLE_AT(st, 0)) == PN_TSOURCE && PN_PART(PN_TUPLE_AT(st, 0)) == AST_EXPR) { k = PN_TUPLE_AT(st, 0); continue; }
     m = PN_TUPLE_AT(st, PN_TUPLE_LEN(st) - 1);
+    if (PN_IS_PTR(m) && PN_VTYPE(m) == PN_TSOURCE && PN_PART(m) == AST_MSG && PN_IS_STR(PN_S(m, 0)) && !strcmp(PN_STR_PTR(PN_S(m, 0)), "p5eval")
+        && PN_IS_PTR(PN_S(m, 2)) && PN_VTYPE(PN_S(m, 2)) == PN_TSOURCE && PN_PART(PN_S(m, 2)) == AST_BLOCK && PN_IS_TUPLE(PN_S(PN_S(m, 2), 0))
+        && PN_TUPLE_LEN(PN_S(PN_S(m, 2), 0))) { /* @x = eval { .. }: the last statement is in list context */
+      PN bl = PN_S(PN_S(m, 2), 0);
+      p5_listctx(P, PN_TUPLE_AT(bl, PN_TUPLE_LEN(bl) - 1));
+    } else
     if (PN_IS_PTR(m) && PN_VTYPE(m) == PN_TSOURCE && PN_PART(m) == AST_MSG && PN_IS_STR(PN_S(m, 0)) && !strcmp(PN_STR_PTR(PN_S(m, 0)), "p5readdir")) {
       PN_SRC(m)->a[0] = PN_SRC(PN_STR("p5readdirall")); PN_TOUCH(m); /* readdir in list context: all the remaining names */
     } else
@@ -12042,6 +12080,7 @@ stmt = dataend
         { $$ = p5_state_decl(P, G->lineno, P->line, "%", n, PN_NIL) }
     | pkgdecl
     | BEGIN begin-mark b:block  { if (p5_begin_end() || (p5_bg_deferred && p5_bg_unknown_call(P, b))) { p5_bg_deferred = 1; $$ = b; }
+                                  else if (p5_bg_own_tie(P, b)) $$ = b;
                                   else { $$ = p5_begin_run(P, p5_end_line(G), P->line, b); } }
     | END b:block               { p5_end_add(P, b); $$ = PN_TUP0(); }
     | "CHECK" !utfw - b:block   { p5_check_add(P, b); $$ = PN_TUP0(); }

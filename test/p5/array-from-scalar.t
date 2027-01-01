@@ -1,0 +1,50 @@
+#!perl
+# @a = $x is a list of one element; unpack in list and scalar contexts
+my $x=5; my @l=$x; print scalar(@l),"|$l[0]|\n"; my @m; @m=$x; print scalar(@m),"|$m[0]|\n"; my $s="ab"; my @n=$s; push @n,1; print "@n\n"; my $r=[1,2]; my @o=$r; print scalar(@o),ref $o[0],"\n"; my $u; my @p=$u; print scalar(@p),"\n"; my %h=(k=>7,a=>[1,2,3]); my @q=$h{k}; print "@q\n"; @q=$h{a}; print scalar(@q),"\n"; my $hr=\%h; @q=$hr->{a}; print scalar(@q),"\n"; @q=$hr->{k}; print "@q\n"; @q=@{$hr->{a}}; print scalar(@q),"\n"; my @v=(4,5); @q=$v[1]; print "@q\n"; our @g=$x; print scalar(@g),"\n"; @q=$q[0]; print "@q\n"; @q=@v[0,1]; print "@q\n"; @q=$r->[1]; print "@q\n"; sub fz { my @z=$_[0]; scalar(@z) } print fz(3,4),fz([1,2]),"\n"; for my $i (1,2) { my @w=$i; print scalar(@w) } print "\n"; $_="t"; @q=$_; print "@q\n"; @q=scalar unpack "C*","AB"; print "@q\n"; my @t = my $k = 9; print "@t\n";
+@q = $x =~ /(\d)/; print "@q\n"; @q = $#v; print "@q\n"; @q=$x x 3; print "@q\n"; @q = $$r[0]; print "@q\n";
+my ($x1) = unpack("a2","xyz"); print "$x1\n"; my $y; ($y) = unpack "a1 a1","xyz"; print "$y\n"; print "@{[unpack('U*', pack('U*', 100, 200, 300))]}\n"; my $p="AB"; my @a = unpack "C*", $p; print "@a\n"; @a = scalar unpack "C*", $p; print "@a\n"; my ($q,$r)=unpack "a a","pq"; print "$q$r\n"; my @b=(unpack("C*",$p),7); print "@b\n"; my $ar=[unpack("C*",$p)]; print scalar(@$ar),"\n"; print "n: ", scalar(my @z=unpack("C*",$p)),"\n"; for (unpack "C*",$p) { print "<$_>" } print "\n"; my %h=(a=>[unpack "C*",$p]); print "@{$h{a}}\n"; print +(unpack "C*",$p)[1],"\n"; sub f { unpack "C*",$_[0] } my @c=f("AB"); print "@c\n"; my ($s)=f("AB"); print "$s\n"; my $t=f("AB"); print "$t\n"; eval { ($y) = unpack "a","k" }; print "$y\n"; $_="AZ"; my @d = unpack "C*"; print "@d\n"; print join(",",map { unpack "C",$_ } "A","B"),"\n"; my @e=("x",unpack "C*",$p); print scalar(@e),"\n"; print "ok\n" if (unpack "C","A") == 65; my $u = (unpack "C*","AB")[0]+1; print "$u\n";
+#=> 1|5|
+#=> 1|5|
+#=> ab 1
+#=> 1ARRAY
+#=> 1
+#=> 7
+#=> 1
+#=> 1
+#=> 7
+#=> 3
+#=> 5
+#=> 1
+#=> 5
+#=> 4 5
+#=> 2
+#=> 11
+#=> 11
+#=> t
+#=> 65
+#=> 9
+#=> 5
+#=> 1
+#=> 555
+#=> 1
+#=> xy
+#=> x
+#=> 100 200 300
+#=> 65 66
+#=> 65
+#=> pq
+#=> 65 66 7
+#=> 2
+#=> n: 2
+#=> <65><66>
+#=> 65 66
+#=> 66
+#=> 65 66
+#=> 65
+#=> 65
+#=> k
+#=> 65 90
+#=> 65,66
+#=> 3
+#=> ok
+#=> 66
