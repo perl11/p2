@@ -787,6 +787,15 @@ static PN p5_ebadf(Potion *P);
 static PN p5_str_print(Potion *P, PN cl, PN self, PN str) { PN h = p5_strfh(P, self); return h == PN_NIL ? p5_ebadf(P) : potion_send(h, PN_STR("p5print"), str); }
 static PN p5_str_say(Potion *P, PN cl, PN self, PN str) { PN h = p5_strfh(P, self); return h == PN_NIL ? p5_ebadf(P) : potion_send(h, PN_STR("p5say"), str); }
 static PN p5_str_seek(Potion *P, PN cl, PN self, PN pos, PN wh) { PN h = p5_strfh(P, self); return h == PN_NIL ? PN_FALSE : potion_send(h, PN_STR("p5seek"), pos, wh); }
+static PN p5_str_sysseek(Potion *P, PN cl, PN self, PN pos, PN wh) { PN h = p5_strfh(P, self); return h == PN_NIL ? PN_FALSE : potion_send(h, PN_STR("p5sysseek"), pos, wh); }
+static PN p5_str_readall(Potion *P, PN cl, PN self) { PN h = p5_strfh(P, self); return h == PN_NIL ? PN_TUP0() : potion_send(h, PN_STR("p5readall")); }
+static PN p5_str_binmode(Potion *P, PN cl, PN self, PN l) { PN h = p5_strfh(P, self); return h == PN_NIL ? p5_ebadf(P) : potion_send(h, PN_STR("p5binmode"), l); }
+static PN p5_str_readbuf(Potion *P, PN cl, PN self, PN buf, PN len, PN off) {
+  PN h = p5_strfh(P, self);
+  if (h == PN_NIL) { p5_read_n = -1; p5_ebadf(P); return buf; }
+  return potion_send(h, PN_STR("p5readbuf"), buf, len, off);
+}
+static PN p5_str_syswrite(Potion *P, PN cl, PN self, PN d, PN len, PN off) { PN h = p5_strfh(P, self); if (h == PN_NIL) { p5_ebadf(P); return PN_NIL; } return potion_send(h, PN_STR("p5syswrite"), d, len, off); }
 static PN p5_str_tell(Potion *P, PN cl, PN self) { PN h = p5_strfh(P, self); return h == PN_NIL ? PN_NUM(-1) : potion_send(h, PN_STR("p5tell")); }
 static PN p5_tell_nil(Potion *P, PN cl, PN self) { return PN_NUM(-1); }
 /* print / say / binmode / read on an unopened handle: false, $! is EBADF */
@@ -1562,6 +1571,7 @@ static PN p5_closedir(Potion *P, PN cl, PN self) {
 
 /* fileno(FH): the file descriptor (STDIN/STDOUT/STDERR are 0/1/2 in the parser), undef for a closed or directory handle */
 static PN p5_fileno(Potion *P, PN cl, PN self, PN h) {
+  if (PN_IS_STR(h)) h = p5_strfh(P, h);
   if (PN_IS_PTR(h) && PN_VTYPE(h) == PN_TFILE && ((struct PNFile *)h)->fd >= 0) return PN_NUM(((struct PNFile *)h)->fd);
   return PN_NIL;
 }
@@ -1615,8 +1625,10 @@ PN p5_fh_method(Potion *P, PN h, PN name, PN args) {
 }
 /* getc(FH): the next byte as a one character string, undef at the end */
 static PN p5_getc(Potion *P, PN cl, PN self, PN h) {
-  struct PNFile *f = (struct PNFile *)h;
+  struct PNFile *f;
   struct p5buf *pb;
+  if (PN_IS_STR(h)) h = p5_strfh(P, h);
+  f = (struct PNFile *)h;
   if (!(PN_IS_PTR(h) && PN_VTYPE(h) == PN_TFILE) || f->fd < 0) return PN_NIL;
   pb = p5_buf(f->fd, 0);
   if (pb->pos >= pb->len && !p5_fill(f)) return PN_NIL;
@@ -1741,6 +1753,11 @@ void p5_file_init(Potion *P) {
     potion_method(svt, "p5print", p5_str_print, "str=o");
     potion_method(svt, "p5say", p5_str_say, "str=o");
     potion_method(svt, "p5seek", p5_str_seek, "pos=o,whence=o");
+    potion_method(svt, "p5sysseek", p5_str_sysseek, "pos=o,whence=o");
+    potion_method(svt, "p5readall", p5_str_readall, 0);
+    potion_method(svt, "p5binmode", p5_str_binmode, "layer=o");
+    potion_method(svt, "p5readbuf", p5_str_readbuf, "buf=o,len=o,off=o");
+    potion_method(svt, "p5syswrite", p5_str_syswrite, "data=o,len=o,off=o");
     potion_method(svt, "p5tell", p5_str_tell, 0); }
   potion_gc_root(P, &p5_fh_labels);
   p5_fh_labels = potion_table_empty(P);

@@ -1754,7 +1754,7 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   core/config.h, written by config.mak from the system perl's `%Config`: sitelib vendorarch vendorlib archlib privlib, no
   sitearch; empty for Windows/cross builds; core/load.c). A missing module dies at `use`/`no` (parse time, BEGIN failed)
   or at the `require` (`p5requiresoft`: "Can't locate X.pm in @INC (you may need to install the X module) ..", `$!` ENOENT,
-  exit 2) unless p2 implements it natively (`p5_native_module`) or bundles it (`p5_builtin_mods`: Carp, Cwd, Time::HiRes,
+  exit 2) unless p2 implements it natively (`p5_native_module`) or bundles it (`p5_builtin_mods`: Carp, Cwd, File::Copy, Time::HiRes,
   Test::More/Simple/Builder, ...; a bundled module wins over the perl-lib file, `p5_in_perl5_lib`). A BEGIN block of a
   module that dies fails the require (`p5_module_fail`; perl's "BEGIN failed--compilation aborted at M line N.\nCompilation
   failed in require at .."); a BEGIN of run-time code (eval STRING, require at run time) rethrows with that suffix
