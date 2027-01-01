@@ -218,6 +218,10 @@ to this metric — it undercounts remaining semantic bugs. Prefer `prove`
   - `p6exc.c`: `$!` is always an object (an X::.. of `p6ty`, chosen by the text of a p2 error: `p6e_typeof`); `die`/`fail` are `p6_dief`/`p6_failure`. A Failure is
     undefined and false, `p6_nv`/`string` throw it. Open: `use fatal`, `.resume`, `CX::Warn`, backtraces, a Failure sunk by a statement is not thrown,
     throws-like does not check the type.
+  - `@a[0; 1, *]`, `%h{'a'; 'b'}`, `@a[|| @i]` are `p6_multi_at(OBJ, DIMS, ADVERBS, KEYED)` / `p6_multi_put` (libp6.c, `p6_md_walk`); a subscript adverb is one
+    string, computed when it has a value (`:$delete`, `:k($x)`: `p6_advv`). Open: a subscript passed to a `\target` parameter is no container
+    (`target = 999`), shaped arrays (`my @a[2;2]`: `.shape`, bounds), Date/DateTime are only names (a comparison compares addresses).
+  - GOTCHA: a sub named like a sigilless parameter anywhere in the file (`sub h`, `-> \h { h<a> }`) makes `h<a>` a call of the sub.
   - List context (`p6_is_item`): a scalar declared with `my $x` or a sub parameter is one item for `for $x` and `@a = $x`; the `-> $x` of a block and a `:=`
     binding are not. `for @a { $_++ }` stores the variable back in the loop test (`p6_for_wb`), only for `@a`, `@a.values` and a list of scalars.
   - GOTCHA: a named argument in front of a positional one shifts the slots: `p6_named_last` reorders literal pairs, computed ones (`|%h`) are not.
@@ -273,9 +277,8 @@ to this metric — it undercounts remaining semantic bugs. Prefer `prove`
   trampoline per closure+signature (`p6n_callback`; the entry holds the closure weakly, a finalizer releases the
   trampoline; when all 32 are taken a full GC runs first). Memory made by p6 (struct memory, CArray/Buf buffers,
   strings stored into fields) is freed by GC finalizers (`potion_gc_finalizer`, core/gc.c; an overwritten string
-  is freed only if `potion_gc_finalizer_cancel` finds it, i.e. p2 made it). GOTCHA: a p6 list literal drops nil
-  elements (`potion_tuple_push_skipnil`), so the class lists the translator emits use `false` for "no class"
-  (`p6_type_class`); a nil shifted every later entry. Open: CUnion writes of several fields, `CArray.allocate`, a
+  is freed only if `potion_gc_finalizer_cancel` finds it, i.e. p2 made it). The class lists the translator
+  emits use `false` for "no class" (`p6_type_class`). Open: CUnion writes of several fields, `CArray.allocate`, a
   NULL return of a class type is nil (Raku: the type object), arrays of structs in place, `$obj.attr = v` (no rw
   accessors in p2 classes at all).
   `core/ffi.c` (also `ffi(lib, name, sig)` and `extern` in potion): one call shape `R f(int64 x16, double x8)`
@@ -481,12 +484,11 @@ to this metric — it undercounts remaining semantic bugs. Prefer `prove`
     parenthesized statement-modifier form): `PVIP_NODE_IF_EXPR` /
     `PVIP_NODE_UNLESS_EXPR` (syn/syntax-p6.y `term` rule, before the plain
     `( e )`), translated to the ternary's if/else value shape with a Nil
-    else-branch (syn/pvip_to_pn.c). The chosen branch is the value; in list
-    context the Nil is dropped (`1, (2 if 0), 3` has 2 elements), in scalar
-    context Nil is falsey and numifies to 0. The Nil drop is p6-only:
-    `potion_tuple_push_skipnil` (core/table.c) is the OP_SETTUPLE (list
-    collection) push in every backend (VM/JIT/C) and checks the p6 syntax mode,
-    so perl/p2 keep undef in a list. In p6 mode the undefined value stringifies as "" and `say`
+    else-branch (syn/pvip_to_pn.c). The chosen branch is the value, else Empty (a slip
+    without items, `p6_empty`), which a list literal splices to nothing
+    (`potion_tuple_push_skipnil`, core/table.c, OP_SETTUPLE in every backend); undefined
+    values stay in a list. The last `if`/`unless` of a routine, closure or `{..}` in a string
+    without an else gives Empty too (`p6_tailif`). In p6 mode the undefined value stringifies as "" and `say`
     prints "(Any)" (`p6_nil_string`/`p6_nil_say`; p2 has one value for Nil and Any, so `say Nil` gives "(Any)", raku "Nil").
     Test: `test/p6/if-expr.p6`.
   - heredocs now work: `q:to|DELIM|` / `q:to<DELIM>` (no interpolation) and

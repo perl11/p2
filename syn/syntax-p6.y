@@ -299,6 +299,31 @@ static PVIPNode *p6_xxnode(PVIPParserContext *c, PVIPNode *l, PVIPNode *r) {
     if (t) { l = PVIP_node_new_children1(c, PVIP_NODE_LAMBDA, PVIP_node_new_children1(c, PVIP_NODE_BLOCK, PVIP_node_new_children1(c, PVIP_NODE_STATEMENTS, l))); l->line_number |= PVIP_OUTER_TOPIC; }
     return PVIP_node_new_children2(c, PVIP_NODE_FUNCALL, PVIP_node_new_string(c, PVIP_NODE_IDENT, t ? "p6_xxt" : "p6_xx", t ? 6 : 5), PVIP_node_new_children2(c, PVIP_NODE_ARGS, l, r));
 }
+/* the adverbs of a subscript: one string, or a concatenation with computed ones */
+static PVIPNode *p6_advadd(PVIPParserContext *c, PVIPNode *a, PVIPNode *b) {
+    if (!a) return b;
+    if (a->type == PVIP_NODE_STRING && b->type == PVIP_NODE_STRING) return PVIP_node_append_string(c, a, b->pv->buf, b->pv->len);
+    return PVIP_node_new_children2(c, PVIP_NODE_STRING_CONCAT, a, b);
+}
+static PVIPNode *p6_advdyn(PVIPParserContext *c, PVIPNode *name, PVIPNode *v) {
+    if (!v) { v = PVIP_node_new_string(c, PVIP_NODE_VARIABLE, "$", 1); v = PVIP_node_append_string(c, v, name->pv->buf, name->pv->len); }
+    return PVIP_node_new_children2(c, PVIP_NODE_FUNCALL, PVIP_node_new_string(c, PVIP_NODE_IDENT, "p6_advv", 7), PVIP_node_new_children2(c, PVIP_NODE_ARGS, name, v));
+}
+/* (1, 2; 3): a list of lists, a single item is itself */
+static PVIPNode *p6_semi_last;
+static PVIPNode *p6_semi(PVIPParserContext *c, PVIPNode *a, PVIPNode *b) {
+    if (a != p6_semi_last) { if (a->type == PVIP_NODE_LIST) a->line_number |= PVIP_PAREN_LIST; a = PVIP_node_new_children1(c, PVIP_NODE_LIST, a); }
+    if (b->type == PVIP_NODE_LIST) b->line_number |= PVIP_PAREN_LIST;
+    PVIP_node_push_child(a, b);
+    return p6_semi_last = a;
+}
+/* OBJ[a; b]: p6_multi_at(OBJ, (a, b), ADVERBS, is it {..}) */
+static PVIPNode *p6_multinode(PVIPParserContext *c, PVIPNode *o, PVIPNode *dims, PVIPNode *adv, int key) {
+    PVIPNode *args = PVIP_node_new_children2(c, PVIP_NODE_ARGS, o, dims);
+    PVIP_node_push_child(args, adv ? adv : PVIP_node_new_string(c, PVIP_NODE_STRING, "", 0));
+    PVIP_node_push_child(args, PVIP_node_new_children(c, key ? PVIP_NODE_TRUE : PVIP_NODE_FALSE));
+    return PVIP_node_new_children2(c, PVIP_NODE_FUNCALL, PVIP_node_new_string(c, PVIP_NODE_IDENT, "p6_multi_at", 11), args);
+}
 /* EXPR as the closure { EXPR } of the topic */
 static PVIPNode *p6_thunk(PVIPParserContext *c, PVIPNode *e) {
     return PVIP_node_new_children1(c, PVIP_NODE_LAMBDA, PVIP_node_new_children1(c, PVIP_NODE_BLOCK, PVIP_node_new_children1(c, PVIP_NODE_STATEMENTS, e)));
@@ -1678,7 +1703,17 @@ autoincrement_expr =
 supdigits = '⁻'? ( '⁰' | '¹' | '²' | '³' | '⁴' | '⁵' | '⁶' | '⁷' | '⁸' | '⁹' )+
 
 # :exists / :!exists / :delete after a subscript
-subadv = < ( ':' '!'? ( 'exists' | 'delete' | 'kv' | 'k' | 'v' | 'p' ) ![-A-Za-z0-9_] ( '(' [^)]* ')' )? )+ > { $$ = PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, yytext + 1, yyleng - 1); }
+subadv = { o=NULL; } (
+        < ':' '!'? ( 'exists' | 'delete' | 'kv' | 'k' | 'v' | 'p' ) ![-A-Za-z0-9_] ( '(' [^)$@]* ')' | !'(' ) > { o = p6_advadd(&(G->data), o, PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, yytext, yyleng)); }
+        # :$delete, :delete($x): known at run time
+        | ':$' < ( 'exists' | 'delete' | 'kv' | 'k' | 'v' | 'p' ) > ![-A-Za-z0-9_] { o = p6_advadd(&(G->data), o, p6_advdyn(&(G->data), PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, yytext, yyleng), NULL)); }
+        | ':' < ( 'exists' | 'delete' | 'kv' | 'k' | 'v' | 'p' ) > { n = PVIP_node_new_string(&(G->data), PVIP_NODE_STRING, yytext, yyleng); } '(' - v:expr - ')' { o = p6_advadd(&(G->data), o, p6_advdyn(&(G->data), n, v)); }
+        | &{0} ( o:ident | n:ident )
+    )+ { $$ = o; }
+
+# 0; 1, 2; *  the dimensions of a subscript, || LIST: computed ones
+multidx = '||' - e:expr { $$ = e; }
+    | a:expr { a = PVIP_node_new_children1(&(G->data), PVIP_NODE_LIST, a); } ( - ';' - b:expr { PVIP_node_push_child(a, b); } )+ { $$ = a; }
 
 method_postfix_expr =
           f1:term { $$=f1; } (
@@ -1689,8 +1724,8 @@ method_postfix_expr =
             | '.'? op:upostfix { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_FUNCALL, op, PVIP_node_new_children1(&(G->data), PVIP_NODE_ARGS, f1)); f1=$$; }
             | '.'? '{' - k:expr - '}' a:subadv { $$ = PVIP_node_new_children3(&(G->data), PVIP_NODE_SUBADV, f1, k, a); f1=$$; }
             | '.'? '<' - k:atkey_key - '>' a:subadv { $$ = PVIP_node_new_children3(&(G->data), PVIP_NODE_SUBADV, f1, k, a); f1=$$; }
-            | '.'? '[' - k:expr ( - ';' - f2:expr { f1 = PVIP_node_new_children2(&(G->data), PVIP_NODE_ATPOS, f1, k); k = f2; } )+ - ']' { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_ATPOS, f1, k); f1=$$; }
-            | '.'? '{' - k:expr ( - ';' - f2:expr { f1 = PVIP_node_new_children2(&(G->data), PVIP_NODE_ATKEY, f1, k); k = f2; } )+ - '}' { $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_ATKEY, f1, k); f1=$$; }
+            | '.'? '[' - k:multidx - ']' { a = NULL; } a:subadv? { $$ = p6_multinode(&(G->data), f1, k, a, 0); f1=$$; }
+            | '.'? '{' - k:multidx - '}' { a = NULL; } a:subadv? { $$ = p6_multinode(&(G->data), f1, k, a, 1); f1=$$; }
             # @a[], %h{}: the zen slice, the thing itself
             | '.'? ( '[' - ']' | '{' - '}' | '<' - '>' ) a:subadv { $$ = PVIP_node_new_children3(&(G->data), PVIP_NODE_SUBADV, f1, PVIP_node_new_children(&(G->data), PVIP_NODE_WHATEVER), a); f1=$$; }
             | '.'? ( '[' - ']' | '{' - '}' | '<>' )
@@ -1875,7 +1910,8 @@ term =
         | 'given' ![-a-zA-Z0-9_] - pc_given:expr -
         | 'unless' ![-a-zA-Z0-9_] - pc_unless:expr -
         | 'with' ![-a-zA-Z0-9_] - pc_with:expr -
-        | 'without' ![-a-zA-Z0-9_] - pc_without:expr - )? ')' {
+        | 'without' ![-a-zA-Z0-9_] - pc_without:expr -
+        | ( ';' - f:expr - { e = p6_semi(&(G->data), e, f); } )+ )? ')' {
         if (pc_if) $$ = PVIP_node_new_children2(&(G->data), PVIP_NODE_IF_EXPR, pc_if, e);
         if (pc_for || pc_given) {
             PVIPNode *fb = PVIP_node_new_children1(&(G->data), PVIP_NODE_BLOCK, PVIP_node_new_children1(&(G->data), PVIP_NODE_STATEMENTS, pc_if ? $$ : e));
@@ -2027,7 +2063,7 @@ twvars =
 
 reserved = 'ff' 'f'? ![-A-Za-z0-9_(]
     | ( 'gather' | 'eager' | 'lazy' | 'hyper' | 'race' | 'sink' | 'try' | 'do' ) ws+ ( 'for' | 'given' | 'if' | 'while' | 'until' | 'loop' | 'unless' | 'with' | 'without' ) ![-A-Za-z0-9_]
-    | !termname ( 'notandthen' | 'eqv' | 'minmax' | 'leg' | 'INIT' | 'CHECK' |  'loop' | 'do' | 'state' | 'but' | 'Inf' | 'NaN' | 'quasi' | 'macro' | 'True' | 'False' | 'pi' | 'my' | 'our' | 'until' | 'while' | 'unless' | 'if' | 'elsif' | 'else' | 'role' | 'class' | 'grammar' | 'token' | 'rule' | 'regex' | 'try' | 'has' | 'sub' | 'cmp' | 'enum' | 'e' | 'time' | 'now' | 'rand' | 'END' | 'BEGIN' | 'Z' | 'so' | 'not' | 'andthen' | 'with' | 'without' | 'and' | 'orelse' | 'or' | 'xor' ) ![-A-Za-z0-9_]
+    | !termname ( 'notandthen' | 'eqv' | 'minmax' | 'leg' | 'INIT' | 'CHECK' |  'loop' | 'do' | 'state' | 'but' | 'Inf' | 'NaN' | 'quasi' | 'macro' | 'True' | 'False' | 'pi' | 'my' | 'our' | 'until' | 'while' | 'unless' | 'if' | 'elsif' | 'else' | 'role' | 'class' | 'grammar' | 'token' | 'rule' | 'regex' | 'try' | 'has' | 'sub' | 'cmp' | 'enum' | 'e' | 'time' | 'now' | 'rand' | 'END' | 'BEGIN' | 'Z' | 'so' | 'not' | 'andthen' | 'without' | 'with' | 'given' | 'and' | 'orelse' | 'or' | 'xor' ) ![-A-Za-z0-9_]
 
 grammar_stmt =
     'grammar' ws+ n:ident ws+ 'is' ws+ p:ident - '{' - r:grammar_rules - '}' {
