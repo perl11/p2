@@ -563,6 +563,7 @@ static PN sql_global(Potion *P, PN cl, PN self, PN name) {
 static void sql_init_embedded(Potion *P) {
   if (sql_iter_vt) return;
   sql_iter_vt = potion_class(P, 0, 0, PN_TUP(PN_STR("it")));
+  potion_gc_root(P, &sql_iter_vt);
   potion_define_global(P, PN_STR("SQLIterator"), sql_iter_vt);
   potion_method(sql_iter_vt, "next", sql_iter_next, 0);
   potion_method(sql_iter_vt, "all", sql_iter_all, 0);

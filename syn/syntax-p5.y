@@ -9169,6 +9169,11 @@ static PN p5_forlist(Potion *P, long lineno, PN line, PN loopvar, PN list_ast, P
   int an = snprintf(arrbuf, sizeof(arrbuf), "@__for_arr_%d", n);
   int in_ = snprintf(idxbuf, sizeof(idxbuf), "$__for_i_%d", n);
   PN arrname = PN_STRN(arrbuf, an);
+static void p5_for_cont_set(Potion *P, PN cb) { /* rooted: the nodes made before p5_forlist reads it may collect */
+  static int rooted;
+  if (!rooted) { rooted = 1; potion_gc_root(P, &p5_for_cont); }
+  p5_for_cont = cb;
+}
   PN idxname = PN_STRN(idxbuf, in_);
 
   PN arrmsg  = potion_source(P, AST_MSG, arrname, PN_NIL, PN_NIL, lineno, line);
@@ -12355,9 +12360,9 @@ stmt = dataend
     | UNTIL c:list b:block - "continue" !utfw - cb:block sep?
         { $$ = p5_while_cont(P, G->lineno, P->line, c, b, cb, 1) }
     | (FOR | FOREACH) i:lexglobalf l:list b:block - "continue" !utfw - cb:block sep?
-        { p5_formy_pop(); p5_for_cont = cb; $$ = p5_forlist(P, G->lineno, P->line, i, l, b) }
+        { p5_formy_pop(); p5_for_cont_set(P, cb); $$ = p5_forlist(P, G->lineno, P->line, i, l, b) }
     | (FOR | FOREACH) l:list b:block - "continue" !utfw - cb:block sep?
-        { p5_for_cont = cb; $$ = p5_forlist(P, G->lineno, P->line, PN_AST(MSG, PN_STR("$_")), l, b) }
+        { p5_for_cont_set(P, cb); $$ = p5_forlist(P, G->lineno, P->line, PN_AST(MSG, PN_STR("$_")), l, b) }
     | "given" !utfw - local-mark l:list { memset(p5_lex_pend, 0, (size_t)p5_lex_n); } b:block sep?     # given (EXPR) BLOCK: a once-loop with $_ = EXPR (break/next leave it); a `my` in EXPR ends with it
       { $$ = PN_AST(BLOCK, p5_local_blockend(P, G->lineno, P->line, PN_TUP(p5_forlist(P, G->lineno, P->line, PN_AST(MSG, PN_STR("$_")), l, b)))) }
     | "when" !utfw - local-mark l:list { memset(p5_lex_pend, 0, (size_t)p5_lex_n); } b:block sep?      # when (EXPR) BLOCK: if ($_ ~~ EXPR) { BLOCK; next }; a `my` in EXPR is its own
