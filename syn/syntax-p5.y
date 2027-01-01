@@ -8053,7 +8053,7 @@ static PN p5_no_module(Potion *P, long lineno, PN line, PN name) {
   return p5_use_missing(P, lineno, line, rel);
 }
 static PN p5_use_module(Potion *P, long lineno, PN line, PN name, const char *lt, long ll, int import) {
-  char mod[96], rel[128], *path, *src, *text;
+  char mod[96], rel[128], want[64] = "", *path, *src, *text;
   const char *bsrc;
   int k, seen = 0;
   PN stmts = PN_TUP0(), code;
@@ -8172,12 +8172,14 @@ static PN p5_use_module(Potion *P, long lineno, PN line, PN name, const char *lt
     long v = 1;
     while (v < ll && (isalnum((unsigned char)lt[v]) || lt[v] == '.' || lt[v] == '_')) v++;
     if (v == ll || isspace((unsigned char)lt[v]) || lt[v] == ';') {
+      if (v < (long)sizeof want && !p5_builtin_module(rel)) { memcpy(want, lt, v); want[v] = 0; } /* (p2's own modules are as new as it needs) */
       lt += v; ll -= v;
       while (ll > 0 && isspace((unsigned char)*lt)) { lt++; ll--; }
     }
   }
-  text = malloc(4 * sizeof mod + ll + 160);
+  text = malloc(6 * sizeof mod + ll + 260);
   k = sprintf(text, "p5pkg('%s');", p5_pkg[0] ? p5_pkg : "main");
+  if (import && want[0]) k += sprintf(text + k, "'%s'->VERSION('%s');", mod, want); /* use Module VERSION */
   if (import && ll > 0) p5_note_imports(lt, ll);
   if (import && !(ll == 2 && lt[0] == '(' && lt[1] == ')'))
     sprintf(text + k, "p5import('%s', '%s', \\@%s::EXPORT, \\@%s::EXPORT_OK, \\%%%s::EXPORT_TAGS, [%.*s]);",
@@ -12237,6 +12239,10 @@ stmt = dataend
     | USE < ( 'v' [0-9]+ ('.' [0-9_]+)* | [0-9]+ ('.' [0-9_]+)* ) > !utfw - &(semi | '}' | !.) sep?
         { int dots = 0, di; for (di = 0; di < yyleng; di++) if (yytext[di] == '.') dots++;
           $$ = p5_begin_run(P, G->lineno, P->line, PN_AST(BLOCK, PN_TUP(PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5requirever"),
+                 PN_AST(LIST, PN_PUSH(PN_TUP(p5_str_value(P, PN_STRN(yytext, yyleng))), PN_AST(VALUE, PN_NUM(yytext[0] == 'v' || dots > 1)))))))))) }
+    | NO < ( 'v' [0-9]+ ('.' [0-9_]+)* | [0-9]+ ('.' [0-9_]+)* ) > !utfw - &(semi | '}' | !.) sep?   # no 6.0: dies on this perl or a later one
+        { int dots = 0, di; for (di = 0; di < yyleng; di++) if (yytext[di] == '.') dots++;
+          $$ = p5_begin_run(P, G->lineno, P->line, PN_AST(BLOCK, PN_TUP(PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5noversion"),
                  PN_AST(LIST, PN_PUSH(PN_TUP(p5_str_value(P, PN_STRN(yytext, yyleng))), PN_AST(VALUE, PN_NUM(yytext[0] == 'v' || dots > 1)))))))))) }
     | USE m:modname - < (!semi utf8)* > sep?  { $$ = p5_use_module(P, G->lineno, P->line, m, yytext, yyleng, 1) }
     | NO m:modname - (!semi utf8)* sep?   { $$ = p5_no_module(P, G->lineno, P->line, m) }

@@ -434,6 +434,16 @@ static PN p5_sprintf(Potion *P, PN cl, PN self, PN fmt, PN a, PN b, PN c, PN d, 
       PN_SIZE ni = 1, ki;
       PN vs = PN_NIL;
       const char *vp = NULL; size_t vlen = 0, vi = 0;
+      if (vec && v != PN_NIL) { /* %vd of $^V ("v5.42.3"): the numbers, not the characters of the text */
+        const char *s, *q;
+        v = p5_tostr(P, v); s = PN_STR_PTR(v);
+        for (q = s + 1; *s == 'v' && (isdigit((unsigned char)*q) || *q == '.'); q++) ;
+        if (*s == 'v' && !*q && isdigit((unsigned char)s[1]) && strchr(s, '.')) {
+          char t[128]; int tn = 0;
+          for (s++; *s && tn < 120; ) { long c = strtol(s, (char **)&s, 10); tn += c < 0x80 ? (t[tn] = (char)c, 1) : c < 0x800 ? (t[tn] = (char)(0xC0 | c >> 6), t[tn + 1] = (char)(0x80 | (c & 63)), 2) : 0; if (*s == '.') s++; else break; }
+          v = potion_str2(P, t, tn);
+        }
+      }
       if (vec) { vs = p5_tostr(P, v); if (PN_IS_STR(vs)) { vp = PN_STR_PTR(vs); vlen = PN_STR_LEN(vs); } ni = vlen ? vlen : 1; }
       for (ki = 0; ki < ni && (!vec || !vlen || vi < vlen); ki++) {
         unsigned long long u = vec ? (vlen ? p5_utf8_next(vp, vlen, &vi) : 0) : p5_fmt_int(v); /* %vd: one number per character */
@@ -1488,6 +1498,7 @@ void p5_string_init(Potion *P) {
   potion_define_global(P, PN_STR("$\""), PN_STR(" ")); /* the list separator of interpolated arrays */
   potion_define_global(P, PN_STR("$;"), PN_STR("\034")); /* the separator of a multi-dimensional hash key $h{$a, $b} */
   potion_define_global(P, PN_STR("$]"), PN_STR("5.042003")); /* the perl version we emulate */
+  potion_define_global(P, PN_STR("$^V"), PN_STR("v5.42.3")); /* (perl: a version object, which prints like that) */
   potion_define_global(P, PN_STR("$["), PN_ZERO); /* the array base, deprecated, always 0 */
   potion_define_global(P, PN_STR("$^W"), PN_ZERO);
   potion_define_global(P, PN_STR("$^CHOPPED"), PN_STR0);

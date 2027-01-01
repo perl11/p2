@@ -469,9 +469,10 @@ static PN p5_requirefile(Potion *P, PN cl, PN self, PN file) {
 }
 /* require VERSION: TEXT is a decimal version (5.005_63: 5.5.630) or, with VSTR, a v-string (v5.10.1 / 5.10.1);
  * a version above the one p2 emulates ($] 5.042003) dies like perl */
-static PN p5_require_version(Potion *P, PN cl, const char *text, int vstr) {
+static PN p5_require_version(Potion *P, PN cl, const char *text, int vstr, int no) {
   long v[3] = { 0, 0, 0 };
-  const char *s = text;
+  const char *s = text, *dot = strchr(text, '.');
+  char hint[64] = "";
   int k;
   if (*s == 'v') { s++; vstr = 1; }
   if (vstr) {
@@ -481,6 +482,8 @@ static PN p5_require_version(Potion *P, PN cl, const char *text, int vstr) {
     }
   } else {
     char frac[32] = "";
+    if (dot && strlen(dot + 1) > 0 && strlen(dot + 1) < 3 && dot[1] != '0') /* 5.6 is 5.600 */
+      snprintf(hint, sizeof hint, " (did you mean v%ld.%ld.0?)", atol(text), atol(dot + 1));
     int n = 0;
     v[0] = strtol(s, (char **)&s, 10);
     if (*s == '.') for (s++; *s && n < 30; s++) if (*s != '_') frac[n++] = *s;
@@ -488,8 +491,10 @@ static PN p5_require_version(Potion *P, PN cl, const char *text, int vstr) {
     frac[n] = 0;
     for (k = 0; k < 2; k++) { char t[4] = { frac[k * 3], frac[k * 3 + 1], frac[k * 3 + 2], 0 }; v[k + 1] = strtol(t, NULL, 10); }
   }
+  if (no) return v[0] > 5 || (v[0] == 5 && (v[1] > 42 || (v[1] == 42 && v[2] > 3))) ? PN_NUM(1)
+    : p5_die(P, cl, P->lobby, potion_str_format(P, "Perls since v%ld.%ld.%ld too modern--this is v5.42.3, stopped", v[0], v[1], v[2]));
   if (v[0] > 5 || (v[0] == 5 && (v[1] > 42 || (v[1] == 42 && v[2] > 3))))
-    return p5_die(P, cl, P->lobby, potion_str_format(P, "Perl v%ld.%ld.%ld required--this is only v5.42.3, stopped", v[0], v[1], v[2]));
+    return p5_die(P, cl, P->lobby, potion_str_format(P, "Perl v%ld.%ld.%ld required%s--this is only v5.42.3, stopped", v[0], v[1], v[2], hint));
   return PN_NUM(1);
 }
 static PN p5_requirever(Potion *P, PN cl, PN self, PN text, PN vstr) {
@@ -504,7 +509,12 @@ static PN p5_requirever(Potion *P, PN cl, PN self, PN text, PN vstr) {
     while (*p && n < 120) { long c = strtol(p, (char **)&p, 10); vs[n++] = (char)(c < 0x80 ? c : '?'); if (*p == '.') p++; else break; }
     if (p5_require_override(P, potion_str2(P, vs, n), &r)) return r;
   } else if (p5_require_override(P, s, &r)) return r;
-  return p5_require_version(P, cl, b, isv);
+  return p5_require_version(P, cl, b, isv, 0);
+}
+static PN p5_noversion(Potion *P, PN cl, PN self, PN text, PN vstr) { /* no VERSION; */
+  char b[128];
+  snprintf(b, sizeof b, "%s", PN_STR_PTR(p5_tostr(P, text)));
+  return p5_require_version(P, cl, b, PN_INT(vstr) != 0, 1);
 }
 PN potion_exit(Potion *P, PN cl, PN self, PN code); /* core/objmodel.c */
 /* after the END blocks of the program: perl's exit status is $? (an END block may set it: Test::More's number of
@@ -1143,6 +1153,7 @@ void p5_eval_init(Potion *P) {
   potion_method(P->lobby, "do", p5_dofile, "file=o");
   potion_method(P->lobby, "p5requirefile", p5_requirefile, "file=o");
   potion_method(P->lobby, "p5requirever", p5_requirever, "text=o,vstr=o");
+  potion_method(P->lobby, "p5noversion", p5_noversion, "text=o,vstr=o");
   potion_method(P->lobby, "require", p5_require, "x=o");
   potion_method(P->lobby, "p5corerequire", p5_corerequire, "x=o");
   potion_method(P->lobby, "p5endstatus", p5_endstatus, "x=o");

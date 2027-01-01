@@ -1744,6 +1744,9 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   OP/pad/regexp internals, no tie magic get/set. p5 gaps seen on the way: `f(\%h, "k")` passes 3 arguments, a list in
   method arguments is not flattened (`->add(split //, $s)`), a top-level `open(FILE, ..)` handle is a local, so `*FILE{IO}`
   is empty (Digest-MD5 t/files.t).
+- **Versions**: `use Module VERSION` and `Class->VERSION(N)` compare like perl (`p5_version_check`, lib/p5/p5oo.c); a module p2 bundles (`p5_builtin_mods`)
+  has no version, so any VERSION is accepted for it. `$^V` is the string "v5.42.3" (perl: a version object). Open: `use VERSION` does not turn on `strict`
+  (p2 has no strict refs), an undeclared `@got` in a sub of a package is a local of the sub, not `@Pkg::got` (comp/use.t).
 - **Module loading is perl's** (test/p5/module-load.t): @INC ends with perl's own library dirs (`P2_PERL5_INC` in
   core/config.h, written by config.mak from the system perl's `%Config`: sitelib vendorarch vendorlib archlib privlib, no
   sitearch; empty for Windows/cross builds; core/load.c). A missing module dies at `use`/`no` (parse time, BEGIN failed)

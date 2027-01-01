@@ -14,6 +14,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include "p5.h"
+#include <ctype.h>
 #include "khash.h"
 #include "table.h"
 
@@ -781,6 +782,55 @@ static PN p5_universal(Potion *P, PN name) {
 /* INV.p5meth(NAME, ARGS): a method call on anything */
 static PN p5_u_isa(Potion *P, PN cl, PN self, PN obj, PN parent);
 static PN p5_u_can(Potion *P, PN cl, PN self, PN obj, PN name);
+/* a version as numbers: "v1.2" / "1.2.3" are dotted, "1.002003" decimal (groups of three digits), a string that starts
+ * with neither is a v-string's characters. TEXT: how perl prints it. Returns 1 for a dotted one */
+static int p5_ver_parse(const char *s, size_t n, long v[3], char *text, size_t tn) {
+  const unsigned char *u = (const unsigned char *)s;
+  size_t i, dots = 0, k = 0;
+  v[0] = v[1] = v[2] = 0;
+  while (n && isspace(*u)) { u++; n--; }
+  if (n && *u != 'v' && !isdigit(*u) && *u != '.') { /* v35.36: chr(35) . chr(36) */
+    size_t o = (size_t)snprintf(text, tn, "v");
+    for (i = 0; i < n && k < 20; k++) {
+      unsigned long c = u[i];
+      int l = c < 0xC0 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4, j;
+      if (l > 1 && i + l <= n) { c &= 0x7F >> l; for (j = 1; j < l; j++) c = c << 6 | (u[i + j] & 0x3F); } else l = 1;
+      if (k < 3) v[k] = (long)c;
+      if (o < tn) o += (size_t)snprintf(text + o, tn - o, k ? ".%lu" : "%lu", c);
+      i += l;
+    }
+    return 1;
+  }
+  snprintf(text, tn, "%.*s", (int)n, (const char *)u);
+  for (i = 0; i < n; i++) dots += u[i] == '.';
+  if (*u == 'v' || dots > 1) {
+    i = *u == 'v';
+    for (k = 0; k < 3 && i < n; k++) { while (i < n && (isdigit(u[i]) || u[i] == '_')) { if (u[i] != '_') v[k] = v[k] * 10 + (u[i] - '0'); i++; } if (i < n && u[i] == '.') i++; else break; }
+    return 1;
+  }
+  for (i = 0; i < n && isdigit(u[i]); i++) v[0] = v[0] * 10 + (u[i] - '0');
+  if (i < n && u[i] == '.')
+    for (i++, k = 0; k < 6; k++) { while (i < n && u[i] == '_') i++; v[1 + k / 3] = v[1 + k / 3] * 10 + (i < n && isdigit(u[i]) ? u[i++] - '0' : 0); }
+  return 0;
+}
+/* CLASS->VERSION(WANT) */
+static PN p5_version_check(Potion *P, const char *cls, PN have, PN want, int exists) {
+  char cb[256], wt[80], ht[80];
+  long w[3], h[3];
+  int wv, k;
+  PN s;
+  snprintf(cb, sizeof cb, "%s", cls);
+  if (have == PN_NIL) {
+    return exists ? p5_die_msg(P, potion_str_format(P, "%s does not define $%s::VERSION--version check failed", cb, cb))
+                  : p5_die_msg(P, potion_str_format(P, "%s defines neither package nor VERSION--version check failed", cb));
+  }
+  s = p5_tostr(P, want); wv = p5_ver_parse(PN_STR_PTR(s), PN_STR_LEN(s), w, wt, sizeof wt);
+  s = p5_tostr(P, have); p5_ver_parse(PN_STR_PTR(s), PN_STR_LEN(s), h, ht, sizeof ht);
+  for (k = 0; k < 2 && w[k] == h[k]; k++) ;
+  if (w[k] <= h[k]) return have;
+  if (wv) { snprintf(wt, sizeof wt, "v%ld.%ld.%ld", w[0], w[1], w[2]); snprintf(ht, sizeof ht, "v%ld.%ld.%ld", h[0], h[1], h[2]); }
+  return p5_die_msg(P, potion_str_format(P, "%s version %s required--this is only version %s", cb, wt, ht));
+}
 static PN p5_meth(Potion *P, PN cl, PN self, PN name, PN args) {
   PN cls, m;
   if (PN_IS_PTR(name) && PN_TYPE(name) == PN_TCLOSURE) return p5_invoke(P, name, self, args); /* $o->$coderef(args) */
@@ -866,18 +916,7 @@ static PN p5_meth(Potion *P, PN cl, PN self, PN name, PN args) {
       key = potion_str(P, vb);
       have = potion_send(P->lobby, key); /* an unset global reads undef */
       if (want == PN_NIL || want == PN_P5NOARG) return have;
-      want = p5_tostr(P, want);
-      if (have == PN_NIL) {
-        if (!strcmp(nm, "VERSION")) return p5_die_msg(P, potion_str_format(P, "%s does not define $%s::VERSION--version check failed", cb, cb));
-      } else {
-        PN hs = p5_tostr(P, have);
-        if (strtod(PN_STR_PTR(hs), NULL) < strtod(PN_STR_PTR(want), NULL)) {
-          char wb[64], hb[64];
-          snprintf(wb, sizeof wb, "%s", PN_STR_PTR(want)); snprintf(hb, sizeof hb, "%s", PN_STR_PTR(hs));
-          return p5_die_msg(P, potion_str_format(P, "%s version %s required--this is only version %s", cb, wb, hb));
-        }
-      }
-      return have;
+      return p5_version_check(P, cb, have, want, 1);
     }
     if (!strcmp(nm, "import") || !strcmp(nm, "unimport") || !strcmp(nm, "DESTROY")) return PN_NIL;
     { /* AUTOLOAD: the first package of the MRO that has one; $Pkg::AUTOLOAD is "Class::method" */
@@ -926,8 +965,12 @@ static PN p5_meth(Potion *P, PN cl, PN self, PN name, PN args) {
         char vb[300];
         PN key;
         snprintf(vb, sizeof vb, "$%s::VERSION", PN_STR_PTR(self));
+        PN want = PN_IS_TUPLE(args) && PN_TUPLE_LEN(args) > 0 ? PN_TUPLE_AT(args, 0) : PN_IS_TUPLE(args) ? PN_NIL : args, have;
         key = potion_str(P, vb);
-        return potion_bind(P, P->lobby, key) == PN_NIL ? PN_NIL : potion_send(P->lobby, key);
+        have = potion_bind(P, P->lobby, key) == PN_NIL ? PN_NIL : potion_send(P->lobby, key);
+        if (want == PN_NIL || want == PN_P5NOARG) return have;
+        vb[strlen(vb) - 9] = 0; /* $NAME */
+        return p5_version_check(P, vb + 1, have, want, 0);
       }
       if (PN_IS_STR(self) || PN_IS_NUM(self)) {
         PN s = p5_tostr(P, self);
