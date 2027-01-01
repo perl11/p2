@@ -225,6 +225,11 @@ to this metric — it undercounts remaining semantic bugs. Prefer `prove`
   - `p6time.c`: Date, DateTime, Instant, Duration: two ivars, the fields (a tuple) and the formatter; the ivars of a subclass come first, use `P6D_IV`.
     Seconds are an integer and a fraction (9 digits), Instants TAI. Open: a daylight saving change (`$*TZ` is a fixed offset), years
     beyond 64-bit seconds, `BarDate.today` with computed attribute defaults.
+  - Hypers: `a >>op<< b` is `p6_metaop("h><", ..)` -> `p6_hyper` (lists, nested lists, hashes by key); `a>>.m`, `-<<a` are `p6_hymap(LIST, CLOSURE, NODAL)`:
+    a method of the list in `p6_is_nodal` (syn/syntax-p6.y) is called on the elements, any other one also inside nested lists. `&[+=]` is a closure
+    (`p6_asgop`) only a hyper assigns with (`p6_hkeep`); a sub cannot assign to a `\a` parameter. Open: `(1, *) >>op>> ..` (the star makes a closure).
+  - `p6which.c`: `.WHICH`; `p6names.h` the core type names `::("Name")` knows. Nil and Any are one value: `Nil.raku` is Any.
+  - The items of an Array are containers: `.flat`, `*@rest` and `join` do not go into a list that is one (`p6_isarr`), a List's items are flattened.
   - `p6version.c`: Version, the literal `v1.2.3` (any `v` and digit is one: no sub or term `v1`).
   - A named sub that uses no variable, constant, class or enum of its scope is defined before the first statement (`p6_scope_used`): it can be called
     above its text. One that does is only defined where it stands.

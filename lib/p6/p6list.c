@@ -130,6 +130,8 @@ static void p6_list_init(Potion *P) {
 /* ---- conversions and regrouping ---- */
 static PN p6l_slice(Potion *P, PN self, long from, long n);
 static PN p6l_self(Potion *P, PN cl, PN self) { return p6_isrng(self) && !p6_is_lazy(self) ? p6l_slice(P, self, 0, (long)PN_TUPLE_LEN(self)) : self; } /* a Range becomes a List */
+static PN p6l_slice(Potion *P, PN l, long from, long to);
+static PN p6l_plain(Potion *P, PN cl, PN self) { return p6_isarr(self) ? p6l_slice(P, self, 0, (long)PN_TUPLE_LEN(self)) : self; } /* [1, 2].List is no Array */
 static PN p6l_copy(Potion *P, PN cl, PN self) { return p6_aslist(P, cl, self, self); }
 static PN p6l_mkpair(Potion *P, PN k, PN v) { return p6_pair(P, PN_NIL, P->lobby, k, v); }
 static int p6l_ispair(PN v) { return PN_IS_TUPLE(v) && PN_TUPLE_LEN(v) == 2 && ((struct PNObject *)potion_fwd(v))->uniq == P6_PAIRUNIQ; }
@@ -429,9 +431,10 @@ static PN p6_item(Potion *P, PN cl, PN self) { return self; }
 static void p6_more_init(Potion *P) {
   PN tv = PN_VTABLE(PN_TTUPLE);
   static const PNType nt[] = { PN_TNUMBER, PN_TDOUBLE, PN_TBIGINT };
-  static const char *same[] = { "Seq", "List", "Slip", "cache", "sink", "values", "list", "eager", NULL };
+  static const char *same[] = { "cache", "sink", "list", "eager", NULL }, *aslist[] = { "Seq", "List", "Slip", "values", NULL };
   int i;
   for (i = 0; same[i]; i++) potion_method(tv, same[i], p6l_self, 0);
+  for (i = 0; aslist[i]; i++) potion_method(tv, aslist[i], p6l_plain, 0);
   potion_method(tv, "Array", p6l_copy, 0);
   potion_method(PN_VTABLE(PN_TOBJECT), "item", p6_item, 0);
   potion_method(tv, "Int", p6l_count, 0);

@@ -5,7 +5,8 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 
 # roast6 files that pass (python3 test/newok6.py --write adds the new ones);
 # run when no files are given.
-OK_ROAST6="6.d/S32-num/log.t
+OK_ROAST6="6.d/S02-literals/version.t
+6.d/S32-num/log.t
 6.d/S32-num/sqrt.t
 6.d/S32-str/sprintf-b.t
 6.d/S32-str/sprintf-c.t
@@ -33,6 +34,7 @@ S02-magicals/file_line.t
 S02-one-pass-parsing/less-than.t
 S02-types/parsing-bool.t
 S02-types/version-stress.t
+S02-types/version.t
 S03-binding/closure.t
 S03-buf/read-int.t
 S03-buf/read-num.t
@@ -60,6 +62,7 @@ S04-statements/map-and-sort-in-for.t
 S04-statements/next.t
 S04-statements/no-implicit-block.t
 S04-statements/until.t
+S05-grammar/namespace-6e.t
 S05-metasyntax/null.t
 S05-modifier/global.t
 S05-modifier/overlapping.t
@@ -77,6 +80,7 @@ S12-class/type-object.t
 S12-construction/autopairs.t
 S12-enums/anonymous.t
 S12-meta/grammarhow.t
+S12-methods/chaining.t
 S12-methods/how.t
 S12-methods/topic.t
 S12-methods/typed-attributes.t
@@ -166,11 +170,14 @@ S32-trig/sinh.t
 S32-trig/tanh.t
 integration/99problems-31-to-40.t
 integration/advent2009-day03.t
+integration/advent2009-day07.t
 integration/advent2009-day13.t
 integration/advent2009-day15.t
 integration/advent2009-day19.t
 integration/advent2010-day06.t
+integration/advent2010-day16.t
 integration/advent2010-day23.t
+integration/advent2011-day03.t
 integration/advent2011-day04.t
 integration/advent2012-day02.t
 integration/advent2013-day07.t

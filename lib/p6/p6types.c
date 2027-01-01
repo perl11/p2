@@ -7,7 +7,7 @@ static const char *p6ty_parent(const char *n) {
     { "Range", "Cool" }, { "Match", "Cool" }, { "Complex", "Cool" }, { "Rat", "Cool" }, { "FatRat", "Cool" }, { "Duration", "Cool" }, { "Instant", "Cool" }, { "Pair", "Any" },
     { "Code", "Any" }, { "Block", "Code" }, { "Routine", "Block" }, { "Sub", "Routine" }, { "Method", "Routine" }, { "Submethod", "Routine" }, { "Macro", "Routine" }, { "WhateverCode", "Code" },
     { "Regex", "Method" }, { "Mu", 0 }, { "Junction", "Mu" }, { "Numeric", "Mu" }, { "Real", "Numeric" }, { "Rational", "Real" }, { "Stringy", "Mu" }, { "Iterable", "Mu" }, { "Positional", "Mu" }, { "Associative", "Mu" },
-    { "Callable", "Mu" }, { "IntStr", "Int" }, { "NumStr", "Num" }, { "RatStr", "Rat" }, { "Failure", "Any" }, { "Exception", "Any" }, { 0, 0 } };
+    { "Callable", "Mu" }, { "IntStr", "Int" }, { "NumStr", "Num" }, { "RatStr", "Rat" }, { "Failure", "Any" }, { "ValueObjAt", "ObjAt" }, { "Exception", "Any" }, { 0, 0 } };
   int i;
   const char *b = strchr(n, '[');
   static char base[64];
@@ -64,6 +64,7 @@ static PN p6ty_named(PN l, const char *k) { /* the value of the named argument K
 }
 /* Array.new(1, 2), Pair.new('a', 1), Range.new(1, 3, :excludes-max) ..: the value of the core type, or an object of the class */
 static PN p6_version(Potion *P, PN cl, PN self, PN s);
+static PN p6w_mk(Potion *P, int value, PN s);
 static PN p6_corenew(Potion *P, PN cl, PN self, PN name, PN l) {
   const char *n = PN_STR_PTR(name);
   size_t k = strcspn(n, "[");
@@ -91,6 +92,7 @@ static PN p6_corenew(Potion *P, PN cl, PN self, PN name, PN l) {
   { static const char *t[] = { "Date", "DateTime", "Instant", "Duration" };
     int i;
     for (i = 0; i < 4; i++) if (!strcmp(n, t[i])) return p6d_create(P, p6ty(P, t[i]), i + 1, l); }
+  if (P6TY_IS("ObjAt") || P6TY_IS("ValueObjAt")) return p6w_mk(P, P6TY_IS("ValueObjAt"), p6_strval(P, a));
   if (P6TY_IS("Version")) return p6_version(P, cl, self, a == PN_NIL ? PN_STR("") : a);
   if (p6e_family(n)) return p6e_create(P, n, l);
   return potion_object_new(P, PN_NIL, p6_coretype(P, cl, self, name));

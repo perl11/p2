@@ -463,6 +463,8 @@ static int p6c_cmp_default(Potion *P, PN a, PN b) {
   a = p6_ev(P, a); b = p6_ev(P, b);
   if ((PN_IS_PTR(a) && PN_TYPE(a) >= PN_TUSER) || (PN_IS_PTR(b) && PN_TYPE(b) >= PN_TUSER)) return (int)PN_INT(p6_cmp(P, PN_NIL, P->lobby, a, b)); /* Date, Version .. */
   if (PN_IS_NUM(a) && PN_IS_NUM(b)) { double x = PN_DBL(a), y = PN_DBL(b); return x < y ? -1 : x > y ? 1 : 0; }
+  if (p6_mop_islist(a) && (PN_IS_NUM(b) || PN_IS_STR(b))) b = PN_TUP(b);
+  else if (p6_mop_islist(b) && (PN_IS_NUM(a) || PN_IS_STR(a))) a = PN_TUP(a);
   if (PN_IS_TUPLE(a) && PN_IS_TUPLE(b)) { /* a Pair (the key, then the value) or a list: element by element */
     PN_SIZE i;
     for (i = 0; i < PN_TUPLE_LEN(a) && i < PN_TUPLE_LEN(b); i++) {

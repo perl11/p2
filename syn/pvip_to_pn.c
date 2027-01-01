@@ -509,6 +509,7 @@ static int p6_is_setop(const char *op, size_t len) { /* (|) (elem) .., the signs
 }
 static PN p6_op_proto(Potion *P, PVIPNode *node, const char *op, int len) {
   int k;
+  if (len > 3 && (!memcmp(op, "\xc2\xbb", 2) || !memcmp(op, "\xc2\xab", 2) || !memcmp(op, ">>", 2) || !memcmp(op, "<<", 2))) return p6_metaop_fn(P, node, op, (size_t)len); /* &[>>+<<] */
   if (p6_is_setop(op, (size_t)len)) return CALL(PN_STRN("p6_setfn", 8), LIST(PN_TUP(SRC(VALUE, PN_STRN((char *)op, len)))));
   for (k = 0; p6_reduce_ops[k]; k++) if (strlen(p6_reduce_ops[k]) == (size_t)len && !memcmp(p6_reduce_ops[k], op, (size_t)len)) break;
   if (!p6_reduce_ops[k]) { /* an operator of the grammar (not a user one): a closure of its own */
@@ -2263,13 +2264,14 @@ static int p6_is_grammar(const char *s, size_t n) {
   return 0;
 }
 /* the core types with a type object made by p6_coretype */
+#include "../lib/p6/p6names.h"
 static int p6_is_coretype(PVIPNode *n) {
   if (n->type == PVIP_NODE_IDENT && n->pv && ((n->pv->len > 3 && !memcmp(n->pv->buf, "X::", 3)) || (n->pv->len > 4 && !memcmp(n->pv->buf, "CX::", 4)))) return !p6_class_find(n->pv->buf, n->pv->len);
   static const char *t[] = { "Mu", "Pair", "Range", "List", "Array", "Hash", "Map", "Seq", "Slip", "Cool", "Real", "Numeric", "Rational", "Code", "Block", "Sub", "Method", "Submethod", "Routine", "Macro",
     "Whatever", "HyperWhatever", "WhateverCode", "Junction", "Match", "Exception", "Failure", "Complex", "Rat", "FatRat", "Stringy", "Positional", "Associative", "Iterable", "Iterator", "Callable", "Date", "DateTime",
     "Dateish", "Duration", "Instant", "Version", "Signature", "Parameter", "Capture", "Proc", "Promise", "Channel", "Supply", "Supplier", "Lock", "Thread", "Semaphore", "Scheduler", "Attribute", "Backtrace", "Scalar",
     "Variable", "Label", "IntStr", "NumStr", "RatStr", "ComplexStr", "Allomorph", "Setty", "Baggy", "Mixy", "QuantHash", "Grammar", "Tap", "IO", "Cursor", "Encoding", "array", NULL };
-  return n->type == PVIP_NODE_IDENT && n->pv && p6_in_list(n->pv->buf, n->pv->len, t) && !p6_class_find(n->pv->buf, n->pv->len) && !p6_en_find(n->pv->buf, n->pv->len, 1) && !p6_is_grammar(n->pv->buf, n->pv->len);
+  return n->type == PVIP_NODE_IDENT && n->pv && (p6_in_list(n->pv->buf, n->pv->len, t) || p6_name_is(n, "ObjAt") || p6_name_is(n, "ValueObjAt") || (memchr(n->pv->buf, ':', n->pv->len) && p6_in_list(n->pv->buf, n->pv->len, p6_core_names))) && !p6_class_find(n->pv->buf, n->pv->len) && !p6_en_find(n->pv->buf, n->pv->len, 1) && !p6_is_grammar(n->pv->buf, n->pv->len);
 }
 static int p6_is_setname(PVIPNode *n) {
   return p6_name_is(n, "Set") || p6_name_is(n, "SetHash") || p6_name_is(n, "Bag") || p6_name_is(n, "BagHash") || p6_name_is(n, "Mix") || p6_name_is(n, "MixHash");
@@ -3348,7 +3350,7 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
       PVIPNode *hv = lhs->type == PVIP_NODE_MY ? (lhs->children.size >= 2 ? lhs->children.nodes[1] : lhs->children.nodes[0]) : lhs;
       if (hv->type == PVIP_NODE_VARIABLE && hv->pv && hv->pv->len > 1) {
         if (hv->pv->buf[0] == '%')
-          return p6_decl(lhs, SRC2(ASSIGN, CHILD(0), CALL(PN_STRN("p6_tohash", 9), LIST(PN_TUP(p6_arg(P, node, CHILD(1)))))));
+          return p6_decl(lhs, SRC2(ASSIGN, CHILD(0), CALL(PN_STRN("p6_hashasg", 10), LIST(PN_TUP(p6_arg(P, node, CHILD(1)))))));
         if (hv->pv->buf[0] == '@' && p6_is_item(node->children.nodes[1])) /* @a = $x: one element */
           return p6_decl(lhs, SRC2(ASSIGN, CHILD(0), CALL(PN_STRN("p6_aslist", 9), LIST(PN_TUP(CALL(PN_STRN("p6_item1", 8), LIST(PN_TUP(p6_arg(P, node, CHILD(1))))))))));
         if (hv->pv->buf[0] == '@')
@@ -3786,6 +3788,8 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
     if (p6_out_used && (p6_name_is(mn, "say") || p6_name_is(mn, "print") || p6_name_is(mn, "put") || p6_name_is(mn, "note"))
         && (NC < 3 || node->children.nodes[2]->type == PVIP_NODE_NOP || node->children.nodes[2]->children.size == 0)) /* X.say */
       return CALL(PN_STRN("p6_outm", 7), LIST(TUP2(SRC(VALUE, PN_STRN(mn->pv->buf, mn->pv->len)), p6_arg(P, node, CHILD(0)))));
+    if (p6_name_is(mn, "WHICH") && (NC < 3 || node->children.nodes[2]->type == PVIP_NODE_NOP || node->children.nodes[2]->children.size == 0))
+      return CALL(PN_STRN("p6_which", 8), LIST(PN_TUP(p6_arg(P, node, CHILD(0)))));
     if (p6_name_is(mn, "defined") && (NC < 3 || node->children.nodes[2]->type == PVIP_NODE_NOP || node->children.nodes[2]->children.size == 0))
       return CALL(PN_STRN("p6_isdef", 8), LIST(PN_TUP(CHILD(0))));
     if ((p6_name_is(mn, "raku") || p6_name_is(mn, "perl"))
@@ -4166,6 +4170,9 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
 
     PN src, body;
     int lp;
+    if (src_node->type == PVIP_NODE_METHODCALL && p6_name_is(src_node->children.nodes[1], "values") && (src_node->children.size < 3 || src_node->children.nodes[2]->type == PVIP_NODE_NOP || src_node->children.nodes[2]->children.size == 0)
+        && src_node->children.nodes[0]->type == PVIP_NODE_VARIABLE && src_node->children.nodes[0]->pv && src_node->children.nodes[0]->pv->len > 1 && src_node->children.nodes[0]->pv->buf[0] == '@')
+      src_node = node->children.nodes[0] = src_node->children.nodes[0]; /* for @a.values {..}: the elements of @a */
     if (src_node->type == PVIP_NODE_RANGE && src_node->children.size == 2) /* for 1..$n: an integer range is counted, not built */
       src = CALL(PN_STRN("p6_for_range", 12), LIST(TUP2(pvip_to_pn(P, src_node->children.nodes[0]), pvip_to_pn(P, src_node->children.nodes[1]))));
     else if (src_node->type == PVIP_NODE_UNARY_UPTO && src_node->children.size == 1)
@@ -4838,13 +4845,32 @@ static PN pvip_to_pn(Potion *P, PVIPNode *node) {
   }
   case PVIP_NODE_METAOP: { /* (kind, op, a, b): a Xop b, a Zop b, a Rop b, a >>op<< b */
     PVIPNode *kn = node->children.nodes[0], *on = node->children.nodes[1];
-    PN fn = p6_metaop_fn(P, node, on->pv->buf, on->pv->len);
-    PN a = pvip_to_pn(P, node->children.nodes[2]), b = pvip_to_pn(P, node->children.nodes[3]);
+    PN fn = PN_NIL;
+    PVIPNode *ln = node->children.nodes[2];
+    if (kn->pv->buf[0] == 'h' && on->pv->len > 3 && on->pv->buf[0] == '[' && on->pv->buf[1] == '&') { /* a >>[&op]<< b */
+      fn = p6_snippet(P, on->pv->buf + 1, on->pv->len - 2);
+      if (fn != PN_NIL && ln->type == PVIP_NODE_VARIABLE && ln->pv && ln->pv->len > 1 && strchr("$@%", ln->pv->buf[0])) { /* &[+=] is only known at run time to assign */
+        static int seq;
+        char tb[24];
+        int tl = snprintf(tb, sizeof tb, "$__hy%d", ++seq);
+        PN tv = EXPR(MSG(PN_STRN(tb, tl), PN_NIL)), var = EXPR(MSG(strip_sigil(P, ln), PN_NIL)), call;
+        call = CALL(PN_STRN("p6_metaop", 9), LIST(PN_PUSH(PN_PUSH(PN_PUSH(TUP2(SRC(VALUE, PN_STRN(kn->pv->buf, kn->pv->len)),
+                 SRC(VALUE, PN_STRN(on->pv->buf, on->pv->len))), fn), pvip_to_pn(P, ln)), p6_arg(P, node, pvip_to_pn(P, node->children.nodes[3])))));
+        return SRC(CODE, PN_PUSH(TUP2(SRC2(ASSIGN, tv, call),
+                 SRC2(ASSIGN, var, CALL(PN_STRN("p6_hkeep", 8), LIST(PN_PUSH(TUP2(p6_snippet(P, on->pv->buf + 1, on->pv->len - 2), EXPR(MSG(strip_sigil(P, ln), PN_NIL))), EXPR(MSG(PN_STRN(tb, tl), PN_NIL))))))),
+                 EXPR(MSG(PN_STRN(tb, tl), PN_NIL))));
+      }
+    }
+    if (fn == PN_NIL) fn = p6_metaop_fn(P, node, on->pv->buf, on->pv->len);
+    PN a = pvip_to_pn(P, ln), b = pvip_to_pn(P, node->children.nodes[3]);
     return CALL(PN_STRN("p6_metaop", 9), LIST(PN_PUSH(PN_PUSH(PN_PUSH(TUP2(SRC(VALUE, PN_STRN(kn->pv->buf, kn->pv->len)),
                   SRC(VALUE, PN_STRN(on->pv->buf, on->pv->len))), fn), a), b)));
   }
   case PVIP_NODE_INFIXREF: { /* &[op] */
     PVIPNode *on = node->children.nodes[0];
+    { static const char *cmp[] = { "==", "!=", "<=", ">=", "===", "!==", "=:=", "!===", "!=:=", "=", ":=", "(<=)", "(>=)", "(==)", NULL };
+      if (on->pv->len > 1 && on->pv->buf[on->pv->len - 1] == '=' && !p6_in_list(on->pv->buf, on->pv->len, cmp)) /* &[+=] */
+        return CALL(PN_STRN("p6_asgop", 8), LIST(PN_TUP(p6_op_proto(P, node, on->pv->buf, on->pv->len - 1)))); }
     if (on->pv->len > 1 && strchr("RXZ[", on->pv->buf[0])) return p6_metaop_fn(P, node, on->pv->buf, on->pv->len);
     return p6_op_proto(P, node, on->pv->buf, on->pv->len);
   }
