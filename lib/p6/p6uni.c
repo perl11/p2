@@ -154,6 +154,45 @@ static PN p6u_nfc(Potion *P, PN s) {
 }
 static PN p6_nfc(Potion *P, PN cl, PN self, PN s) { return p6u_nfc(P, s); }
 
+/* the characters a string is counted in: the letters and digits of some scripts (S03, Autoincrement precedence) */
+static const struct { unsigned long lo, hi, skip; } p6_mag[] = { { 'A', 'Z', 0 }, { 'a', 'z', 0 }, { '0', '9', 0 }, { 0x391, 0x3a9, 0x3a2 }, { 0x3b1, 0x3c9, 0x3c2 },
+  { 0x5d0, 0x5ea, 0 }, { 0x410, 0x42f, 0 }, { 0x430, 0x44f, 0 }, { 0x660, 0x669, 0 }, { 0x6f0, 0x6f9, 0 }, { 0x966, 0x96f, 0 }, { 0x9e6, 0x9ef, 0 }, { 0xa66, 0xa6f, 0 },
+  { 0xae6, 0xaef, 0 }, { 0xb66, 0xb6f, 0 }, { 0xe50, 0xe59, 0 }, { 0xff10, 0xff19, 0 }, { 0x2070, 0x2079, 0 }, { 0x2080, 0x2089, 0 }, { 0x2160, 0x216b, 0 }, { 0x2170, 0x217b, 0 }, { 0x2460, 0x2473, 0 },
+  { 0x249c, 0x24b5, 0 }, { 0x2581, 0x2588, 0 }, { 0x2680, 0x2685, 0 }, { 0x1f37a, 0x1f37b, 0 }, { 0, 0, 0 } };
+static int p6_magof(unsigned long c) { int k; for (k = 0; p6_mag[k].hi; k++) if (c >= p6_mag[k].lo && c <= p6_mag[k].hi) return k; return -1; }
+/* the next (UP) or previous value of a string: the last run of counted characters in front of the first `.` is one
+ * number in them: "az" -> "ba", "Zz9" -> "AAa0", "b0" <- "a9"; "a0" has no previous one */
+static PN p6_strstep(Potion *P, PN self, int up) {
+  long n, e, i, st, k;
+  unsigned long *c = p6_cps(self, &n), ins = 0;
+  p6u_buf b = { 0, 0, 0 };
+  PN r;
+  for (e = 0; e < n && c[e] != '.'; e++) { }
+  for (e--; e >= 0 && p6_magof(c[e]) < 0; e--) { }
+  if (e < 0) { free(c); return self; }
+  for (st = e; st > 0 && p6_magof(c[st - 1]) >= 0; st--) { }
+  for (i = e; i >= st; i--) {
+    k = p6_magof(c[i]);
+    if (c[i] != (up ? p6_mag[k].hi : p6_mag[k].lo)) {
+      c[i] += up ? 1 : (unsigned long)-1;
+      if (c[i] == p6_mag[k].skip) c[i] += up ? 1 : (unsigned long)-1;
+      break;
+    }
+    c[i] = up ? p6_mag[k].lo : p6_mag[k].hi;
+    if (i == st) {
+      if (!up) { free(c); return p6_die(P, PN_NIL, PN_NIL, PN_STR("Decrement out of range")); }
+      ins = c[i] == '0' || (p6_mag[k].hi - p6_mag[k].lo == 9 && c[i] > 0x600) ? c[i] + 1 : c[i]; /* "99" -> "100", "zz" -> "aaa" */
+    }
+  }
+  for (i = 0; i < n; i++) { if (ins && i == st) p6u_add(&b, ins); p6u_add(&b, c[i]); }
+  free(c);
+  r = p6u_tostr(P, &b);
+  free(b.c);
+  return r;
+}
+static PN p6c_str_pred(Potion *P, PN cl, PN self) { return p6_strstep(P, self, 0); }
+static PN p6c_str_succ(Potion *P, PN cl, PN self) { return p6_strstep(P, self, 1); }
+
 /* ---- case ---- */
 #define P6U_CASE(name, tab, xtab) \
   static int name(unsigned long c, unsigned *o) { \
@@ -563,9 +602,122 @@ static PN p6u_f_flip(Potion *P, PN cl, PN self, PN a) { return p6u_m_flip(P, cl,
 static PN p6u_f_codes(Potion *P, PN cl, PN self, PN a) { return p6u_m_codes(P, cl, a); }
 static PN p6u_unitype(Potion *P, PN cl, PN self, PN kind) { int k; for (k = 4; k > 0 && strcmp(p6u_names[k], PN_STR_PTR(kind)); k--) { } return p6u_vt[k]; }
 
+/* ---- collation (UTS #10, non-ignorable): unicmp, coll, .collate ---- */
+#include "p6coll.h"
+typedef struct { unsigned short p, s, t; } p6k_ce;
+typedef struct { p6k_ce *e; size_t n, cap; } p6k_key;
+static void p6k_push(p6k_key *k, unsigned p, unsigned s, unsigned t) {
+  if (k->n == k->cap) { k->cap = k->cap ? k->cap * 2 : 32; k->e = realloc(k->e, k->cap * sizeof *k->e); if (!k->e) potion_allocation_error(); }
+  k->e[k->n].p = (unsigned short)p; k->e[k->n].s = (unsigned short)s; k->e[k->n++].t = (unsigned short)t;
+}
+static void p6k_char(p6k_key *k, unsigned long c) { /* the elements of one character */
+  long i = P6U_FIND(p6k_run, c);
+  int j;
+  unsigned a, b;
+  if (i >= 0) { p6k_push(k, (unsigned)((int)p6k_run[i].p + p6k_run[i].d * (int)(c - p6k_run[i].lo)), p6k_run[i].s, p6k_run[i].t); return; }
+  i = P6U_FINDC(p6k_many, c);
+  if (i >= 0) { for (j = 0; j < p6k_many[i].n; j++) p6k_push(k, p6k_pool[p6k_many[i].at + j].p, p6k_pool[p6k_many[i].at + j].s, p6k_pool[p6k_many[i].at + j].t); return; }
+  /* the implicit weights */
+  if ((c >= 0x17000 && c <= 0x18aff) || (c >= 0x18d00 && c <= 0x18dff)) { a = (c >= 0x18800 && c <= 0x18aff) || c >= 0x18d80 ? 0xfb01 : 0xfb00; b = (unsigned)(c - 0x17000); }
+  else if (c >= 0x1b170 && c <= 0x1b2ff) { a = 0xfb02; b = (unsigned)(c - 0x1b170); }
+  else if (c >= 0x18b00 && c <= 0x18cff) { a = 0xfb03; b = (unsigned)(c - 0x18b00); }
+  else {
+    int core = (c >= 0x4e00 && c <= 0x9fff) || (c >= 0xfa0e && c <= 0xfa29);
+    int ext = (c >= 0x3400 && c <= 0x4dbf) || (c >= 0x20000 && c <= 0x2a6df) || (c >= 0x2a700 && c <= 0x2b73f) || (c >= 0x2b740 && c <= 0x2b81d) || (c >= 0x2b820 && c <= 0x2cead) || (c >= 0x2ceb0 && c <= 0x2ebe0) || (c >= 0x2ebf0 && c <= 0x2ee5d) || (c >= 0x30000 && c <= 0x33479);
+    a = (unsigned)((core ? 0xfb40 : ext ? 0xfb80 : 0xfbc0) + (c >> 15)); b = (unsigned)(c & 0x7fff);
+  }
+  p6k_push(k, a, 0x20, 2); p6k_push(k, b | 0x8000, 0, 0);
+}
+static long p6k_find(const unsigned *c, int n) { /* the contraction of these N characters */
+  long lo = 0, hi = (long)(sizeof p6k_con / sizeof p6k_con[0]) - 1;
+  unsigned w[3] = { 0, 0, 0 };
+  int i;
+  for (i = 0; i < n; i++) w[i] = c[i];
+  while (lo <= hi) {
+    long m = (lo + hi) / 2;
+    for (i = 0; i < 3 && w[i] == p6k_con[m].c[i]; i++) { }
+    if (i == 3) return m;
+    if (w[i] < p6k_con[m].c[i]) hi = m - 1; else lo = m + 1;
+  }
+  return -1;
+}
+static void p6k_make(p6k_key *k, p6u_buf *b) { /* B in NFD; a mark taken by a contraction is set to P6K_USED */
+#define P6K_USED 0xffffffffu
+  size_t i, j, end;
+  for (i = 0; i < b->n; i = end) {
+    unsigned s[3];
+    int n = 1, q, last = 0;
+    long f = -1, g;
+    end = i + 1;
+    s[0] = b->c[i];
+    if (s[0] == P6K_USED) continue;
+    if (s[0] >= 0x80 || (end < b->n && b->c[end] >= 0x300)) {
+      for (q = 3; q > 1; q--) { /* the longest contraction that is there */
+        int z;
+        if (i + (size_t)q > b->n) continue;
+        for (z = 1; z < q; z++) s[z] = b->c[i + (size_t)z];
+        if ((g = p6k_find(s, q)) >= 0) { f = g; n = q; end = i + (size_t)q; break; }
+      }
+      for (j = end; n < 3 && j < b->n; j++) { /* then marks behind other marks, unless one between them has as high a class */
+        int cc = b->c[j] == P6K_USED ? 0 : p6u_cc(b->c[j]);
+        if (b->c[j] == P6K_USED) continue;
+        if (!cc) break;
+        if (!(last && last >= cc)) {
+          s[n] = b->c[j];
+          if ((g = p6k_find(s, n + 1)) >= 0) { f = g; n++; b->c[j] = P6K_USED; continue; }
+        }
+        last = cc;
+      }
+    }
+    if (f < 0) p6k_char(k, s[0]);
+    else for (q = 0; q < p6k_con[f].n; q++) { int at = p6k_con[f].at + q; p6k_push(k, p6k_pool[at].p, p6k_pool[at].s, p6k_pool[at].t); }
+  }
+}
+static int p6k_level(p6k_key *a, p6k_key *b, int lv) {
+#define P6K_W(k, i) (lv == 0 ? (k)->e[i].p : lv == 1 ? (k)->e[i].s : (k)->e[i].t)
+  size_t i = 0, j = 0;
+  while (1) {
+    unsigned x, y;
+    while (i < a->n && !P6K_W(a, i)) i++;
+    while (j < b->n && !P6K_W(b, j)) j++;
+    if (i >= a->n || j >= b->n) return (i < a->n) - (j < b->n);
+    x = P6K_W(a, i); y = P6K_W(b, j);
+    if (x != y) return x < y ? -1 : 1;
+    i++; j++;
+  }
+}
+static int p6k_cmp(Potion *P, PN a, PN b) {
+  p6u_buf x = { 0, 0, 0 }, y = { 0, 0, 0 };
+  p6k_key k = { 0, 0, 0 }, l = { 0, 0, 0 };
+  int lv, r = 0;
+  size_t i;
+  p6u_cps(P, a, &x); p6u_cps(P, b, &y);
+  p6u_norm(&x, 0, 0); p6u_norm(&y, 0, 0);
+  for (i = 0; !r && (i < x.n || i < y.n); i++) { /* the tie break: the code points */
+    if (i >= x.n || i >= y.n) r = i < x.n ? 1 : -1;
+    else if (x.c[i] != y.c[i]) r = x.c[i] < y.c[i] ? -1 : 1;
+  }
+  if (r) {
+    int q = 0;
+    p6k_make(&k, &x); p6k_make(&l, &y);
+    for (lv = 0; lv < 3 && !q; lv++) q = p6k_level(&k, &l, lv);
+    if (q) r = q;
+  }
+  free(x.c); free(y.c); free(k.e); free(l.e);
+  return r;
+}
+static PN p6_unicmp(Potion *P, PN cl, PN self, PN a, PN b) { return p6_order(P, cl, self, PN_NUM(p6k_cmp(P, a, b))); }
+static PN p6_ucmp_n(Potion *P, PN cl, PN self, PN a, PN b) { return PN_NUM(p6k_cmp(P, a, b)); }
+static PN p6_collate(Potion *P, PN cl, PN self) {
+  PN f = potion_closure_new(P, (PN_F)p6_ucmp_n, potion_sig(P, "a=o,b=o"), 0);
+  return potion_send(self, PN_STR("sort"), f);
+}
+
 static void p6_uni_init(Potion *P) {
   PN sv = PN_VTABLE(PN_TSTRING);
   int i;
+  potion_method(P->lobby, "p6_unicmp", p6_unicmp, "a=o,b=o");
+  potion_method(PN_VTABLE(PN_TTUPLE), "collate", p6_collate, 0);
   for (i = 0; i < 5; i++) {
     PN iv = PN_TUP(PN_STR("__cps"));
     potion_gc_root(P, &p6u_vt[i]);

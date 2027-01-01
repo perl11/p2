@@ -284,26 +284,6 @@ static PN p6c_repeat(Potion *P, PN cl, PN self, PN count) {
   for (i = 0; i < k; i++) r = potion_strcat(P, PN_STR_PTR(r), PN_STR_PTR(self));
   return r;
 }
-static PN p6c_str_succ(Potion *P, PN cl, PN self) { /* "a".succ, "az".succ, "Zz".succ, "a9".succ */
-  long n = (long)PN_STR_LEN(self), i;
-  char *b;
-  PN r;
-  if (!n) return self;
-  b = malloc(n + 2);
-  if (!b) potion_allocation_error();
-  memcpy(b, PN_STR_PTR(self), n); b[n] = 0;
-  for (i = n - 1; i >= 0; i--) {
-    char c = b[i];
-    if (c == 'z') b[i] = 'a';
-    else if (c == 'Z') b[i] = 'A';
-    else if (c == '9') b[i] = '0';
-    else if (isalnum((unsigned char)c)) { b[i]++; r = potion_str2(P, b, n); free(b); return r; }
-    else { b[i]++; r = potion_str2(P, b, n); free(b); return r; }
-  }
-  { char first = PN_STR_PTR(self)[0]; /* carried out of the first column: prepend */
-    memmove(b + 1, b, n + 1); b[0] = first == 'z' ? 'a' : first == 'Z' ? 'A' : '1';
-    r = potion_str2(P, b, n + 1); free(b); return r; }
-}
 
 /* ---- lists ---- */
 static PN p6c_join(Potion *P, PN cl, PN self, PN sep) {
@@ -414,29 +394,6 @@ static PN p6c_f_floor(Potion *P, PN cl, PN self, PN a) { return p6c_floor(P, cl,
 static PN p6c_f_ceiling(Potion *P, PN cl, PN self, PN a) { return p6c_ceiling(P, cl, a); }
 static PN p6c_f_round(Potion *P, PN cl, PN self, PN a) { return p6c_round(P, cl, a); }
 static PN p6c_f_chr(Potion *P, PN cl, PN self, PN a) { return p6c_chr_(P, cl, a); }
-/* "b0".pred is "a9", "aaa".pred "zz"; "a0" and "a" have none */
-static PN p6c_str_pred(Potion *P, PN cl, PN self) {
-  long n = (long)PN_STR_LEN(self), e, i, st;
-  char *b = malloc((size_t)n + 1);
-  const char *dot;
-  PN r;
-  if (!b) potion_allocation_error();
-  memcpy(b, PN_STR_PTR(self), (size_t)n + 1);
-  dot = strchr(b, '.');
-  for (e = dot && dot > b && isalnum((unsigned char)dot[-1]) ? dot - b - 1 : n - 1; e >= 0 && !isalnum((unsigned char)b[e]); e--) { }
-  for (st = e; st > 0 && isalnum((unsigned char)b[st - 1]); st--) { }
-  for (i = e; i >= 0 && i >= st; i--) {
-    if (b[i] == '0') { b[i] = '9'; continue; }
-    if (b[i] == 'a') { b[i] = 'z'; continue; }
-    if (b[i] == 'A') { b[i] = 'Z'; continue; }
-    b[i]--;
-    break;
-  }
-  if (e >= 0 && i < st) { free(b); return p6_die(P, cl, self, PN_STR("Decrement out of range")); }
-  r = potion_str2(P, b, (size_t)n);
-  free(b);
-  return r;
-}
 static PN p6c_ords(Potion *P, PN cl, PN self) { /* the code points */
   PN out = PN_TUP0();
   long i, n;

@@ -6,6 +6,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 # roast6 files that pass (python3 test/newok6.py --write adds the new ones);
 # run when no files are given.
 OK_ROAST6="6.d/S32-num/log.t
+6.d/S32-num/sqrt.t
 6.d/S32-str/sprintf-b.t
 6.d/S32-str/sprintf-c.t
 6.d/S32-str/sprintf-e.t
@@ -57,6 +58,7 @@ S04-statements/no-implicit-block.t
 S04-statements/until.t
 S05-metasyntax/null.t
 S05-modifier/global.t
+S05-substitution/67222.t
 S05-transliteration/79778.t
 S06-operator-overloading/semicolon.t
 S06-signature/closure-over-parameters.t
@@ -113,9 +115,13 @@ S32-container/stringify.t
 S32-io/other.t
 S32-list/batch.t
 S32-list/categorize.t
+S32-list/cross.t
 S32-list/map_function_return_values.t
 S32-num/abs.t
 S32-num/rshift_pos_amount.t
+S32-str/CollationTest_NON_IGNORABLE-1.t
+S32-str/CollationTest_NON_IGNORABLE-2.t
+S32-str/CollationTest_NON_IGNORABLE-3.t
 S32-str/append.t
 S32-str/bool.t
 S32-str/fc.t
@@ -133,6 +139,7 @@ S32-str/tclc.t
 S32-trig/e.t
 S32-trig/pi.t
 S32-trig/simple.t
+integration/99problems-31-to-40.t
 integration/advent2009-day03.t
 integration/advent2009-day13.t
 integration/advent2009-day15.t

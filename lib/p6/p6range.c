@@ -128,7 +128,7 @@ static PN p6_rng_intbounds(Potion *P, PN cl, PN self) {
   PN a, b;
   int f;
   if (!p6_rng(self, &a, &b, &f) || !(PN_IS_INT(a) || (PN_IS_DBL(a) && PN_DBL(a) == floor(PN_DBL(a)) && !p6_isinf(a))) || p6_isinf(b)) return p6_die(P, cl, self, PN_STR("Cannot determine integer bounds"));
-  { long x = (long)p6c_dbl(a) + (f & 1), y = (long)floor(p6c_dbl(b)) - ((f & 2) && floor(p6c_dbl(b)) == p6c_dbl(b)); return PN_PUSH(PN_TUP(PN_NUM(x)), PN_NUM(y)); }
+  { int64_t x = (int64_t)p6c_dbl(a) + (f & 1), y = (int64_t)floor(p6c_dbl(b)) - ((f & 2) && floor(p6c_dbl(b)) == p6c_dbl(b)); return PN_PUSH(PN_TUP(PN_NUM(x)), PN_NUM(y)); }
 }
 static PN p6_rng_rand(Potion *P, PN cl, PN self) {
   PN a, b;

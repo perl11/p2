@@ -336,6 +336,61 @@ static PN p6_list_maxpairs(Potion *P, PN cl, PN self) { return p6l_ends(P, self,
 static PN p6_f_produce(Potion *P, PN cl, PN self, PN f, PN l) { return p6_list_produce(P, cl, PN_IS_TUPLE(l) ? l : PN_TUP(l), f); }
 static PN p6_scalar_list(Potion *P, PN cl, PN self) { return self == PN_NIL ? PN_TUP0() : PN_TUP(self); }
 
+/* [Z] LISTS: the tuples of the first, second .. elements; [X] LISTS: every combination */
+static PN p6l_zipn(Potion *P, PN ls) {
+  long n = (long)PN_TUPLE_LEN(ls), i, k, len = LONG_MAX;
+  PN out = PN_TUP0(), row;
+  for (k = 0; k < n; k++) {
+    PN l = PN_TUPLE_AT(ls, k);
+    long q = !PN_IS_TUPLE(l) || p6l_ispair(l) ? 1 : p6_is_lazy(l) ? LONG_MAX : (long)PN_TUPLE_LEN(l);
+    if (q < len) len = q;
+  }
+  if (len == LONG_MAX) return p6_die(P, PN_NIL, PN_NIL, PN_STR("p2 cannot zip endless lists only"));
+  for (i = 0; n && i < len; i++) {
+    row = PN_TUP0();
+    for (k = 0; k < n; k++) { PN l = PN_TUPLE_AT(ls, k); l = !PN_IS_TUPLE(l) || p6l_ispair(l) ? l : p6_is_lazy(l) ? p6_lazyat(P, l, i) : PN_TUPLE_AT(l, i); row = PN_PUSH(row, l); }
+    out = PN_PUSH(out, row);
+  }
+  return out;
+}
+static PN p6l_crossn(Potion *P, PN ls) {
+  long n = (long)PN_TUPLE_LEN(ls), i, k;
+  PN out = PN_TUP(PN_TUP0()), next, row;
+  if (!n) return PN_TUP0();
+  for (k = 0; k < n; k++) {
+    next = PN_TUP0();
+    for (i = 0; i < (long)PN_TUPLE_LEN(out); i++) {
+      PN l = PN_TUPLE_AT(ls, k);
+      long j, m = !PN_IS_TUPLE(l) || p6l_ispair(l) ? -1 : (long)PN_TUPLE_LEN(l);
+      for (j = 0; j < (m < 0 ? 1 : m); j++) {
+        row = p6l_slice(P, PN_TUPLE_AT(out, i), 0, k);
+        row = PN_PUSH(row, (m < 0 ? l : PN_TUPLE_AT(PN_TUPLE_AT(ls, k), j)));
+        next = PN_PUSH(next, row);
+      }
+    }
+    out = next;
+  }
+  return out;
+}
+/* zip(A, B, :with(&op)), cross(..) */
+static PN p6l_zc(Potion *P, PN items, int cross) {
+  PN ls = PN_TUP0(), with = PN_NIL, v, r, out;
+  PN_SIZE i;
+  for (i = 0; i < PN_TUPLE_LEN(items); i++) { if (p6l_pair(PN_TUPLE_AT(items, i), "with", &v)) with = v; else ls = PN_PUSH(ls, PN_TUPLE_AT(items, i)); }
+  if (PN_TUPLE_LEN(ls) == 1 && PN_IS_TUPLE(PN_TUPLE_AT(ls, 0))) ls = PN_TUPLE_AT(ls, 0);
+  r = cross ? p6l_crossn(P, ls) : p6l_zipn(P, ls);
+  if (!PN_IS_CLOSURE(with)) return r;
+  out = PN_TUP0();
+  for (i = 0; i < PN_TUPLE_LEN(r); i++) {
+    PN t = PN_TUPLE_AT(r, i), acc = PN_TUPLE_AT(t, 0);
+    PN_SIZE j;
+    if (p6l_arity(with) > 2 || PN_TUPLE_LEN(t) == 1) acc = p6_invoke(P, with, P->lobby, t);
+    else for (j = 1; j < PN_TUPLE_LEN(t); j++) acc = p6_invoke(P, with, P->lobby, PN_PUSH(PN_TUP(acc), PN_TUPLE_AT(PN_TUPLE_AT(r, i), j)));
+    out = PN_PUSH(out, acc);
+  }
+  return out;
+}
+
 /* ---- numbers ---- */
 static PN p6n_narrow(Potion *P, PN cl, PN self) { double d; return PN_IS_DBL(self) && (d = PN_DBL(self)) == floor(d) && fabs(d) < 1e15 ? PN_NUM((long)d) : self; }
 static PN p6n_msb(Potion *P, PN cl, PN self) {
