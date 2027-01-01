@@ -128,6 +128,16 @@ to this metric — it undercounts remaining semantic bugs. Prefer `prove`
   `||`/`&&` keep the operand (`p6_logical`). A Slip is a tuple with the uniq `P6_SLIPUNIQ`; `potion_tuple_push_skipnil` splices it, `p5aslist`
   unmarks it. `do for` / `(for ..)` is `.map`. Open: a `Bool` method on a type object (`class M { method Bool {True} }; so M`), labels on
   a `do for`, `return` inside `do` belongs to the closure, `say [1]` in a list prints `(1)`.
+- **p6 syntax batch** (test/p6/{syntax-forms,syntax-forms2,subscript-adverbs,rw-accessors,role-does,catch-loops}.p6). Quotes: `qform`
+  takes every `q qq Q qw qqw qx` form with adverbs and any delimiter; an interpolating one becomes a `QTEXT` node, p6 code that the
+  translator parses (`p6_snippet`), also used for `f o g`. `gather`/`take` (`p6_gather`) are eager: an endless gather never returns.
+  `.=`-style `$o.x = v` is `p6_setattr`, allowed for `is rw` attributes (`p6_rw_tab`). `p6_does_tab` has the roles of a class (keyed by
+  PNType, like `p6_mro_tab`), `p6_isa` looks there. A `next`/`last` in a CATCH-wrapped body (a closure) returns a box with the number
+  of the jump (`p6_cj`, `p6_jbox`). GOTCHAS (greg): a brace or quote in a string literal of an action breaks the action parser (use a C
+  helper); a variable assigned in an action must also be the label of some rule reference; `&{ }` predicates have no `yyleng`.
+  GOTCHA (prefix operators nest: `symbolic_unary`): `+` must not eat `++`, `~` not `~~`. Parsed but without effect: shapes `my @a[3]`, key
+  types `%h{Any}`, `is default`, role parameters `role R[::T]`, `where` on a variable. Open: Signature literals `:(..)`, Set operators,
+  `42i` after `)`, version literals, phasers ENTER/LEAVE, `let`/`temp`, `{..} while COND` runs the block (raku never calls it).
 - **p6 modules: unparseable chunks are left out.** A `.rakumod`/`.pm6` file that does not parse as a whole is retried chunk by
   chunk (blank line separated, brace balanced, pod aware; each chunk alone, `p6_load_module`): the chunks that parse are
   kept and the rest reported on stderr. That is how `Test::Util` (roast6/packages/Test-Helpers, `use lib` takes a

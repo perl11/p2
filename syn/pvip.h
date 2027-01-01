@@ -166,6 +166,7 @@ typedef enum {
     PVIP_NODE_SPECIAL_VARIABLE_REGEXP_MATCH, /* $/ - regex match */
     PVIP_NODE_SPECIAL_VARIABLE_EXCEPTIONS, /* $! - exceptions */
     PVIP_NODE_ENUM,
+    PVIP_NODE_QTEXT, /* p6 code of an interpolating string, parsed by the translator */
     PVIP_NODE_LABEL, /* NAME: LOOP */
     PVIP_NODE_SUBSET, /* name, base type or NOP, where value or NOP, EXPORT or NOP */
     PVIP_NODE_NUM_CMP, /* <=> */
@@ -269,7 +270,9 @@ typedef struct {
 #define PVIP_OUTER_TOPIC 0x20000000
 /* the IF of a `when`, the STATEMENTS of a `default`, the FOR of a `given` */
 #define PVIP_IS_WHEN 0x10000000
-#define PVIP_LN_FLAGS (PVIP_PAREN_LIST | PVIP_OUTER_TOPIC | PVIP_IS_WHEN)
+/* a HAS node: `is rw` */
+#define PVIP_IS_RW 0x08000000
+#define PVIP_LN_FLAGS (PVIP_PAREN_LIST | PVIP_OUTER_TOPIC | PVIP_IS_WHEN | PVIP_IS_RW)
 
 typedef struct _PVIPNode {
     PVIP_node_type_t type;

@@ -154,6 +154,7 @@ const char* PVIP_node_name(PVIP_node_type_t t) {
     case PVIP_NODE_SPECIAL_VARIABLE_EXCEPTIONS: return "special_variable_exceptions";
     case PVIP_NODE_ENUM: return "enum";
     case PVIP_NODE_SUBSET: return "subset";
+    case PVIP_NODE_QTEXT: return "qtext";
     case PVIP_NODE_LABEL: return "label";
     case PVIP_NODE_NUM_CMP: return "num_cmp";
     case PVIP_NODE_UNARY_FLATTEN_OBJECT: return "unary_flatten_object";

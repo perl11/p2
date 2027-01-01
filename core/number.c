@@ -435,6 +435,11 @@ static PN potion_dbl_abs(Potion *P, PN cl, PN self) {
  \return PNInteger -1, 0 or 1
  \sa potion_tuple_sort. */
 static PN potion_num_cmp(Potion *P, PN cl, PN self, PN n) {
+  if (PN_IS_PTR(n) && !PN_IS_DBL(n) && !PN_IS_STR(n) && !PN_IS_BIG(n)) { /* a list, an object: compare the strings */
+    PN a = potion_send(self, PN_string), b = potion_send(n, PN_string);
+    int c = PN_IS_STR(a) && PN_IS_STR(b) ? strcmp(PN_STR_PTR(a), PN_STR_PTR(b)) : -1;
+    return PN_NUM(c < 0 ? -1 : c > 0);
+  }
   if (PN_IS_DBL(self)) {
     double d1 = ((struct PNDouble *)self)->value;
     double d2 = PN_IS_DBL(n) ? PN_DBL(n) : PN_IS_INT(n) ? (double)PN_INT(n) : PN_DBL(potion_send(n, PN_number));

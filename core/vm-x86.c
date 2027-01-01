@@ -218,6 +218,11 @@ void x86_cmp(Potion *P, PNAsm * volatile * asmp, PN_OP op, unsigned char iop, un
 }
 #endif
 
+/* the stack slot N of an argument: disp8 up to 15 words, disp32 beyond (a call with more than 17 arguments) */
+#define X86_RSP_DISP(op, modrm, n) ({ long d_ = (long)(n) * (long)sizeof(PN); ASMS(op); \
+  if (d_ < 0x80) { ASM(modrm); ASM(0x24); ASM(d_); } else { ASM((modrm) + 0x40); ASM(0x24); ASMI(d_); } })
+#define X86_RBP_DISP(modrm, n) ({ long d_ = (long)(n) * (long)sizeof(PN); \
+  if (d_ < 0x80) { ASM(modrm); ASM(d_); } else { ASM((modrm) + 0x40); ASMI(d_); } })
 #define X86_ARGO(regn, argn) potion_x86_c_arg(P, asmp, 1, regn, argn)
 #define X86_ARGO_IMM(regn, argn) potion_x86_c_arg(P, asmp, 2, regn, argn)
 #define X86_ARGI(regn, argn) potion_x86_c_arg(P, asmp, 0, regn, argn)
@@ -440,7 +445,7 @@ static void potion_x86_c_arg(Potion *P, PNAsm * volatile *asmp, int out, int reg
       if (out == 2) { // mov $imm32, N(%rsp), sign extended
 	X86_PRE();
 	if (argn == 6) { ASMS("\xc7\x04\x24"); }
-	else { ASMS("\xc7\x44\x24"); ASM((argn - 6) * sizeof(PN)); }
+	else { X86_RSP_DISP("\xc7", 0x44, argn - 6); }
 	ASMI(regn);
       } else if (out) {
 	/* r11 is the scratch (caller-saved): rbx must survive, the C code calling a jitted function keeps values in it */
@@ -448,10 +453,10 @@ static void potion_x86_c_arg(Potion *P, PNAsm * volatile *asmp, int out, int reg
 	if (argn == 6) {
 	  ASM(0x4C); ASMS("\x89\x1c\x24");    // mov %r11 (%rsp)
 	} else {
-	  ASM(0x4C); ASMS("\x89\x5c\x24"); ASM((argn - 6) * sizeof(PN)); // mov %r11 N(%rsp)
+	  ASM(0x4C); X86_RSP_DISP("\x89", 0x5c, argn - 6); // mov %r11 N(%rsp)
 	}
       } else {
-	ASM(0x4C); ASM(0x8b); ASM(0x5d); ASM((argn - 4) * sizeof(PN)); // mov N(%rbp), %r11
+	ASM(0x4C); ASM(0x8b); X86_RBP_DISP(0x5d, argn - 4); // mov N(%rbp), %r11
 	ASM(0x4C); ASM(0x89); ASM_MOV_EBP(0x5d,regn) // mov %r11 -A(%rbp)
       }
     break;

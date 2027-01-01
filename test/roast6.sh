@@ -33,6 +33,7 @@ S02-types/parsing-bool.t
 S03-binding/closure.t
 S03-operators/assign-is-not-binding.t
 S03-operators/comparison-simple.t
+S03-operators/custom.t
 S03-operators/list-quote-junction.t
 S03-operators/spaceship-and-containers.t
 S03-operators/spaceship.t
@@ -59,10 +60,12 @@ S12-class/self-inheritance.t
 S12-class/type-object.t
 S12-construction/autopairs.t
 S12-meta/grammarhow.t
+S12-methods/how.t
 S12-methods/topic.t
 S12-methods/typed-attributes.t
 S12-subset/multi-dispatch.t
 S14-roles/bool.t
+S14-roles/crony.t
 S15-nfg/cgj.t
 S15-nfg/grapheme-break.t
 S17-channel/subscription-drain-in-react.t
@@ -91,8 +94,11 @@ S32-trig/pi.t
 S32-trig/simple.t
 integration/advent2009-day03.t
 integration/advent2009-day13.t
+integration/advent2009-day15.t
+integration/advent2010-day23.t
 integration/advent2011-day04.t
 integration/advent2012-day02.t
+integration/advent2013-day22.t
 integration/eval-and-threads.t
 integration/lexical-array-in-inner-block.t
 integration/method-calls-and-instantiation.t

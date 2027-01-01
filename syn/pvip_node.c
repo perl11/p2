@@ -210,15 +210,11 @@ PVIPNode* PVIP_node_append_string_from_dec(PVIPParserContext *parser, PVIPNode *
 }
 
 PVIPNode* PVIP_node_append_string_from_oct(PVIPParserContext *parser, PVIPNode *node, const char* str, size_t len) {
-    assert(PVIP_node_category(node->type) == PVIP_CATEGORY_STRING);
-    assert(len==2);
-
-    char buf[3];
-    buf[0] = str[0];
-    buf[1] = str[1];
-    buf[2] = '\0';
-    char c = strtol(buf, NULL, 8);
-    return PVIP_node_append_string(parser, node, &c, 1);
+    char b[32];
+    int n;
+    snprintf(b, sizeof b, "%.*s", (int)(len < 20 ? len : 20), str);
+    n = snprintf(b, sizeof b, "%lx", strtoul(b, NULL, 8));
+    return PVIP_node_append_string_from_hex(parser, node, b, (size_t)n);
 }
 
 PVIPNode* PVIP_node_append_string_node(PVIPParserContext *parser, PVIPNode*node, PVIPNode*stuff) {
@@ -341,6 +337,7 @@ PVIP_category_t PVIP_node_category(PVIP_node_type_t type) {
     case PVIP_NODE_PATH:
     case PVIP_NODE_SLANGS:
     case PVIP_NODE_UNICODE_CHAR:
+    case PVIP_NODE_QTEXT:
     case PVIP_NODE_BIGINT: /* decimal text, freed like a string */
         return PVIP_CATEGORY_STRING;
     case PVIP_NODE_INT:

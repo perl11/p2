@@ -268,7 +268,9 @@ void potion_type_constructor_is(PN vt, PN cl) {
 ///\param ivars: PNTuple of object members
 PN potion_class(Potion *P, PN cl, PN self, PN ivars) {
   PN parent = ((!self || self == P->lobby) ? PN_VTABLE(PN_TOBJECT) : self);
-  PN pvars = ((struct PNVtable *)parent)->ivars;
+  PN pvars;
+  if (!PN_IS_PTR(parent) || PN_TYPE(parent) != PN_TVTABLE) parent = PN_VTABLE(PN_TOBJECT); /* a parent that is no class */
+  pvars = ((struct PNVtable *)parent)->ivars;
   PNType t = PN_FLEX_SIZE(P->vts) + PN_TNIL;
   PN_FLEX_NEEDS(1, P->vts, PN_TFLEX, PNFlex, TYPE_BATCH_SIZE);
   PN_FLEX_SIZE(P->vts)++;

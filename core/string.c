@@ -523,7 +523,7 @@ static PN potion_bytes_at(Potion *P, PN cl, PN self, PN index) {
 static PN potion_str_cmp(Potion *P, PN cl, PN self, PN str) {
   int c = PN_IS_STR(str)
     ? strcmp(PN_STR_PTR(self), PN_STR_PTR(str))
-    : strcmp(PN_STR_PTR(self), PN_STR_PTR(potion_send(PN_string, str)));
+    : strcmp(PN_STR_PTR(self), PN_STR_PTR(potion_send(str, PN_string)));
   return PN_NUM(c < 0 ? -1 : c > 0 ? 1 : 0);
 }
 

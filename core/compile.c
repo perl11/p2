@@ -294,10 +294,11 @@ PN potion_proto_string(Potion *P, PN cl, PN self) {
   DBG_c("protos => %u\n", num); \
   PN_ASM2(OP_PROTO, reg, num); \
   PN_TUPLE_EACH(((struct PNProto *)block)->upvals, i, v, { \
-    PN_SIZE numup = PN_GET(f->upvals, v); \
-    DBG_c("upvals %s <= %d\n", AS_STR(v), (int)numup); \
-    if (numup != PN_NONE) PN_ASM2(OP_GETUPVAL, reg, numup); \
-    else                  PN_ASM2(OP_GETLOCAL, reg, PN_GET(f->locals, v)); \
+    /* a local hides an upvalue of the same name (read before the local was made), as in PN_UPVAL */ \
+    PN_SIZE numl_ = PN_GET(f->locals, v); \
+    DBG_c("upvals %s <= local %d\n", AS_STR(v), (int)numl_); \
+    if (numl_ != PN_NONE) PN_ASM2(OP_GETLOCAL, reg, numl_); \
+    else                  PN_ASM2(OP_GETUPVAL, reg, PN_GET(f->upvals, v)); \
   }); \
 })
 #ifdef P2
