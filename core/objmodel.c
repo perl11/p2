@@ -553,6 +553,14 @@ PN potion_bind(Potion *P, PN rcv, PN msg) {
   PNType t = PN_TYPE(rcv);
   if (!PN_TYPECHECK(t)) return PN_NIL;
   if (t == PN_TVTABLE && !PN_IS_METACLASS(rcv)) {
+#ifdef P2
+    if (PN_SYNTAX(P) == MODE_P6) /* raku: a method called on the type object, Foo.bar with self === Foo */
+      for (vt = rcv; ((struct PNVtable *)vt)->type >= PN_TUSER; vt = PN_VTABLE(((struct PNVtable *)vt)->parent)) {
+        closure = potion_lookup(P, 0, vt, msg);
+        if (PN_IS_CLOSURE(closure) && PN_CLOSURE(closure)->extra > 0 && PN_IS_PROTO(PN_CLOSURE(closure)->data[0])) return closure; /* not a native: it expects an instance */
+        if (!((struct PNVtable *)vt)->parent) break;
+      }
+#endif
     vt = (PN)((struct PNVtable *)rcv)->meta;
   } else {
     vt = PN_VTABLE(t);

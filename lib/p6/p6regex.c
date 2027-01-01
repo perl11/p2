@@ -1092,6 +1092,8 @@ PN p6_combm(Potion *P, PN cl, PN self, PN s, PN args) {
   PN rest, rx, l, out = PN_TUP0();
   PN_SIZE k;
   if (!PN_IS_TUPLE(args) || !PN_TUPLE_LEN(args)) return potion_send(p6_rx_subj(P, s), potion_str(P, "comb"));
+  if (!PN_IS_CLOSURE(PN_TUPLE_AT(args, 0))) /* comb(2), comb('b'): no regex */
+    return potion_send(p6_rx_subj(P, s), potion_str(P, "comb"), PN_TUPLE_AT(args, 0), PN_TUPLE_LEN(args) > 1 ? PN_TUPLE_AT(args, 1) : PN_NIL);
   rx = p6_rx_args(P, args, &fl, &rest);
   s = p6_rx_subj(P, s);
   l = p6_rx_scan(P, s, rx, 0, (int)fl.ov, PN_TUPLE_LEN(rest) ? p6_rx_num(PN_TUPLE_AT(rest, 0)) : 0, 0);

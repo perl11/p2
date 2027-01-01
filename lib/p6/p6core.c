@@ -163,12 +163,15 @@ static PN p6c_chr_(Potion *P, PN cl, PN self) {
 static PN p6c_is_prime(Potion *P, PN cl, PN self) { long n = (long)p6c_dbl(self), i; if (n < 2) return PN_FALSE; for (i = 2; i * i <= n; i++) if (n % i == 0) return PN_FALSE; return PN_TRUE; }
 
 /* ---- strings ---- */
-static long p6c_u8off(PN s, long charidx) { /* byte offset of the CHARIDX-th character */
-  long i = 0, c = 0, n = (long)PN_STR_LEN(s);
-  while (i < n && c < charidx) { i++; while (i < n && (((unsigned char)PN_STR_PTR(s)[i]) & 0xC0) == 0x80) i++; c++; }
-  return i;
+static size_t p6u_gnext(const unsigned char *s, size_t n);
+static long p6c_u8off(PN s, long charidx) { /* byte offset of the CHARIDX-th character (grapheme) */
+  size_t i = 0, n = PN_STR_LEN(s);
+  long c = 0;
+  while (i < n && c < charidx) { i += p6u_gnext((const unsigned char *)PN_STR_PTR(s) + i, n - i); c++; }
+  return (long)i;
 }
-static long p6c_nchars(PN s) { long i, n = 0; for (i = 0; i < (long)PN_STR_LEN(s); i++) if ((((unsigned char)PN_STR_PTR(s)[i]) & 0xC0) != 0x80) n++; return n; }
+static long p6c_charidx(PN s, long byteoff) { size_t i = 0; long c = 0; while (i < (size_t)byteoff) { i += p6u_gnext((const unsigned char *)PN_STR_PTR(s) + i, PN_STR_LEN(s) - i); c++; } return c; }
+static long p6c_nchars(PN s) { return p6c_charidx(s, (long)PN_STR_LEN(s)); }
 static PN p6c_substr(Potion *P, PN cl, PN self, PN from, PN len) {
   long n = p6c_nchars(self), f = (long)p6c_dbl(from), l;
   if (f < 0) f += n;
@@ -185,7 +188,6 @@ static long p6c_find(PN h, PN needle, long startbyte) {
   for (i = startbyte; i + nl <= hl; i++) if (!memcmp(p + i, q, nl)) return i;
   return -1;
 }
-static long p6c_charidx(PN s, long byteoff) { long i, c = 0; for (i = 0; i < byteoff; i++) if ((((unsigned char)PN_STR_PTR(s)[i]) & 0xC0) != 0x80) c++; return c; }
 static PN p6c_index(Potion *P, PN cl, PN self, PN needle, PN pos) {
   long st = pos == PN_NIL ? 0 : p6c_u8off(self, (long)p6c_dbl(pos)), r;
   needle = p6c_str(P, needle);
@@ -323,6 +325,7 @@ static PN p6c_tail(Potion *P, PN cl, PN self, PN n) {
 }
 static PN p6c_head(Potion *P, PN cl, PN self, PN n) {
   PN out = PN_TUP0(); long k = n == PN_NIL ? 1 : (long)p6c_dbl(n), len = (long)PN_TUPLE_LEN(self), i;
+  if (p6_is_lazy(self)) return n == PN_NIL ? p6_lazyat(P, self, 0) : p6_firstn(P, self, k);
   if (n == PN_NIL) return len ? PN_TUPLE_AT(self, 0) : PN_NIL;
   for (i = 0; i < k && i < len; i++) out = PN_PUSH(out, PN_TUPLE_AT(self, i));
   return out;
@@ -380,10 +383,23 @@ static PN p6c_sort(Potion *P, PN cl, PN self, PN block) {
     if (np == 0) np = 2; /* a block without a signature compares with $a and $b */
   }
   for (i = 0; i < n; i++) out = PN_PUSH(out, PN_TUPLE_AT(self, i));
-  for (i = 1; i < n; i++) { /* a stable insertion sort */
-    PN v = PN_TUPLE_AT(out, i);
-    for (j = i - 1; j >= 0 && p6c_sort_cmp(P, block, np, PN_TUPLE_AT(out, j), v) > 0; j--) PN_TUPLE_AT(out, j + 1) = PN_TUPLE_AT(out, j);
-    PN_TUPLE_AT(out, j + 1) = v;
+  { /* a stable bottom up merge sort between two lists (a comparison can move them: indices, no pointers) */
+    PN tmp = PN_TUP0(), sw;
+    long w, lo, mid, hi, k;
+    for (i = 0; i < n; i++) tmp = PN_PUSH(tmp, PN_TUPLE_AT(out, i));
+    for (w = 1; w < n; w *= 2) {
+      for (lo = 0; lo < n; lo += 2 * w) {
+        mid = lo + w < n ? lo + w : n; hi = lo + 2 * w < n ? lo + 2 * w : n;
+        for (i = lo, j = mid, k = lo; k < hi; k++) {
+          int right = i >= mid || (j < hi && p6c_sort_cmp(P, block, np, PN_TUPLE_AT(out, i), PN_TUPLE_AT(out, j)) > 0);
+          PN v = right ? PN_TUPLE_AT(out, j) : PN_TUPLE_AT(out, i);
+          PN_TUPLE_AT(tmp, k) = v;
+          PN_TOUCH(tmp);
+          if (right) j++; else i++;
+        }
+      }
+      sw = out; out = tmp; tmp = sw;
+    }
   }
   return out;
 }
@@ -398,6 +414,38 @@ static PN p6c_f_floor(Potion *P, PN cl, PN self, PN a) { return p6c_floor(P, cl,
 static PN p6c_f_ceiling(Potion *P, PN cl, PN self, PN a) { return p6c_ceiling(P, cl, a); }
 static PN p6c_f_round(Potion *P, PN cl, PN self, PN a) { return p6c_round(P, cl, a); }
 static PN p6c_f_chr(Potion *P, PN cl, PN self, PN a) { return p6c_chr_(P, cl, a); }
+/* "b0".pred is "a9", "aaa".pred "zz"; "a0" and "a" have none */
+static PN p6c_str_pred(Potion *P, PN cl, PN self) {
+  long n = (long)PN_STR_LEN(self), e, i, st;
+  char *b = malloc((size_t)n + 1);
+  const char *dot;
+  PN r;
+  if (!b) potion_allocation_error();
+  memcpy(b, PN_STR_PTR(self), (size_t)n + 1);
+  dot = strchr(b, '.');
+  for (e = dot && dot > b && isalnum((unsigned char)dot[-1]) ? dot - b - 1 : n - 1; e >= 0 && !isalnum((unsigned char)b[e]); e--) { }
+  for (st = e; st > 0 && isalnum((unsigned char)b[st - 1]); st--) { }
+  for (i = e; i >= 0 && i >= st; i--) {
+    if (b[i] == '0') { b[i] = '9'; continue; }
+    if (b[i] == 'a') { b[i] = 'z'; continue; }
+    if (b[i] == 'A') { b[i] = 'Z'; continue; }
+    b[i]--;
+    break;
+  }
+  if (e >= 0 && i < st) { free(b); return p6_die(P, cl, self, PN_STR("Decrement out of range")); }
+  r = potion_str2(P, b, (size_t)n);
+  free(b);
+  return r;
+}
+static PN p6c_ords(Potion *P, PN cl, PN self) { /* the code points */
+  PN out = PN_TUP0();
+  long i, n;
+  unsigned long *cp = p6_cps(self, &n);
+  for (i = 0; i < n; i++) out = PN_PUSH(out, PN_NUM((long)cp[i]));
+  free(cp);
+  return out;
+}
+static PN p6c_f_ords(Potion *P, PN cl, PN self, PN a) { return p6c_ords(P, cl, p6c_str(P, a)); }
 static PN p6c_f_ord(Potion *P, PN cl, PN self, PN a) { return p6c_ord_(P, cl, p6c_str(P, a)); }
 static PN p6c_f_uc(Potion *P, PN cl, PN self, PN a) { return p6c_uc(P, cl, a); }
 static PN p6c_f_lc(Potion *P, PN cl, PN self, PN a) { return p6c_lc(P, cl, a); }
@@ -416,18 +464,20 @@ static PN p6c_f_join(Potion *P, PN cl, PN self, PN sep, PN a, PN b, PN c, PN d, 
   }
   return p6c_join(P, cl, all, sep);
 }
+/* min and max compare as cmp does: numbers by value, strings as strings */
+static int p6c_less(Potion *P, PN a, PN b) { PN r = p6_cmp(P, PN_NIL, PN_NIL, a, b); return PN_IS_INT(r) && PN_INT(r) < 0; }
 static PN p6c_f_minmax(Potion *P, int want_max, PN a, PN b, PN c) {
-  PN xs[3] = { a, b, c }, best = PN_NIL; int i;
-  for (i = 0; i < 3; i++) {
-    PN v = xs[i];
-    if (v == PN_NIL && i) continue;
-    if (PN_IS_TUPLE(v)) { PN_SIZE j; for (j = 0; j < PN_TUPLE_LEN(v); j++) { PN w = PN_TUPLE_AT(v, j); if (best == PN_NIL || (want_max ? p6c_dbl(w) > p6c_dbl(best) : p6c_dbl(w) < p6c_dbl(best))) best = w; } }
-    else if (best == PN_NIL || (want_max ? p6c_dbl(v) > p6c_dbl(best) : p6c_dbl(v) < p6c_dbl(best))) best = v;
-  }
-  return best;
+  PN l = PN_TUP0();
+  if (a != PN_NIL) l = PN_PUSH(l, a);
+  if (b != PN_NIL && b != PN_P5NOARG) l = PN_PUSH(l, b);
+  if (c != PN_NIL && c != PN_P5NOARG) l = PN_PUSH(l, c);
+  return p6l_fn(P, potion_str(P, want_max ? "max" : "min"), l);
 }
 static PN p6c_f_min(Potion *P, PN cl, PN self, PN a, PN b, PN c) { return p6c_f_minmax(P, 0, a, b, c); }
 static PN p6c_f_max(Potion *P, PN cl, PN self, PN a, PN b, PN c) { return p6c_f_minmax(P, 1, a, b, c); }
+/* A min B, A max B: the left one of two equal ones */
+static PN p6_imin(Potion *P, PN cl, PN self, PN a, PN b) { return p6c_less(P, b, a) ? b : a; }
+static PN p6_imax(Potion *P, PN cl, PN self, PN a, PN b) { return p6c_less(P, a, b) ? b : a; }
 static PN p6c_f_gcd(Potion *P, PN cl, PN self, PN a, PN b) { return p6c_gcd_(P, cl, a, b); }
 static PN p6c_f_lcm(Potion *P, PN cl, PN self, PN a, PN b) { return p6c_lcm_(P, cl, a, b); }
 static PN p6c_f_sqrt(Potion *P, PN cl, PN self, PN a) { return p6c_sqrt_(P, cl, a); }
@@ -693,27 +743,19 @@ static void p6c_init(Potion *P) {
   }
   { PN sv = nv[3];
     potion_method(sv, "substr", p6c_substr, "from=o|len=o");
-    potion_method(sv, "index", p6c_index, "needle=o|pos=o");
-    potion_method(sv, "rindex", p6c_rindex, "needle=o");
-    potion_method(sv, "contains", p6c_contains, "needle=o");
-    potion_method(sv, "starts-with", p6c_starts_with, "n=o");
-    potion_method(sv, "ends-with", p6c_ends_with, "n=o");
-    potion_method(sv, "uc", p6c_uc, 0);
-    potion_method(sv, "lc", p6c_lc, 0);
     potion_method(sv, "ucfirst", p6c_ucfirst, 0);
     potion_method(sv, "lcfirst", p6c_lcfirst, 0);
-    potion_method(sv, "tclc", p6c_ucfirst, 0);
-    potion_method(sv, "flip", p6c_flip, 0);
     potion_method(sv, "trim", p6c_trim, 0);
     potion_method(sv, "trim-leading", p6c_trim_leading, 0);
     potion_method(sv, "trim-trailing", p6c_trim_trailing, 0);
     potion_method(sv, "ord", p6c_ord_, 0);
+    potion_method(sv, "ords", p6c_ords, 0);
     potion_method(sv, "split", p6c_split, "sep=o|limit=o");
-    potion_method(sv, "comb", p6c_comb, 0);
     potion_method(sv, "lines", p6c_lines, "n=o");
     potion_method(sv, "chop", p6c_chop, 0);
     potion_method(sv, "chomp", p6c_chomp, 0);
     potion_method(sv, "succ", p6c_str_succ, 0);
+    potion_method(sv, "pred", p6c_str_pred, 0);
   }
   { PN tv = PN_VTABLE(PN_TTUPLE);
     potion_method(tv, "join", p6c_join, "|sep=o");
@@ -750,15 +792,14 @@ static void p6c_init(Potion *P) {
   potion_method(P->lobby, "round", p6c_f_round, "a=o");
   potion_method(P->lobby, "chr", p6c_f_chr, "a=o");
   potion_method(P->lobby, "ord", p6c_f_ord, "a=o");
-  potion_method(P->lobby, "uc", p6c_f_uc, "a=o");
-  potion_method(P->lobby, "lc", p6c_f_lc, "a=o");
+  potion_method(P->lobby, "ords", p6c_f_ords, "a=o");
   potion_method(P->lobby, "ucfirst", p6c_f_ucfirst, "a=o");
   potion_method(P->lobby, "lcfirst", p6c_f_lcfirst, "a=o");
   potion_method(P->lobby, "chars", p6c_f_chars, "a=o");
-  potion_method(P->lobby, "flip", p6c_f_flip, "a=o");
   potion_method(P->lobby, "substr", p6c_f_substr, "a=o,from=o|len=o");
-  potion_method(P->lobby, "index", p6c_f_index, "a=o,n=o|pos=o");
   potion_method(P->lobby, "join", p6c_f_join, "sep=o|a=o,b=o,c=o,d=o,e=o");
+  potion_method(P->lobby, "p6_imin", p6_imin, "a=o,b=o");
+  potion_method(P->lobby, "p6_imax", p6_imax, "a=o,b=o");
   potion_method(P->lobby, "min", p6c_f_min, "a=o|b=o,c=o");
   potion_method(P->lobby, "max", p6c_f_max, "a=o|b=o,c=o");
   potion_method(P->lobby, "gcd", p6c_f_gcd, "a=o,b=o");

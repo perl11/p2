@@ -223,14 +223,14 @@ However, some warnings:
 
 ## ~ spec test status ~
 
-The perl5 (`test/roast5`) and Raku (`test/roast6`) spec test corpora, as of 2026-12-14 (x86-64
+The perl5 (`test/roast5`) and Raku (`test/roast6`) spec test corpora, as of 2027-01-01 (x86-64
 Linux, JIT). A file "passes" when it exits 0 and every planned test prints `ok`; the planned tests
 include those of files that stop early. `perl test/roast-rates.pl [-j N] [5] [6]` recalculates them.
 
 | corpus | files | exit 0 | files passing | tests ok / planned |
 |---|---|---|---|---|
 | roast5 (perl 5) | 482 | 428 (88.8%) | 175 (36.3%) | 58903 / 65041 (90.6%) |
-| roast6 (Raku) | 1463 | 1132 (77.4%) | 129 (8.8%) | 59397 / 181829 (32.7%) |
+| roast6 (Raku) | 1463 | 1156 (79.0%) | 218 (14.9%) | 168619 / 195632 (86.2%) |
 
 `make test.p2` / `make test.roast6` run the files that pass on every CI platform (`OK_ROAST` in
 `test/roast5.sh`, `OK_ROAST6` in `test/roast6.sh`).

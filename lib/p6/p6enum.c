@@ -42,6 +42,8 @@ static PN p6_nv(Potion *P, PN v) {
     t = potion_send(v, potion_str(P, "keys"));
     return PN_NUM(PN_IS_TUPLE(t) ? PN_TUPLE_LEN(t) : 0);
   }
+  if (p6n_isbuf(P, v)) return potion_send(v, potion_str(P, "elems"));
+  if (p6s_kind(v) >= 0) return potion_send(v, potion_str(P, "total"));
   return p6_ev(P, v);
 }
 
@@ -272,6 +274,49 @@ static PN p6_enum(Potion *P, PN cl, PN self, PN name, PN list, PN global) {
   return PN_IS_STR(name) ? vt : p6_ent_enums(P, PN_NIL, vt);
 }
 
+/* the core enum Order: what cmp, leg and <=> give (the natives p6_cmp and p6_leg themselves: -1, 0, 1) */
+static PN p6_order_vt;
+static PN p6_order(Potion *P, PN cl, PN self, PN n) {
+  return PN_IS_INT(n) && PN_INT(n) >= -1 && PN_INT(n) <= 1 ? PN_TUPLE_AT(p6_en_vals(P, p6_order_vt), PN_INT(n) + 1) : n;
+}
+static PN p6_ocmp(Potion *P, PN cl, PN self, PN a, PN b) { return p6_order(P, cl, self, p6_cmp(P, cl, self, a, b)); }
+static PN p6_oleg(Potion *P, PN cl, PN self, PN a, PN b) { return p6_order(P, cl, self, p6_leg(P, cl, self, a, b)); }
+/* a <=> b: by number; Nil when one is NaN */
+static PN p6_ncmp(Potion *P, PN cl, PN self, PN a, PN b) {
+  double x, y;
+  a = p6_nv(P, a); b = p6_nv(P, b);
+  if (!(PN_IS_INT(a) || PN_IS_BIG(a)) || !(PN_IS_INT(b) || PN_IS_BIG(b))) {
+    x = p6c_dbl(a); y = p6c_dbl(b);
+    if (isnan(x) || isnan(y)) return PN_NIL;
+    return p6_order(P, cl, self, PN_NUM(x < y ? -1 : x > y));
+  }
+  return p6_order(P, cl, self, PN_NUM(potion_big_cmp(a, b)));
+}
+/* +$x: the number of a value, the elements of a list, hash or Buf */
+static PN p6_plus(Potion *P, PN cl, PN self, PN a) {
+  PN v = p6_nv(P, p6_matchstr(P, cl, self, a));
+  return PN_IS_NUM(v) || PN_IS_BIG(v) ? v : potion_send(v, PN_STR("+"), PN_ZERO);
+}
+
+/* $x++, $x--: the next value: of a string the magic increment, of an object or enum its .succ / .pred */
+static PN p6_step(Potion *P, PN v, int up) {
+  const char *m = up ? "succ" : "pred";
+  if (PN_IS_INT(v)) return up ? potion_big_add(P, v, PN_NUM(1)) : potion_big_sub(P, v, PN_NUM(1));
+  if (v == PN_NIL || (PN_IS_PTR(v) && PN_TYPE(v) == PN_TVTABLE)) return PN_NUM(up ? 1 : -1);
+  if (v == PN_TRUE || v == PN_FALSE) return PN_BOOL(up);
+  if (PN_IS_STR(v)) {
+    char *e;
+    (void)strtod(PN_STR_PTR(v), &e);
+    if (!PN_STR_LEN(v) || *e) return potion_send(v, potion_str(P, m));
+    v = p6c_num(P, p6c_dbl(v));
+  } else if (p6_is_enum(P, v) || (PN_TYPE(v) >= PN_TUSER && p6_ownmeth(P, v, m) != PN_NIL)) return potion_send(v, potion_str(P, m));
+  return potion_send(p6_nv(P, v), up ? PN_STR("+") : PN_STR("-"), PN_NUM(1));
+}
+static PN p6_succ(Potion *P, PN cl, PN self, PN v) { return p6_step(P, v, 1); }
+static PN p6_pred(Potion *P, PN cl, PN self, PN v) { return p6_step(P, v, 0); }
+/* the value of $x++: what $x was, 0 if it was undefined (the assignment is the second argument) */
+static PN p6_wasval(Potion *P, PN cl, PN self, PN old, PN nw) { return old == PN_NIL || (PN_IS_PTR(old) && PN_TYPE(old) == PN_TVTABLE) ? PN_ZERO : old; }
+
 /* Kernel.endian */
 static PN p6_endian(Potion *P, PN cl, PN self, PN x) {
   static const unsigned short one = 1;
@@ -372,6 +417,12 @@ static PN p6_tcheck(Potion *P, PN cl, PN self, PN v, PN type, PN var) {
 static PN p6_pcheck(Potion *P, PN cl, PN self, PN v, PN type, PN var) {
   return p6_tfits(P, v, type) ? PN_TRUE : p6_tfail(P, "Type check failed in binding to parameter '", v, type, var);
 }
+static PN p6_big_self(Potion *P, PN cl, PN self) { return self; }
+/* 123.flip, 1.5.chars: a Str method on a number */
+static PN p6_num_strfwd(Potion *P, PN cl, PN self, PN a, PN b, PN c) {
+  PN s = p6_strval(P, self);
+  return potion_send(s, PN_CLOSURE(cl)->data[0], a, b, c);
+}
 static PN_F p6_core_method(Potion *P, PN vt, const char *name) {
   PN c = potion_lookup(P, PN_NIL, vt, potion_str(P, name));
   return PN_IS_CLOSURE(c) ? PN_CLOSURE(c)->method : NULL;
@@ -396,6 +447,16 @@ static void p6_enum_init(Potion *P) {
     p6_en_meth(P, PN_VTABLE(PN_TTUPLE), ops[k], (PN_F)p6_ls_op, potion_str(P, ops[k]), PN_NIL, "value=o");
     p6_en_meth(P, PN_VTABLE(PN_TTABLE), ops[k], (PN_F)p6_ls_op, potion_str(P, ops[k]), PN_NIL, "value=o");
   }
+  { static const char *ns[] = { "uc", "lc", "tc", "fc", "tclc", "flip", "chars", "codes", "comb", "words", "ords", "ord", "substr", "index", "rindex", "indices", "split", "starts-with",
+      "ends-with", "contains", "trim", "trim-leading", "trim-trailing", "encode", "lines", "subst", "match", "trans", "chop", "chomp", "NFC", "NFD", "wordcase", NULL };
+    static const PNType nvt[] = { PN_TNUMBER, PN_TDOUBLE, PN_TBIGINT, PN_TBOOLEAN };
+    int q;
+    for (q = 0; q < 4; q++)
+      for (k = 0; ns[k]; k++) p6_en_meth(P, PN_VTABLE(nvt[q]), ns[k], (PN_F)p6_num_strfwd, potion_str(P, ns[k]), PN_NIL, "|a=o,b=o,c=o");
+  }
+  potion_method(PN_VTABLE(PN_TBIGINT), "Str", p6_conv_str, 0);
+  potion_method(PN_VTABLE(PN_TBIGINT), "Int", p6_big_self, 0);
+  potion_method(PN_VTABLE(PN_TBIGINT), "Numeric", p6_big_self, 0);
   vt = PN_VTABLE(p6_en_base);
   potion_method(vt, "key", p6_en_key, 0);
   potion_method(vt, "value", p6_en_value, 0);
@@ -434,6 +495,21 @@ static void p6_enum_init(Potion *P) {
   potion_method(P->lobby, "p6_enum", p6_enum, "name=o,list=o,global=o");
   { PN keys = PN_PUSH(PN_PUSH(PN_PUSH(PN_TUP0(), PN_STR("NativeEndian")), PN_STR("LittleEndian")), PN_STR("BigEndian"));
     potion_define_global(P, PN_STR("Endian"), p6_enum(P, PN_NIL, P->lobby, PN_STR("Endian"), keys, PN_TRUE)); }
+  { PN keys = PN_TUP0(), pr;
+    static const char *on[] = { "Less", "Same", "More" };
+    int q;
+    for (q = 0; q < 3; q++) { pr = p6_pair(P, PN_NIL, P->lobby, potion_str(P, on[q]), PN_NUM(q - 1)); keys = PN_PUSH(keys, pr); }
+    potion_gc_root(P, &p6_order_vt);
+    p6_order_vt = p6_enum(P, PN_NIL, P->lobby, PN_STR("Order"), keys, PN_TRUE);
+    potion_define_global(P, PN_STR("Order"), p6_order_vt); }
+  potion_method(P->lobby, "p6_order", p6_order, "n=o");
+  potion_method(P->lobby, "p6_ocmp", p6_ocmp, "a=o,b=o");
+  potion_method(P->lobby, "p6_oleg", p6_oleg, "a=o,b=o");
+  potion_method(P->lobby, "p6_ncmp", p6_ncmp, "a=o,b=o");
+  potion_method(P->lobby, "p6_plus", p6_plus, "a=o");
+  potion_method(P->lobby, "p6_succ", p6_succ, "v=o");
+  potion_method(P->lobby, "p6_pred", p6_pred, "v=o");
+  potion_method(P->lobby, "p6_wasval", p6_wasval, "old=o,nw=o");
   potion_method(P->lobby, "p6_subset", p6_subset, "name=o,base=o,where=o");
   potion_method(P->lobby, "p6_tcheck", p6_tcheck, "v=o,type=o,var=o");
   potion_method(P->lobby, "p6_unpackn", p6_unpackn, "v=o,min=o,max=o,strict=o");

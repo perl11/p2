@@ -118,16 +118,15 @@ to this metric — it undercounts remaining semantic bugs. Prefer `prove`
   (`lib/p6/p6core.c`) follows rakudo's flag rules, cross-checked format by format (test/p6/sprintf-flags.p6,
   the comments of `p6c_fmt_int`), including the `%-08.2f` quirk the roast data pins. Open: the main
   S32-str/sprintf.t (`enum Str (..)`, `.FatRat`, `Pair.new`), `%g` with `-` and `0` (rakudo pads oddly).
-  A bare `*` value is the string "*" (`p6_whatever`, `p6_is_whatever`: `.pick(*)`, `@a[*]`); `.roll(*)`
-  gives as many elements as the list has (no lazy lists).
+  A bare `*` value is the string "*" (`p6_whatever`, `p6_is_whatever`: `.pick(*)`, `@a[*]`); `.roll(*)` is a lazy list.
 - **p6 loop control, truth and slips** (test/p6/{loop-control,truth,slips,do-values}.p6): `p6_lp` in `syn/pvip_to_pn.c` is the stack of loops, givens and
   routine borders around the statement being translated; a `next`/`last`/`redo` that crosses a given or an inner loop names its loop (marker
   `__label_L<id>`), the `next` that ends a `when` (flag `PVIP_IS_WHEN`) leaves the innermost given. `next` in a `map` block gives an empty slip.
   `if E -> $x`, `with`/`without`/`orwith`, `while E -> $x` are rewritten in the grammar (`p6_condblock`: the value goes to a hidden variable).
   Truth: every condition that is not a Bool already (`p6_isbool`) goes through `p6_jb` (empty list/hash and type objects are false, "0" is true),
   `||`/`&&` keep the operand (`p6_logical`). A Slip is a tuple with the uniq `P6_SLIPUNIQ`; `potion_tuple_push_skipnil` splices it, `p5aslist`
-  unmarks it. `do for` / `(for ..)` is `.map`. Open: a `Bool` method on a type object (`class M { method Bool {True} }; so M`), labels on
-  a `do for`, `return` inside `do` belongs to the closure, `say [1]` in a list prints `(1)`.
+  unmarks it. `do for` / `(for ..)` is `.map`. Open: labels on
+  a `do for`, `return` inside `do` belongs to the closure.
 - **p6 syntax batch** (test/p6/{syntax-forms,syntax-forms2,subscript-adverbs,rw-accessors,role-does,catch-loops}.p6). Quotes: `qform`
   takes every `q qq Q qw qqw qx` form with adverbs and any delimiter; an interpolating one becomes a `QTEXT` node, p6 code that the
   translator parses (`p6_snippet`), also used for `f o g`. `gather`/`take` (`p6_gather`) are eager: an endless gather never returns.
@@ -198,8 +197,24 @@ to this metric — it undercounts remaining semantic bugs. Prefer `prove`
   block the name maps to it (`strip_sigil`). One variable per declaration, not per closure clone. The anonymous `$` (`$++`,
   `++$`, `$ = x`, `$ ~= x`) is such a variable per occurrence. `$[..]`, `$@a`, `$%h` are the value itself (no item containers).
   A bare word that names a sub declared in the file (`say f;`, `my $x = f;`) calls it (`p6_subnames`, never reset: a later
-  sigilless variable or enum value of the same name is taken for the call). `Less`/`Same`/`More` (`Order::`) are -1/0/1, as
-  `cmp`, `leg` and `<=>` return them (no Order enum: they print as numbers).
+  sigilless variable or enum value of the same name is taken for the call). `Less`/`Same`/`More` are the
+  core enum Order (`p6_ocmp`, `p6_oleg`, `p6_ncmp` in `lib/p6/p6enum.c`); the natives `p6_cmp`/`p6_leg` give -1/0/1.
+- **p6 runtime files** (all included by `lib/p6/libp6.c`, test/p6/{unicode,ranges,list-methods,sets,buf,core-types,order-enum,increment,class-methods,object-gist}.p6):
+  - `p6uni.c`: a string is UTF-8 in NFC (literals, decoded and joined text from U+0300 on go through `p6u_nfc`), positions count graphemes
+    (`p6u_gnext`, UAX #29); Uni/NFC/NFD/NFKC/NFKD objects, full case mappings. Tables `p6uni.h`: `tools/gen-p6uni.py` (python and raku of the
+    same Unicode version). Open: `uniname`/`uniprop`/`unival`, `collate`, graphemes in regexes, file contents are not normalized (`slurp`).
+  - `p6range.c`: `a..b` is the eager list of its elements, marked as Range by its uniq (`P6_RNG0` + a slot of end points); an endless or huge one is
+    the counting range `(mark, first, count)`, `.map`/`.grep`/`.roll(*)` on it the lazy list `P6_LAZY_FN` (`p6_lazyat` computes on demand): natives
+    must test `p6_is_lazy` before they read a tuple. An Array has the uniq `P6_ARRUNIQ` (`[..]`, `@a = LIST` copies, `@a := @b` does not).
+    Open: `lazy`, `1, 2 ... *` (10000 elements) and `gather` are eager, arithmetic on ranges (`(1..3) + 1`).
+  - `p6list.c` list and number methods with adverbs (named arguments arrive as pairs: `p6l_pair`), `p6set.c` Set/Bag/Mix and their operators (the
+    grammar makes `p6_setop(OP, (A, B))`; open: hyper operators, `%h is SetHash`, `Set[Int]`, Failure operands), `p6native.c` Buf/Blob (a class
+    per kind, `p6n_buf_class`; `buf8` is `Buf[uint8]`), `p6types.c` the type objects of the other core classes, made when mentioned.
+  - GOTCHA: a native may take at most 7 parameters besides P, cl, self: a call site pads 10 C arguments, more read garbage.
+  - A method sent to a type object finds the methods of its class written in p6 (`potion_bind`); natives are only found on the
+    metaclass (they expect an instance): a native class for which `T.meth` must work registers them on both (`p6_set_init`).
+  - `$i++` is an inline addition only for a `my $i` that never gets anything but numbers (`p6_tree_numv`), else `p6_succ`/`p6_pred`.
+  - There is no Rat: `0.1 + 0.2` and `1/3` are doubles printed with 15 digits, so `.nude`, `.Rat` and the last digits of Num differ.
 - **p6 metaoperators** (`PVIP_NODE_METAOP`, `p6_metaop_fn` in syn/pvip_to_pn.c, `p6_metaop`/`p6_hyper`/`p6_reduce_fn` in
   lib/p6/libp6.c; test/p6/metaop.p6): `Xop`, `Zop`, `Rop`, `>>op<<` (also `»op«`, `>>op>>`, `<<op<<`), `[op]`, `[\op]`: the base
   operator is a closure made from the p6 text `-> $__ia, $__ib { $__ia OP $__ib }`. Open: hyper operators have the precedence
@@ -1789,7 +1804,6 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   else/elsif branches (`PN_PUSH(PN_TUPIF(result), ..)` pushed onto a throw-away tuple); it is `EXPR(tuple of the MSGs)` now, as
   p5's ifstmt, so the value of the branch taken is the value of the statement. GOTCHA: the enum of `syn/pvip.h` is not a make
   dependency of the objects that switch on it: after inserting a node type `touch syn/pvip_node.c syn/pvip_node_name.c`.
-  Still open (doc audit): `minmax` (only the minimum).
 
   `use p6; .. no p6;` in a p6 file: `no p6` does not switch back to p5 (it is no statement at all).
 
