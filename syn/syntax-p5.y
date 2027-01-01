@@ -3471,8 +3471,8 @@ static PN p5_qualify_call(Potion *P, PN m) {
  * Class receiver is the class name; SUPER::name resolves in the parents of the current package */
 static PN p5_flatten_multi(Potion *P, long lineno, PN line, PN list_ast);
 static int p5_arrayish(Potion *P, PN item);
-static PN p5_meth_msg(Potion *P, PN st) {
-  PN args = PN_S(st, 1);
+/* the argument list ARGS (a LIST, or nil) of a method call, the arrays in it spread */
+static PN p5_meth_args(Potion *P, PN args) {
   PN l = args != PN_NIL ? args : potion_source(P, AST_LIST, PN_NIL, PN_NIL, PN_NIL, 0, PN_NIL);
   if (args != PN_NIL && PN_PART(args) == AST_LIST && PN_IS_TUPLE(PN_S(args, 0))) { /* ->m(@a, qw(x y)): the arrays are spread, as for a sub call */
     PN items = PN_S(args, 0);
@@ -3484,6 +3484,10 @@ static PN p5_meth_msg(Potion *P, PN st) {
     }
   }
   PN name = PN_STR_LEN(PN_S(st, 0)) == 5 && !strcmp(PN_STR_PTR(PN_S(st, 0)), "p5dyn")
+  return l;
+}
+static PN p5_meth_msg(Potion *P, PN st) {
+  PN l = p5_meth_args(P, PN_S(st, 1));
     ? potion_source(P, AST_EXPR, PN_TUP(PN_S(st, 2)), PN_NIL, PN_NIL, 0, PN_NIL) : p5_str_value(P, PN_S(st, 0));
   return potion_source(P, AST_MSG, PN_STR("p5meth"),
            potion_source(P, AST_LIST, PN_PUSH(PN_TUP(name),
@@ -3543,7 +3547,7 @@ static PN p5_meth_step(Potion *P, PN chain, PN st) {
              PN_NIL, 0, PN_NIL));
   if (!strcmp(nm, "next::method") || !strcmp(nm, "next::can") || !strcmp(nm, "maybe::next::method") || !strncmp(nm, "NEXT::", 6)) {
     PN recv = potion_source(P, AST_EXPR, chain, PN_NIL, PN_NIL, 0, PN_NIL);
-    PN args = PN_S(st, 1) != PN_NIL ? PN_S(st, 1) : potion_source(P, AST_LIST, PN_NIL, PN_NIL, PN_NIL, 0, PN_NIL);
+    PN args = p5_meth_args(P, PN_S(st, 1));
     const char *kind = !strcmp(nm, "next::can") ? "can" : nm[0] == 'm' ? "maybe" : "method";
     const char *subn = !strncmp(nm, "NEXT::", 6) ? nm + 6 : p5_cursub; /* $self->NEXT::name: the named method, not the current sub */
     PN al = PN_TUP(p5_str_value(P, potion_str(P, p5_pkg[0] ? p5_pkg : "main")));
@@ -3559,7 +3563,7 @@ static PN p5_meth_step(Potion *P, PN chain, PN st) {
     const char *sp = strstr(nm, "SUPER::");
     char pkgb[128];
     PN recv = potion_source(P, AST_EXPR, chain, PN_NIL, PN_NIL, 0, PN_NIL);
-    PN args = PN_S(st, 1) != PN_NIL ? PN_S(st, 1) : potion_source(P, AST_LIST, PN_NIL, PN_NIL, PN_NIL, 0, PN_NIL);
+    PN args = p5_meth_args(P, PN_S(st, 1));
     if (sp == nm) snprintf(pkgb, sizeof pkgb, "%s", p5_pkg[0] ? p5_pkg : "main");
     else snprintf(pkgb, sizeof pkgb, "%.*s", (int)(sp - nm - 2), nm);
     PN call = potion_source(P, AST_MSG, PN_STR("p5super"),
@@ -10452,8 +10456,9 @@ static PN p5_cat(Potion *P, long lineno, PN line, PN l) {
   }
   if (PN_TUPLE_LEN(l) == 1) {
     PN only = PN_TUPLE_AT(l, 0);
-    if (!p5_arrayish(P, only)) return p5_unparen(P, only);
-    lst = only; /* print @a: the elements, joined */
+    if (p5_is_callish(only)) lst = potion_source(P, AST_LIST, PN_TUP(only), PN_NIL, PN_NIL, lineno, line); /* print f(): every element of its list */
+    else if (!p5_arrayish(P, only)) return p5_unparen(P, only);
+    else lst = only; /* print @a: the elements, joined */
   } else { /* print "x", @a: array items are flattened, (EXPR) items are plain values */
     PN un = PN_TUP0(); PN_SIZE k;
     for (k = 0; k < PN_TUPLE_LEN(l); k++) un = PN_PUSH(un, p5_unparen(P, PN_TUPLE_AT(l, k)));
