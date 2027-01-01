@@ -224,7 +224,7 @@ static PN p6_int_combinations(Potion *P, PN cl, PN self, PN k) { return p6_list_
 static PN p6_list_antipairs(Potion *P, PN cl, PN self) {
   PN out = PN_TUP0(), p;
   PN_SIZE i;
-  for (i = 0; i < PN_TUPLE_LEN(self); i++) { p = p6l_mkpair(P, PN_TUPLE_AT(self, i), PN_NUM((long)i)); out = PN_PUSH(out, p); }
+  for (i = 0; i < PN_TUPLE_LEN(self); i++) { p = p6l_mkpair(P, PN_TUPLE_AT(self, i), PN_NUM((int64_t)i)); out = PN_PUSH(out, p); }
   return out;
 }
 static PN p6_list_invert(Potion *P, PN cl, PN self) {
@@ -328,7 +328,7 @@ static PN p6l_ends(Potion *P, PN self, int max) { /* the pairs index => value of
   PN b = p6_list_best(P, self, PN_NIL, max), out = PN_TUP0(), p;
   PN_SIZE i;
   if (!PN_TUPLE_LEN(self)) return out;
-  for (i = 0; i < PN_TUPLE_LEN(self); i++) if (PN_TUPLE_AT(self, i) != PN_NIL && p6_cmp(P, PN_NIL, PN_NIL, PN_TUPLE_AT(self, i), b) == PN_ZERO) { p = p6l_mkpair(P, PN_NUM((long)i), PN_TUPLE_AT(self, i)); out = PN_PUSH(out, p); }
+  for (i = 0; i < PN_TUPLE_LEN(self); i++) if (PN_TUPLE_AT(self, i) != PN_NIL && p6_cmp(P, PN_NIL, PN_NIL, PN_TUPLE_AT(self, i), b) == PN_ZERO) { p = p6l_mkpair(P, PN_NUM((int64_t)i), PN_TUPLE_AT(self, i)); out = PN_PUSH(out, p); }
   return out;
 }
 static PN p6_list_minpairs(Potion *P, PN cl, PN self) { return p6l_ends(P, self, 0); }
@@ -358,7 +358,7 @@ static PN p6l_zc(Potion *P, PN items, int cross) {
 }
 
 /* ---- numbers ---- */
-static PN p6n_narrow(Potion *P, PN cl, PN self) { double d; return PN_IS_DBL(self) && (d = PN_DBL(self)) == floor(d) && fabs(d) < 1e15 ? PN_NUM((long)d) : self; }
+static PN p6n_narrow(Potion *P, PN cl, PN self) { double d; return PN_IS_DBL(self) && (d = PN_DBL(self)) == floor(d) && fabs(d) < 1e15 ? PN_NUM((int64_t)d) : self; }
 static PN p6n_msb(Potion *P, PN cl, PN self) {
   long k = 0;
   PN v = p6_bigint(P, self);

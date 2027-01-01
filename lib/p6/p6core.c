@@ -1,7 +1,7 @@
 /* p6core.c - Raku core methods and functions on numbers, strings and lists (included by libp6.c) */
 
 static PN p6c_num(Potion *P, double d) {
-  if (d == floor(d) && fabs(d) < 9007199254740992.0) return PN_NUM((long)d);
+  if (d == floor(d) && fabs(d) < 9007199254740992.0) return PN_NUM((int64_t)d);
   return potion_double(P, d);
 }
 static double p6c_dbl_(Potion *P, PN v) {
@@ -264,8 +264,9 @@ static PN p6c_logb(Potion *P, PN cl, PN self, PN b) {
   return x > 0 ? p6c_num(P, p6c_dbl(b) == 10 ? log10(x) : p6c_dbl(b) == 2 ? log2(x) : log(x) / log(p6c_dbl(b))) : p6c_num(P, log(x));
 }
 static PN p6c_log_(Potion *P, PN cl, PN self) { double x; if (p6x_is(P, self)) return p6x_logb(P, cl, self, PN_NIL); x = p6c_dbl(self); return x == 0 ? potion_double(P, -HUGE_VAL) : x > 0 ? p6c_num(P, log(x)) : potion_double(P, NAN); }
-static PN p6c_gcd_(Potion *P, PN cl, PN self, PN o) { long a = labs((long)p6c_dbl(self)), b = labs((long)p6c_dbl(o)); while (b) { long t = a % b; a = b; b = t; } return PN_NUM(a); }
-static PN p6c_lcm_(Potion *P, PN cl, PN self, PN o) { long a = labs((long)p6c_dbl(self)), b = labs((long)p6c_dbl(o)), g = a, h = b; while (h) { long t = g % h; g = h; h = t; } return PN_NUM(g ? a / g * b : 0); }
+static int64_t p6c_absint(Potion *P, PN v) { int64_t a = PN_IS_INT(v) ? (int64_t)PN_INT(v) : (int64_t)p6c_dbl(v); return a < 0 ? -a : a; }
+static PN p6c_gcd_(Potion *P, PN cl, PN self, PN o) { int64_t a = p6c_absint(P, self), b = p6c_absint(P, o); while (b) { int64_t t = a % b; a = b; b = t; } return PN_NUM(a); }
+static PN p6c_lcm_(Potion *P, PN cl, PN self, PN o) { int64_t a = p6c_absint(P, self), b = p6c_absint(P, o), g = a, h = b; while (h) { int64_t t = g % h; g = h; h = t; } return PN_NUM(g ? a / g * b : 0); }
 static PN p6c_chr_(Potion *P, PN cl, PN self) {
   long c = (long)p6c_dbl(self);
   char b[8]; int n = 0;
@@ -275,7 +276,7 @@ static PN p6c_chr_(Potion *P, PN cl, PN self) {
   else { b[n++] = 0xF0 | (c >> 18); b[n++] = 0x80 | ((c >> 12) & 0x3F); b[n++] = 0x80 | ((c >> 6) & 0x3F); b[n++] = 0x80 | (c & 0x3F); }
   return potion_str2(P, b, n);
 }
-static PN p6c_is_prime(Potion *P, PN cl, PN self) { long n = (long)p6c_dbl(self), i; if (n < 2) return PN_FALSE; for (i = 2; i * i <= n; i++) if (n % i == 0) return PN_FALSE; return PN_TRUE; }
+static PN p6c_is_prime(Potion *P, PN cl, PN self) { int64_t n = PN_IS_INT(self) ? (int64_t)PN_INT(self) : (int64_t)p6c_dbl(self), i; if (n < 2) return PN_FALSE; for (i = 2; i * i <= n; i++) if (n % i == 0) return PN_FALSE; return PN_TRUE; }
 
 /* ---- strings ---- */
 static size_t p6u_gnext(const unsigned char *s, size_t n);
@@ -516,7 +517,7 @@ static PN p6c_ords(Potion *P, PN cl, PN self) { /* the code points */
   PN out = PN_TUP0();
   long i, n;
   unsigned long *cp = p6_cps(self, &n);
-  for (i = 0; i < n; i++) out = PN_PUSH(out, PN_NUM((long)cp[i]));
+  for (i = 0; i < n; i++) out = PN_PUSH(out, PN_NUM((int64_t)cp[i]));
   free(cp);
   return out;
 }
@@ -560,7 +561,7 @@ static PN p6c_f_exp(Potion *P, PN cl, PN self, PN a, PN b) { return p6c_expb(P, 
 static PN p6c_f_log(Potion *P, PN cl, PN self, PN a, PN b) { return p6c_logb(P, cl, a, b); }
 static PN p6c_f_sin(Potion *P, PN cl, PN self, PN a) { return p6c_sin_(P, cl, a); }
 static PN p6c_f_cos(Potion *P, PN cl, PN self, PN a) { return p6c_cos_(P, cl, a); }
-static PN p6c_f_time(Potion *P, PN cl, PN self) { return PN_NUM((long)time(NULL)); }
+static PN p6c_f_time(Potion *P, PN cl, PN self) { return PN_NUM((int64_t)time(NULL)); }
 /* rand, 10.rand, .pick, .roll and srand share potion's generator, which libp5 seeds at startup (random() and rand()
  * never were: the same "random" values in every run) */
 static PN p6c_f_rand(Potion *P, PN cl, PN self) { return potion_double(P, potion_rand_double()); }

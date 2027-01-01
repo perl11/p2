@@ -159,21 +159,21 @@ PN p6_repr(Potion *P, PN cl, PN self, PN cls, PN kind, PN names, PN tnames, PN c
     if (al > maxal) maxal = al;
     if (uni) { offs = PN_PUSH(offs, PN_NUM(0)); if (sz > off) off = sz; continue; }
     off = (off + al - 1) / al * al;
-    offs = PN_PUSH(offs, PN_NUM((long)off));
+    offs = PN_PUSH(offs, PN_NUM((int64_t)off));
     off += sz;
   }
   chars[n] = 0;
   echars[n] = 0;
   off = (off + maxal - 1) / maxal * maxal;
-  e = PN_TUP(PN_NUM((long)potion_class_type(P, cls)));
+  e = PN_TUP(PN_NUM((int64_t)potion_class_type(P, cls)));
   e = PN_PUSH(e, kind);
   e = PN_PUSH(e, names);
   e = PN_PUSH(e, potion_str(P, chars));
   e = PN_PUSH(e, classes);
   e = PN_PUSH(e, tnames);
   e = PN_PUSH(e, offs);
-  e = PN_PUSH(e, PN_NUM((long)(off ? off : sizeof(void *))));
-  e = PN_PUSH(e, PN_NUM((long)maxal));
+  e = PN_PUSH(e, PN_NUM((int64_t)(off ? off : sizeof(void *))));
+  e = PN_PUSH(e, PN_NUM((int64_t)maxal));
   e = PN_PUSH(e, counts);
   e = PN_PUSH(e, potion_str(P, echars));
   p6n_reprs = PN_PUSH(p6n_reprs, e);
@@ -227,7 +227,7 @@ static PN p6n_load(Potion *P, char t, const void *a) {
     case 's': { int16_t v; memcpy(&v, a, 2); return PN_NUM(v); }
     case 'S': { uint16_t v; memcpy(&v, a, 2); return PN_NUM(v); }
     case 'i': { int32_t v; memcpy(&v, a, 4); return PN_NUM(v); }
-    case 'I': { uint32_t v; memcpy(&v, a, 4); return PN_NUM((long)v); }
+    case 'I': { uint32_t v; memcpy(&v, a, 4); return PN_NUM((int64_t)v); }
     case 'l': { int64_t v; memcpy(&v, a, 8); return potion_big_from_i64(P, v); }
     case 'L': { uint64_t v; memcpy(&v, a, 8); return potion_big_from_u64(P, v); }
     case 'f': { float v; memcpy(&v, a, 4); return potion_double(P, v); }
@@ -456,8 +456,8 @@ static PN p6n_carray_make(Potion *P, PN elem, PN ecls, PN vals) {
   if (!buf) potion_allocation_error();
   o = p6n_carray_wrap(P, buf, elem, ecls);
   potion_gc_finalizer(P, o, p6n_fin_free, buf);
-  P6N_IV(o, CA_N) = PN_NUM((long)PN_TUPLE_LEN(vals));
-  P6N_IV(o, CA_CAP) = PN_NUM((long)cap);
+  P6N_IV(o, CA_N) = PN_NUM((int64_t)PN_TUPLE_LEN(vals));
+  P6N_IV(o, CA_CAP) = PN_NUM((int64_t)cap);
   for (i = 0; i < (int)PN_TUPLE_LEN(vals); i++) p6n_carray_store(P, o, i, PN_TUPLE_AT(vals, i));
   return o;
 }
@@ -609,8 +609,8 @@ static PN p6n_buf_make(Potion *P, const char *kind, const unsigned char *bytes, 
   k = ((struct PNVtable *)vt)->name;
   o = potion_object_new(P, PN_NIL, vt);
   P6N_IV(o, BUF_PTR) = PN_NUM((intptr_t)b);
-  P6N_IV(o, BUF_N) = PN_NUM((long)n);
-  P6N_IV(o, BUF_CAP) = PN_NUM((long)cap);
+  P6N_IV(o, BUF_N) = PN_NUM((int64_t)n);
+  P6N_IV(o, BUF_CAP) = PN_NUM((int64_t)cap);
   P6N_IV(o, BUF_KIND) = k;
   PN_TOUCH(o);
   potion_gc_finalizer(P, o, p6n_fin_free, b);
@@ -1189,7 +1189,7 @@ static PN p6n_str_encode(Potion *P, PN cl, PN self, PN enc, PN repl) {
     } else tmp[o++] = (unsigned char)c;
   }
   r = p6n_buf_make(P, e == ENC_UTF8 ? "utf8" : e == ENC_UTF16 ? "utf16" : "Blob[uint8]", tmp, o);
-  if (e == ENC_UTF16) P6N_IV(r, BUF_N) = PN_NUM((long)(o / 2));
+  if (e == ENC_UTF16) P6N_IV(r, BUF_N) = PN_NUM((int64_t)(o / 2));
   free(tmp);
   return r;
 }

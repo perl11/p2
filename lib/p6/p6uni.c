@@ -242,7 +242,7 @@ static int p6u_kind(PN v) { int i; if (PN_IS_PTR(v) && PN_TYPE(v) >= PN_TUSER) f
 static PN p6u_make(Potion *P, int kind, p6u_buf *b) {
   PN l = PN_TUP0(), o;
   size_t i;
-  for (i = 0; i < b->n; i++) l = PN_PUSH(l, PN_NUM((long)b->c[i]));
+  for (i = 0; i < b->n; i++) l = PN_PUSH(l, PN_NUM((int64_t)b->c[i]));
   o = potion_object_new(P, PN_NIL, p6u_vt[kind]);
   P6U_LIST(o) = l;
   PN_TOUCH(o);
@@ -281,7 +281,7 @@ static PN p6u_m_nfkc(Potion *P, PN cl, PN self) { return p6u_form(P, self, 3); }
 static PN p6u_m_nfkd(Potion *P, PN cl, PN self) { return p6u_form(P, self, 4); }
 static PN p6u_m_uni(Potion *P, PN cl, PN self) { p6u_buf b = { 0, 0, 0 }; PN r; p6u_cps(P, self, &b); r = p6u_make(P, 0, &b); free(b.c); return r; }
 static PN p6u_m_list(Potion *P, PN cl, PN self) { return P6U_LIST(self); }
-static PN p6u_m_elems(Potion *P, PN cl, PN self) { return PN_NUM((long)PN_TUPLE_LEN(P6U_LIST(self))); }
+static PN p6u_m_elems(Potion *P, PN cl, PN self) { return PN_NUM((int64_t)PN_TUPLE_LEN(P6U_LIST(self))); }
 static PN p6u_m_bool(Potion *P, PN cl, PN self) { return PN_BOOL(PN_TUPLE_LEN(P6U_LIST(self)) > 0); }
 static PN p6u_m_at(Potion *P, PN cl, PN self, PN i) { return p6_atpos(P, cl, self, P6U_LIST(self), i); }
 static PN p6u_m_str(Potion *P, PN cl, PN self) {
@@ -309,7 +309,7 @@ static PN p6u_text(Potion *P, PN self, int raku) { /* NFC:0x<0061 0062>, Uni.new
 static PN p6u_m_gist(Potion *P, PN cl, PN self) { return p6u_text(P, self, 0); }
 static PN p6u_m_raku(Potion *P, PN cl, PN self) { return p6u_text(P, self, 1); }
 static PN p6u_m_cmp(Potion *P, PN cl, PN self, PN o) { return p6u_kind(o) >= 0 ? p6_cmp(P, cl, self, P6U_LIST(self), P6U_LIST(o)) : PN_NUM(-1); }
-static PN p6u_m_codes(Potion *P, PN cl, PN self) { p6u_buf b = { 0, 0, 0 }; p6u_cps(P, self, &b); free(b.c); return PN_NUM((long)b.n); }
+static PN p6u_m_codes(Potion *P, PN cl, PN self) { p6u_buf b = { 0, 0, 0 }; p6u_cps(P, self, &b); free(b.c); return PN_NUM((int64_t)b.n); }
 
 /* ---- string methods ---- */
 /* the named arguments of contains, index ..: :i / :ignorecase, :m / :ignoremark, :overlap; they are taken out of V */

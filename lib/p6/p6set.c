@@ -56,7 +56,7 @@ static PN p6s_num(Potion *P, PN v) { /* a weight: True 1, a string its number */
 static void p6s_add(Potion *P, PN o, int level, PN k, PN w) {
   if (!level) { if (p6_sm_true(p6_bool(P, PN_NIL, PN_NIL, w))) p6s_set(P, o, k, PN_NUM(1)); return; }
   w = p6s_num(P, w);
-  if (level == 1 && PN_IS_DBL(w)) w = PN_NUM((long)PN_DBL(w));
+  if (level == 1 && PN_IS_DBL(w)) w = PN_NUM((int64_t)PN_DBL(w));
   w = potion_send(p6s_weight(P, o, k), PN_STR("+"), w);
   if (level == 1 && p6c_dbl(w) < 0) w = PN_ZERO;
   p6s_set(P, o, k, w);
@@ -154,7 +154,7 @@ static PN p6s_put(Potion *P, PN cl, PN self, PN key, PN w) {
   if (!(k & 1)) return p6s_immut(P, self);
   if (k == 1) { p6s_set(P, self, key, p6_sm_true(p6_bool(P, cl, self, w)) ? PN_NUM(1) : PN_ZERO); return w; }
   w = p6s_num(P, w);
-  if (k == 3) { if (PN_IS_DBL(w)) w = PN_NUM((long)PN_DBL(w)); if (p6c_dbl(w) < 0) { p6s_set(P, self, key, PN_ZERO); return w; } }
+  if (k == 3) { if (PN_IS_DBL(w)) w = PN_NUM((int64_t)PN_DBL(w)); if (p6c_dbl(w) < 0) { p6s_set(P, self, key, PN_ZERO); return w; } }
   p6s_set(P, self, key, w);
   return w;
 }

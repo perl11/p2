@@ -221,6 +221,7 @@ to this metric — it undercounts remaining semantic bugs. Prefer `prove`
   - List context (`p6_is_item`): a scalar declared with `my $x` or a sub parameter is one item for `for $x` and `@a = $x`; the `-> $x` of a block and a `:=`
     binding are not. `for @a { $_++ }` stores the variable back in the loop test (`p6_for_wb`), only for `@a`, `@a.values` and a list of scalars.
   - GOTCHA: a named argument in front of a positional one shifts the slots: `p6_named_last` reorders literal pairs, computed ones (`|%h`) are not.
+  - GOTCHA: `long` has 32 bits on win64: integers of p6 values go through `int64_t` (`PN_NUM((int64_t)d)`), `long` is only for sizes and counts.
   - GOTCHA: in the grammar `< 'a' | 'b' >` closes the capture only for the last alternative: write `< ( 'a' | 'b' ) >`.
   - GOTCHA: a native may take at most 7 parameters besides P, cl, self: a call site pads 10 C arguments, more read garbage.
   - A method sent to a type object finds the methods of its class written in p6 (`potion_bind`); natives are only found on the
@@ -1114,6 +1115,7 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   core/potion.h and loops over N, plus `gdb -batch -ex run -ex bt`.
 - **OPEN: flaky segfault of test/p5/match-g-linear.t on the NetBSD CI job**, in the `-B` run of the compiler tests
   (run 50660537303, commit 630b3a63; the commit before passed with the same code, the rerun passed). Not reproduced.
+  Again in run 53080757590 (2121f899) with test/p5/roast-forms.t, same step; the next commit passed.
 - **OPEN: flaky segfault in `make test.compile-c` on the Ubuntu gcc CI job.** Run 47762555739 (ec13fc80): the crash
   came right after `ok - sanitized source basename initializer`, i.e. in the p5/p6 "shared module runtime
   initialization" step of test/compile-c.sh (a `--compile=c` module dlopen'ed by a plain embedding host); the
