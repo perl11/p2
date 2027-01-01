@@ -1069,6 +1069,11 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   The Windows allocator layout shows GC dangles that Linux hides: `wine` printed the faulting address, `objdump -d --start-address` on
   libp5.dll pointed to `p5_tie` (a `const char *` into the kind string kept over `tie_call`, which allocates: op/or.t, deterministic on CI
   after unrelated allocation changes). Take the first character (or copy the string) before any call that can allocate.
+- **The arm64 JIT (macOS CI) can be tested locally with qemu**: a copy of the tree, `CC` a wrapper of `clang --target=aarch64-linux-gnu
+  --sysroot=/usr/aarch64-linux-gnu/sys-root -static-libgcc`, `GREG=`/`GREGCROSS=` a copy of the host greg (GOTCHA: with a path into the
+  host tree make rebuilds and overwrites it), the sizes that tools/config.sh cannot run for set in core/config.h (8 8 8 4 2 1 8, page
+  4096, stack -1), `STRIP=true`; run `qemu-aarch64 -L <sysroot> bin/p2`. It found uninitialized locals and calls with more than 14
+  arguments (now run in the VM) that only macOS showed.
 - **OPEN: flaky GC crash on Windows (mingw x64, bytecode VM).** `P2_GCSTRESS=N bin/p2 -B test/p5/tie.t` (N=3,4,6,8,9,12) or a
   three line `package Counter; sub TIESCALAR { my ($c,$v)=@_; my $x=$v; return bless \$x, $c }` segfaults in the compiler
   (`potion_source_asmb`, AST_PROTO whose sig LIST node has a zeroed child tuple); plain Linux stress passes for N=1..40, and the

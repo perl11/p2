@@ -164,6 +164,20 @@ static PN potion_arm_invoke(Potion *P, PN callable, int argc, PN *args) {
   PN callargs[15];
   vPN(Closure) closure;
   int supplied, i;
+  if (argc > 0 && PN_IS_PTR(callable) && PN_IS_CLOSURE(callable)) {
+    /* more arguments or parameters than potion_call passes: run the sub in the VM */
+    closure = PN_CLOSURE(callable);
+    if ((argc > 15 || closure->arity + 1 > 15) && closure->extra && PN_IS_PROTO(closure->data[0])) {
+      PN ary = PN_TUP0(), sig;
+      for (i = 0; i < closure->arity; i++) {
+        PN v = PN_NIL;
+        if (i + 1 < argc) v = args[i + 1];
+        else if (PN_IS_TUPLE(closure->sig) && (sig = potion_sig_at(P, closure->sig, i)) && PN_IS_TUPLE(sig) && PN_TUPLE_LEN(sig) == 3) v = PN_TUPLE_AT(sig, 2);
+        ary = PN_PUSH(ary, v);
+      }
+      return potion_vm(P, closure->data[0], args[0], ary, closure->extra - 1, &closure->data[1]);
+    }
+  }
   if (argc < 1 || argc > (int)(sizeof(callargs) / sizeof(callargs[0])))
     return PN_NIL;
   for (i = 0; i < argc; i++)
@@ -215,18 +229,14 @@ void potion_arm_stack(Potion *P, struct PNProto * volatile f, PNAsm * volatile *
 }
 
 void potion_arm_registers(Potion *P, struct PNProto * volatile f, PNAsm * volatile *asmp, long start) {
-  PN_HAS_UPVALS(up);
+  long i, regs = PN_INT(f->stack), n = (long)PN_TUPLE_LEN(f->locals);
   a64_store(P, asmp, 0, start - 3);
   a64_store(P, asmp, 1, start - 2);
   a64_store(P, asmp, 2, start - 1);
   a64_store(P, asmp, 2, 0);
-  if (up) {
-    long i, regs = PN_INT(f->stack);
-    for (i = 0; i < (long)PN_TUPLE_LEN(f->locals); i++) {
-      a64_imm(P, asmp, A64_IP0, PN_NIL);
-      a64_store(P, asmp, A64_IP0, regs + i);
-    }
-  }
+  /* a local that is read before its first assignment is nil as in the VM, not what the stack held */
+  if (n) a64_imm(P, asmp, A64_IP0, PN_NIL);
+  for (i = 0; i < n; i++) a64_store(P, asmp, A64_IP0, regs + i);
 }
 
 void potion_arm_local(Potion *P, struct PNProto * volatile f, PNAsm * volatile *asmp, long reg, long arg) {
