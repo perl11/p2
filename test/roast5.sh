@@ -105,8 +105,8 @@ trap 'rm -rf "$dir/test.pl" "$dir/TEST"; test -L "$dir/t" && rm -f "$dir/t"; roa
 cd "$dir" || exit 1
 if [ $# -eq 0 ]; then
   set -- $OK_ROAST
-  case $(uname -s) in MINGW*|MSYS*|CYGWIN*) # these need a unix shell: -e quoting, perl -e pipes
-    for a; do shift; case $a in io/inplace.t|io/iprefix.t|io/errno.t|io/argv.t|comp/multiline.t|run/*) ;; *) set -- "$@" "$a";; esac; done;;
+  case $(uname -s) in MINGW*|MSYS*|CYGWIN*) # these need a unix shell: -e quoting, perl -e pipes; or the \N{NAME} names of a system perl
+    for a; do shift; case $a in io/inplace.t|io/iprefix.t|io/errno.t|io/argv.t|comp/multiline.t|run/*|op/split_unicode.t|uni/lex_utf8.t) ;; *) set -- "$@" "$a";; esac; done;;
   esac
 fi
 # accept paths given relative to the repo root
