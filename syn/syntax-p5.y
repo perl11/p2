@@ -3484,11 +3484,11 @@ static PN p5_meth_args(Potion *P, PN args) {
       if (f != args) l = f;
     }
   }
-  PN name = PN_STR_LEN(PN_S(st, 0)) == 5 && !strcmp(PN_STR_PTR(PN_S(st, 0)), "p5dyn")
   return l;
 }
 static PN p5_meth_msg(Potion *P, PN st) {
   PN l = p5_meth_args(P, PN_S(st, 1));
+  PN name = PN_STR_LEN(PN_S(st, 0)) == 5 && !strcmp(PN_STR_PTR(PN_S(st, 0)), "p5dyn")
     ? potion_source(P, AST_EXPR, PN_TUP(PN_S(st, 2)), PN_NIL, PN_NIL, 0, PN_NIL) : p5_str_value(P, PN_S(st, 0));
   return potion_source(P, AST_MSG, PN_STR("p5meth"),
            potion_source(P, AST_LIST, PN_PUSH(PN_TUP(name),
@@ -9169,6 +9169,11 @@ static int p5_name_is_lex(PN name) {
   return 0;
 }
 static PN p5_for_cont = PN_NIL; /* the continue block of the foreach p5_forlist makes next (set by the rule) */
+static void p5_for_cont_set(Potion *P, PN cb) { /* rooted: the nodes made before p5_forlist reads it may collect */
+  static int rooted;
+  if (!rooted) { rooted = 1; potion_gc_root(P, &p5_for_cont); }
+  p5_for_cont = cb;
+}
 static PN p5_forlist(Potion *P, long lineno, PN line, PN loopvar, PN list_ast, PN body_block) {
   static int ctr = 0;
   int n = ctr++;
@@ -9176,11 +9181,6 @@ static PN p5_forlist(Potion *P, long lineno, PN line, PN loopvar, PN list_ast, P
   int an = snprintf(arrbuf, sizeof(arrbuf), "@__for_arr_%d", n);
   int in_ = snprintf(idxbuf, sizeof(idxbuf), "$__for_i_%d", n);
   PN arrname = PN_STRN(arrbuf, an);
-static void p5_for_cont_set(Potion *P, PN cb) { /* rooted: the nodes made before p5_forlist reads it may collect */
-  static int rooted;
-  if (!rooted) { rooted = 1; potion_gc_root(P, &p5_for_cont); }
-  p5_for_cont = cb;
-}
   PN idxname = PN_STRN(idxbuf, in_);
 
   PN arrmsg  = potion_source(P, AST_MSG, arrname, PN_NIL, PN_NIL, lineno, line);
@@ -10216,6 +10216,11 @@ static PN p5_stash_undef(Potion *P, long lineno, PN line, PN name, PN pkg) {
            potion_source(P, AST_LIST, PN_PUSH(PN_TUP(name), p5_str_value(P, pkg)), PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line)),
            PN_NIL, PN_NIL, lineno, line);
 }
+static PN p5_stashput_ast(Potion *P, long lineno, PN line, PN name, PN pkg, PN v) {
+  PN m = p5_globset_ast(P, lineno, line, name, pkg, v);
+  PN_SRC(m)->a[0] = PN_SRC(PN_STR("p5stashput")); PN_TOUCH(m);
+  return m;
+}
 static PN p5_stash_set(Potion *P, long lineno, PN line, PN pkg, PN key, PN e, int local, int issub) {
   PN v = e == PN_NIL ? PN_NIL : p5_unparen(P, e);
   while (PN_IS_PTR(key) && PN_VTYPE(key) == PN_TSOURCE && PN_PART(key) == AST_EXPR && PN_IS_TUPLE(PN_S(key, 0)) && PN_TUPLE_LEN(PN_S(key, 0)) == 1)
@@ -10228,11 +10233,16 @@ static PN p5_stash_set(Potion *P, long lineno, PN line, PN pkg, PN key, PN e, in
     if (local) p5_local_glob(P, qn);
     if (v == PN_NIL) return p5_stash_undef(P, lineno, line, p5_str_value(P, qn), PN_STR(""));
     return potion_source(P, AST_EXPR, PN_TUP(issub ? p5_sub_def(P, lineno, line, qn, v)
-             : p5_globset_ast(P, lineno, line, p5_str_value(P, qn), PN_STR(""), v)), PN_NIL, PN_NIL, lineno, line);
+             : p5_stashput_ast(P, lineno, line, p5_str_value(P, qn), PN_STR(""), v)), PN_NIL, PN_NIL, lineno, line);
   }
   if (v == PN_NIL) return p5_stash_undef(P, lineno, line, p5_stash_name(P, lineno, line, pkg, key), potion_str(P, p5_pkg[0] ? p5_pkg : "main"));
-  return potion_source(P, AST_EXPR, PN_TUP(p5_globset_ast(P, lineno, line, p5_stash_name(P, lineno, line, pkg, key),
+  return potion_source(P, AST_EXPR, PN_TUP(p5_stashput_ast(P, lineno, line, p5_stash_name(P, lineno, line, pkg, key),
            potion_str(P, p5_pkg[0] ? p5_pkg : "main"), v)), PN_NIL, PN_NIL, lineno, line);
+}
+/* %Pkg:: */
+static PN p5_stash_ast(Potion *P, long lineno, PN line, PN name) {
+  return potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5stash"),
+           potion_source(P, AST_LIST, PN_TUP(p5_str_value(P, name)), PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
 }
 /* @Pkg::{qw(a b)} = (sub {..}, \&f) (local: restored at the block end): constant names and a list literal are
    assigned name by name as $Pkg::{name} = VALUE; else p5globsetall(NAMES, "Pkg", VALUES) at run time */
@@ -12284,6 +12294,8 @@ stmt = dataend
     | OUR { p5_in_our = 1; } s:stmt                 { p5_in_our = 0; $$ = s }
     | LOCAL ssn:stashslice stk:stashkey - &(semi | '}' | !.) sep?   # local @Pkg::{NAMES};: the globs are gone until the block end
         { $$ = p5_stash_slice(P, G->lineno, P->line, ssn, stk, PN_NIL, 1) }
+    | LOCAL '%' gid '::' - &(semi | '}' | !.) sep?   # local %Pkg::: the package is not hidden (the block sees its symbols)
+        { $$ = PN_AST(EXPR, PN_TUP(PN_AST(VALUE, PN_NIL))) }
     | LOCAL stn:stashname stk:stashkey - &(semi | '}' | !.) sep?    # local $Pkg::{name};
         { $$ = p5_stash_set(P, G->lineno, P->line, stn, stk, PN_NIL, 1, 0) }
     | LOCAL ssn:stashslice stk:stashkey assign r:listrhs - sep?   # local @Pkg::{qw(a b)} = (sub {..}, sub {..})
@@ -12910,6 +12922,12 @@ assigndecl0 =
           { $$ = p5_aasign(P, G->lineno, P->line, l, PN_AST(LIST, PN_TUP(p5_listctx(P, x)))) }
       | MY? l:list d:declattrs assign e:eqs -   # my ($a, $b) :attr = split ...; = f(); = "str"
           { $$ = p5_asg_stmt(P, G->lineno, P->line, l, e, p5_mk_list_asg) }
+      | ('%' n:gid '::' | '%{' - n:gid '::' - '}') - assign '(' - ')' -   # %Pkg:: = ();
+          { $$ = PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5stashclear"), PN_AST(LIST, PN_TUP(p5_str_value(P, n)))))) }
+      | ("local" !utfw -)? '*{' - n:gid '::' - '}' - assign e:eqs -
+          { $$ = PN_AST(EXPR, PN_TUP(p5_globset_ast(P, G->lineno, P->line, p5_str_value(P, PN_STRCAT(PN_STR_PTR(n), "::")), PN_STR(""), p5_unparen(P, e)))) }
+      | ("local" !utfw -)? '*' n:gid '::' - assign e:eqs -       # *Left:: = *Right:: / "Right::" / \%Right::: a package alias
+          { $$ = PN_AST(EXPR, PN_TUP(p5_globset_ast(P, G->lineno, P->line, p5_str_value(P, PN_STRCAT(PN_STR_PTR(n), "::")), PN_STR(""), p5_unparen(P, e)))) }
       | lo:localkw '*' n:qid - assign '*' gs:qid !'{' -          # *a = *b: every slot (not *b{FORMAT})
           { if (lo != PN_NIL) p5_local_glob(P, n);
             $$ = PN_AST(EXPR, PN_TUP(p5_globset_ast(P, G->lineno, P->line, p5_str_value(P, p5_qname(P, n)), PN_STR(""),
@@ -12927,7 +12945,7 @@ assigndecl0 =
           { $$ = PN_AST(EXPR, PN_TUP(p5_globset_ast(P, G->lineno, P->line, p5_str_value(P, p5_qname(P, n)), PN_STR(""),
                    p5_glob_ast(P, G->lineno, P->line, p5_str_value(P, p5_qname(P, gs)), PN_STR(""))))) }
       | ("local" !utfw -)? '*{' - n:qid - '}' - assign '*{' - gs:eqs - '}' -   # *{Pkg::name} = *{"name"}: bare qualified name
-          { PN rhs = PN_AST(MSG, PN_STRCAT("*", PN_STR_PTR(p5_str_value(P, p5_unparen(P, gs)))));
+          { PN rhs = PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5glob"), PN_AST(LIST, PN_PUSH(PN_TUP(p5_unparen(P, gs)), p5_str_value(P, PN_STR("")))))));
             $$ = PN_AST(EXPR, PN_TUP(p5_globset_ast(P, G->lineno, P->line, p5_str_value(P, p5_qname(P, n)), PN_STR(""), rhs))) }
       | ("local" !utfw -)? '*{' - n:qid - '}' - assign e:eqs -     # *{Pkg::name} = ...: bare qualified name
           { $$ = PN_AST(EXPR, PN_TUP(p5_globset_ast(P, G->lineno, P->line, p5_str_value(P, p5_qname(P, n)), PN_STR(""), p5_unparen(P, e)))) }
@@ -12938,7 +12956,7 @@ assigndecl0 =
           { $$ = PN_AST(EXPR, PN_TUP(p5_globset_ast(P, G->lineno, P->line, p5_unparen(P, gk), potion_str(P, p5_pkg[0] ? p5_pkg : "main"),
                    p5_glob_ast(P, G->lineno, P->line, p5_str_value(P, p5_qname(P, gs)), PN_STR(""))))) }
       | ("local" !utfw -)? '*{' - gk:eqs - '}' - assign '*{' - gs:eqs - '}' -   # *{"name"} = *{"name"}: glob aliasing
-          { PN rhs = PN_AST(MSG, PN_STRCAT("*", PN_STR_PTR(p5_str_value(P, p5_unparen(P, gs)))));
+          { PN rhs = PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5glob"), PN_AST(LIST, PN_PUSH(PN_TUP(p5_unparen(P, gs)), p5_str_value(P, PN_STR("")))))));
             $$ = PN_AST(EXPR, PN_TUP(p5_globset_ast(P, G->lineno, P->line, p5_unparen(P, gk), potion_str(P, p5_pkg[0] ? p5_pkg : "main"), rhs))) }
       | ("local" !utfw -)? '*{' - (';' -)? gk:eqs - '}' - assign e:eqs -     # *{"Pkg::name"} = ..., the name is computed
           { $$ = PN_AST(EXPR, PN_TUP(p5_globset_ast(P, G->lineno, P->line, p5_unparen(P, gk), potion_str(P, p5_pkg[0] ? p5_pkg : "main"), p5_unparen(P, e)))) }
@@ -13557,13 +13575,15 @@ expr = e:sqlblock                { $$ = PN_AST(EXPR, PN_TUP(e)) }   # use sql { 
         { $$ = PN_AST(EXPR, PN_TUP(p5_fix_assign(P, G->lineno, P->line, PN_AST2(ASSIGN, x, PN_AST(VALUE, PN_NIL))))) }
     | "undef" !utfw - l:listvar &(- (semi | '}' | ')' | !.))
         { $$ = PN_AST(EXPR, PN_TUP(PN_AST2(ASSIGN, l, PN_AST(LIST, PN_NIL)))) }
+    | "undef" !utfw - '%' n:gid '::' &(- (semi | '}' | ')' | !.)) -   # undef %Pkg::: its subs and its @ISA are gone
+        { $$ = PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5stashclear"), PN_AST(LIST, PN_TUP(p5_str_value(P, n)))))) }
     | "undef" !utfw - l:hashvar &(- (semi | '}' | ')' | !.))
         { $$ = PN_AST(EXPR, PN_TUP(PN_AST2(ASSIGN, l, PN_AST(EXPR, PN_PUSH(PN_TUP(PN_AST(LIST, PN_NIL)), PN_AST(MSG, PN_STR("table"))))))) }
     # undef *NAME / undef *{"NAME"}: the glob's sub is removed (p5globundef)
     | "undef" !utfw - '&' n:qid -   # undef &NAME: the sub is undefined (calls die "Undefined subroutine")
         { $$ = PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5subundef"), PN_AST(LIST, PN_TUP(p5_str_value(P, p5_qname(P, n))))))) }
-    | "undef" !utfw - '*' qid '::' !'{' -   # undef *Pkg::: the stash, no subs are tracked by it here
-        { $$ = PN_AST(EXPR, PN_TUP(PN_AST(VALUE, PN_NIL))) }
+    | "undef" !utfw - ('*' n:gid '::' !'{' | ('*{' | '%{') - n:gid '::' - '}') -   # undef *Pkg::, undef %{Pkg::}
+        { $$ = PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5stashclear"), PN_AST(LIST, PN_TUP(p5_str_value(P, n)))))) }
     | "undef" !utfw - '*' n:qid !'{' -
         { $$ = PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5globundef"), PN_AST(LIST, PN_PUSH(PN_TUP(p5_str_value(P, p5_qname(P, n))),
                  p5_str_value(P, potion_str(P, p5_pkg[0] ? p5_pkg : "main"))))))) }
@@ -13611,6 +13631,8 @@ expr = e:sqlblock                { $$ = PN_AST(EXPR, PN_TUP(e)) }   # use sql { 
     | "defined" !utfw - (list-start '&' ( '{' - e:eqs - '}' | e:plainscalar ) - list-end | '&' ( '{' - e:eqs - '}' | e:plainscalar )) - !'('
         { $$ = PN_OP(AST_NEQ, PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5subref"), PN_AST(LIST, PN_PUSH(PN_TUP(p5_str_value(P, potion_str(P, p5_pkg[0] ? p5_pkg : "main"))), p5_unparen(P, e)))))),
                      PN_AST(VALUE, PN_NIL)) }   # defined &{"name"} / defined &$ref: the sub exists, it is not called
+    | "defined" !utfw - '*{' - e:eqs - '}' !(- ('{' | '[')) -   # defined *{$name}: a symbol of the name exists
+        { $$ = PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5globexists"), PN_AST(LIST, PN_TUP(p5_unparen(P, e)))))) }
     | "defined" !utfw - list-start e:myassign list-end -    # defined(my $x = EXPR): eqs would read `my` as a function name
         { e = p5_defined_arg(P, G->lineno, P->line, e);
           $$ = PN_OP(AST_NEQ, e, PN_AST(VALUE, PN_NIL)) }
@@ -13634,6 +13656,9 @@ expr = e:sqlblock                { $$ = PN_AST(EXPR, PN_TUP(e)) }   # use sql { 
         { $$ = PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5globslot"), PN_AST(LIST, PN_PUSH(PN_PUSH(PN_TUP(s), p5_str_value(P, PN_STR(""))), p5_str_value(P, sl)))))) }
     | '*' s:plainscalar !'{' !(assign)   # *$ref / *$name: the glob of a computed name (or handle)
         { $$ = PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5glob"), PN_AST(LIST, PN_PUSH(PN_TUP(s), p5_str_value(P, PN_STR(""))))))) }
+    # A && (($x, $y) = LIST) && B, (($x) = LIST) ? .. : ..: the number of the right side's elements
+    | '(' - &'(' &(balparen - '=' ![=~>]) l:list - assign r:cond-rhs - ')' - &("&&" | "||" | '?')
+        { $$ = p5_aasign_count(P, G->lineno, P->line, l, r) }
     # (LIST)[INDEXES]: a list slice; one plain index is the element itself
     | &(balparen - '[') l:list - '[' - i:listexprs - ']' -
         { $$ = p5_list_slice(P, G->lineno, P->line, l, i) }
@@ -13656,9 +13681,6 @@ expr = e:sqlblock                { $$ = PN_AST(EXPR, PN_TUP(e)) }   # use sql { 
     | &( < [A-Za-z_] [A-Za-z0-9_:]* > &{ p5_unarysub(yytext, (long)strlen(yytext)) } ) c:call !'(' !'=>' !(("if" | "unless" | "while" | "until" | "for" | "foreach" | "and" | "or" | "xor" | "x" | "cmp" | "eq" | "ne" | "lt" | "gt" | "le" | "ge") !utfw) e:bitshift   # a sub with the prototype ($)
         { $$ = p5_unary_call(P, G->lineno, P->line, c, e) }
     | u:p5nunary e:bitshift
-    # A && (($x, $y) = LIST) && B, (($x) = LIST) ? .. : ..: the number of the right side's elements
-    | '(' - &'(' &(balparen - '=' ![=~>]) l:list - assign r:cond-rhs - ')' - &("&&" | "||" | '?')
-        { $$ = p5_aasign_count(P, G->lineno, P->line, l, r) }
         { $$ = PN_AST(EXPR, PN_PUSH(PN_TUPIF(e), u)) }
     | n:randop !'(' !(("if" | "unless" | "while" | "until" | "for" | "foreach" | "and" | "or" | "xor" | "x" | "cmp" | "eq" | "ne" | "lt" | "gt" | "le" | "ge") !utfw) &[-+$@%0-9.a-zA-Z_] e:bitshift
         { $$ = PN_AST(EXPR, PN_TUP(PN_AST2(MSG, n, PN_AST(LIST, PN_TUP(e))))) }   # rand 10, 1..5: a named unary operator, the comma ends its operand
@@ -14336,6 +14358,10 @@ hashvar = '%+' - { $$ = PN_AST(MSG, PN_STR("%+")) }
         | '%-' !( [0-9=] | '-' ) - { $$ = PN_AST(MSG, PN_STR("%-")) }   # %-: all the groups of each name
         | '%^H' !utfw - { $$ = PN_AST(MSG, PN_STR("%^H")) }
         | '%' < ("ENV" | "Config" | "INC" | "SIG") > !utfw - { p5_env_touch(P); $$ = PN_AST(MSG, PN_STRCAT("%", yytext)) }
+        | '%' i:gid '::' !(- '=' ![=~>]) -   # %Pkg::: the names of the package => their globs
+          { $$ = p5_stash_ast(P, G->lineno, P->line, PN_STRCAT(PN_STR_PTR(i), "::")) }
+        | '%{' - i:gid '::' - '}' !(- '=' ![=~>]) - { $$ = p5_stash_ast(P, G->lineno, P->line, PN_STRCAT(PN_STR_PTR(i), "::")) }
+        | '%' '::' !(- '=' ![=~>]) !IDFIRST - { $$ = p5_stash_ast(P, G->lineno, P->line, PN_STR("::")) }
         | < '%' i:gid '::' > - { PN vn = p5_vn(P, "%", PN_STRCAT(PN_STR_PTR(i), "::")); p5_see(PN_STR_PTR(vn), PN_STR_LEN(vn)); $$ = PN_AST(MSG, vn); }
         | '%{' - i:gid '::' - '}' - { PN vn = p5_vn(P, "%", PN_STRCAT(PN_STR_PTR(i), "::")); p5_see(PN_STR_PTR(vn), PN_STR_LEN(vn)); $$ = PN_AST(MSG, vn); }   # %{Pkg::}: the same as %Pkg::
         | < '%' '::' > - { PN vn = p5_vn(P, "%", PN_STR("::")); p5_see(PN_STR_PTR(vn), PN_STR_LEN(vn)); $$ = PN_AST(MSG, vn); }
@@ -15492,6 +15518,7 @@ PN p2_parse(Potion *P, PN code, char *filename) {
   p5_mainparse = p5_parse_depth == 0 && filename && filename[0] != '<' && !p5_main_done && !dofile; /* the program itself: not an eval string, a snippet, a required file */
   if (p5_mainparse) { p5_eval_used = strstr(PN_STR_PTR(code), "eval") != NULL; p5_mainvars_n = 0; }
   p5_isa_dyn = strstr(PN_STR_PTR(code), "ISA") && (strstr(PN_STR_PTR(code), "local @") || strstr(PN_STR_PTR(code), "local *") || strstr(PN_STR_PTR(code), "$#") ||
+                                                   strstr(PN_STR_PTR(code), "ISA[") || strstr(PN_STR_PTR(code), "ISA,") || strstr(PN_STR_PTR(code), "ISA)") || strstr(PN_STR_PTR(code), "undef") ||
                                                    strstr(PN_STR_PTR(code), "push")); /* push @Pkg::ISA, .. */
   p5_pos_used = p5_mentions_pos(PN_STR_PTR(code));
   p5_lsep_used = strstr(PN_STR_PTR(code), "$\"") != NULL;

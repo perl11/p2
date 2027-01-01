@@ -285,7 +285,7 @@ sub fresh_perl {
     my $sw = "";
     if (ref($opt) eq 'HASH' && defined $opt->{switches}) { $sw = join ' ', @{$opt->{switches}}; }
     my $tmp = "tmp_fresh_perl_$$";
-    open(my $pf, ">", $tmp) or die "fresh_perl: can't write $tmp: $!";
+    open(my $pf, ">:raw", $tmp) or die "fresh_perl: can't write $tmp: $!";
     print $pf $prog;
     close $pf;
     my $cmd = $^X;

@@ -1760,7 +1760,7 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   failed in require at .."); a BEGIN of run-time code (eval STRING, require at run time) rethrows with that suffix
   (`p5beginfail`). A run-time require is parsed under its file name (`$P5::DOFILE`, consumed by `p2_parse`), never as
   the main program (`p5_main_done`; a `.tc` program parses no main source, and the main-parse flag resets
-  `potion_regex_prepost`). Open: most perl-lib modules still do not parse (File::Copy, File::Temp, Socket, Encode,
+  `potion_regex_prepost`). Open: most perl-lib modules still do not parse (File::Temp, Socket, Encode,
   Test2, Math::BigInt) or need XS (B, Encode); Carp frames have no arguments (`@DB::args`); `local *glob` does not
   restore, so `{ local *foo; tie %foo, .. }` stays tied (op/tiehandle.t 31-32).
 - **GC: a C static holding a GC value must be rooted before its first store** (`potion_gc_root`), by every writer:
@@ -1776,8 +1776,20 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
 - **Forward declarations** (`sub NAME;`, noted by `p5_prescan_subs` through `p5_note_subc`, also qualified in a package): the bareword
   `NAME;` / `NAME unless ..` / `$x = NAME` is a call before the definition (re/regexp_unicode_prop.t: `sub run_tests; .. run_tests
   unless caller ();`). Without the declaration it stays a string, as in perl. roast-rates.pl under load: a 60 s timeout lies, use
-  `-j 3 -t 120` on a busy machine. Open in re/regexp_unicode_prop.t (782 of 1060 ok): `\P{IsLl}`/`\P{InBasicLatin}` (the Is/In
-  prefixes and block names are not translated for PCRE), `\N{NAME}` in a pattern string, user-defined `sub InKana1 {<<'--'}` properties.
+  `-j 3 -t 120` on a busy machine.
+- **`\p{NAME}`** (`lib/p5/p5uniprop.c`, called through `potion_regex_prop` by core/regex.c before a compile): perl's names of the
+  categories, the posix classes, the blocks (`uniblocks.h`, generated from Unicode's Blocks.txt) and user defined properties
+  (`sub InX`/`IsX`, a set of ranges) become what PCRE2 knows or a character class; an unknown name dies like perl. Open: Age,
+  Canonical_Combining_Class and the other enumerated properties; a `\p{IsX}` whose sub is not defined yet dies when the
+  pattern is compiled (perl: when it is matched).
+- **Package aliases** (`p5_canon`, `p5_stash_alias`, `p5_stash_detach` in lib/p5/p5oo.c): `*Left:: = *Right::` maps the name; every
+  package name the runtime gets (bless, method lookup, @ISA, `sub` definitions, isa) goes through `p5_canon` / `p5_canon_sub`. A
+  replaced or deleted package keeps its symbols under another alias or a hidden `__ANON__N` name. `%Pkg::` (`p5_stash_tab`) is a
+  table filled at each read: `delete` in it works, a store defines nothing. `*A::ISA = *B::ISA` shares the list (`p5_isa_alias`).
+  Open: package variables (`$Left::x` stays Left's), `local *Pkg:: = ..` is not restored, `local %Pkg::` hides nothing, `@P::x` and
+  `%P::h` assigned at the file level are not in `%P::`, `goto &next::method` (needs the frame of the caller).
+- **IO::Handle methods** (`p5_fh_method`, lib/p5/p5file.c): `$fh->print`, `STDOUT->autoflush(1)`, `->getlines`, .. are C, called by
+  `p5_meth` for a handle, a glob or the name of one. Missing: `->read`, `->open`, `IO::File->new`.
 - **Objects as strings** (`p5_obj_length`, `p5_obj_uc`.. in lib/p5/p5oo.c, registered on the tuple and table vtables): `length`, `uc`, `lc`,
   `ucfirst`, `lcfirst` of a blessed value use its overloaded `""` (else the list/hash `length`); libp6's Match forwarding
   replaces uc/lc again in p6 mode. Paren-less `seek FH, POS, WHENCE`, `sysseek`, `tell FH` parse. Open: `length(@a)` is the count (perl: the

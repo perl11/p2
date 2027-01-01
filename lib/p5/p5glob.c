@@ -24,8 +24,8 @@ static PN p5_globs; /* qualified name => the glob object */
 static PN p5_glob_qname(Potion *P, PN name, PN pkg) {
   const char *n = PN_STR_PTR(name);
   if (n[0] == '*' && n[1]) { name = potion_str(P, n + 1); n = PN_STR_PTR(name); } /* *{$glob} / *$glob: its name "*main::x" */
-  if (!strncmp(n, "main::", 6)) return potion_str(P, n + 6);
-  if (!strncmp(n, "::", 2)) return potion_str(P, n + 2);
+  if (!strncmp(n, "main::", 6)) return potion_str(P, n[6] ? n + 6 : n);
+  if (!strncmp(n, "::", 2) && n[2] && n[2] != ':') return potion_str(P, n + 2);
   if (!strstr(n, "::") && PN_IS_STR(pkg) && PN_STR_LEN(pkg) && strcmp(PN_STR_PTR(pkg), "main")) {
     char buf[256];
     snprintf(buf, sizeof buf, "%s::%s", PN_STR_PTR(pkg), n);
@@ -41,6 +41,13 @@ static PN p5_glob_obj(Potion *P, PN qn) {
     potion_table_set(P, p5_globs, qn, g);
   }
   return g;
+}
+PN p5_glob_named(Potion *P, PN qn) { return p5_glob_obj(P, qn); }
+/* "Pkg::" => "Pkg" (the package of a stash glob), else nil; "" and "main::" are main */
+static PN p5_glob_stash(Potion *P, PN qn) {
+  PN_SIZE n = PN_STR_LEN(qn);
+  if (n < 2 || strcmp(PN_STR_PTR(qn) + n - 2, "::")) return n ? PN_NIL : PN_STR("main");
+  return n == 2 ? PN_STR("main") : potion_str2(P, PN_STR_PTR(qn), n - 2);
 }
 static PN p5_glob_new(Potion *P, PN cl, PN self, PN name, PN pkg) {
   /* the parser hands the *name over as a VALUE source node: unwrap to the value */
@@ -78,15 +85,30 @@ static void p5_glob_setcode(Potion *P, PN qn, PN cl) {
   if (PN_CLOSURE(potion_fwd(cl))->sig != PN_NIL || potion_bind(P, P->lobby, qn) == PN_NIL) potion_define_global(P, qn, cl);
 }
 /* *NAME = VALUE */
-static PN p5_globset(Potion *P, PN cl, PN self, PN name, PN pkg, PN v) {
+PN p5_globset(Potion *P, PN cl, PN self, PN name, PN pkg, PN v) {
   PN qn = p5_glob_qname(P, p5_tostr(P, name), pkg), g = p5_glob_obj(P, qn);
-  PN t = PN_IS_PTR(v) ? (PN)PN_TYPE(v) : 0;
+  PN t = PN_IS_PTR(v) ? (PN)PN_TYPE(v) : 0, st = p5_glob_stash(P, qn);
+  if (st != PN_NIL && PN_IS_PTR(v)) { /* *Left:: = *Right:: / "Right::" / \%Right:::  a package alias */
+    PN src = p5_is_glob(P, v) ? ((struct PNObject *)v)->ivars[0] : PN_IS_STR(v) ? p5_glob_qname(P, v, PN_NIL) : PN_NIL;
+    if (src != PN_NIL) src = p5_glob_stash(P, src);
+    else if (PN_TYPE(v) == PN_TTABLE) src = p5_stash_of(P, v);
+    if (src != PN_NIL) { p5_stash_alias(P, st, src); return g; }
+  }
   if (p5_format_assign(P, qn, v)) return g; /* *NAME = *OTHER{FORMAT} */
   if (PN_IS_PTR(v) && PN_TYPE(v) == PN_TCLOSURE) p5_glob_setcode(P, qn, v);
   else if (PN_IS_PTR(v) && PN_TYPE(v) == potion_class_type(P, p5_glob_vt)) { /* *a = *b: every slot */
     PN src = ((struct PNObject *)v)->ivars[0], c = p5_glob_code(P, src);
     static const char *sig[] = { "$", "@", "%", "*", 0 };
     int i;
+    { PN_SIZE dl = PN_STR_LEN(qn), sl = PN_STR_LEN(src); /* *Phoo::ISA = *Foo::ISA */
+      if (dl > 5 && sl > 5 && !strcmp(PN_STR_PTR(qn) + dl - 5, "::ISA") && !strcmp(PN_STR_PTR(src) + sl - 5, "::ISA")) {
+        PN dp = potion_str2(P, PN_STR_PTR(qn), dl - 5), sp = potion_str2(P, PN_STR_PTR(src), sl - 5);
+        p5_isa_alias(P, dp, sp);
+        return g;
+      } else if (dl > 5 && !strcmp(PN_STR_PTR(qn) + dl - 5, "::ISA") && p5_glob_global(P, "@", src) == PN_NIL) { /* a glob without an array: no parents */
+        PN dp = potion_str2(P, PN_STR_PTR(qn), dl - 5);
+        potion_send(P->lobby, PN_STR("p5setisa"), dp, PN_TUP0());
+      } }
     for (i = 0; sig[i]; i++) {
       PN x = p5_glob_global(P, sig[i], src);
       if (x != PN_NIL) p5_glob_define(P, sig[i], qn, x);
@@ -102,7 +124,9 @@ static PN p5_globset(Potion *P, PN cl, PN self, PN name, PN pkg, PN v) {
     PN_SIZE qlen = PN_STR_LEN(qn);
     if (qlen >= 5 && !memcmp(qn_s + qlen - 5, "::ISA", 5)) {
       PN pk = PN_STRN((char *)qn_s, qlen - 5); /* package name without "::ISA" (copied before any allocation) */
-      potion_send(P->lobby, PN_STR("p5setisa"), pk, v);
+      PN own = p5_isa_owner(P, v);
+      if (own != PN_NIL) p5_isa_alias(P, pk, own); /* = \@Other::ISA */
+      else potion_send(P->lobby, PN_STR("p5setisa"), pk, v);
     }
   }
   else if (PN_IS_PTR(v) && PN_TYPE(v) == PN_TTABLE) p5_glob_define(P, "%", qn, v);
@@ -111,7 +135,7 @@ static PN p5_globset(Potion *P, PN cl, PN self, PN name, PN pkg, PN v) {
   (void)t;
   return g;
 }
-static PN p5_globundef(Potion *P, PN cl, PN self, PN name, PN pkg);
+PN p5_globundef(Potion *P, PN cl, PN self, PN name, PN pkg);
 /* @Pkg::{NAMES} = VALUES: p5globsetall(NAMES, pkg, VALUES), each glob as *NAME = VALUE; VALUES undef
    (`local @Pkg::{NAMES};`): each glob is undefined */
 static PN p5_globsetall(Potion *P, PN cl, PN self, PN names, PN pkg, PN vals) {
@@ -131,7 +155,8 @@ static PN p5_globslot(Potion *P, PN cl, PN self, PN name, PN pkg, PN slot) {
   if (!strcmp(sl, "ARRAY")) return p5_glob_global(P, "@", qn);
   if (!strcmp(sl, "HASH")) return p5_glob_global(P, "%", qn);
   if (!strcmp(sl, "SCALAR")) return p5_glob_global(P, "$", qn);
-  if (!strcmp(sl, "IO")) return p5_glob_global(P, "*", qn);
+  if (!strcmp(sl, "GLOB")) return p5_glob_obj(P, qn);
+  if (!strcmp(sl, "IO") || !strcmp(sl, "FILEHANDLE")) return p5_glob_global(P, "*", qn);
   if (!strcmp(sl, "FORMAT")) return p5_format_slot(P, qn);
   if (!strcmp(sl, "NAME")) { const char *c = strrchr(PN_STR_PTR(qn), ':'); return potion_str(P, c ? c + 1 : PN_STR_PTR(qn)); }
   if (!strcmp(sl, "PACKAGE")) {
@@ -172,9 +197,21 @@ static PN p5_glob_readline(Potion *P, PN cl, PN self) {
 }
 
 /* undef *NAME: the sub (and the scalar/array/hash slots) of the glob are gone */
-static PN p5_globundef(Potion *P, PN cl, PN self, PN name, PN pkg) {
+PN p5_globundef(Potion *P, PN cl, PN self, PN name, PN pkg) {
   PN qn = (PN_IS_PTR(name) && PN_TYPE(name) == potion_class_type(P, p5_glob_vt)) ? ((struct PNObject *)name)->ivars[0]
           : p5_glob_qname(P, p5_tostr(P, name), pkg);
+  { PN st = p5_glob_stash(P, qn);
+    if (st != PN_NIL) { /* delete $::{"Pkg::"}: a glob that still shows its symbols */
+      char buf[300];
+      snprintf(buf, sizeof buf, "%s::", PN_STR_PTR(p5_stash_detach(P, st)));
+      return p5_glob_obj(P, potion_str(P, buf));
+    } }
+  { PN_SIZE ql = PN_STR_LEN(qn);
+    if (ql > 5 && !strcmp(PN_STR_PTR(qn) + ql - 5, "::ISA")) { /* undef *Pkg::ISA, delete $Pkg::{ISA} */
+      PN pk = potion_str2(P, PN_STR_PTR(qn), ql - 5);
+      potion_send(P->lobby, PN_STR("p5setisa"), pk, PN_TUP0());
+      return PN_NIL;
+    } }
   p5_sub_del(P, qn);
   if (!strstr(PN_STR_PTR(qn), "::")) p5_sub_del(P, PN_STRCAT("main::", PN_STR_PTR(qn)));
   potion_define_global(P, qn, PN_NIL);
@@ -186,8 +223,9 @@ static PN p5_globexists(Potion *P, PN cl, PN self, PN name) {
   char buf[512];
   const char *sig = "$@%*";
   if (!PN_IS_STR(qn)) return PN_FALSE;
-  if (p5_sub_get(P, qn) != PN_NIL) return PN_TRUE;
-  if (!strncmp(PN_STR_PTR(qn), "main::", 6) && p5_sub_get(P, potion_str(P, PN_STR_PTR(qn) + 6)) != PN_NIL) return PN_TRUE;
+  qn = p5_glob_qname(P, qn, PN_NIL);
+  if (p5_glob_stash(P, qn) != PN_NIL) return p5_is_pkg(P, p5_glob_stash(P, qn)) ? PN_TRUE : PN_FALSE;
+  if (p5_sub_get(P, qn) != PN_NIL || p5_sub_get(P, PN_STRCAT("main::", PN_STR_PTR(qn))) != PN_NIL) return PN_TRUE;
   for (; *sig; sig++) {
     snprintf(buf, sizeof buf, "%c%s", *sig, PN_STR_PTR(qn));
     if (potion_bind(P, P->lobby, potion_str(P, buf)) != PN_NIL) return PN_TRUE;

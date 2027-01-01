@@ -464,6 +464,8 @@ static PN p5_texists(Potion *P, PN cl, PN self, PN key) {
 }
 static PN p5_tdelete(Potion *P, PN cl, PN self, PN key) {
   PN k = p5_hk(P, key);
+  PN st = p5_stash_of(P, self);
+  if (st != PN_NIL && PN_IS_STR(k)) p5_globundef(P, cl, self, PN_STRCAT(PN_STR_PTR(PN_STRCAT(PN_STR_PTR(st), "::")), PN_STR_PTR(k)), PN_NIL); /* delete ${"Pkg::"}{name} */
   if (k != key && potion_table_exists(P, cl, self, k) != PN_TRUE) k = key; /* a number key of a table made in C */
   return potion_table_delete(P, cl, self, k);
 }

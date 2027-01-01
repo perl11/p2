@@ -36,6 +36,257 @@ static PN p5_key2(Potion *P, const char *a, long alen, const char *b, long blen)
   return potion_str2(P, buf, alen);
 }
 
+/* ---- package (stash) aliases: *Left:: = *Right:: ----
+ * p5_alias maps a package name to the package whose symbols it shows, "Left" => "Right". Every package name the
+ * runtime gets is canonicalized (the longest aliased prefix, so Left::Side is Right::Side). A package that is
+ * replaced or deleted keeps its symbols only when another alias still shows them: they move to that name
+ * (p5_stash_detach), else to a hidden name that the glob returned by `delete $::{"Left::"}` refers to. */
+static PN p5_keys(Potion *P, PN tbl);
+static PN p5_alias;
+static long p5_alias_n;
+static long p5_anon_n;
+static PN p5_canon(Potion *P, PN name) {
+  char buf[256], *c;
+  int i, hit = 0;
+  if (!p5_alias_n || !PN_IS_STR(name) || PN_STR_LEN(name) >= sizeof buf) return name;
+  strcpy(buf, PN_STR_PTR(name));
+  for (i = 0; i < 16; i++) {
+    PN t = PN_NIL;
+    char rest[256];
+    size_t n = strlen(buf);
+    while (n > 0) { /* the longest prefix first */
+      t = potion_table_at(P, PN_NIL, p5_alias, potion_str2(P, buf, n));
+      if (t != PN_NIL) break;
+      for (c = buf + n - 1; c > buf && !(c[0] == ':' && c[-1] == ':'); c--) ;
+      n = c > buf ? (size_t)(c - 1 - buf) : 0;
+    }
+    if (t == PN_NIL) break;
+    strcpy(rest, buf + n);
+    if (!strcmp(PN_STR_PTR(t), "main")) snprintf(buf, sizeof buf, "%s", rest[0] ? rest + 2 : "main");
+    else if (PN_STR_LEN(t) + strlen(rest) >= sizeof buf) break;
+    else { strcpy(buf, PN_STR_PTR(t)); strcat(buf, rest); }
+    hit = 1;
+  }
+  return hit ? potion_str(P, buf) : name;
+}
+/* "Pkg::name" with Pkg canonicalized */
+static PN p5_canon_sub(Potion *P, PN name) {
+  const char *c, *n;
+  char last[128], pkg[256];
+  PN p;
+  if (!p5_alias_n || !PN_IS_STR(name) || PN_STR_LEN(name) >= sizeof pkg) return name;
+  n = PN_STR_PTR(name);
+  c = strrchr(n, ':');
+  if (!c || c <= n + 1 || c[-1] != ':' || strlen(c + 1) >= sizeof last) return name;
+  strcpy(last, c + 1);
+  snprintf(pkg, sizeof pkg, "%.*s", (int)(c - 1 - n), n);
+  p = p5_canon(P, potion_str(P, pkg));
+  if (!strcmp(PN_STR_PTR(p), pkg)) return name;
+  if (!strcmp(PN_STR_PTR(p), "main")) return potion_str(P, last);
+  snprintf(pkg, sizeof pkg, "%s::%s", PN_STR_PTR(p), last);
+  return potion_str(P, pkg);
+}
+/* the keys FROM and FROM::* of a registry renamed to TO (nil: removed); returns how many */
+static long p5_rekey(Potion *P, PN tbl, const char *from, const char *to) {
+  PN ks = PN_TUP0();
+  size_t fl = strlen(from);
+  PN_SIZE i;
+  unsigned k;
+  for (k = 0; ; k++) {
+    struct PNTable *t = (struct PNTable *)potion_fwd(tbl);
+    PN key;
+    if (k >= kh_end(t)) break;
+    if (!kh_exist(PN, t, k)) continue;
+    key = kh_key(PN, t, k);
+    if (PN_IS_STR(key) && !strncmp(PN_STR_PTR(key), from, fl) && (PN_STR_PTR(key)[fl] == 0 || !strncmp(PN_STR_PTR(key) + fl, "::", 2)))
+      ks = PN_PUSH(ks, key);
+  }
+  for (i = 0; i < PN_TUPLE_LEN(ks); i++) {
+    PN key = PN_TUPLE_AT(ks, i), v = potion_table_at(P, PN_NIL, tbl, key);
+    if (to) {
+      char buf[300];
+      snprintf(buf, sizeof buf, "%s%s", to, PN_STR_PTR(key) + fl);
+      potion_table_set(P, tbl, potion_str(P, buf), v);
+    }
+    potion_send(tbl, PN_STR("remove"), key);
+    if (tbl == p5_isa) { /* the global @Pkg::ISA too (p5_isa_live) */
+      char buf[310];
+      snprintf(buf, sizeof buf, "@%s::ISA", PN_STR_PTR(key));
+      potion_define_global(P, potion_str(P, buf), PN_TUP0());
+      if (to) {
+        snprintf(buf, sizeof buf, "@%s%s::ISA", to, PN_STR_PTR(PN_TUPLE_AT(ks, i)) + fl);
+        potion_define_global(P, potion_str(P, buf), v);
+      }
+    }
+  }
+  return (long)PN_TUPLE_LEN(ks);
+}
+/* the package NAME leaves the symbol table: the name its symbols have now */
+PN p5_stash_detach(Potion *P, PN name) {
+  char from[256], to[256];
+  unsigned k;
+  PN t = potion_table_at(P, PN_NIL, p5_alias, name);
+  snprintf(from, sizeof from, "%s", PN_STR_PTR(name));
+  if (t != PN_NIL) { /* only an alias: the symbols stay */
+    potion_send(p5_alias, PN_STR("remove"), name);
+    p5_alias_n--;
+    return t;
+  }
+  snprintf(to, sizeof to, "__ANON__%ld", ++p5_anon_n);
+  for (k = 0; ; k++) { /* another name of it: that one owns the symbols from now on */
+    struct PNTable *a = (struct PNTable *)potion_fwd(p5_alias);
+    if (k >= kh_end(a)) break;
+    if (!kh_exist(PN, a, k) || strcmp(PN_STR_PTR(kh_val(PN, a, k)), from)) continue;
+    snprintf(to, sizeof to, "%s", PN_STR_PTR(kh_key(PN, a, k)));
+    potion_send(p5_alias, PN_STR("remove"), kh_key(PN, a, k));
+    p5_alias_n--;
+    for (k = 0; ; k++) {
+      a = (struct PNTable *)potion_fwd(p5_alias);
+      if (k >= kh_end(a)) break;
+      if (kh_exist(PN, a, k) && !strcmp(PN_STR_PTR(kh_val(PN, a, k)), from)) potion_table_set(P, p5_alias, kh_key(PN, a, k), potion_str(P, to));
+    }
+    break;
+  }
+  p5_rekey(P, p5_subs, from, to);
+  p5_rekey(P, p5_isa, from, to);
+  p5_rekey(P, p5_pkgs, from, to);
+  return potion_str(P, to);
+}
+/* *FROM:: = *TO:: */
+void p5_stash_alias(Potion *P, PN from, PN to) {
+  char fb[256], *c;
+  PN t;
+  if (!PN_STR_LEN(from) || PN_STR_LEN(from) >= sizeof fb || from == to || !strcmp(PN_STR_PTR(from), "main")) return;
+  t = p5_canon(P, to);
+  strcpy(fb, PN_STR_PTR(from)); /* the package the glob is in: its own aliases count, the name itself is replaced */
+  for (c = fb + strlen(fb) - 1; c > fb && !(c[0] == ':' && c[-1] == ':'); c--) ;
+  if (c > fb) {
+    char last[256];
+    PN p;
+    strcpy(last, c + 1);
+    c[-1] = 0;
+    p = p5_canon(P, potion_str(P, fb));
+    if (!strcmp(PN_STR_PTR(p), "main")) snprintf(fb, sizeof fb, "%s", last);
+    else if (snprintf(fb, sizeof fb, "%s::%s", PN_STR_PTR(p), last) >= (int)sizeof fb) return;
+  }
+  from = potion_str(P, fb);
+  if (from == t) return;
+  p5_stash_detach(P, from);
+  t = p5_canon(P, t); /* (the target may have been renamed) */
+  if (from == t) return;
+  potion_table_set(P, p5_alias, from, t);
+  p5_alias_n++;
+}
+/* undef %Pkg::: */
+static PN p5_stash_clear(Potion *P, PN cl, PN self, PN name) {
+  char nb[256];
+  snprintf(nb, sizeof nb, "%s", PN_STR_PTR(p5_canon(P, name)));
+  p5_rekey(P, p5_subs, nb, NULL);
+  p5_rekey(P, p5_isa, nb, NULL);
+  return PN_NIL;
+}
+/* %Pkg::, %{"Pkg::"}: the names of the package => their globs. One table per package, filled at each read: the
+ * subs, the package variables and the packages below it; a store into the table defines nothing */
+static PN p5_stashes; /* "Pkg" => its table */
+PN p5_glob_named(Potion *P, PN qn);
+static PN p5_stash_note(Potion *P, PN names, const char *key, const char *pkg) {
+  char nb[256];
+  const char *c;
+  size_t n = strlen(pkg);
+  PN s;
+  if (strcmp(pkg, "main")) {
+    if (strncmp(key, pkg, n) || strncmp(key + n, "::", 2)) return names;
+    key += n + 2;
+  } else if (!strncmp(key, "main::", 6)) key += 6;
+  c = strstr(key, "::");
+  n = c ? (size_t)(c + 2 - key) : strlen(key);
+  if (!n || n >= sizeof nb || !(isalnum((unsigned char)*key) || *key == '_' || (*key & 0x80)) || !strncmp(key, "__", 2) || !strncmp(key, "P5::", 4) || !strncmp(key, "P2::", 4) || !strncmp(key, "REPL::", 6)) return names;
+  memcpy(nb, key, n); nb[n] = 0;
+  s = potion_str(P, nb);
+  if (PN_GET(names, s) == PN_NONE) names = PN_PUSH(names, s);
+  return names;
+}
+static PN p5_stash_tab(Potion *P, PN pkg) {
+  PN t = potion_table_at(P, PN_NIL, p5_stashes, pkg), names = PN_TUP0(), ks;
+  char pb[256], qb[520];
+  PN_SIZE i;
+  int r;
+  if (t == PN_NIL) { t = potion_table_empty(P); potion_table_set(P, p5_stashes, pkg, t); }
+  else { ks = p5_keys(P, t); for (i = 0; i < PN_TUPLE_LEN(ks); i++) potion_send(t, PN_STR("remove"), PN_TUPLE_AT(ks, i)); }
+  snprintf(pb, sizeof pb, "%s", PN_STR_PTR(p5_canon(P, pkg)));
+  for (r = 0; r < 4; r++) {
+    ks = r == 0 ? p5_keys(P, p5_subs) : r == 1 ? p5_keys(P, p5_pkgs) : r == 2 ? p5_keys(P, p5_alias) : p5_keys(P, (PN)((struct PNVtable *)PN_VTABLE(PN_TLOBBY))->methods);
+    for (i = 0; i < PN_TUPLE_LEN(ks); i++) {
+      char kb[300];
+      const char *k = PN_STR_PTR(PN_TUPLE_AT(ks, i));
+      if (strlen(k) + 3 > sizeof kb) continue;
+      if (r == 3 && !strchr("$@%*", *k)) continue; /* a global: $x @x %x *FH */
+      if (r == 0 && !strcmp(pb, "main") && strstr(k, "::") && strncmp(k, "main::", 6)) continue;
+      snprintf(kb, sizeof kb, "%s%s", r == 3 ? k + 1 : k, r == 1 || r == 2 ? "::" : "");
+      names = p5_stash_note(P, names, kb, pb);
+    }
+  }
+  for (i = 0; i < PN_TUPLE_LEN(names); i++) {
+    PN g;
+    if (strcmp(pb, "main")) snprintf(qb, sizeof qb, "%s::%s", pb, PN_STR_PTR(PN_TUPLE_AT(names, i)));
+    else snprintf(qb, sizeof qb, "%s", PN_STR_PTR(PN_TUPLE_AT(names, i)));
+    g = p5_glob_named(P, potion_str(P, qb));
+    potion_table_set(P, t, PN_TUPLE_AT(names, i), g);
+  }
+  return t;
+}
+int p5_is_pkg(Potion *P, PN name) {
+  PN reg[3] = { p5_pkgs, p5_subs, p5_isa };
+  size_t n;
+  int r;
+  name = p5_canon(P, name);
+  n = PN_STR_LEN(name);
+  for (r = 0; r < 3; r++) {
+    struct PNTable *t = (struct PNTable *)potion_fwd(reg[r]);
+    unsigned k;
+    for (k = 0; k < kh_end(t); k++) {
+      const char *s;
+      if (!kh_exist(PN, t, k) || !PN_IS_STR(kh_key(PN, t, k))) continue;
+      s = PN_STR_PTR(kh_key(PN, t, k));
+      if (!strncmp(s, PN_STR_PTR(name), n) && ((r != 1 && !s[n]) || !strncmp(s + n, "::", 2))) return 1;
+    }
+  }
+  return 0;
+}
+/* the package whose %Pkg:: the table T is, nil: an ordinary hash */
+PN p5_stash_of(Potion *P, PN t) {
+  unsigned k;
+  struct PNTable *s = (struct PNTable *)potion_fwd(p5_stashes);
+  for (k = 0; k < kh_end(s); k++) if (kh_exist(PN, s, k) && potion_fwd(kh_val(PN, s, k)) == potion_fwd(t)) return kh_key(PN, s, k);
+  return PN_NIL;
+}
+/* $Pkg::{name} = \$value: the constant sub NAME; = "proto": a declaration with that prototype; else *Pkg::name = V */
+PN p5_globset(Potion *P, PN cl, PN self, PN name, PN pkg, PN v);
+static PN p5_const_sub(Potion *P, PN cl, PN self) { return PN_CLOSURE(cl)->data[0]; }
+static PN p5_defsub(Potion *P, PN cl, PN self, PN name, PN closure, PN proto);
+static PN p5_stash_put(Potion *P, PN cl, PN self, PN name, PN pkg, PN v) {
+  PN c, sig;
+  if (!PN_IS_PTR(v) || PN_IS_STR(v) || PN_IS_TUPLE(v) || PN_TYPE(v) == PN_TTABLE || PN_TYPE(v) == PN_TCLOSURE || p5_is_glob(P, v) || !PN_IS_STR(name) || p5_class_of(P, v) != PN_NIL)
+    return p5_globset(P, cl, self, name, pkg, v);
+  v = potion_send(v, PN_STR("p5deref"));
+  sig = PN_TUP0();
+  c = potion_closure_new(P, (PN_F)p5_const_sub, sig, 1);
+  PN_CLOSURE(potion_fwd(c))->data[0] = v; PN_TOUCH(c);
+  p5_defsub(P, PN_NIL, PN_NIL, name, c, PN_STR(""));
+  return v;
+}
+/* p5stash("Pkg::") */
+static PN p5_stash(Potion *P, PN cl, PN self, PN name) {
+  char nb[256];
+  const char *n = nb;
+  size_t l;
+  snprintf(nb, sizeof nb, "%s", PN_STR_PTR(name));
+  while (!strncmp(n, "main::", 6) || !strncmp(n, "::", 2)) n += *n == ':' ? 2 : 6;
+  l = strlen(n);
+  if (l > 2 && !strcmp(n + l - 2, "::")) nb[n - nb + l - 2] = 0;
+  return p5_stash_tab(P, *n ? potion_str(P, n) : PN_STR("main"));
+}
+
 /* the class a value is blessed into, or nil */
 PN p5_class_of(Potion *P, PN v) {
   if (!PN_IS_PTR(v) || PN_IS_STR(v) || !p5_blessed) return PN_NIL;
@@ -60,6 +311,7 @@ static PN p5_bless(Potion *P, PN cl, PN self, PN ref, PN cls) {
     return potion_send(P->lobby, PN_STR("die"), PN_STR("Attempt to bless into a reference"));
   name = (cls == PN_NIL || cls == PN_P5NOARG) ? (p5_runtime_pkg != PN_NIL ? p5_runtime_pkg : PN_STR("main")) : p5_tostr(P, cls);
   if (PN_IS_STR(name) && PN_STR_LEN(name) == 0) name = PN_STR("main"); /* bless REF, "": main */
+  name = p5_canon(P, name);
   if (!PN_IS_PTR(ref) || PN_IS_STR(ref)) return ref;
   o = (struct PNObject *)potion_fwd(ref);
   if (p5_class_of(P, ref) == PN_NIL) {
@@ -102,6 +354,7 @@ static PN p5_die_msg(Potion *P, PN msg);
 static PN p5_multis;
 static PN p5_defsub(Potion *P, PN cl, PN self, PN name, PN closure, PN proto) {
   const char *n, *c;
+  name = p5_canon_sub(P, name);
   if (p5_multis && PN_IS_STR(name) && !p5_mdisp(closure)) { /* sub NAME of a multi dispatcher */
     PN cur = potion_table_at(P, PN_NIL, p5_subs, name);
     if (p5_mdisp(cur)) {
@@ -164,15 +417,66 @@ static void p5_isa_global(Potion *P, PN pkg, PN t) {
   potion_define_global(P, potion_str(P, buf), t);
 }
 
+/* *Phoo::ISA = *Foo::ISA / = \@Foo::ISA: one list under two names, "Phoo" => "Foo" */
+static PN p5_isa_share;
+static long p5_isa_share_n;
+static PN p5_isa_name(Potion *P, PN pkg) {
+  int i;
+  pkg = p5_canon(P, pkg);
+  for (i = 0; i < 8 && p5_isa_share_n; i++) {
+    PN o = potion_table_at(P, PN_NIL, p5_isa_share, pkg);
+    if (o == PN_NIL) break;
+    pkg = o;
+  }
+  return pkg;
+}
+void p5_isa_alias(Potion *P, PN pkg, PN other) {
+  pkg = p5_canon(P, pkg);
+  other = p5_isa_name(P, other);
+  if (pkg == other || p5_isa_name(P, pkg) == other) return;
+  potion_table_set(P, p5_isa_share, pkg, other);
+  p5_isa_share_n++;
+}
+/* the package whose @ISA is the array V, nil if none */
+PN p5_isa_owner(Potion *P, PN v) {
+  struct PNTable *t = (struct PNTable *)potion_fwd(p5_isa);
+  unsigned k;
+  for (k = 0; k < kh_end(t); k++) if (kh_exist(PN, t, k) && PN_IS_PTR(kh_val(PN, t, k)) && potion_fwd(kh_val(PN, t, k)) == potion_fwd(v)) return kh_key(PN, t, k);
+  return PN_NIL;
+}
+/* does PKG inherit from itself? perl dies when @ISA is set */
+static PN p5_isa_of(Potion *P, PN cls);
+static int p5_isa_rec(Potion *P, PN pkg, PN cls, int depth) {
+  PN ps = p5_isa_of(P, cls);
+  PN_SIZE i;
+  if (depth > 64) return 0;
+  for (i = 0; PN_IS_TUPLE(ps) && i < PN_TUPLE_LEN(ps); i++) {
+    PN p = PN_TUPLE_AT(ps, i);
+    if (!PN_IS_STR(p)) continue;
+    p = p5_canon(P, p);
+    if (p == pkg || p5_isa_rec(P, pkg, p, depth + 1)) return 1;
+  }
+  return 0;
+}
+static void p5_isa_check(Potion *P, PN pkg) {
+  if (p5_isa_rec(P, pkg, pkg, 0)) {
+    char nb[256];
+    snprintf(nb, sizeof nb, "%s", PN_STR_PTR(pkg));
+    potion_table_set(P, p5_isa, pkg, PN_TUP0());
+    p5_die_msg(P, potion_str_format(P, "Recursive inheritance detected in package '%s'", nb));
+  }
+}
 /* @ISA = LIST */
 static PN p5_setisa(Potion *P, PN cl, PN self, PN pkg, PN list) {
   PN t = PN_TUP0();
   PN_SIZE i;
   if (PN_IS_TUPLE(list)) for (i = 0; i < PN_TUPLE_LEN(list); i++) t = PN_PUSH(t, p5_tostr(P, PN_TUPLE_AT(list, i)));
   else if (list != PN_NIL) t = PN_PUSH(t, p5_tostr(P, list));
+  pkg = p5_isa_name(P, pkg);
   potion_table_set(P, p5_pkgs, pkg, PN_TRUE);
   potion_table_set(P, p5_isa, pkg, t);
   p5_isa_global(P, pkg, t);
+  p5_isa_check(P, pkg);
   return t;
 }
 
@@ -186,12 +490,15 @@ static PN p5_isa_add(Potion *P, PN t, PN item) {
 }
 /* push @ISA, ITEM... (also use parent/base LIST: -norequire and other non strings are skipped) */
 static PN p5_isapush(Potion *P, PN cl, PN self, PN pkg, PN item) {
-  PN t = potion_table_at(P, PN_NIL, p5_isa, pkg);
+  PN t;
+  pkg = p5_isa_name(P, pkg);
+  t = potion_table_at(P, PN_NIL, p5_isa, pkg);
   if (!PN_IS_TUPLE(t)) t = PN_TUP0();
   t = p5_isa_add(P, t, item);
   potion_table_set(P, p5_pkgs, pkg, PN_TRUE);
   potion_table_set(P, p5_isa, pkg, t);
   p5_isa_global(P, pkg, t);
+  p5_isa_check(P, pkg);
   return t;
 }
 
@@ -201,6 +508,7 @@ static int p5_isa_live; /* the program localizes or truncates an @ISA (p5isalive
 static PN p5_isalive(Potion *P, PN cl, PN self) { p5_isa_live = 1; return PN_NIL; }
 static PN p5_isa_of(Potion *P, PN cls) {
   PN nm, g;
+  if (p5_isa_share_n) cls = p5_isa_name(P, cls);
   if (!p5_isa_live || !PN_IS_STR(cls)) return potion_table_at(P, PN_NIL, p5_isa, cls);
   if (!p5_isanames) { p5_isanames = potion_table_empty(P); potion_gc_root(P, &p5_isanames); }
   nm = potion_table_at(P, PN_NIL, p5_isanames, cls);
@@ -220,11 +528,15 @@ static int p5_linear(Potion *P, PN cls, PN *out, int n, int depth) {
   PN_SIZE i;
   int k;
   if (depth > 32 || n >= P5_MAXLIN) return n;
+  cls = p5_canon(P, cls);
   for (k = 0; k < n; k++) if (out[k] == cls) return n;
   out[n++] = cls;
   parents = p5_isa_of(P, cls);
   if (PN_IS_TUPLE(parents))
-    for (i = 0; i < PN_TUPLE_LEN(parents); i++) n = p5_linear(P, PN_TUPLE_AT(parents, i), out, n, depth + 1);
+    for (i = 0; i < PN_TUPLE_LEN(parents); i++) { /* (an undef element is main) */
+      PN p = PN_TUPLE_AT(parents, i);
+      n = p5_linear(P, p == PN_NIL ? PN_STR("main") : p, out, n, depth + 1);
+    }
   return n;
 }
 
@@ -233,6 +545,7 @@ static PN p5_parents(Potion *P, PN cls, void *ud) {
 }
 /* the method resolution order of CLASS: dfs, or c3 for a class that said use mro 'c3' */
 static int p5_mro(Potion *P, PN cls, PN *out) {
+  cls = p5_canon(P, cls);
   if (potion_table_at(P, PN_NIL, p5_c3tab, cls) != PN_NIL) {
     int n = potion_c3_linearize(P, cls, p5_parents, NULL, out);
     if (n >= 0) return n;
@@ -265,6 +578,7 @@ static int p5_is_isa(Potion *P, PN cls, PN parent) {
     snprintf(pb, sizeof pb, "%s", PN_STR_PTR(parent));
     while (!strncmp(s, "main::", 6) || !strncmp(s, "::", 2)) s += s[0] == ':' ? 2 : 6;
     if (s != pb) parent = PN_STR(s);
+    parent = p5_canon(P, parent);
   }
   n = p5_mro(P, cls, lin);
   if (PN_IS_STR(parent) && PN_STR_LEN(parent) == 9 && !memcmp(PN_STR_PTR(parent), "UNIVERSAL", 9)) return 1; /* everything isa UNIVERSAL */
@@ -293,6 +607,7 @@ static PN p5_symglobal(Potion *P, PN name, const char *sigil, int container) {
   char buf[256];
   PN v;
   const char *n = PN_STR_PTR(name);
+  if (container == 2 && PN_STR_LEN(name) >= 2 && !strcmp(n + PN_STR_LEN(name) - 2, "::")) return p5_stash(P, PN_NIL, PN_NIL, name); /* %{"Pkg::"} */
   if (!strncmp(n, "main::", 6)) n += 6;
   snprintf(buf, sizeof buf, "%s%s", sigil, n);
   v = potion_bind(P, P->lobby, potion_str(P, buf)) == PN_NIL ? PN_NIL : potion_send(P->lobby, potion_str(P, buf));
@@ -678,7 +993,7 @@ static PN p5_sub_code(Potion *P, PN cl, PN self, PN pkg, PN x) {
 static PN p5_cursub_top(Potion *P, PN cl, PN self) { return PN_NIL; }
 
 /* the registry of named subs for the typeglobs (p5glob.c) */
-PN p5_sub_get(Potion *P, PN name) { return potion_table_at(P, PN_NIL, p5_subs, name); }
+PN p5_sub_get(Potion *P, PN name) { name = p5_canon_sub(P, name); return potion_table_at(P, PN_NIL, p5_subs, name); }
 /* undef &NAME: the sub is a stub that dies "Undefined subroutine &NAME called"; a method lookup still finds it
    (perl does not go on along @ISA), defined(&NAME) is false (p5_is_undef_stub) */
 static PN p5_undef_stub(Potion *P, PN cl, PN self) {
@@ -771,7 +1086,7 @@ static PN p5_autodef(Potion *P, PN cl, PN self, PN pkg, PN name) {
   return PN_NIL;
 }
 void p5_sub_set(Potion *P, PN name, PN closure) { p5_defsub(P, PN_NIL, PN_NIL, name, closure, PN_NIL); }
-void p5_sub_del(Potion *P, PN name) { potion_send(p5_subs, PN_STR("remove"), name); }
+void p5_sub_del(Potion *P, PN name) { name = p5_canon_sub(P, name); potion_send(p5_subs, PN_STR("remove"), name); }
 
 /* UNIVERSAL::NAME (isa, can): every class inherits them, so `can` finds them */
 static PN p5_universal(Potion *P, PN name) {
@@ -841,6 +1156,7 @@ static PN p5_meth(Potion *P, PN cl, PN self, PN name, PN args) {
     while (!strncmp(w, "main::", 6) || !strncmp(w, "::", 2)) w += w[0] == ':' ? 2 : 6;
     if (*w) self = potion_str(P, w);
   }
+  if (p5_alias_n && cls == PN_NIL && PN_IS_STR(self)) self = p5_canon(P, self);
   if (cls == PN_NIL && PN_IS_STR(self) && potion_table_at(P, PN_NIL, p5_pkgs, self) != PN_NIL) cls = self;
   if (cls != PN_NIL) {
     char nm_buf[256];
@@ -862,6 +1178,7 @@ static PN p5_meth(Potion *P, PN cl, PN self, PN name, PN args) {
       if (done) return r;
     }
     m = p5_find(P, cls, name, 0);
+    if (m == PN_NIL && strcmp(nm, "can") && strcmp(nm, "isa") && strcmp(nm, "DOES") && strcmp(nm, "VERSION")) m = p5_universal(P, name); /* sub UNIVERSAL::name */
     if (m != PN_NIL && p5_csubs && p5_csubs_n) { /* a plain sub of a cperl class: no method */
       PN lin[P5_MAXLIN];
       int n = p5_mro(P, cls, lin), k;
@@ -1054,7 +1371,7 @@ static PN p5_linear_isa(Potion *P, PN cl, PN self, PN cls, PN kind) {
     if (n < 0)
       { char cb[256]; snprintf(cb, sizeof cb, "%s", PN_STR_PTR(cls));
         return p5_die_msg(P, potion_str_format(P, "Inconsistent hierarchy during C3 merge of class '%s'\n", cb)); }
-  } else n = p5_mro(P, cls, lin);
+  } else n = PN_IS_STR(kind) ? p5_linear(P, cls, lin, 0, 0) : p5_mro(P, cls, lin);
   for (k = 0; k < n; k++) out = PN_PUSH(out, lin[k]);
   return out;
 }
@@ -2202,6 +2519,12 @@ void p5_oo_init(Potion *P) {
   potion_method(P->lobby, "p5multicompose", p5_multi_compose, "cls=o,role=o");
   p5_globsubs = potion_table_empty(P); potion_gc_root(P, &p5_globsubs);
   p5_isa = potion_table_empty(P);     potion_gc_root(P, &p5_isa);
+  p5_isa_share = potion_table_empty(P); potion_gc_root(P, &p5_isa_share);
+  p5_alias = potion_table_empty(P);   potion_gc_root(P, &p5_alias);
+  p5_stashes = potion_table_empty(P); potion_gc_root(P, &p5_stashes);
+  potion_method(P->lobby, "p5stash", p5_stash, "name=o");
+  potion_method(P->lobby, "p5stashput", p5_stash_put, "name=o,pkg=o,v=o");
+  potion_method(P->lobby, "p5stashclear", p5_stash_clear, "name=o");
   p5_pkgs = potion_table_empty(P);    potion_gc_root(P, &p5_pkgs);
   /* the class name of the running method: a collection moves the string, an unrooted copy made the next
      1-arg bless record a dangling class (test/p5/tie-scope.t on OpenBSD) */
