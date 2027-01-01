@@ -737,6 +737,7 @@ int main(int argc, char *argv[]) {
     if (i < argc) i++;
     buf = potion_byte_str2(P, txt, len);
     free(txt);
+    if (PN_SYNTAX(P) == MODE_P2) buf = potion_send(P->lobby, PN_STR("p5srcchars"), buf); /* (the parser takes "-" for its own code) */
     srcname = "-";
     potion_define_global(P, PN_STR("$0"), PN_STR("-"));
   }
@@ -750,7 +751,11 @@ int main(int argc, char *argv[]) {
     potion_define_global(P, potion_str(P, "$P2::interactive"), PN_NIL);
     PN args = PN_TUP0();
     if (buf == PN_NIL) fn = argv[i++];
-    for (; i < argc; i++) PN_PUSH(args, PN_STR(argv[i]));
+    for (; i < argc; i++) {
+      PN av = PN_STR(argv[i]);
+      if (PN_SYNTAX(P) == MODE_P2) av = potion_send(P->lobby, PN_STR("p5chars"), av); /* bytes, like file input */
+      PN_PUSH(args, av);
+    }
     potion_define_global(P, PN_STR("@ARGV"), args);
     if (!sw.xskip && (buf != PN_NIL || fn)) { /* #!/usr/bin/perl -n -l0: the switches of the script's (or -e code's) first line */
       FILE *fp = buf == PN_NIL ? fopen(fn, "rb") : NULL;

@@ -61,7 +61,7 @@
 # define O_BINARY 0   /* windows: no CRLF translation */
 #endif
 
-struct p5buf { char *b; long len, pos, lines; };
+struct p5buf { char *b; long len, pos, lines; int utf8; /* the :utf8 / :encoding(UTF-8) layer */ };
 static struct p5buf *p5bufs;
 static int p5nbufs;
 /* open(FH, MODE, \$buf) for writing: the scalar reference of the in-memory file at fd (rooted, cleared when the fd is
@@ -85,6 +85,135 @@ static struct p5buf *p5_buf(int fd, int clear) {
   }
   return &p5bufs[fd];
 }
+/* ---- bytes and characters (p5.h): only in p5 mode, p6 uses the same handles with UTF-8 text ---- */
+static int p5_hi(const char *s, size_t n) { size_t i; for (i = 0; i < n; i++) if ((unsigned char)s[i] & 0x80) return 1; return 0; }
+PN p5_chars(Potion *P, const char *b, size_t n) {
+  char *o;
+  size_t i, k = 0;
+  PN r;
+  if (PN_SYNTAX(P) != MODE_P2 || !p5_hi(b, n)) return potion_str2(P, b, n);
+  o = malloc(2 * n + 1);
+  if (!o) potion_allocation_error();
+  for (i = 0; i < n; i++) {
+    unsigned char c = (unsigned char)b[i];
+    if (c < 0x80) o[k++] = (char)c; else { o[k++] = (char)(0xC0 | c >> 6); o[k++] = (char)(0x80 | (c & 0x3F)); }
+  }
+  r = potion_str2(P, o, k);
+  free(o);
+  return r;
+}
+/* S[0..N] to O (may be S): the characters as bytes; -1 when one is beyond U+FF or S is no UTF-8 */
+static long p5_down(const char *s, size_t n, char *o) {
+  size_t i, k = 0;
+  for (i = 0; i < n; i++) {
+    unsigned char c = (unsigned char)s[i];
+    if (c < 0x80) { if (o) o[k] = (char)c; k++; }
+    else if ((c == 0xC2 || c == 0xC3) && i + 1 < n && ((unsigned char)s[i + 1] & 0xC0) == 0x80) { if (o) o[k] = (char)(c << 6 | ((unsigned char)s[i + 1] & 0x3F)); k++; i++; }
+    else return -1;
+  }
+  return (long)k;
+}
+char *p5_octets(Potion *P, PN s, size_t *n, int *wide) {
+  char *o;
+  long k;
+  s = p5_tostr(P, s);
+  *n = PN_STR_LEN(s);
+  o = malloc(*n + 1);
+  if (!o) potion_allocation_error();
+  if (wide) *wide = 0;
+  if (PN_SYNTAX(P) == MODE_P2 && p5_hi(PN_STR_PTR(s), *n)) {
+    k = p5_down(PN_STR_PTR(s), *n, o);
+    if (k >= 0) *n = (size_t)k;
+    else { if (wide) *wide = 1; memcpy(o, PN_STR_PTR(s), *n); }
+  } else memcpy(o, PN_STR_PTR(s), *n);
+  o[*n] = 0;
+  return o;
+}
+PN p5_bytes(Potion *P, PN s) {
+  char *o;
+  size_t n;
+  int wide;
+  PN r;
+  if (PN_IS_PTR(s) && PN_TYPE(s) == PN_TBYTES) return potion_fwd(s);
+  s = p5_tostr(P, s);
+  if (PN_SYNTAX(P) != MODE_P2 || !p5_hi(PN_STR_PTR(s), PN_STR_LEN(s))) return s;
+  o = p5_octets(P, s, &n, &wide);
+  r = wide ? s : potion_byte_str2(P, o, n);
+  free(o);
+  return r;
+}
+const char *p5_cstr(Potion *P, PN s) {
+  static char *ring[8];
+  static int at;
+  size_t n;
+  at = (at + 1) % 8;
+  free(ring[at]);
+  return ring[at] = p5_octets(P, s, &n, NULL);
+}
+void p5_fputs(Potion *P, PN s, FILE *f) { /* STDERR / STDOUT, with the layer of its handle */
+  size_t n;
+  int fd = fileno(f);
+  if (fd >= 0 && fd < p5nbufs && p5bufs[fd].utf8) { s = p5_tostr(P, s); fwrite(PN_STR_PTR(s), 1, PN_STR_LEN(s), f); return; }
+  { char *o = p5_octets(P, s, &n, NULL); fwrite(o, 1, n, f); free(o); }
+}
+/* N bytes read from fd */
+static PN p5_in(Potion *P, int fd, const char *b, size_t n) { return p5_buf(fd, 0)->utf8 ? potion_str2(P, b, n) : p5_chars(P, b, n); }
+/* the layers ":raw:utf8", ":encoding(UTF-8)", "<:bytes" ..: the last one that says anything about characters; -1 none does */
+static int p5_layer(const char *l) {
+  int u = -1;
+  for (; (l = strchr(l, ':')); l++) {
+    if (!strncasecmp(l, ":utf8", 5) || !strncasecmp(l, ":encoding(utf", 13)) u = 1;
+    else if (!strncmp(l, ":raw", 4) || !strncmp(l, ":bytes", 6) || !strncmp(l, ":pop", 4)) u = 0;
+  }
+  return u;
+}
+/* a source file is bytes: outside of `use utf8` a byte >= 0x80 is the character of its value ("\303\251" is two characters). `use utf8`
+ * counts from its line to the end of the block it is in, `no utf8` ends it. NULL when nothing changes */
+static char *p5_src_chars(const char *s, long n, long *on) {
+  long i, k = 0;
+  int utf8 = 0, depth = 0, at = 0, bol = 1, hi = 0;
+  char *o;
+  for (i = 0; i < n && !hi; i++) hi = (unsigned char)s[i] >= 0x80;
+  if (!hi) return NULL;
+  o = malloc(2 * n + 1);
+  if (!o) potion_allocation_error();
+  for (i = 0; i < n; i++) {
+    unsigned char c = (unsigned char)s[i];
+    if (bol && c != ' ' && c != '\t' && c != '{' && c != ';') {
+      bol = 0;
+      if (i + 7 <= n && !strncmp(s + i, "no utf8", 7)) utf8 = 0;
+      else if (!utf8 && ((i + 8 <= n && !strncmp(s + i, "use utf8", 8)) || (i + 18 <= n && (!strncmp(s + i, "use encoding 'utf8", 18) || !strncmp(s + i, "use encoding \"utf8", 18))))) { utf8 = 1; at = i == 0 || s[i - 1] == '\n' ? -1000000 : depth; } /* in column 0: the rest of the file (POD and strings have braces too) */
+    }
+    if (c == '\n' || c == ';' || c == '{') bol = 1;
+    if (c == '{') depth++;
+    else if (c == '}' && --depth < at && utf8) utf8 = 0;
+    if (c < 0x80 || utf8) o[k++] = (char)c;
+    else { o[k++] = (char)(0xC0 | c >> 6); o[k++] = (char)(0x80 | (c & 0x3F)); }
+  }
+  o[k] = 0;
+  *on = k;
+  return o;
+}
+static PN p5_srcchars(Potion *P, PN cl, PN self, PN code) { 
+  long n;
+  char *o = p5_src_chars(PN_STR_PTR(code), PN_STR_LEN(code), &n);
+  PN r;
+  if (!o) return code;
+  r = potion_str2(P, o, n);
+  free(o);
+  return r;
+}
+static PN p5_charsn(Potion *P, PN cl, PN self, PN s) { return p5_chars(P, PN_STR_PTR(s), PN_STR_LEN(s)); } /* (the driver, for @ARGV) */
+static int p5_deflayer[2]; /* use open: the layer of a handle opened for reading / writing */
+static PN p5_useopen(Potion *P, PN cl, PN self, PN list) { /* use open LIST: the text of the list */
+  const char *s = PN_STR_PTR(list);
+  int u = p5_layer(s);
+  if (u < 0) return PN_NIL;
+  if (!strstr(s, "OUT") || strstr(s, "IN")) p5_deflayer[0] = u;
+  if (!strstr(s, "IN") || strstr(s, "OUT")) p5_deflayer[1] = u;
+  if (strstr(s, ":std")) { int i; for (i = 0; i < 3; i++) p5_buf(i, 0)->utf8 = u; }
+  return PN_NIL;
+}
 /* the contents of the in-memory file at fd into its scalar (after every write and at close) */
 static void p5_memsync(Potion *P, int fd) {
   PN ref;
@@ -105,7 +234,7 @@ static void p5_memsync(Potion *P, int fd) {
     n += r;
   }
   lseek(fd, pos, SEEK_SET);
-  potion_send(ref, PN_STR("p5assign"), PN_STRN(b, n));
+  { PN v = p5_chars(P, b, n); potion_send(ref, PN_STR("p5assign"), v); }
   free(b);
 }
 /* open(FH, MODE, \$buf): an in-memory file. The contents live in an unlinked temporary file (like DATA), a handle
@@ -118,7 +247,11 @@ static PN p5_memopen(Potion *P, int flags, PN ref) {
   fd = dup(fileno(tmp));
   if (!(flags & O_TRUNC)) {
     PN s = p5_tostr(P, potion_send(ref, PN_STR("p5deref")));
-    if (fwrite(PN_STR_PTR(s), 1, PN_STR_LEN(s), tmp) != (size_t)PN_STR_LEN(s)) { fclose(tmp); close(fd); return PN_NIL; }
+    size_t sn, sw;
+    char *o = p5_octets(P, s, &sn, NULL);
+    sw = fwrite(o, 1, sn, tmp);
+    free(o);
+    if (sw != sn) { fclose(tmp); close(fd); return PN_NIL; }
     fflush(tmp);
   }
   fclose(tmp);
@@ -170,9 +303,9 @@ static PN p5_popen(Potion *P, PN cmd, int wr) {
   fflush(stdout);
   cmd = p5_tostr(P, cmd);
 #ifndef _WIN32
-  fp = p5_spawn_pipe(PN_STR_PTR(cmd), wr, &pid);
+  fp = p5_spawn_pipe(p5_cstr(P, cmd), wr, &pid);
 #else
-  fp = popen(PN_STR_PTR(cmd), wr ? "w" : "r");
+  fp = popen(p5_cstr(P, cmd), wr ? "w" : "r");
 #endif
   if (!fp) {
     potion_define_global(P, PN_STR("$!"), PN_STR(strerror(errno)));
@@ -275,7 +408,17 @@ static PN p5_pipe(Potion *P, PN cl, PN self) {
   return p5_fdfile(P, fds[0], O_RDONLY);
 }
 static PN p5_pipew(Potion *P, PN cl, PN self) { PN w = p5_pipe_w; p5_pipe_w = PN_NIL; return w; }
+static PN p5_open3a(Potion *P, PN cl, PN self, PN mode, PN path);
 static PN p5_open3(Potion *P, PN cl, PN self, PN mode, PN path) {
+  int l = p5_layer(PN_STR_PTR(mode)), wr = strchr(PN_STR_PTR(mode), '>') || !strncmp(PN_STR_PTR(mode), "|-", 2);
+  PN h = p5_open3a(P, cl, self, mode, path);
+  if (PN_IS_PTR(h) && PN_VTYPE(h) == PN_TFILE && ((struct PNFile *)h)->fd >= 0) {
+    if (l < 0) l = p5_deflayer[wr];
+    if (l > 0) p5_buf(((struct PNFile *)h)->fd, 0)->utf8 = 1;
+  }
+  return h;
+}
+static PN p5_open3a(Potion *P, PN cl, PN self, PN mode, PN path) {
   const char *m = PN_STR_PTR(mode);
   struct PNFile *file;
   int fd, flags;
@@ -309,7 +452,7 @@ static PN p5_open3(Potion *P, PN cl, PN self, PN mode, PN path) {
     if (flags == O_RDONLY) return p5_dupopen(P, flags, PN_NUM(0));
     if (flags == (O_WRONLY | O_CREAT | O_TRUNC) || flags == (O_WRONLY | O_CREAT | O_APPEND)) return p5_dupopen(P, flags, PN_NUM(1));
   }
-  if ((fd = open(PN_STR_PTR(path), flags | O_BINARY, 0666)) == -1) {
+  if ((fd = open(p5_cstr(P, path), flags | O_BINARY, 0666)) == -1) {
     potion_define_global(P, PN_STR("$!"), PN_STR(strerror(errno)));
     return PN_NIL;
   }
@@ -419,10 +562,16 @@ static PN p5_tell(Potion *P, PN cl, PN self) {
   return r == (off_t)-1 ? PN_NUM(-1) : PN_NUM((long)r - (pb->len - pb->pos));
 }
 
-/* binmode(FH [, LAYER]): p2 has no newline translation, a no-op; true if FH is open. */
+/* binmode(FH [, LAYER]): bytes, or characters with :utf8 / :encoding(UTF-8); true if FH is open. */
 static PN p5_binmode(Potion *P, PN cl, PN self, PN layer) {
-  (void)layer;
   struct PNFile *f = (struct PNFile *)self;
+  if (f->fd >= 0) {
+    PN l = layer == PN_NIL || layer == PN_P5NOARG ? PN_STR(":raw") : p5_tostr(P, layer);
+    char t[200];
+    int u;
+    snprintf(t, sizeof t, ":%s", PN_STR_PTR(l)); /* binmode FH, "utf8" */
+    if ((u = p5_layer(t)) >= 0) p5_buf(f->fd, 0)->utf8 = u;
+  }
   return f->fd >= 0 ? PN_TRUE : PN_FALSE;
 }
 
@@ -431,7 +580,7 @@ static PN p5_binmode(Potion *P, PN cl, PN self, PN layer) {
 static long p5_read_n = -1;
 static PN p5_readbuf(Potion *P, PN cl, PN self, PN buf, PN len, PN off) {
   struct PNFile *f = (struct PNFile *)self;
-  long want = PN_IS_NUM(len) ? (long)PN_DBL(len) : 0, o = PN_IS_NUM(off) ? (long)PN_DBL(off) : 0, have, got = 0, blen = 0;
+  long want = PN_IS_NUM(len) ? (long)PN_DBL(len) : 0, o = PN_IS_NUM(off) ? (long)PN_DBL(off) : 0, have, got = 0, blen = 0, chars = 0;
   struct p5buf *pb;
   char *out, *old = NULL;
   PN r;
@@ -456,19 +605,41 @@ static PN p5_readbuf(Potion *P, PN cl, PN self, PN buf, PN len, PN off) {
     else { long c = 0; for (k = 0; k < blen && c < o; k++) if (((unsigned char)old[k] & 0xC0) != 0x80) { if (c == o) break; c++; }
            while (k < blen && ((unsigned char)old[k] & 0xC0) == 0x80) k++; o = c == 0 && o == 0 ? 0 : k; }
     pb = p5_buf(f->fd, 0);
-    while (pb->len - pb->pos < want && p5_fill(f)) pb = p5_buf(f->fd, 0);
-    have = pb->len - pb->pos;
-    got = have < want ? have : want;
-    out = malloc(o + pad + got + 1);
+    if (pb->utf8) { /* WANT characters */
+      long c = 0, i = 0;
+      for (;;) {
+        long l;
+        unsigned char b;
+        if (pb->pos + i >= pb->len) { if (c >= want || !p5_fill(f)) break; pb = p5_buf(f->fd, 0); continue; }
+        if (c >= want) break;
+        b = (unsigned char)pb->b[pb->pos + i];
+        l = b < 0xC0 ? 1 : b < 0xE0 ? 2 : b < 0xF0 ? 3 : 4;
+        while (pb->pos + i + l > pb->len && p5_fill(f)) pb = p5_buf(f->fd, 0);
+        if (pb->pos + i + l > pb->len) l = pb->len - pb->pos - i;
+        i += l; c++;
+      }
+      got = i; chars = c;
+    } else {
+      while (pb->len - pb->pos < want && p5_fill(f)) pb = p5_buf(f->fd, 0);
+      have = pb->len - pb->pos;
+      chars = got = have < want ? have : want;
+    }
+    out = malloc(o + pad + 2 * got + 1);
     if (!out) potion_allocation_error();
     if (old) memcpy(out, old, o);
     memset(out + o, 0, pad);
-    memcpy(out + o + pad, pb->b + pb->pos, got);
     o += pad;
+    { long i, k = o;
+      for (i = 0; i < got; i++) {
+        unsigned char c = (unsigned char)pb->b[pb->pos + i];
+        if (c < 0x80 || pb->utf8 || PN_SYNTAX(P) != MODE_P2) out[k++] = (char)c;
+        else { out[k++] = (char)(0xC0 | c >> 6); out[k++] = (char)(0x80 | (c & 0x3F)); }
+      }
+      pb->pos += got;
+      o = k; }
   }
-  pb->pos += got;
-  p5_read_n = got;
-  r = potion_str2(P, out, o + got);
+  p5_read_n = chars;
+  r = potion_str2(P, out, o);
   free(out); free(old);
   return r;
 }
@@ -480,22 +651,21 @@ static PN p5_readn(Potion *P, PN cl, PN self, PN assigned) {
  * from the end) unbuffered; the byte count, undef at an error */
 static PN p5_syswrite(Potion *P, PN cl, PN self, PN data, PN len, PN off) {
   struct PNFile *f = (struct PNFile *)self;
-  PN s = p5_tostr(P, data);
-  long blen = PN_IS_STR(s) ? (long)PN_STR_LEN(s) : 0;
+  size_t on;
+  int wide;
+  char *oct = p5_octets(P, data, &on, &wide);
+  long blen = (long)on;
   long o = PN_IS_NUM(off) ? (long)PN_DBL(off) : 0, n = PN_IS_NUM(len) ? (long)PN_DBL(len) : blen, w;
-  char *copy;
+  if (wide && PN_SYNTAX(P) == MODE_P2 && !p5_buf(f->fd >= 0 ? f->fd : 0, 0)->utf8) { free(oct); return potion_send(P->lobby, PN_STR("die"), PN_STR("Wide character in syswrite")); }
   if (n < 0) return potion_send(P->lobby, PN_STR("die"), PN_STR("Negative length"));
   if (o < 0) { if (-o > blen) return potion_send(P->lobby, PN_STR("die"), PN_STR("Offset outside string")); o += blen; }
   else if (o > blen) return potion_send(P->lobby, PN_STR("die"), PN_STR("Offset outside string"));
   if (n > blen - o) n = blen - o;
-  if (f->fd < 0) return PN_NIL;
+  if (f->fd < 0) { free(oct); return PN_NIL; }
   if (f->fd == 1) fflush(stdout); /* print is buffered: what was printed before comes first (perl with $| = 1) */
   else if (f->fd == 2) fflush(stderr);
-  copy = malloc((size_t)n + 1);
-  if (!copy) potion_allocation_error();
-  memcpy(copy, PN_STR_PTR(s) + o, (size_t)n);
-  w = n ? (long)write(f->fd, copy, (size_t)n) : 0;
-  free(copy);
+  w = n ? (long)write(f->fd, oct + o, (size_t)n) : 0;
+  free(oct);
   if (w < 0) { potion_define_global(P, PN_STR("$!"), PN_STR(strerror(errno))); return PN_NIL; }
   return PN_NUM(w);
 }
@@ -520,7 +690,7 @@ static PN p5_readline1(Potion *P, PN cl, PN self) {
       while (pb->len - pb->pos < want && p5_fill(f)) pb = p5_buf(f->fd, 0);
       if (pb->len - pb->pos <= 0) return PN_NIL;
       { long n = pb->len - pb->pos < want ? pb->len - pb->pos : want;
-        PN s = PN_STRN(pb->b + pb->pos, n);
+        PN s = p5_in(P, f->fd, pb->b + pb->pos, n);
         pb = p5_buf(f->fd, 0);
         pb->pos += n;
         return s; }
@@ -531,8 +701,8 @@ static PN p5_readline1(Potion *P, PN cl, PN self) {
   else if (PN_IS_STR(rs)) {
     if (PN_STR_LEN(rs) == 0) { para = 1; strcpy(sepb, "\n\n"); m = 2; }
     else if (PN_STR_LEN(rs) < sizeof sepb) {
-      memcpy(sepb, PN_STR_PTR(rs), PN_STR_LEN(rs));
-      m = PN_STR_LEN(rs);
+      if (p5_buf(f->fd, 0)->utf8) { memcpy(sepb, PN_STR_PTR(rs), PN_STR_LEN(rs)); m = PN_STR_LEN(rs); }
+      else { size_t sn; char *so = p5_octets(P, rs, &sn, NULL); memcpy(sepb, so, sn); m = (long)sn; free(so); }
     }
   }
   for (;;) {
@@ -548,7 +718,7 @@ static PN p5_readline1(Potion *P, PN cl, PN self) {
     }
     if (nl) {
       long n = nl - (pb->b + pb->pos) + m;
-      PN s = PN_STRN(pb->b + pb->pos, n);
+      PN s = p5_in(P, f->fd, pb->b + pb->pos, n);
       pb = p5_buf(f->fd, 0);
       pb->pos += n;
       if (para) { /* extra blank lines after a paragraph are skipped */
@@ -564,7 +734,7 @@ static PN p5_readline1(Potion *P, PN cl, PN self) {
     if (!p5_fill(f)) {
       pb = p5_buf(f->fd, 0);
       if (pb->len > pb->pos) {
-        PN s = PN_STRN(pb->b + pb->pos, pb->len - pb->pos);
+        PN s = p5_in(P, f->fd, pb->b + pb->pos, pb->len - pb->pos);
         pb = p5_buf(f->fd, 0);
         pb->pos = pb->len;
         return s;
@@ -686,15 +856,20 @@ static PN p5_eof_last(Potion *P, PN cl, PN self) {
 static PN p5_write(Potion *P, PN self, PN str) {
   struct PNFile *f = (struct PNFile *)self;
   PN s = p5_tostr(P, str);
-  const char *p = PN_STR_PTR(s);
-  long left = PN_STR_LEN(s);
+  size_t n;
+  char *o = NULL;
+  const char *p;
+  long left;
   if (f->fd < 0) return PN_FALSE;
+  if (p5_buf(f->fd, 0)->utf8 || !p5_hi(PN_STR_PTR(s), PN_STR_LEN(s))) { p = PN_STR_PTR(s); left = PN_STR_LEN(s); }
+  else { p = o = p5_octets(P, s, &n, NULL); left = (long)n; }
   fflush(stdout); /* a duplicate of STDOUT writes to the same place: keep the order */
   while (left > 0) {
     ssize_t r = write(f->fd, p, left);
-    if (r == -1) { if (errno == EINTR) continue; return PN_FALSE; }
+    if (r == -1) { if (errno == EINTR) continue; free(o); return PN_FALSE; }
     p += r; left -= r;
   }
+  free(o);
   p5_memsync(P, f->fd); /* an in-memory file: its scalar sees the bytes at once */
   return PN_TRUE;
 }
@@ -852,14 +1027,14 @@ static void p5_inplace_begin(Potion *P, PN path, PN ext) {
   struct stat st;
   PN out;
   mode_t mode = 0666;
-  if (stat(PN_STR_PTR(path), &st) == 0) mode = st.st_mode & 07777;
+  if (stat(p5_cstr(P, path), &st) == 0) mode = st.st_mode & 07777;
   if (PN_STR_LEN(ext)) {
     PN bak = p5_inplace_backup(P, path, ext);
-    if (!strcmp(PN_STR_PTR(path), PN_STR_PTR(bak)) || rename(PN_STR_PTR(path), PN_STR_PTR(bak)) != 0) unlink(PN_STR_PTR(path)); /* $^I = '*': the backup is the file itself */
-  } else unlink(PN_STR_PTR(path));
+    if (!strcmp(p5_cstr(P, path), p5_cstr(P, bak)) || rename(p5_cstr(P, path), p5_cstr(P, bak)) != 0) unlink(p5_cstr(P, path)); /* $^I = '*': the backup is the file itself */
+  } else unlink(p5_cstr(P, path));
   out = p5_open3(P, PN_NIL, PN_NIL, PN_STR(">"), path);
   if (out == PN_NIL || out == PN_FALSE) return;
-  chmod(PN_STR_PTR(path), mode);
+  chmod(p5_cstr(P, path), mode);
   potion_define_global(P, PN_STR("*ARGVOUT"), out);
   potion_define_global(P, PN_STR("*P5::SELECTED"), out);
   p5_sel_on = 1;
@@ -998,14 +1173,18 @@ static void p5_std_in(Potion *P) {
 static PN p5_data(Potion *P, PN cl, PN self, PN text) {
   struct PNFile *file;
   FILE *tmp = tmpfile();
-  int fd;
+  int fd, wide;
   if (!tmp) return PN_NIL;
   fd = dup(fileno(tmp));
-  if (fwrite(PN_STR_PTR(text), 1, PN_STR_LEN(text), tmp) != (size_t)PN_STR_LEN(text)) { fclose(tmp); return PN_NIL; }
+  { size_t tn, tw;
+    char *o = p5_octets(P, text, &tn, &wide);
+    tw = fwrite(o, 1, tn, tmp);
+    free(o);
+    if (tw != tn) { fclose(tmp); return PN_NIL; } }
   fflush(tmp);
   lseek(fd, 0, SEEK_SET);
   fclose(tmp);
-  p5_buf(fd, 1);
+  p5_buf(fd, 1)->utf8 = wide; /* a source with use utf8 */
   file = (struct PNFile *)potion_object_new(P, PN_NIL, PN_VTABLE(PN_TFILE));
   file->fd = fd;
   file->path = PN_STR("DATA");
@@ -1080,7 +1259,7 @@ static PN p5_ftest(Potion *P, PN cl, PN self, PN op, PN arg) {
       if (o == 'l' && !p5_ft_lstat) return potion_send(P->lobby, PN_STR("die"), PN_STR("The stat preceding -l _ wasn't an lstat"));
       ok = lastpath[0] != 0; path = lastpath; if (ok) ok = (o == 'l' ? lstat(path, &st) : stat(path, &st)) == 0;
     } else {
-      path = PN_STR_PTR(sv);
+      path = p5_cstr(P, sv);
       p5_ft_lstat = o == 'l';
       ok = (o == 'l' ? lstat(path, &st) : stat(path, &st)) == 0;
       strncpy(lastpath, path, sizeof lastpath - 1);
@@ -1136,8 +1315,7 @@ static PN p5_oserr(Potion *P) {
   return PN_FALSE;
 }
 static int p5_isfh(PN a) { return PN_IS_PTR(a) && PN_VTYPE(a) == PN_TFILE && ((struct PNFile *)a)->fd >= 0; }
-/* the C path of a path argument (a pointer into the GC string, use it before the next allocation) */
-static const char *p5_cpath(Potion *P, PN a) { a = p5_tostr(P, a); return PN_IS_STR(a) ? PN_STR_PTR(a) : ""; }
+#define p5_cpath(P, a) p5_cstr(P, a)
 
 static PN p5_mkdir(Potion *P, PN cl, PN self, PN path, PN mode) {
   long m = PN_IS_INT(mode) ? PN_INT(mode) : 0777;
@@ -1193,7 +1371,7 @@ static PN p5_readlink(Potion *P, PN cl, PN self, PN path) {
   char buf[4096];
   ssize_t n = readlink(p5_cpath(P, path), buf, sizeof buf - 1);
   if (n < 0) { p5_oserr(P); return PN_NIL; }
-  return potion_str2(P, buf, (PN_SIZE)n);
+  return p5_chars(P, buf, (size_t)n);
 #endif
 }
 /* Cwd: the working directory, and a path with symlinks, . and .. resolved (undef and $! when it does not exist) */
@@ -1203,7 +1381,7 @@ static PN p5_getcwd(Potion *P, PN cl, PN self, PN x) {
 #ifdef _WIN32
   for (char *s = buf; *s; s++) if (*s == '\\') *s = '/';
 #endif
-  return potion_str(P, buf);
+  return p5_chars(P, buf, strlen(buf));
 }
 static PN p5_realpath(Potion *P, PN cl, PN self, PN path) {
   char buf[4096];
@@ -1353,7 +1531,7 @@ static PN p5_opendir(Potion *P, PN cl, PN self, PN path) {
   PN names = PN_TUP0();
   struct PNFile *h;
   if (!d) { p5_oserr(P); return PN_NIL; }
-  while ((de = readdir(d))) names = PN_PUSH(names, potion_str(P, de->d_name));
+  while ((de = readdir(d))) { PN nm = p5_chars(P, de->d_name, strlen(de->d_name)); names = PN_PUSH(names, nm); }
   closedir(d);
   h = (struct PNFile *)potion_object_new(P, PN_NIL, PN_VTABLE(PN_TFILE));
   h->fd = -1;
@@ -1391,13 +1569,16 @@ static PN p5_fileno(Potion *P, PN cl, PN self, PN h) {
 static PN p5_getc(Potion *P, PN cl, PN self, PN h) {
   struct PNFile *f = (struct PNFile *)h;
   struct p5buf *pb;
-  char c;
   if (!(PN_IS_PTR(h) && PN_VTYPE(h) == PN_TFILE) || f->fd < 0) return PN_NIL;
   pb = p5_buf(f->fd, 0);
   if (pb->pos >= pb->len && !p5_fill(f)) return PN_NIL;
   pb = p5_buf(f->fd, 0);
-  c = pb->b[pb->pos++];
-  return potion_str2(P, &c, 1);
+  { long l = 1;
+    if (pb->utf8) { unsigned char b = (unsigned char)pb->b[pb->pos]; l = b < 0xC0 ? 1 : b < 0xE0 ? 2 : b < 0xF0 ? 3 : 4; }
+    while (pb->pos + l > pb->len && p5_fill(f)) pb = p5_buf(f->fd, 0);
+    if (pb->pos + l > pb->len) l = 1;
+    pb->pos += l;
+    return p5_in(P, f->fd, pb->b + pb->pos - l, l); }
 }
 /* flock(FH, OP): advisory lock, 1 or false */
 static PN p5_flock(Potion *P, PN cl, PN self, PN h, PN op) {
@@ -1418,11 +1599,10 @@ static PN p5_glob_list(Potion *P, PN pat) {
   PN out = PN_TUP0(), sv = p5_tostr(P, pat);
   char *copy, *tok, *save = NULL;
   if (!PN_IS_STR(sv)) return out;
-  copy = strdup(PN_STR_PTR(sv));
-  if (!copy) potion_allocation_error();
+  { size_t cn; copy = p5_octets(P, sv, &cn, NULL); }
   for (tok = strtok_r(copy, " \t\n", &save); tok; tok = strtok_r(NULL, " \t\n", &save)) {
 #ifdef _WIN32
-    out = PN_PUSH(out, potion_str(P, tok));
+    { PN gp = p5_chars(P, tok, strlen(tok)); out = PN_PUSH(out, gp); }
 #else
     glob_t g;
     size_t i;
@@ -1438,7 +1618,7 @@ static PN p5_glob_list(Potion *P, PN pat) {
 # endif
     memset(&g, 0, sizeof g);
     if (glob(tok, fl, NULL, &g) == 0)
-      for (i = 0; i < g.gl_pathc; i++) out = PN_PUSH(out, potion_str(P, g.gl_pathv[i]));
+      for (i = 0; i < g.gl_pathc; i++) { PN gp = p5_chars(P, g.gl_pathv[i], strlen(g.gl_pathv[i])); out = PN_PUSH(out, gp); }
     globfree(&g);
 #endif
   }
@@ -1527,6 +1707,9 @@ void p5_file_init(Potion *P) {
   potion_method(file_vt, "p5seek", p5_seek, "pos=o,whence=o");
   potion_method(file_vt, "p5sysseek", p5_sysseek, "pos=o,whence=o");
   potion_method(file_vt, "p5tell", p5_tell, 0);
+  potion_method(P->lobby, "p5srcchars", p5_srcchars, "code=o");
+  potion_method(P->lobby, "p5chars", p5_charsn, "s=o");
+  potion_method(P->lobby, "p5useopen", p5_useopen, "list=o");
   potion_method(file_vt, "p5binmode", p5_binmode, "layer=o");
   /* $fh->seek(..) / ->tell / ->eof / ->binmode / ->getline (IO::Handle methods; the core has close/read/write/print) */
   potion_method(file_vt, "seek", p5_seek, "pos=o,whence=o");

@@ -654,35 +654,6 @@ POTION_VM_NUMCMP_FN(gte, >=)
 #define PN_VM_CMP(cmp) reg[op.a] = cmp ? potion_vm_eq(P,  reg[op.a], reg[op.b]) \
                                        : potion_vm_neq(P, reg[op.a], reg[op.b]);
 
-#ifdef P2
-/* p5: a string that is not valid UTF-8 is a string of bytes (pack), which equals the characters U+00..U+FF of
- * another one: "\xc8" eq pack("C", 200) */
-static int potion_vm_byteeq(Potion *P, PN a, PN b) {
-  const unsigned char *s, *l;
-  PN_SIZE i = 0, j = 0, n, m;
-  int raw = 0;
-  if (!PN_IS_PTR(a) || !PN_IS_PTR(b) || PN_SYNTAX(P) != MODE_P2 || !PN_IS_STR(a) || !PN_IS_STR(b)) return 0;
-  n = PN_STR_LEN(a); m = PN_STR_LEN(b);
-  if (n == m) return 0;
-  if (n > m) { PN t = a; PN_SIZE u = n; a = b; b = t; n = m; m = u; }
-  s = (const unsigned char *)PN_STR_PTR(a); l = (const unsigned char *)PN_STR_PTR(b);
-  for (; i < n; i++) {
-    if (s[i] < 0x80) { if (j >= m || l[j++] != s[i]) return 0; continue; }
-    if (j + 1 >= m || l[j] != (0xC0 | s[i] >> 6) || l[j + 1] != (0x80 | (s[i] & 0x3F))) return 0;
-    j += 2;
-  }
-  if (j != m) return 0;
-  for (i = 0; i < n && !raw; ) { /* A must not be UTF-8 itself */
-    int k, x = s[i] < 0x80 ? 0 : s[i] < 0xC2 ? -1 : s[i] < 0xE0 ? 1 : s[i] < 0xF0 ? 2 : s[i] < 0xF5 ? 3 : -1;
-    if (x < 0 || i + x >= n) { raw = 1; break; }
-    for (k = 1; k <= x; k++) if ((s[i + k] & 0xC0) != 0x80) raw = 1;
-    i += x + 1;
-  }
-  return raw;
-}
-#else
-#define potion_vm_byteeq(P, a, b) 0
-#endif
 /* we need that for the jit, too large to be inlined there */
 PN potion_vm_eq(Potion *P, PN a, PN b) {
   int bigc;
@@ -691,7 +662,7 @@ PN potion_vm_eq(Potion *P, PN a, PN b) {
     return PN_BOOL(PN_DBL(a) == PN_DBL(b));
   } else if (PN_IS_PTR(a)) {
     PN_QUICK_FWD(PN, a);
-    return PN_BOOL(a == potion_fwd(b) || potion_vm_byteeq(P, a, potion_fwd(b)));
+    return PN_BOOL(a == potion_fwd(b));
   } else {
     return PN_BOOL(a == b);
   }
@@ -704,7 +675,7 @@ PN potion_vm_neq(Potion *P, PN a, PN b) {
     return PN_BOOL(PN_DBL(a) != PN_DBL(b));
   } else if (PN_IS_PTR(a)) {
     PN_QUICK_FWD(PN, a);
-    return PN_BOOL(a != potion_fwd(b) && !potion_vm_byteeq(P, a, potion_fwd(b)));
+    return PN_BOOL(a != potion_fwd(b));
   } else {
     return PN_BOOL(a != b);
   }

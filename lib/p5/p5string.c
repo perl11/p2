@@ -89,11 +89,11 @@ static PN p5_ref(Potion *P, PN cl, PN self) {
 
 /* print STDERR LIST / say STDERR LIST */
 static PN p5_str_eprint(Potion *P, PN cl, PN self) {
-  fputs(PN_STR_PTR(self), stderr);
+  p5_fputs(P, self, stderr);
   return self;
 }
 static PN p5_str_eprintln(Potion *P, PN cl, PN self) {
-  fputs(PN_STR_PTR(self), stderr);
+  p5_fputs(P, self, stderr);
   fputc('\n', stderr);
   return self;
 }
@@ -150,7 +150,7 @@ static long p5_u8_chars(const char *s, long bytes) {
 /* substr(str, off [, len]): negative off/len count from the end; outside of the string it is undef (and a warning) */
 static PN p5_substr(Potion *P, PN cl, PN self, PN str, PN off, PN len) {
   long nb, n, o, l, bo, be;
-  str = p5_tostr(P, str); /* substr($num, ..) */
+  str = p5_bytesem(P, p5_tostr(P, str)); /* substr($num, ..) */
   if (!PN_IS_STR(str)) return PN_NIL;
   off = p5_intarg(off); len = p5_intarg(len);
   nb = (long)PN_STR_LEN(str);
@@ -395,7 +395,7 @@ static PN p5_sprintf(Potion *P, PN cl, PN self, PN fmt, PN a, PN b, PN c, PN d, 
     case 'c': {
       unsigned long long cp = p5_fmt_int(v);
       char ch[8]; int cn = 0;
-      if (cp < 256) ch[cn++] = (char)cp;
+      if (cp < 0x80) ch[cn++] = (char)cp;
       else if (cp < 0x800) { ch[cn++] = (char)(0xC0 | (cp >> 6)); ch[cn++] = (char)(0x80 | (cp & 0x3F)); }
       else if (cp < 0x10000) { ch[cn++] = (char)(0xE0 | (cp >> 12)); ch[cn++] = (char)(0x80 | ((cp >> 6) & 0x3F)); ch[cn++] = (char)(0x80 | (cp & 0x3F)); }
       else { ch[cn++] = (char)(0xF0 | ((cp >> 18) & 7)); ch[cn++] = (char)(0x80 | ((cp >> 12) & 0x3F)); ch[cn++] = (char)(0x80 | ((cp >> 6) & 0x3F)); ch[cn++] = (char)(0x80 | (cp & 0x3F)); }
@@ -522,7 +522,7 @@ static PN p5_sprintf(Potion *P, PN cl, PN self, PN fmt, PN a, PN b, PN c, PN d, 
 /* print LIST / say LIST to STDOUT: the receiver is the joined item, returns 1. Without a handle
  * (sel) the output goes to the handle of select(FH); print STDOUT / say STDOUT name it explicitly */
 static void p5_out(Potion *P, const char *s, long n, int sel) {
-  if (!(sel && p5_sel_out(P, s, n))) fwrite(s, 1, n, stdout);
+  if (!(sel && p5_sel_out(P, s, n))) { PN o = potion_str2(P, s, n); p5_fputs(P, o, stdout); }
 }
 static PN p5_lwrite(Potion *P, PN self, int sel) {
   PN str = p5_tostr(P, self);
@@ -878,7 +878,7 @@ static long p5_pos_of(Potion *P, PN key, PN subject) {
        memcmp(PN_STR_PTR(PN_TUPLE_AT(e, 0)), PN_STR_PTR(subject), PN_STR_LEN(subject)))) return -1; /* assigned a new value */
   return PN_INT(PN_TUPLE_AT(e, 1));
 }
-static long p5_chars(const char *s, long from, long to) {
+static long p5_charcount(const char *s, long from, long to) {
   long n = 0;
   for (; from < to; from++) if ((((unsigned char)s[from]) & 0xC0) != 0x80) n++;
   return n;
@@ -897,7 +897,7 @@ static PN p5_matchg(Potion *P, PN cl, PN self, PN pattern, PN key, PN keep) {
   else {
     PN old = potion_table_at(P, PN_NIL, tab, key);
     again = PN_TUPLE_LEN(old) > 2 && PN_TUPLE_AT(old, 2) == PN_TRUE; /* the last match was empty */
-    chars = PN_TUPLE_LEN(old) > 3 ? PN_INT(PN_TUPLE_AT(old, 3)) : p5_chars(PN_STR_PTR(subject), 0, off);
+    chars = PN_TUPLE_LEN(old) > 3 ? PN_INT(PN_TUPLE_AT(old, 3)) : p5_charcount(PN_STR_PTR(subject), 0, off);
   }
   /* after an empty match the next one may start there, but not be empty there */
   rec = potion_send(subject, potion_str(P, again ? "match_at_ne" : "match_at"), pattern, PN_NUM(off));
@@ -906,7 +906,7 @@ static PN p5_matchg(Potion *P, PN cl, PN self, PN pattern, PN key, PN keep) {
     return PN_FALSE;
   }
   start = PN_INT(PN_TUPLE_AT(rec, 0)); end = PN_INT(PN_TUPLE_AT(rec, 1));
-  chars = end >= off ? chars + p5_chars(PN_STR_PTR(subject), off, end) : p5_chars(PN_STR_PTR(subject), 0, end);
+  chars = end >= off ? chars + p5_charcount(PN_STR_PTR(subject), off, end) : p5_charcount(PN_STR_PTR(subject), 0, end);
   e = p5_posrec(P, subject, end, end == start, chars);
   potion_table_put(P, PN_NIL, tab, key, e);
   return PN_TRUE;
@@ -921,7 +921,7 @@ static PN p5_matchpos(Potion *P, PN cl, PN self, PN pattern, PN key) {
     const char *p = PN_STR_PTR(pattern);
     size_t n = PN_STR_LEN(pattern), i, k = 0;
     char *buf = malloc(n * 24 + 64), rep[48]; /* a \\G (2 bytes) becomes at most 40 */
-    long chars = off > 0 ? p5_chars(PN_STR_PTR(subject), 0, off) : 0;
+    long chars = off > 0 ? p5_charcount(PN_STR_PTR(subject), 0, off) : 0;
     int rl = chars > 0 ? snprintf(rep, sizeof rep, "(?<=\\A(?s:.{%ld}))", chars) : snprintf(rep, sizeof rep, "\\A");
     if (!buf) potion_allocation_error();
     for (i = 0; i < n; i++) {
@@ -946,12 +946,12 @@ static PN p5_pos(Potion *P, PN cl, PN self, PN key, PN subject) {
   long off;
   if (p5_subst_subj != PN_NIL && PN_IS_STR(s) && (s == p5_subst_subj || (PN_STR_LEN(s) == PN_STR_LEN(p5_subst_subj) &&
       !memcmp(PN_STR_PTR(s), PN_STR_PTR(p5_subst_subj), PN_STR_LEN(s)))))
-    return PN_NUM(p5_chars(PN_STR_PTR(s), 0, p5_subst_at));
+    return PN_NUM(p5_charcount(PN_STR_PTR(s), 0, p5_subst_at));
   off = p5_pos_of(P, key, s);
   if (off < 0) return PN_NIL;
   e = potion_table_at(P, PN_NIL, p5_postab(P), key);
   if (PN_TUPLE_LEN(e) > 3) return PN_TUPLE_AT(e, 3);
-  return PN_NUM(p5_chars(PN_STR_PTR(s), 0, off));
+  return PN_NUM(p5_charcount(PN_STR_PTR(s), 0, off));
 }
 /* pos($s) = N: the next //g match starts after character N (negative: from the end; clamped), undef resets it */
 static PN p5_posset(Potion *P, PN cl, PN self, PN key, PN subject, PN val) {
@@ -998,7 +998,7 @@ static PN p5_matchall(Potion *P, PN cl, PN self, PN pattern, PN key, PN keep) {
     potion_send(subject, potion_str(P, PN_TUPLE_AT(lr, 1) != PN_TUPLE_AT(lr, 0) ? "match_at_ne" : "match_at"), pattern, PN_TUPLE_AT(lr, 0)); }
   if (keep == PN_TRUE && haskey && PN_TUPLE_LEN(all) > 0) { /* //gc in list context: pos is the end of the last match */
     long en = PN_INT(PN_TUPLE_AT(PN_TUPLE_AT(all, PN_TUPLE_LEN(all) - 1), 1));
-    potion_table_put(P, PN_NIL, p5_postab(P), key, p5_posrec(P, subject, en, 0, p5_chars(PN_STR_PTR(subject), 0, en)));
+    potion_table_put(P, PN_NIL, p5_postab(P), key, p5_posrec(P, subject, en, 0, p5_charcount(PN_STR_PTR(subject), 0, en)));
   }
   for (i = 0; i < PN_TUPLE_LEN(all); i++) {
     PN rec = PN_TUPLE_AT(all, i);
@@ -1369,7 +1369,7 @@ static int p5_rx_callout(Potion *P, void *data, const char *tag, long start, lon
     save = potion_send(P->lobby, PN_STR("$_"));
     potion_define_global(P, PN_STR("$_"), topic);
     { PN tab = p5_postab(P), pk = PN_STR("$_"), psave = potion_table_at(P, PN_NIL, tab, pk); /* pos() in the code: where the match is */
-      potion_table_put(P, PN_NIL, tab, pk, p5_posrec(P, topic, cur, 0, p5_chars(subj, 0, cur)));
+      potion_table_put(P, PN_NIL, tab, pk, p5_posrec(P, topic, cur, 0, p5_charcount(subj, 0, cur)));
       r = potion_send(c, PN_STR("p5callv"), PN_TUP(topic));
       tab = p5_postab(P);
       if (psave == PN_NIL) potion_send(tab, PN_STR("delete"), pk); else potion_table_put(P, PN_NIL, tab, pk, psave); }
@@ -1438,7 +1438,7 @@ static int p5_vec_bits(Potion *P, PN bits) {
   return (b == 1 || b == 2 || b == 4 || b == 8 || b == 16 || b == 32 || b == 64) ? (int)b : 0;
 }
 static PN p5_vec(Potion *P, PN cl, PN self, PN str, PN off, PN bits) {
-  PN s = p5_tostr(P, str);
+  PN s = p5_bytes(P, str);
   long o = PN_IS_INT(off) ? PN_INT(off) : (long)p5_vnum(P, off);
   int b = p5_vec_bits(P, bits);
   const unsigned char *c = (const unsigned char *)PN_STR_PTR(s);
@@ -1469,7 +1469,7 @@ static PN p5_vecset(Potion *P, PN cl, PN self, PN ref, PN off, PN bits, PN val) 
   if (PN_IS_BIG(val)) { if (!potion_big_to_u64(val, &v)) v = 0; }
   else if (PN_IS_INT(val)) v = (uint64_t)PN_INT(val);
   else v = (uint64_t)(long long)p5_vnum(P, val);
-  s = cur == PN_NIL ? PN_STR0 : p5_tostr(P, cur);
+  s = cur == PN_NIL ? PN_STR0 : p5_bytes(P, cur);
   n = PN_STR_LEN(s);
   need = b < 8 ? ((size_t)o * b) / 8 + 1 : ((size_t)o + 1) * (b / 8);
   buf = calloc(need > n ? need : n, 1);
@@ -1484,7 +1484,7 @@ static PN p5_vecset(Potion *P, PN cl, PN self, PN ref, PN off, PN bits, PN val) 
     size_t nb = b / 8, at = (size_t)o * nb, i;
     for (i = 0; i < nb; i++) buf[at + nb - 1 - i] = (unsigned char)(v >> (8 * i));
   }
-  s = potion_str2(P, (char *)buf, need > n ? need : n);
+  s = p5_chars(P, (char *)buf, need > n ? need : n);
   free(buf);
   potion_send(ref, PN_STR("p5assign"), s);
   return val;

@@ -6,6 +6,7 @@
 #ifndef P5_H
 #define P5_H
 
+#include <stdio.h>
 #include "potion.h"
 
 /* the 12th hidden @_ parameter of a sub that was called with more than 12 arguments is the tuple
@@ -61,5 +62,13 @@ PN p5_tonum(Potion *P, PN v); /* V in numeric context: an integer, bigint or dou
 PN p5_tostr(Potion *P, PN v); /* string value of v: a code reference is CODE(0x...) */
 int p5_is_sref(Potion *P, PN v); /* a scalar reference (\$x, \"str") */
 
+/* a p5 string is a sequence of characters, stored as UTF-8; bytes are the characters U+00..U+FF. Input, output, file names and
+ * sources convert (lib/p5/p5file.c): */
+PN p5_chars(Potion *P, const char *b, size_t n); /* the bytes B as a string */
+char *p5_octets(Potion *P, PN s, size_t *n, int *wide); /* malloc'ed: the bytes of S; *wide: a character > U+FF, S in UTF-8 */
+PN p5_bytes(Potion *P, PN s); /* S with its characters as bytes, a PNBytes; S itself when it is ASCII or has a wide character */
+const char *p5_cstr(Potion *P, PN s); /* S as a C string for the system (valid for the next 8 calls) */
+PN p5_bytesem(Potion *P, PN s); /* under use bytes: the octets of the UTF-8 encoding when S has a character > U+FF */
+void p5_fputs(Potion *P, PN s, FILE *f);
 PN p5_swap_locpkg(Potion *P, PN pkg);
 #endif

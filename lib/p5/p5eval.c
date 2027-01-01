@@ -314,14 +314,15 @@ static char *p5_source_recode(char *src, long *n) {
   long len = *n, i = 0, o = 0;
   int be;
   char *out;
-  if (len >= 3 && u[0] == 0xEF && u[1] == 0xBB && u[2] == 0xBF) { memmove(src, src + 3, len - 3); *n = len - 3; src[*n] = 0; return src; }
+  if (len >= 3 && u[0] == 0xEF && u[1] == 0xBB && u[2] == 0xBF) return src; /* (p2_parse drops it: the source is UTF-8) */
   if (len >= 2 && u[0] == 0xFF && u[1] == 0xFE) { be = 0; i = 2; }
   else if (len >= 2 && u[0] == 0xFE && u[1] == 0xFF) { be = 1; i = 2; }
   else if (len >= 4 && u[0] == 0 && u[1] && u[2] == 0 && u[3]) be = 1;
   else if (len >= 4 && u[0] && u[1] == 0 && u[2] && u[3] == 0) be = 0;
   else return src;
-  out = malloc(len * 2 + 1); /* 2 octets give at most 3 UTF-8 octets */
+  out = malloc(len * 2 + 4); /* 2 octets give at most 3 UTF-8 octets */
   if (!out) return src;
+  memcpy(out, "\xEF\xBB\xBF", 3); o = 3; /* for p2_parse: characters, as with use utf8 */
   while (i + 1 < len) {
     unsigned long c = be ? (u[i] << 8 | u[i + 1]) : (u[i + 1] << 8 | u[i]);
     i += 2;
@@ -776,7 +777,7 @@ static PN p5_die(Potion *P, PN cl, PN self, PN msg) {
     longjmp(eval_top->jb, 1);
   }
   { PN str = p5_tostr(P, text), bat = potion_send(P->lobby, PN_STR("$P5::BEGIN_AT"));
-    if (PN_IS_STR(str)) fputs(PN_STR_PTR(str), stderr);
+    if (PN_IS_STR(str)) p5_fputs(P, str, stderr);
     if (PN_IS_STR(bat)) fprintf(stderr, "BEGIN failed--compilation aborted at %s.\n", PN_STR_PTR(bat)); }
   if (PN_SYNTAX(P) == MODE_P6) {
     potion_destroy(P); /* p6's die shares this path: an uncaught exception exits 1, like raku */
@@ -794,7 +795,7 @@ static PN p5_warn(Potion *P, PN cl, PN self, PN msg) {
   PN ref = p5_dieref(P, self, msg), m = p5_msg(self, msg), text;
   if (ref != PN_NIL) { /* warn $ref: the handler gets the reference */
     if (p5_sig_call(P, "__WARN__", ref)) return PN_TRUE;
-    { PN str = p5_tostr(P, ref); fputs(PN_STR_PTR(str), stderr); fputs("\n", stderr); }
+    { PN str = p5_tostr(P, ref); p5_fputs(P, str, stderr); fputs("\n", stderr); }
     return PN_TRUE;
   }
   if (!PN_IS_STR(m) || PN_STR_LEN(m) == 0) { /* warn "" / warn: $@ "\t...caught" when there is one */
@@ -803,7 +804,7 @@ static PN p5_warn(Potion *P, PN cl, PN self, PN msg) {
   }
   text = p5_locmsg(P, m, "Warning: something's wrong");
   if (p5_sig_call(P, "__WARN__", text)) return PN_TRUE;
-  fputs(PN_STR_PTR(text), stderr);
+  p5_fputs(P, text, stderr);
   return PN_TRUE;
 }
 
@@ -868,7 +869,7 @@ void p5_env_sync(Potion *P) {
     PN k = PN_TUPLE_AT(keys, i), v = potion_send(env, PN_STR("at"), k);
     k = p5_tostr(P, k);
     v = p5_tostr(P, v);
-    if (PN_IS_STR(k) && PN_IS_STR(v) && PN_STR_LEN(k)) p5_setenv(PN_STR_PTR(k), PN_STR_PTR(v));
+    if (PN_IS_STR(k) && PN_IS_STR(v) && PN_STR_LEN(k)) p5_setenv(p5_cstr(P, k), p5_cstr(P, v));
   }
 }
 static PN p5_system(Potion *P, PN cl, PN self, PN cmd) {
@@ -877,7 +878,7 @@ static PN p5_system(Potion *P, PN cl, PN self, PN cmd) {
   cmd = p5_tostr(P, cmd);
   if (!PN_IS_STR(cmd)) return PN_NUM(-1);
   fflush(stdout);
-  st = system(PN_STR_PTR(cmd));
+  st = system(p5_cstr(P, cmd));
   p5_sig_dispatch(P); /* an alarm during the command */
   return p5_set_status(P, st);
 }
@@ -924,7 +925,7 @@ static PN p5_readpipe(Potion *P, PN cl, PN self, PN cmd) {
   cmd = p5_tostr(P, cmd);
   if (!PN_IS_STR(cmd)) return PN_NIL;
   fflush(stdout);
-  fp = popen(PN_STR_PTR(cmd), "r");
+  fp = popen(p5_cstr(P, cmd), "r");
   if (!fp) { p5_set_status(P, -1); return PN_NIL; }
   while ((n = fread(buf, 1, sizeof buf, fp)) > 0) { /* a malloc'ed buffer: the output may have NUL bytes */
     char *na = realloc(acc, len + n + 1);
@@ -932,7 +933,7 @@ static PN p5_readpipe(Potion *P, PN cl, PN self, PN cmd) {
     acc = na; memcpy(acc + len, buf, n); len += n;
   }
   p5_set_status(P, pclose(fp));
-  out = potion_str2(P, acc ? acc : "", len); /* interned: p5 eq compares identities */
+  out = p5_chars(P, acc ? acc : "", len); /* interned: p5 eq compares identities */
   free(acc);
   return out;
 }
@@ -946,7 +947,7 @@ static PN p5_unlink(Potion *P, PN cl, PN self, PN a, PN b, PN c, PN d, PN e, PN 
     for (j = 0; j < m; j++) {
       PN x = PN_IS_TUPLE(args[i]) ? PN_TUPLE_AT(args[i], j) : args[i];
       PN v = x == PN_NIL || x == PN_P5NOARG ? PN_NIL : p5_tostr(P, x);
-      if (PN_IS_STR(v) && unlink(PN_STR_PTR(v)) == 0) n++;
+      if (PN_IS_STR(v) && unlink(p5_cstr(P, v)) == 0) n++;
     }
   }
   return PN_NUM(n);
@@ -1083,8 +1084,7 @@ static PN p5_env_init(Potion *P, PN cl, PN self) {
   for (e = environ; e && *e; e++) {
     const char *eq = strchr(*e, '=');
     if (!eq || eq == *e) continue;
-    t = PN_PUSH(t, potion_str2(P, *e, (PN_SIZE)(eq - *e)));
-    t = PN_PUSH(t, potion_str(P, eq + 1));
+    { PN kv = p5_chars(P, *e, (size_t)(eq - *e)); t = PN_PUSH(t, kv); kv = p5_chars(P, eq + 1, strlen(eq + 1)); t = PN_PUSH(t, kv); }
   }
   potion_define_global(P, PN_STR("%ENV"), potion_send(t, PN_STR("table")));
   if (potion_bind(P, P->lobby, PN_STR("%SIG")) == PN_NIL) /* the signal and warn/die handlers, read by p5_sig_call */

@@ -3,10 +3,8 @@
   pack(TPL, LIST)  -> LIST.p5pack(TPL)   (the flattened list is the receiver)
   unpack(TPL, STR) -> STR.p5unpack(TPL)
 
-  Strings: a PNBytes is a string of bytes (perl's string without the UTF-8 flag), a PNString is UTF-8. pack gives
-  a PNBytes when the result has bytes >= 0x80, and a PNString when a template that starts with U, a U0 or a W beyond
-  255 made it a character string (perl's UTF-8 flag). unpack takes the bytes of a PNString as they are, unless the
-  template has a W or a U: then it is a string of characters.
+  Strings are characters, bytes the characters U+00..U+FF (p5.h). Internally a PNBytes holds the bytes of such a string and a
+  non-ASCII PNString has a character beyond U+FF (perl's UTF-8 flag).
 
   (c) 2026 perl11.com */
 #include "p5.h"
@@ -237,7 +235,7 @@ static int pk_valid(const char *s, size_t n) { /* 0 ASCII, 1 UTF-8, -1 neither *
 }
 static PN pk_str(Potion *P, const char *s, size_t n, int chars) { /* a byte or character string */
   int v = chars ? 0 : pk_valid(s, n);
-  return v ? potion_byte_str2(P, s, n) : potion_str2(P, s, n);
+  return v ? p5_chars(P, s, n) : potion_str2(P, s, n);
 }
 
 /* ---- pack: the output ---- */
@@ -304,7 +302,7 @@ static double pk_dbl(PN v) {
   if (PN_IS_BIG(v)) return PN_DBL(v);
   return PN_IS_DBL(v) ? PN_DBL(v) : 0;
 }
-static PN pk_bytesof(struct pk *k, PN v) { return PN_IS_PTR(v) && PN_TYPE(v) == PN_TBYTES ? potion_fwd(v) : p5_tostr(k->P, v); }
+static PN pk_bytesof(struct pk *k, PN v) { return p5_bytes(k->P, v); } /* a PNBytes, or a string that is ASCII or has characters > U+FF */
 
 /* w: a BER compressed integer of any size */
 static void pk_ber(struct pk *k, PN v) {
@@ -468,6 +466,7 @@ static void pk_pack(struct pk *k, struct pksym *s, struct pkgrp *grp) {
       const char *c = PN_STR_PTR(x);
       size_t fl = PN_STR_LEN(x), fc;
       int fu = PN_TYPE(x) != PN_TBYTES && pk_valid(c, fl) >= 0; /* characters */
+      if (fu && !k->utf8 && !k->dou && pk_valid(c, fl) > 0) { pk_upgrade(k, grp); k->utf8 = 1; } /* characters > U+FF */
       if (k->utf8 && fu) {
         fc = pk_chars(c, 0, fl);
         if (how == PK_STAR) len = (long)fc + (code == 'Z');
@@ -618,7 +617,7 @@ static int pk_get(struct pk *k, size_t *s, size_t end, unsigned char *t, int n) 
 }
 #define PK_PUSH(x) do { Potion *P = k->P; PN x_ = (x); k->out = PN_PUSH(k->out, x_); } while (0)
 static PN pk_sub(struct pk *k, size_t at, size_t n) { /* a part of the data */
-  return pk_str(k->P, k->b + at, n, k->utf8 || (k->strin && pk_valid(k->b + at, n) >= 0));
+  return pk_str(k->P, k->b + at, n, k->utf8);
 }
 static int pk_uu(unsigned char c) { return c >= ' ' && c < 'a'; }
 static size_t pk_unpack(struct pk *k, struct pksym *s, size_t at, size_t end, struct pkgrp *grp) {
@@ -881,7 +880,7 @@ static PN pk_run(Potion *P, PN self, PN tpl, int one) {
   memset(&k, 0, sizeof k); memset(&s, 0, sizeof s);
   k.P = P; k.op = "unpack"; k.one = one;
   tpl = pk_bytesof(&k, tpl);
-  self = pk_bytesof(&k, self);
+  self = pk_bytesof(&k, PN_IS_STR(self) ? p5_bytesem(P, self) : self);
   k.tpl = malloc(PN_STR_LEN(tpl) + 1);
   if (!k.tpl) potion_allocation_error();
   memcpy(k.tpl, PN_STR_PTR(tpl), PN_STR_LEN(tpl)); k.tpl[PN_STR_LEN(tpl)] = 0;
@@ -892,7 +891,7 @@ static PN pk_run(Potion *P, PN self, PN tpl, int one) {
   if (!k.b) potion_allocation_error();
   if (k.strin) {
     memcpy(k.b, c, k.n);
-    k.dou = (strpbrk(k.tpl, "UW") != NULL) && pk_valid(c, k.n) > 0;
+    k.dou = pk_valid(c, k.n) > 0;
   }
   if (!k.dou) {
     if (pk_need_utf8(s)) { size_t i, j = 0; for (i = 0; i < k.n; i++) j += pk_enc((unsigned char)c[i], (unsigned char *)k.b + j); k.n = j; k.dou = 1; }

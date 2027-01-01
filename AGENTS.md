@@ -850,13 +850,16 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   dup modes (`>&STDOUT`), `printf FH`, `local *FH`, `$!` beyond open errors.
   Gotcha: greg predicates (`&{ }`) see a valid `yytext` but not `yyleng`.
 
+- **Characters and bytes (p5)**: a PNString in p5 mode is a sequence of characters stored as UTF-8, a byte is the character U+00..U+FF, so each text has
+  one form and `eq`/hash keys work by identity. Only the edges convert (`p5_chars` bytes -> string, `p5_octets`/`p5_cstr`/`p5_bytes` string -> bytes,
+  lib/p5/p5file.c): file input and output unless the handle has a `:utf8`/`:encoding(UTF-8)` layer (`struct p5buf.utf8`; `use open`), file names, commands,
+  %ENV, @ARGV, and source files outside of `use utf8` (`p5_src_chars`: a text scan, `"é"` has length 2). GOTCHA: a native that builds a string from raw bytes must
+  use `p5_chars`, never `potion_str2`; one that hands a string to the system `p5_cstr`. potion and p6 are not converted. `use bytes` is hint 8 (length, ord, substr,
+  unpack). Open: there is no UTF-8 flag (`/d` rules, re/charset.t; `use bytes` on a string with only U+80..U+FF), `-C`, other encodings.
 - **`pack` / `unpack`** (`lib/p5/p5pack.c`, after perl's pp_pack.c: groups, `/`, `[N]`, `[template]`, `@ . x! X!`, checksums, `p P u w`, `U0`/`C0`
   and perl's error messages; parser nodes `p5_pack_node`/`p5_unpack_node`). `unpack` is renamed by context: `p5unpackl` in a list (`p5_listctx`, also the
   last statement of `@x = eval { .. }`), `p5unpacks` for `scalar(..)`, `p5unpackc` as the last statement of a sub (the caller's context).
-  A result with bytes >= 0x80 is a PNBytes, perl's string without the UTF-8 flag: `print` writes it raw, and `eq`/`ne` compare it with the characters
-  U+00..U+FF of a UTF-8 string (`potion_vm_byteeq`, core/vm.c). Open: most other string natives stringify it to its raw bytes, so bytes that happen to
-  be valid UTF-8 (`pack("n", 0xdead)`) count as characters there. `unpack` takes the bytes of a PNString as they are unless the template has a U or W (data read
-  from a file is such a string), so `unpack("H*", "\xe9")` is c3a9 (perl: e9): the utf8 tests of op/pack.t. `pack "p"` keeps the last 1024 strings alive.
+  `pack "p"` keeps the last 1024 strings alive.
   `vec(STR, OFF, BITS)` (`p5_vec`, lib/p5/p5string.c) and `vec($x, ..) = V` (`vecasg`: `p5vecset` through `\$x`).
 
 - **GC hazard: a narrow C local (u8, char, bool, a byte-spilled int) live across an allocation.**

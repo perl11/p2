@@ -8059,6 +8059,9 @@ static PN p5_use_module(Potion *P, long lineno, PN line, PN name, const char *lt
   PN stmts = PN_TUP0(), code;
   if (!PN_IS_STR(name) || PN_STR_LEN(name) == 0 || PN_STR_LEN(name) >= (long)sizeof mod) return p5_modname_stmt(P, lineno, line, name, 0);
   memcpy(mod, PN_STR_PTR(name), PN_STR_LEN(name) + 1);
+  if (import && !strcmp(mod, "open") && lt && ll > 0) /* use open qw(:std :encoding(UTF-8)): from here on, also at parse time */
+    return PN_TUP(potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5useopen"), potion_source(P, AST_LIST,
+             PN_TUP(potion_source(P, AST_VALUE, PN_STRN(lt, ll), PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line));
   if (p5_native_module(mod)) { /* use: nothing to load; require: true (threads: dies) */
     PN st = p5_modname_stmt(P, lineno, line, name, 0);
     if (import && !strcmp(mod, "types") && lt && ll >= 6 && p5_memfind(lt, ll, "strict", 6)) /* use types 'strict': type errors die */
@@ -10460,8 +10463,8 @@ static PN p5_cat(Potion *P, long lineno, PN line, PN l) {
 
 /* 'use integer' / 'no integer': $^H |= 1 / $^H &= ~1 (HINT_INTEGER), restored at
  * the end of the enclosing block (block scoped) */
-static PN p5_integer_pragma(Potion *P, long lineno, PN line, int on) {
-  PN v = potion_source(P, AST_VALUE, on ? PN_NUM(1) : PN_NUM(-2), PN_NIL, PN_NIL, lineno, line);
+static PN p5_hint_pragma(Potion *P, long lineno, PN line, int bit, int on) { /* use integer: 1, use bytes: 8 */
+  PN v = potion_source(P, AST_VALUE, on ? PN_NUM(bit) : PN_NUM(~(long)bit), PN_NIL, PN_NIL, lineno, line);
   PN h = p5_hints_read(P, lineno, line);
   PN val = p5_bitop(P, lineno, line, on ? "p5bor" : "p5band", h, v);
   p5_local_note(P, PN_STR("$^H"));
@@ -12217,8 +12220,10 @@ stmt = dataend
     | USE "v6" !utfw - b:syntax-block --
         { $$ = PN_AST2(MSG, PN_p6, b) }
     # use integer / no integer: a global flag read by the p5 number methods
-    | USE "integer" !utfw - sep?   { $$ = p5_integer_pragma(P, G->lineno, P->line, 1) }
-    | NO "integer" !utfw - sep?    { $$ = p5_integer_pragma(P, G->lineno, P->line, 0) }
+    | USE "bytes" !utfw - &(semi | '}' | !.) sep?   { $$ = p5_hint_pragma(P, G->lineno, P->line, 8, 1) }
+    | NO "bytes" !utfw - &(semi | '}' | !.) sep?   { $$ = p5_hint_pragma(P, G->lineno, P->line, 8, 0) }
+    | USE "integer" !utfw - sep?   { $$ = p5_hint_pragma(P, G->lineno, P->line, 1, 1) }
+    | NO "integer" !utfw - sep?    { $$ = p5_hint_pragma(P, G->lineno, P->line, 1, 0) }
     | USE "overload" !utfw - '(' - l:listexprs - ')' - sep?   # use overload (qw("" str 0+ num))
         { $$ = p5_use_overload(P, G->lineno, P->line, l) }
     | USE "overload" !utfw - l:listexprs - sep?
@@ -13293,11 +13298,11 @@ expr = e:sqlblock                { $$ = PN_AST(EXPR, PN_TUP(e)) }   # use sql { 
         { $$ = PN_AST(EXPR, PN_PUSH(PN_TUP(h), PN_AST(MSG, PN_STR("p5close")))) }
     | "close" !utfw - h:fhval   # close FH, 'x': a named unary operator, the comma ends its operand
         { $$ = PN_AST(EXPR, PN_PUSH(PN_TUP(h), PN_AST(MSG, PN_STR("p5close")))) }
-    # binmode(FH [, LAYER]): a no-op (p2 has no newline translation); true if FH is open
+    # binmode(FH [, LAYER]): bytes, or the characters of a :utf8 layer; true if FH is open
     | "binmode" !utfw - list-start - h:fhval - comma - l:eqs - list-end -
-        { $$ = PN_AST(EXPR, PN_PUSH(PN_TUP(h), PN_AST(MSG, PN_STR("p5binmode")))) }
+        { $$ = PN_AST(EXPR, PN_PUSH(PN_TUP(h), PN_AST2(MSG, PN_STR("p5binmode"), PN_AST(LIST, PN_TUP(l))))) }
     | "binmode" !utfw - h:fhval - comma - l:eqs
-        { $$ = PN_AST(EXPR, PN_PUSH(PN_TUP(h), PN_AST(MSG, PN_STR("p5binmode")))) }
+        { $$ = PN_AST(EXPR, PN_PUSH(PN_TUP(h), PN_AST2(MSG, PN_STR("p5binmode"), PN_AST(LIST, PN_TUP(l))))) }
     | "binmode" !utfw - list-start - h:fhval - list-end -
         { $$ = PN_AST(EXPR, PN_PUSH(PN_TUP(h), PN_AST(MSG, PN_STR("p5binmode")))) }
     | "binmode" !utfw - h:fhval !(- comma)
@@ -15414,8 +15419,10 @@ PN p2_parse(Potion *P, PN code, char *filename) {
   PN oldsource = P->source;
   struct PNParseRoot root;
   if ((PN_IS_STR(code) || (PN_IS_PTR(code) && PN_TYPE(code) == PN_TBYTES)) && PN_STR_LEN(code) >= 3 &&
-      !memcmp(PN_STR_PTR(code), "\xEF\xBB\xBF", 3)) /* a UTF-8 byte order mark */
+      !memcmp(PN_STR_PTR(code), "\xEF\xBB\xBF", 3)) /* a UTF-8 byte order mark: the source is UTF-8, as with use utf8 */
     code = potion_str2(P, PN_STR_PTR(code) + 3, PN_STR_LEN(code) - 3);
+  else if ((PN_IS_STR(code) || (PN_IS_PTR(code) && PN_TYPE(code) == PN_TBYTES)) && filename && filename[0] != '<' && filename[0] != '(' && strcmp(filename, "-"))
+    code = potion_send(P->lobby, PN_STR("p5srcchars"), code); /* lib/p5/p5file.c */
   if ((PN_IS_STR(code) || (PN_IS_PTR(code) && PN_TYPE(code) == PN_TBYTES)) && filename &&
       filename[0] != '<' && filename[0] != '(' && memchr(PN_STR_PTR(code), '\r', PN_STR_LEN(code))) {
     /* a source file with CRLF line ends: perl's lexer drops the CR before each LF (no PERL_STRICT_CR),

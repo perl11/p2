@@ -532,6 +532,19 @@ static PN p5_bitres(Potion *P, uintptr_t r) {
   return potion_big_from_u64(P, (uint64_t)r); /* an integer, or a bigint beyond the tagged range */
 }
 static PN p5_numify(Potion *P, PN n);
+PN p5_bytesem(Potion *P, PN s) {
+  size_t n;
+  int wide;
+  char *o;
+  if (!(p5_hints & 8)) return s;
+  o = p5_octets(P, s, &n, &wide);
+  if (wide) s = p5_chars(P, o, n);
+  free(o);
+  return s;
+}
+static PN (*p5_core_len)(Potion *, PN, PN), (*p5_core_ord)(Potion *, PN, PN, PN);
+static PN p5_str_length(Potion *P, PN cl, PN self) { return p5_core_len(P, cl, p5_hints & 8 ? p5_bytesem(P, self) : self); }
+static PN p5_str_ord(Potion *P, PN cl, PN self, PN idx) { return p5_core_ord(P, cl, p5_hints & 8 ? p5_bytesem(P, self) : self, idx); }
 PN p5_tonum(Potion *P, PN v) { return p5_numify(P, p5_objnum(P, v)); }
 static Potion *p5_uv_P; /* (p5_uv has no interpreter argument: the one of p5_number_init) */
 static uintptr_t p5_uv(PN n) {
@@ -985,6 +998,12 @@ static PN p5_nshape(Potion *P, PN cl, PN self, PN n, PN type) {
 
 static PN p5_numlength(Potion *P, PN cl, PN self) { return potion_send(p5_tostr(P, self), PN_STR("length")); }
 void p5_number_init(Potion *P) {
+  { PN sv = PN_VTABLE(PN_TSTRING), m = potion_bind(P, PN_STR("a"), PN_STR("length"));
+    p5_core_len = (PN (*)(Potion *, PN, PN))PN_CLOSURE(m)->method;
+    m = potion_bind(P, PN_STR("a"), PN_STR("ord"));
+    p5_core_ord = (PN (*)(Potion *, PN, PN, PN))PN_CLOSURE(m)->method;
+    potion_method(sv, "length", p5_str_length, 0);
+    potion_method(sv, "ord", p5_str_ord, "|index=N"); }
   p5_uv_P = P;
   potion_method(P->lobby, "p5nshape", p5_nshape, "n=o,t=o");
   potion_method(P->lobby, "p5nalist", p5_nalist, "l=o,k=o");

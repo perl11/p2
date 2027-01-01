@@ -16,7 +16,7 @@ dir=$root/test/roast5
 
 # roast5 files that pass (python3 test/newok5.py --write adds the new ones);
 # run when no files are given. Not op/hash-rt85026.t: it needs Devel::Peek.
-OK_ROAST="op/split_unicode.t uni/lex_utf8.t op/or.t opbasic/cmp.t mro/isa_c3.t mro/isa_c3_utf8.t mro/isa_dfs.t mro/isa_dfs_utf8.t opbasic/arith.t opbasic/qq.t
+OK_ROAST="op/split_unicode.t op/read.t uni/latin2.t op/or.t opbasic/cmp.t mro/isa_c3.t mro/isa_c3_utf8.t mro/isa_dfs.t mro/isa_dfs_utf8.t opbasic/arith.t opbasic/qq.t
 comp/term.t op/unlink.t
 comp/multiline.t lib/commonsense.t mro/inconsistent_c3.t mro/inconsistent_c3_utf8.t mro/overload_c3.t mro/overload_c3_utf8.t mro/overload_dfs.t op/chars.t op/int.t op/not.t op/sleep.t op/time_loop.t run/noswitch.t run/script.t run/switch0.t run/switchF.t run/switcha.t run/switchn.t run/switchp.t
 io/iprefix.t io/errno.t
@@ -106,7 +106,7 @@ cd "$dir" || exit 1
 if [ $# -eq 0 ]; then
   set -- $OK_ROAST
   case $(uname -s) in MINGW*|MSYS*|CYGWIN*) # these need a unix shell: -e quoting, perl -e pipes; or the \N{NAME} names of a system perl
-    for a; do shift; case $a in io/inplace.t|io/iprefix.t|io/errno.t|io/argv.t|comp/multiline.t|run/*|op/split_unicode.t|uni/lex_utf8.t) ;; *) set -- "$@" "$a";; esac; done;;
+    for a; do shift; case $a in io/inplace.t|io/iprefix.t|io/errno.t|io/argv.t|comp/multiline.t|run/*|op/split_unicode.t) ;; *) set -- "$@" "$a";; esac; done;;
   esac
 fi
 # accept paths given relative to the repo root
