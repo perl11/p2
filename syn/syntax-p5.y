@@ -4117,8 +4117,27 @@ static PN p5_fix_assign(Potion *P, long lineno, PN line, PN n) {
     int konst; /* @a = "x" / @a = qw(x): a constant is a one element list too */
     while (PN_IS_PTR(r) && PN_VTYPE(r) == PN_TSOURCE && PN_PART(r) == AST_EXPR && PN_IS_TUPLE(PN_S(r, 0)) && PN_TUPLE_LEN(PN_S(r, 0)) == 1)
       r = PN_TUPLE_AT(PN_S(r, 0), 0);
+    if (p5_is_arrvar(lhs) && PN_IS_PTR(r) && PN_VTYPE(r) == PN_TSOURCE) { /* @a = $x / $h{k} / $r->[0]: a list of the one value, also when it is an array reference */
+      PN m = r;
+      if (PN_PART(r) == AST_EXPR && PN_IS_TUPLE(PN_S(r, 0)) && PN_TUPLE_LEN(PN_S(r, 0)) >= 2) {
+        m = PN_TUPLE_AT(PN_S(r, 0), PN_TUPLE_LEN(PN_S(r, 0)) - 1);
+        if (!(PN_IS_PTR(m) && PN_VTYPE(m) == PN_TSOURCE && PN_PART(m) == AST_MSG && PN_IS_STR(PN_S(m, 0)) && !strcmp(PN_STR_PTR(PN_S(m, 0)), "at"))) m = PN_NIL;
+      } else if (!(PN_PART(r) == AST_MSG && PN_IS_STR(PN_S(r, 0)) && PN_STR_LEN(PN_S(r, 0)) > 1 &&
+                   ((PN_STR_PTR(PN_S(r, 0))[0] == '$' && PN_S(r, 1) == PN_NIL) || (strchr("@%", PN_STR_PTR(PN_S(r, 0))[0]) && PN_S(r, 1) != PN_NIL)))) m = PN_NIL;
+      if (m != PN_NIL) {
+        PN_SRC(n)->a[1] = PN_SRC(potion_source(P, AST_LIST, PN_TUP(PN_S(n, 1)), PN_NIL, PN_NIL, lineno, line)); PN_TOUCH(n);
+        return n;
+      }
+    }
+    if (p5_is_arrvar(lhs) && PN_IS_PTR(r) && PN_VTYPE(r) == PN_TSOURCE && PN_PART(r) == AST_ASSIGN) { /* @a = $x = E: the scalar's value */
+      PN sl = p5_var_msg(PN_S(r, 0));
+      if (sl != PN_NIL && PN_STR_PTR(PN_S(sl, 0))[0] == '$') {
+        PN_SRC(n)->a[1] = PN_SRC(potion_source(P, AST_LIST, PN_TUP(potion_source(P, AST_EXPR, PN_TUP(r), PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line)); PN_TOUCH(n);
+        return n;
+      }
+    }
     konst = PN_IS_PTR(r) && PN_VTYPE(r) == PN_TSOURCE && PN_PART(r) == AST_VALUE && PN_S(r, 0) != PN_NIL && !PN_IS_TUPLE(PN_S(r, 0));
-    if (PN_IS_PTR(r) && PN_VTYPE(r) == PN_TSOURCE && ((PN_PART(r) >= AST_CMP && PN_PART(r) <= AST_POW) || PN_PART(r) == AST_NOT)) konst = 1; /* @a = 1+2+3: a scalar operator */
+    if (PN_IS_PTR(r) && PN_VTYPE(r) == PN_TSOURCE && ((PN_PART(r) >= AST_CMP && PN_PART(r) <= AST_POW) || PN_PART(r) == AST_NOT || PN_PART(r) == AST_BLOCK)) konst = 1; /* @a = 1+2+3: a scalar operator */
     if (PN_IS_PTR(r) && PN_VTYPE(r) == PN_TSOURCE && (PN_PART(r) == AST_OR || PN_PART(r) == AST_AND)) { /* @a = $x || 5: either operand's value, a list stays one (p5aslist) */
       PN ro = PN_S(r, 1);
       while (PN_IS_PTR(ro) && PN_VTYPE(ro) == PN_TSOURCE && PN_PART(ro) == AST_EXPR && PN_IS_TUPLE(PN_S(ro, 0)) && PN_TUPLE_LEN(PN_S(ro, 0)) == 1) ro = PN_TUPLE_AT(PN_S(ro, 0), 0);
