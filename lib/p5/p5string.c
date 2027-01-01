@@ -1232,6 +1232,7 @@ static void p5_rx_error(Potion *P, const char *msg, PN pattern, size_t off) {
   static const char *const map[][2] = {
     { "missing terminating ] for character class", "Unmatched [" },
     { "range out of order in character class", "Invalid [] range" },
+    { "missing closing parenthesis for condition", "Switch condition not recognized" },
     { "missing closing parenthesis", "Unmatched (" },
     { "closing parenthesis", "Unmatched )" },
     { "reference to non-existent subpattern", "Reference to nonexistent group" },
@@ -1243,6 +1244,10 @@ static void p5_rx_error(Potion *P, const char *msg, PN pattern, size_t off) {
     { "subpattern name expected", "Group name must start with a non-digit word character" },
     { "length of lookbehind assertion is not limited", "Variable length lookbehind not implemented" },
     { "a relative value of zero is not allowed", "Reference to invalid group 0" },
+    { "more than two branches", "Switch (?(condition)... contains too many branches" },
+    { "digits missing after \\x", "Invalid hexadecimal number in \\N{U+...}" },
+    { "non-hex character in \\x{}", "Invalid hexadecimal number in \\N{U+...}" },
+    { "\\N is not supported in a class", "\\N in a character class must be a named character: \\N{...}" },
     { NULL, NULL } };
   char pat[1024], pm[256];
   const char *pmsg = msg;
@@ -1259,7 +1264,7 @@ static void p5_rx_error(Potion *P, const char *msg, PN pattern, size_t off) {
   if (strstr(msg, "quantifier does not follow a repeatable item"))
     pmsg = off > 1 && pat[off - 1] == '*' && pat[off - 2] == '(' ? "Unknown verb"
          : off > 1 && strchr("*+?}", pat[off - 1]) && strchr("*+?}", pat[off - 2]) ? "Nested quantifiers"
-         : off == 1 || (off > 1 && (pat[off - 2] == '(' || pat[off - 2] == '|')) ? "Quantifier follows nothing" : msg; /* \G? is fine in perl */
+         : off == 1 || (off > 1 && (pat[off - 2] == '(' || pat[off - 2] == '|')) || (off == 5 && !strncmp(pat, "(?", 2) && pat[3] == ')') ? "Quantifier follows nothing" : msg; /* \G? is fine in perl */
   else if (!strcmp(pmsg, "Reference to nonexistent group")) { /* \g0 \g{0}: group 0, \g-1: a relative one */
     if (off >= 2 && !strncmp(pat + off - 2, "(?(", 3)) return; /* (?(1)a|b) without group 1 is false in perl */
     const char *g = NULL, *q;
@@ -1280,6 +1285,9 @@ static void p5_rx_error(Potion *P, const char *msg, PN pattern, size_t off) {
     e = b ? strstr(b, ":]") : NULL;
     if (e) { snprintf(pm, sizeof pm, "POSIX class %.*s unknown", (int)(e + 2 - b), b); pmsg = pm; }
   }
+  if (strstr(msg, "unrecognized character after (?P") && off > 0) { snprintf(pm, sizeof pm, "Sequence (?P%c...) not recognized", pat[off - 1]); pmsg = pm; }
+  else if (strstr(msg, "\\N{name}")) { const char *q = strstr(pat, "\\N{"); if (q && !strchr(q, '}')) pmsg = "Missing right brace on \\N{}"; }
+  if (strstr(pmsg, "\\N{U+...}") && !strstr(pat, "\\N{U+")) return; /* \x{..}: perl only warns */
   if (pmsg == msg) return; /* a PCRE2 limit, not a perl error (code blocks, \N{name}, ..): the error object as before */
   potion_send(P->lobby, PN_STR("die"), potion_str_format(P, "%s in regex; marked by <-- HERE in m/%.*s <-- HERE %s/",
                                                        pmsg, (int)off, pat, pat + off));

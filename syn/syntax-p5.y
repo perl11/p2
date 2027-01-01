@@ -1143,6 +1143,82 @@ static void p5_put_cp(Potion *P, unsigned long code) {
   }
   P->pbuf = potion_asm_write(P, P->pbuf, u, n);
 }
+/* \N{NAME}: the code points of a Unicode character name or named sequence, from the names file of the system's perl
+ * (unicore/Name.pl: "CODE[ CODE]\nNAME\n\n" records). Their number, 0 if the name (or the file) is not there. */
+static int p5_charname(const char *nm, size_t n, long *cp, int max) {
+  static char *tab;
+  static size_t tn;
+  static int tried;
+  char key[256], *q;
+  int k = 0;
+  if (n == 0 || n > 200 || !isalpha((unsigned char)nm[0])) return 0;
+  if (n > 22 && !memcmp(nm, "CJK UNIFIED IDEOGRAPH-", 22)) { cp[0] = strtol(nm + 22, NULL, 16); return 1; }
+  if (!tried) {
+    tried = 1;
+#ifdef P2_PERL5_INC
+    { const char *s = P2_PERL5_INC;
+      while (*s && !tab) {
+        const char *e = strchr(s, ':');
+        size_t l = e ? (size_t)(e - s) : strlen(s);
+        char path[1024];
+        FILE *f;
+        if (l && l < 900) {
+          snprintf(path, sizeof path, "%.*s/unicore/Name.pl", (int)l, s);
+          if ((f = fopen(path, "rb"))) {
+            long sz;
+            fseek(f, 0, SEEK_END); sz = ftell(f); rewind(f);
+            if (sz > 0 && (tab = malloc(sz + 1))) { tn = fread(tab, 1, sz, f); tab[tn] = 0; }
+            fclose(f);
+          }
+        }
+        s += l; if (*s) s++;
+      } }
+#endif
+  }
+  if (!tab) return 0;
+  key[0] = '\n'; memcpy(key + 1, nm, n); key[n + 1] = '\n'; key[n + 2] = '\n'; key[n + 3] = 0;
+  if (!(q = strstr(tab, key))) return 0;
+  while (q > tab && q[-1] != '\n') q--;
+  while (k < max && isxdigit((unsigned char)*q)) { cp[k++] = strtol(q, &q, 16); while (*q == ' ') q++; }
+  return k;
+}
+static int p5_charname_known(const char *t) { /* (a predicate has no yyleng) */
+  long cp[16];
+  return p5_charname(t, strlen(t), cp, 16) > 0;
+}
+static void p5_put_name(Potion *P, const char *nm, size_t n) {
+  long cp[16];
+  int i, k = p5_charname(nm, n, cp, 16);
+  for (i = 0; i < k; i++) p5_put_cp(P, cp[i]);
+}
+/* \N{NAME} in a pattern: \x{..}, a sequence a group. A malloc'ed copy, NULL if there is none */
+static char *p5_rx_names(const char *s, long len, long *outlen) {
+  char *o;
+  long i, n = 0;
+  int any = 0, hit = 0;
+  for (i = 0; i + 3 < len; i++) if (s[i] == '\\' && s[i + 1] == 'N' && s[i + 2] == '{' && isalpha((unsigned char)s[i + 3]) && s[i + 4] != '+') any = 1;
+  if (!any || !(o = malloc(len * 16 + 1))) return NULL;
+  for (i = 0; i < len; ) {
+    if (s[i] == '\\' && i + 3 < len && s[i + 1] == 'N' && s[i + 2] == '{') {
+      const char *e = memchr(s + i, '}', len - i);
+      long cp[16];
+      int k = e ? p5_charname(s + i + 3, e - (s + i + 3), cp, 16) : 0, j;
+      if (k) {
+        hit = 1;
+        if (k > 1) n += sprintf(o + n, "(?:");
+        for (j = 0; j < k; j++) n += sprintf(o + n, "\\x{%lx}", cp[j]);
+        if (k > 1) o[n++] = ')';
+        i = e - s + 1;
+        continue;
+      }
+    }
+    if (s[i] == '\\' && i + 1 < len) o[n++] = s[i++];
+    o[n++] = s[i++];
+  }
+  if (!hit) { free(o); return NULL; } /* no known name: the pattern as it is */
+  *outlen = n;
+  return o;
+}
 /* \x{..} / \o{..}: single underscores between digits are ignored; the first character that is no
  * digit (a second underscore, a trailing one, 'x') ends the number */
 static void p5_put_numbrace(Potion *P, const char *t, int n, int base) {
@@ -3145,6 +3221,11 @@ static PN p5_vn(Potion *P, const char *sigil, PN name) {
       else if (i == p5_ours_n) i = -1;
       if (i >= 0) return potion_str2(P, key, kl);
     }
+  }
+  if (sigil[0] == '$') { /* set by a match with backtracking verbs (core/regex.c rx_set_mark) */
+    const char *q = !strncmp(nm, "main::", 6) ? nm + 6 : !strncmp(nm, "::", 2) ? nm + 2 : p5_pkg[0] ? "" : nm;
+    if (!strcmp(q, "REGMARK")) return PN_STR("$main::REGMARK");
+    if (!strcmp(q, "REGERROR")) return PN_STR("$main::REGERROR");
   }
   if (sigil[0] == '$' && ((!p5_pkg[0] && !strcmp(nm, "AUTOLOAD")) || !strcmp(nm, "main::AUTOLOAD") || !strcmp(nm, "::AUTOLOAD")))
     return PN_STR("$main::AUTOLOAD"); /* set by the AUTOLOAD stubs of libp5, as $Pkg::AUTOLOAD is in a package */
@@ -8918,17 +8999,28 @@ static int p5_re_g, p5_re_c;
 static int p5_rx_nomark;
 static PN p5_regexp(Potion *P, long lineno, char *literal, long len) {
   long close = len - 1, n = 0, i;
+  { long nl; char *nm = p5_rx_names(literal, len, &nl); /* \\N{NAME} */
+    if (nm) { PN nr = p5_regexp(P, lineno, nm, nl); free(nm); return nr; } }
   char ebuf[len + 16];
   while (close > 0 && literal[close] != '/') close--;
   if (close == 1 && literal[0] == '/' && !p5_rx_nomark) { /* //: the last successful pattern (perl), a marked empty pattern (p5_rx_empty, lib/p5/p5string.c) */
     memcpy(ebuf, "/(?#empty)", 10); memcpy(ebuf + 10, literal + 1, len - 1);
     literal = ebuf; len += 9; close = 10;
   }
-  char buf[len + 8];
+  char buf[len + 16];
   memcpy(buf, literal, close + 1); n = close + 1;
   p5_re_g = p5_re_c = 0;
   if (memchr(literal + close + 1, 'p', len - close - 1) && close > 0) { /* /p: a marker the match publishes as ${^MATCH} being set */
     memmove(buf + 6, buf + 1, close); memcpy(buf + 1, "(?#p)", 5); n += 5;
+  }
+  { /* /a, /aa: ASCII classes, and no folding between ASCII and other characters (PCRE2's (?a) and (?ar)) */
+    int a = 0;
+    for (i = close + 1; i < len; i++) if (literal[i] == 'a') a++;
+    if (a && close > 0) {
+      const char *m = a > 1 ? "(?ar)" : "(?a)";
+      long ml = a > 1 ? 5 : 4;
+      memmove(buf + 1 + ml, buf + 1, n - 1); memcpy(buf + 1, m, ml); n += ml;
+    }
   }
   for (i = close + 1; i < len; i++) {
     if (literal[i] == 'g') p5_re_g = 1;
@@ -9507,7 +9599,9 @@ static PN p5_subst(Potion *P, long lineno, PN subject, PN pat, PN repl, int glob
     int hasg = p5_rx_has_G(regex); /* s/\G../: p5substf starts at pos() */
     if (e || hasg || memchr(r, '$', rl) || memchr(r, '@', rl) || memchr(r, '\\', rl)) {
       PN code, stmts = PN_NIL, text;
-      if (e) text = repl;
+      if (e && memchr(PN_STR_PTR(flags), 'e', PN_STR_LEN(flags)) != strrchr(PN_STR_PTR(flags), 'e')) /* /ee: the value is code */
+        text = PN_STRCAT("eval(do { ", PN_STR_PTR(PN_STRCAT(PN_STR_PTR(repl), " })")));
+      else if (e) text = repl;
       else { /* a double quoted string */
         char *b = malloc(rl * 2 + 3);
         size_t k, o = 0;
@@ -14528,6 +14622,7 @@ escx        = esc 'x' '{' < (!'}' utf8)* > '}'  { p5_put_numbrace(P, yytext, yyl
             | esc 'o{' < (!'}' utf8)* > '}'     { p5_put_numbrace(P, yytext, yyleng, 8) }
             | esc 'x' < hexl hexl? >     { p5_put_cp(P, PN_ATOI(yytext, yyleng, 16)) }
             | esc 'x' !hexl              { p5_put_cp(P, 0) }
+            | esc 'N{' < [A-Z] [-A-Za-z0-9 ():]* > &{ p5_charname_known(yytext) } '}' { p5_put_name(P, yytext, yyleng) }   # \N{LATIN SMALL LETTER A}
             | esc 'N{U+' < hexl+ > '}'   { p5_put_cp(P, PN_ATOI(yytext, yyleng, 16)) }
             | esc < ( '0' [0-7]? [0-7]? | [1-7] [0-7]? [0-7]? ) > { { unsigned long o = 0; int oi; for (oi = 0; oi < yyleng; oi++) o = o * 8 + (yytext[oi] - '0'); p5_put_cp(P, o); } }
             | esc 'e'                    { p5_put_cp(P, 27) }

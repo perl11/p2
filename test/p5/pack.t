@@ -57,5 +57,5 @@ my @l = unpack("C*", "ABC"); print "list:", join(",", @l), "\n";  #=> list:65,66
 # < and > : little-/big-endian integers, also with !
 print unpack("H*", pack("s> s< S>", -32768, -32768, 300)), "\n";    #=> 80000080012c
 print join(",", unpack("s> s< i> I> l> L<", pack("s> s< i> I> l> L<", -2, -2, -3, 70000, -4, 5))), "\n";  #=> -2,-2,-3,70000,-4,5
-print unpack("H*", pack("l!>", 1)), "\n";                           #=> 0000000000000001
+print unpack("H*", pack("i!>", 1)), "\n";                           #=> 00000001
 print pack("s>", -32768) eq reverse(pack("s<", -32768)) ? "eq\n" : "ne\n";   #=> eq

@@ -879,6 +879,12 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   argument by one (no compile error); and a bare `PN_STRING` in a call-args list compiles
   to undef (wrap constants in a `VALUE` node).
 
+- **Regex, perl over PCRE2** (`core/regex.c`, p5 mode only): `rx_fix_folds` rewrites a case insensitive pattern so that `ss`, `ff`, `fi`, `st`, .. match the one
+  character that folds to them and back (PCRE2 folds single characters); `/a` and `/aa` are PCRE2's `(?a)` and `(?ar)`; a match that exceeds `RX_MATCH_LIMIT`
+  is repeated with the DFA matcher (`rx_match_dfa`: the answer and `$&` are right, `$1`.. are undef, it takes the longest match); `$REGMARK`/`$REGERROR` are
+  the globals `$main::REGMARK`/`$main::REGERROR` (`p5_vn`). `\N{NAME}` is looked up in the system perl's unicore/Name.pl (`p5_charname`; no perl at configure time: no
+  names). A compile error PCRE2 reports in its own words dies only when `p5_rx_error` (lib/p5/p5string.c) has perl's message for it. Open: `/d` rules (need the
+  utf8 flag: re/charset.t), ZWJ/ZWNJ in `\w`, multi-character folds in `[..]`, `\N {..}` under /x.
 - **Regex (PCRE2, `core/regex.c`, p5 natives in `lib/p5/p5string.c`):** `m//`, `m{}` `m!!` `m##`
   etc., `qr`, `s///`, `tr///` / `y///` (flags c d s r) with any delimiter (`rx*` rules, generated
   per delimiter). Match flags `o u a d` are accepted as byte-oriented no-ops: `p5_regexp` must
@@ -902,8 +908,7 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   `pos($s)`; `m//gc` keeps pos on failure; a statement `$x =~ m//g;` walks only when the source mentions `pos(`, else it is a plain match
   (`p5_pos_used`: the pos table cannot tell that `$x = 'same text'` was assigned again). `s///` stores the new string and its value is the count (`p5subcount`); a replacement
   with `$`, `@`, `\\` or `/e` is a closure run per match (`p5substf`, the text is parsed with
-  `p2_parse`); `(my $t = $s) =~ s///` works. Still missing: `\U \L \u \l \Q \E` in strings and
-  replacements, `/ee`, `/r` on `s///`, `\G`, `split` with captures, `$/`, `${^OPEN}`,
+  `p2_parse`); `(my $t = $s) =~ s///` works. Still missing: `split` with captures, `$/`, `${^OPEN}`,
   `@{^CAPTURE}`, `(??{ })` whose code reads the match (`$^N`, `$1`, `$+`, `pos`: recursion through a qr's own
   variable) (`(?{ })` is a PCRE2 callout running a closure, `p5_regexp_code`; any other `(??{ CODE })` runs when
   the match op does, before the match, and its pattern is a non-capturing group: `p5rxdyn`), `$1` inside a code

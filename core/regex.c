@@ -4,6 +4,7 @@
 #include <pcre2.h>
 
 #include <ctype.h>
+#include <strings.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -33,13 +34,31 @@ static pcre2_match_context *rx_limit_ctx;
 static potion_regex_callout_fn rx_p5_callout;
 static Potion *rx_p5_P;
 static pcre2_match_context *rx_p5_ctx;
+static Potion *rx_mark_P;
+static void rx_set_mark(const char *name, const char *v) { /* $main::REGMARK, $main::REGERROR: our variables of the program */
+  Potion *P = rx_mark_P;
+  PN k = potion_str(P, name);
+  potion_define_global(P, k, v ? potion_str(P, v) : PN_STR0);
+}
 static int rx_p5_tramp(pcre2_callout_block *b, void *d) {
+  if (b->mark) rx_set_mark("$main::REGMARK", (const char *)b->mark);
   return rx_p5_callout(rx_p5_P, (void *)b->subject, b->callout_string ? (const char *)b->callout_string : "", (long)b->start_match,
                        (long)b->current_position, (const size_t *)b->offset_vector, (int)b->capture_top);
 }
 static int rx_count_callout(pcre2_callout_enumerate_block *b, void *d) { (*(int *)d)++; return 0; }
 void potion_regex_set_callout(Potion *P, potion_regex_callout_fn fn) { rx_p5_P = P; rx_p5_callout = fn; } /* set when a program has code blocks: no callout counting for the others */
-static int rx_match(const pcre2_code *re, PCRE2_SPTR subj, PCRE2_SIZE len, PCRE2_SIZE off, uint32_t opts,
+/* the backtracking gave up (RX_MATCH_LIMIT): the DFA matcher, linear in the nesting of the quantifiers, still tells whether and
+ * where the pattern matches. It has no groups ($1 .. stay undef) and takes the longest match; a pattern it does not
+ * support (backreferences) is no match, as before */
+static int rx_match_dfa(const pcre2_code *re, PCRE2_SPTR subj, PCRE2_SIZE len, PCRE2_SIZE off, uint32_t opts, pcre2_match_data *data) {
+  int ws[2000], rc, i, n = (int)pcre2_get_ovector_count(data);
+  PCRE2_SIZE *ov = pcre2_get_ovector_pointer(data);
+  rc = pcre2_dfa_match(re, subj, len, off, opts, data, NULL, ws, 2000);
+  if (rc < 0) return PCRE2_ERROR_NOMATCH;
+  for (i = 2; i < 2 * n; i++) ov[i] = PCRE2_UNSET; /* (the shorter matches) */
+  return 1;
+}
+static int rx_match1(const pcre2_code *re, PCRE2_SPTR subj, PCRE2_SIZE len, PCRE2_SIZE off, uint32_t opts,
                     pcre2_match_data *data, pcre2_match_context *mctx) {
   int rc;
   if (!mctx && rx_p5_callout) {
@@ -70,7 +89,25 @@ static int rx_match(const pcre2_code *re, PCRE2_SPTR subj, PCRE2_SIZE len, PCRE2
     mctx = rx_limit_ctx;
   } else pcre2_set_match_limit(mctx, RX_MATCH_LIMIT);
   rc = pcre2_match(re, subj, len, off, opts, data, mctx);
-  return rc == PCRE2_ERROR_MATCHLIMIT ? PCRE2_ERROR_NOMATCH : rc;
+  return rc == PCRE2_ERROR_MATCHLIMIT ? rx_match_dfa(re, subj, len, off, opts, data) : rc;
+}
+static PN rx_cur_pat, rx_last_ok;
+static int rx_match(const pcre2_code *re, PCRE2_SPTR subj, PCRE2_SIZE len, PCRE2_SIZE off, uint32_t opts,
+                    pcre2_match_data *data, pcre2_match_context *mctx) {
+  int rc = rx_match1(re, subj, len, off, opts, data, mctx);
+#ifdef P2
+  /* a pattern with backtracking verbs sets $REGMARK (the last name passed) or, when it fails, $REGERROR (the name of the verb
+     that failed it, else 1) */
+  const char *v;
+  if (rx_mark_P && PN_SYNTAX(rx_mark_P) == MODE_P2 && rx_cur_pat && PN_IS_STR(rx_cur_pat) && (v = strstr(PN_STR_PTR(rx_cur_pat), "(*")) && v[2] && (isupper((unsigned char)v[2]) || v[2] == ':')) {
+    const char *m = (const char *)pcre2_get_mark(data);
+    char nm[256];
+    if (m) snprintf(nm, sizeof nm, "%s", m);
+    rx_set_mark("$main::REGMARK", rc >= 0 && m ? nm : NULL);
+    rx_set_mark("$main::REGERROR", rc >= 0 ? NULL : m ? nm : "1");
+  }
+#endif
+  return rc;
 }
 static long rx_chars(PN subject, long byte) {
   const char *t = PN_STR_PTR(subject);
@@ -157,8 +194,8 @@ static char *rx_fix_ranges(const char *p, size_t n, size_t *outn) {
   return o;
 }
 
-/* perl's charset modifiers (?d) (?u) (?l) (?a) (?aa) and the no-ops p, o in an inline group: PCRE2 knows none
- * of them (its \w is Unicode already). The copy without them, NULL if there is none */
+/* perl's charset modifiers (?d) (?u) (?l) and the no-ops p, o in an inline group: PCRE2 knows none of them (its \w is
+ * Unicode already). (?aa) is its (?ar). The fixed copy, NULL if there is none */
 static char *rx_fix_flags(const char *p, size_t n, size_t *outn) {
   char *o = malloc(n + 1);
   size_t i = 0, k = 0;
@@ -170,11 +207,17 @@ static char *rx_fix_flags(const char *p, size_t n, size_t *outn) {
     if (p[i] == '[') { cls = 1; o[k++] = p[i++]; if (i < n && p[i] == '^') o[k++] = p[i++]; if (i < n && p[i] == ']') o[k++] = p[i++]; continue; }
     if (p[i] == '(' && i + 1 < n && p[i + 1] == '?') {
       size_t j = i + 2;
-      while (j < n && (isalpha((unsigned char)p[j]) || p[j] == '^' || p[j] == '-')) j++;
+      while (j < n && p[j] && strchr("dulapoimsxn^-", p[j])) j++;
       if (j < n && j > i + 2 && (p[j] == ')' || p[j] == ':')) { /* a flag group */
         size_t m, k0 = k;
         o[k++] = '('; o[k++] = '?';
         for (m = i + 2; m < j; m++) {
+#if PCRE2_MAJOR > 10 || PCRE2_MINOR >= 43
+          if (p[m] == 'a') {
+            if (m > i + 2 && memchr(p + i + 2, 'a', m - i - 2)) { o[k++] = 'r'; changed = 1; } else o[k++] = 'a';
+            continue;
+          }
+#endif
           if (strchr("dulapo", p[m])) { changed = 1; continue; }
           o[k++] = p[m];
         }
@@ -275,9 +318,104 @@ static char *rx_fix_quant(const char *p, size_t n, size_t *outn) {
   return o;
 }
 
+/* case insensitive perl: a letter sequence matches the one character that folds to it and the other way round (ss and \xdf,
+ * ff fi fl ffi ffl st and their ligatures), [[:lower:]] and [[:upper:]] match either case. PCRE2 folds single characters only.
+ * The copy with alternations, NULL if the pattern has none of them. CI: /i; the groups' own i flags are followed. */
+static const struct { const char *s, *alt; } rx_folds[] = {
+  { "ffi", "ffi|\xef\xac\x83|\xef\xac\x80i|f\xef\xac\x81" }, { "ffl", "ffl|\xef\xac\x84|\xef\xac\x80l|f\xef\xac\x82" },
+  { "sst", "sst|\xc3\x9ft|s\xef\xac\x85|s\xef\xac\x86" },
+  { "ff", "ff|\xef\xac\x80" }, { "fi", "fi|\xef\xac\x81" }, { "fl", "fl|\xef\xac\x82" }, { "st", "st|\xef\xac\x85|\xef\xac\x86" },
+  { "ss", "ss|\xc3\x9f|\xe1\xba\x9e" },
+  { "\xc3\x9f", "ss|\xc3\x9f|\xe1\xba\x9e" }, { "\xe1\xba\x9e", "ss|\xc3\x9f|\xe1\xba\x9e" },
+  { "\xef\xac\x80", "ff|\xef\xac\x80" }, { "\xef\xac\x81", "fi|\xef\xac\x81" }, { "\xef\xac\x82", "fl|\xef\xac\x82" },
+  { "\xef\xac\x83", "ffi|\xef\xac\x83" }, { "\xef\xac\x84", "ffl|\xef\xac\x84" },
+  { "\xef\xac\x85", "st|\xef\xac\x85|\xef\xac\x86" }, { "\xef\xac\x86", "st|\xef\xac\x85|\xef\xac\x86" }, { NULL, NULL } };
+static char *rx_fix_folds(const char *p, size_t n, int ci, size_t *outn) {
+  char *o = malloc(n * 12 + 64), stk[64];
+  size_t i = 0, k = 0;
+  int cls = 0, changed = 0, d = 0, aa = 0;
+  if (!o) return NULL;
+  while (i < n) {
+    if (p[i] == '\\' && i + 1 < n) {
+      if (ci && !aa && !cls && i + 3 < n && !strncasecmp(p + i + 1, "xdf", 3)) { memcpy(o + k, "(?:ss|\xc3\x9f|\xe1\xba\x9e)", 12); k += 12; i += 4; changed = 1; continue; }
+      if (p[i + 1] == 'Q') { while (i < n && !(p[i] == '\\' && i + 1 < n && p[i + 1] == 'E')) o[k++] = p[i++]; continue; }
+      o[k++] = p[i++]; o[k++] = p[i++]; continue;
+    }
+    if (cls) {
+      if (ci && p[i] == '[' && i + 8 < n && (!strncmp(p + i, "[:lower:]", 9) || !strncmp(p + i, "[:upper:]", 9))) {
+        memcpy(o + k, "\\p{L&}", 6); k += 6; i += 9; changed = 1; continue;
+      }
+      if (p[i] == '[' && i + 1 < n && p[i + 1] == ':') { while (i < n && p[i] != ']') o[k++] = p[i++]; if (i < n) o[k++] = p[i++]; continue; }
+      if (p[i] == ']') cls = 0;
+      o[k++] = p[i++]; continue;
+    }
+    if (p[i] == '[') { cls = 1; o[k++] = p[i++]; if (i < n && p[i] == '^') o[k++] = p[i++]; if (i < n && p[i] == ']') o[k++] = p[i++]; continue; }
+    if (p[i] == ')') { if (d > 0) ci = stk[--d]; o[k++] = p[i++]; continue; }
+    if (p[i] == '(') {
+      size_t j = i + 2;
+      int on = ci, neg = 0;
+      if (i + 2 < n && p[i + 1] == '?' && (p[i + 2] == '#' || p[i + 2] == 'C' || p[i + 2] == '<' || p[i + 2] == 'P' || p[i + 2] == '\'' || p[i + 2] == '&')) {
+        int lk = p[i + 2] == '<' && i + 3 < n && (p[i + 3] == '=' || p[i + 3] == '!'); /* a lookbehind has a fixed length: as it is */
+        size_t e = i;
+        int lv = 0;
+        if (p[i + 2] == '#' || p[i + 2] == 'C' || p[i + 2] == '&') { while (e < n && p[e] != ')') e++; e++; }
+        else if (lk) { do { if (p[e] == '\\') e++; else if (p[e] == '(') lv++; else if (p[e] == ')') lv--; e++; } while (e < n && lv); }
+        else { while (e < n && p[e] != '>' && p[e] != '\'' && p[e] != ')' && p[e] != '=') e++; if (e < n && p[e] == ')') e++; else { if (d >= 64) { free(o); return NULL; } stk[d++] = (char)ci; if (e < n) e++; } }
+        while (i < e && i < n) o[k++] = p[i++];
+        continue;
+      }
+      if (d >= 64) { free(o); return NULL; }
+      if (i + 1 < n && p[i + 1] == '?') {
+        for (; j < n && p[j] && strchr("dulapoimsxn^-r", p[j]); j++) {
+          if (p[j] == '^') on = 0;
+          else if (p[j] == '-') neg = 1;
+          else if (p[j] == 'i') on = !neg;
+          else if (p[j] == 'r' || (p[j] == 'a' && j + 1 < n && p[j + 1] == 'a')) aa = 1;
+        }
+        if (j < n && p[j] == ')') { while (i <= j) o[k++] = p[i++]; ci = on; continue; } /* (?i): to the end of the group */
+        stk[d++] = (char)ci;
+        if (j < n && p[j] == ':') { while (i <= j) o[k++] = p[i++]; ci = on; continue; }
+      } else stk[d++] = (char)ci;
+      o[k++] = p[i++];
+      continue;
+    }
+    if (ci && !aa) {
+      int f;
+      size_t l = 0, m;
+      for (f = 0; rx_folds[f].s; f++) {
+        l = strlen(rx_folds[f].s);
+        if (i + l > n) continue;
+        for (m = 0; m < l && tolower((unsigned char)p[i + m]) == (unsigned char)rx_folds[f].s[m]; m++) ;
+        if (m == l && !((unsigned char)p[i] < 0x80 && i + l < n && strchr("*+?{", p[i + l]))) break; /* ss+ is s and s+ */
+      }
+      if (rx_folds[f].s) {
+        size_t al = strlen(rx_folds[f].alt);
+        memcpy(o + k, "(?:", 3); memcpy(o + k + 3, rx_folds[f].alt, al); k += 3 + al; o[k++] = ')';
+        i += l; changed = 1;
+        continue;
+      }
+    }
+    o[k++] = p[i++];
+  }
+  if (!changed) { free(o); return NULL; }
+  o[k] = 0;
+  *outn = k;
+  return o;
+}
+static int rx_may_fold(const char *p, size_t n, uint32_t options) { /* cheap: is there an i flag and one of the sequences? */
+  size_t i;
+  int ci = (options & PCRE2_CASELESS) != 0, hit = 0;
+  for (i = 0; i + 1 < n && !(ci && hit); i++) {
+    int c = tolower((unsigned char)p[i]), c2 = tolower((unsigned char)p[i + 1]);
+    if (c == '(' && c2 == '?') { size_t j = i + 2; while (j < n && p[j] && strchr("dulapoimsxn^-r", p[j])) if (p[j++] == 'i') ci = 1; }
+    else if ((c == 'f' && (c2 == 'f' || c2 == 'i' || c2 == 'l')) || (c == 's' && (c2 == 's' || c2 == 't')) || (c == 0xC3 && c2 == 0x9F) ||
+             (c == '\\' && c2 == 'x' && i + 3 < n && !strncasecmp(p + i + 2, "df", 2)) || (c == 0xEF && (c2 == 0xAC)) || (c == 0xE1 && c2 == 0xBA) || (c == ':' && (c2 == 'l' || c2 == 'u'))) hit = 1;
+  }
+  return ci && hit;
+}
+
 /* the pattern being compiled, and the last one that matched: perl's empty pattern // is the last
    successful pattern (potion_regex_last, the p5 match natives) */
-static PN rx_cur_pat, rx_last_ok;
 PN potion_regex_last(void) { return rx_last_ok; }
 static pcre2_code *potion_regex_compile_code(Potion *P, PN pattern,
                                               uint32_t options, PN *error) {
@@ -291,6 +429,42 @@ static pcre2_code *potion_regex_compile_code(Potion *P, PN pattern,
   }
   if (!rx_cur_pat) { rx_cur_pat = rx_last_ok = PN_NIL; potion_gc_root(P, &rx_cur_pat); potion_gc_root(P, &rx_last_ok); }
   rx_cur_pat = pattern;
+#ifdef P2
+  if (PN_SYNTAX(P) == MODE_P2 && strstr(PN_STR_PTR(pattern), "{L_}")) { /* \p{L_}: perl's other name of \p{L&} */
+    char *c = strdup(PN_STR_PTR(pattern)), *q = c;
+    if (!c) potion_allocation_error();
+    while ((q = strstr(q, "{L_}"))) q[2] = '&';
+    pattern = potion_str2(P, c, PN_STR_LEN(pattern));
+    free(c);
+  }
+  if (PN_SYNTAX(P) == MODE_P2) { /* (?aa) / (?aia): PCRE2 takes it for (?a) */
+    const char *s = PN_STR_PTR(pattern), *q = s;
+    while ((q = strstr(q, "(?"))) {
+      int a = 0;
+      for (q += 2; *q && strchr("dulapoimsxn^-", *q); q++) a += *q == 'a';
+      if (a > 1 && (*q == ')' || *q == ':')) {
+        size_t fn;
+        char *f = rx_fix_flags(s, PN_STR_LEN(pattern), &fn);
+        if (f) { pattern = potion_str2(P, f, fn); free(f); }
+        break;
+      }
+    }
+  }
+  if (PN_SYNTAX(P) == MODE_P2 && rx_may_fold(PN_STR_PTR(pattern), PN_STR_LEN(pattern), options)) {
+    size_t fn;
+    char *f = rx_fix_folds(PN_STR_PTR(pattern), PN_STR_LEN(pattern), (options & PCRE2_CASELESS) != 0, &fn);
+    if (f) {
+      regex = pcre2_compile((PCRE2_SPTR)f, fn, options | PCRE2_UTF | PCRE2_UCP | PCRE2_DUPNAMES, &code, &offset, NULL);
+      if (!regex) { /* (perl's flags (?u) ..) */
+        size_t gn;
+        char *g = rx_fix_flags(f, fn, &gn);
+        if (g) { regex = pcre2_compile((PCRE2_SPTR)g, gn, options | PCRE2_UTF | PCRE2_UCP | PCRE2_DUPNAMES, &code, &offset, NULL); free(g); }
+      }
+      free(f);
+      if (regex) return regex;
+    }
+  }
+#endif
   regex = pcre2_compile((PCRE2_SPTR)PN_STR_PTR(pattern), PN_STR_LEN(pattern),
                         options | PCRE2_UTF | PCRE2_UCP | PCRE2_DUPNAMES, /* perl allows (?<A>..)..(?<A>..) */
                         &code, &offset, NULL);
@@ -313,6 +487,7 @@ static pcre2_code *potion_regex_compile_code(Potion *P, PN pattern,
       cur = fixed; cn = fn;
       regex = pcre2_compile((PCRE2_SPTR)cur, cn, options | PCRE2_UTF | PCRE2_UCP | PCRE2_DUPNAMES, &code2, &off2, NULL);
     }
+    if (cur && regex == NULL) { code = code2; offset = off2 > PN_STR_LEN(pattern) ? PN_STR_LEN(pattern) : off2; } /* the error behind the fixed one */
     free(cur);
   }
   if (regex == NULL) {
@@ -855,9 +1030,14 @@ PN potion_regex_exec(Potion *P, PN subject, PN pattern, long off, potion_regex_c
 }
 
 void potion_regex_init(Potion *P) {
+  rx_mark_P = P;
   potion_gc_root(P, &rx_cnt_subj); /* kept alive, so its address is not reused by another string */
   potion_gc_root(P, &rx_valid_subj);
   { /* pre-create the match variables so a match only updates existing keys */
+#ifdef P2
+    potion_define_global(P, potion_str(P, "$main::REGMARK"), PN_NIL);
+    potion_define_global(P, potion_str(P, "$main::REGERROR"), PN_NIL);
+#endif
     potion_define_global(P, potion_str(P, "$&"), PN_NIL);
     potion_define_global(P, potion_str(P, "$`"), PN_NIL);
     potion_define_global(P, potion_str(P, "$'"), PN_NIL);
