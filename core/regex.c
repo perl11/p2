@@ -417,6 +417,7 @@ static int rx_may_fold(const char *p, size_t n, uint32_t options) { /* cheap: is
 /* the pattern being compiled, and the last one that matched: perl's empty pattern // is the last
    successful pattern (potion_regex_last, the p5 match natives) */
 PN potion_regex_last(void) { return rx_last_ok; }
+PN (*potion_regex_prop)(Potion *P, PN pattern, unsigned options); /* perl's \p{NAME}: lib/p5/p5uniprop.c */
 static pcre2_code *potion_regex_compile_code(Potion *P, PN pattern,
                                               uint32_t options, PN *error) {
   int code;
@@ -430,13 +431,8 @@ static pcre2_code *potion_regex_compile_code(Potion *P, PN pattern,
   if (!rx_cur_pat) { rx_cur_pat = rx_last_ok = PN_NIL; potion_gc_root(P, &rx_cur_pat); potion_gc_root(P, &rx_last_ok); }
   rx_cur_pat = pattern;
 #ifdef P2
-  if (PN_SYNTAX(P) == MODE_P2 && strstr(PN_STR_PTR(pattern), "{L_}")) { /* \p{L_}: perl's other name of \p{L&} */
-    char *c = strdup(PN_STR_PTR(pattern)), *q = c;
-    if (!c) potion_allocation_error();
-    while ((q = strstr(q, "{L_}"))) q[2] = '&';
-    pattern = potion_str2(P, c, PN_STR_LEN(pattern));
-    free(c);
-  }
+  if (PN_SYNTAX(P) == MODE_P2 && potion_regex_prop && (strstr(PN_STR_PTR(pattern), "\\p") || strstr(PN_STR_PTR(pattern), "\\P")))
+    pattern = potion_regex_prop(P, pattern, options);
   if (PN_SYNTAX(P) == MODE_P2) { /* (?aa) / (?aia): PCRE2 takes it for (?a) */
     const char *s = PN_STR_PTR(pattern), *q = s;
     while ((q = strstr(q, "(?"))) {

@@ -171,7 +171,7 @@ DYNLIBS = $(foreach m,${PLIBS},lib/potion/$m${LOADEXT}) lib/potion/libsyntax${DL
 PLIBS_OBJ = ${PLIBS_SRC:.c=.${OPIC}}
 PLIBS_OBJS = ${PLIBS_SRC:.c=.${OBJEXT}}
 PLIBS_OBJS2 = ${PLIBS_SRC:.c=.${OBJEXT}2}
-P5_SRC = lib/p5/p5.c lib/p5/p5file.c lib/p5/p5table.c lib/p5/p5string.c lib/p5/p5eval.c lib/p5/p5number.c lib/p5/p5ref.c lib/p5/p5oo.c lib/p5/p5glob.c lib/p5/p5class.c lib/p5/p5tie.c lib/p5/p5pack.c lib/p5/p5xs.c lib/p5/p5format.c lib/p5/p5version.c
+P5_SRC = lib/p5/p5.c lib/p5/p5file.c lib/p5/p5table.c lib/p5/p5string.c lib/p5/p5eval.c lib/p5/p5number.c lib/p5/p5ref.c lib/p5/p5oo.c lib/p5/p5glob.c lib/p5/p5class.c lib/p5/p5tie.c lib/p5/p5pack.c lib/p5/p5uniprop.c lib/p5/p5xs.c lib/p5/p5format.c lib/p5/p5version.c
 P5_OBJS2 = ${P5_SRC:.c=.${OBJEXT}2}
 OBJS = ${OBJEXT} ${OBJEXT}2
 ifneq (${OPIC},${OBJEXT})
@@ -531,7 +531,7 @@ lib/p2/libsyntax-sql${LOADEXT}: syn/syntax-sql.${OPIC}2 syn/sqlbt.${OPIC}2 lib/l
 
 
 # p5 runtime: natives for the p5 syntax, kept out of the core
-lib/p2/libp5${LOADEXT}: ${P5_SRC} lib/p5/p5.h ${SYN_HDRS} lib/libp2${DLL}
+lib/p2/libp5${LOADEXT}: ${P5_SRC} lib/p5/p5.h lib/p5/uniblocks.h ${SYN_HDRS} lib/libp2${DLL}
 	@${ECHO} LD $@
 	@${CC} ${DEBUGFLAGS} -o $@ $(INCS) -Ilib/p5 $(subst libpotion,p2/libp5,${LDDLLFLAGS}) ${RPATH_SUB} ${P5_SRC} ${LIBPTH} -lp2 $(LIBS)
 

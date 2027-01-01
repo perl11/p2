@@ -24,6 +24,7 @@ void p5_ref_init(Potion *P);
 void p5_class_init(Potion *P);
 void p5_oo_init(Potion *P);
 void p5_glob_init(Potion *P);
+void p5_uniprop_init(Potion *P); /* \p{..} (lib/p5/p5uniprop.c) */
 void p5_tie_init(Potion *P);
 void p5_pack_init(Potion *P);
 void p5_xs_init(Potion *P); /* XSLoader::load, DynaLoader::bootstrap (lib/p5/p5xs.c) */
