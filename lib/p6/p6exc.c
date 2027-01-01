@@ -107,10 +107,11 @@ static PN p6_failure(Potion *P, PN cl, PN self, PN args) {
 }
 /* X::Foo.new(:message<..>, :what<..>), Failure.new(EXC) */
 static PN p6e_create(Potion *P, const char *type, PN l) {
-  PN a = potion_table_empty(P), v;
+  PN a, v;
   PN_SIZE i;
   char t[100];
-  snprintf(t, sizeof t, "%s", type);
+  snprintf(t, sizeof t, "%s", type); /* before any allocation: TYPE points into a GC string */
+  a = potion_table_empty(P);
   if (!strcmp(t, "Failure")) return p6_failure(P, PN_NIL, P->lobby, l);
   for (i = 0; i < PN_TUPLE_LEN(l); i++) {
     v = PN_TUPLE_AT(l, i);
