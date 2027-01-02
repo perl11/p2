@@ -27,6 +27,7 @@ static PN p5_globsubs; /* "name" => true: the subs of main that p5_defsub made l
 static PN p5_isa;     /* "Pkg" => list of parent names */
 static PN p5_pkgs;    /* "Pkg" => true */
 static PN p5_runtime_pkg = PN_NIL; /* the class of the method currently executing */
+PN p5_current_pkg(void) { return p5_runtime_pkg; } /* XSLoader::load without a name (lib/p5/p5xs.c) */
 static PN p5_ovl;     /* "Pkg" => table: operator => code (use overload) */
 static PN p5_c3tab;   /* "Pkg" => true: use mro 'c3' */
 static unsigned long p5_bless_n = 0x80000000UL;

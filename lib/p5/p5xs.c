@@ -88,10 +88,12 @@ static PN p5_xs_load(Potion *P, PN cl, PN self, PN module, PN quiet) {
   return names;
 }
 
+PN p5_current_pkg(void); /* lib/p5/p5oo.c */
 static int p5_xs_given(PN v) { return v != PN_NIL && v != PN_P5NOARG; }
 /* XSLoader::load(MODULE [, VERSION]) */
 static PN p5_xsloader_load(Potion *P, PN cl, PN self, PN module, PN version) {
   (void)version;
+  if (!p5_xs_given(module)) module = p5_current_pkg();
   if (!p5_xs_given(module)) return p5_xs_die(P, "XSLoader::load needs the module name in p2\n");
   p5_xs_load(P, cl, self, p5_tostr(P, module), PN_FALSE);
   return PN_TRUE;

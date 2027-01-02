@@ -182,6 +182,11 @@ static int p5_find_heredoc(const char *input, long from, long end, int *quote_st
     if (c == '`') { /* `cmd "$x"`: on one line (tr/`/ / has no second one) */
       long q = i + 1;
       while (q < end && s[q] != '`') { if (s[q] == '\\') q++; q++; }
+      if (q >= end) { /* a command of several lines: my @o = `..; not the ` of tr/`/ / */
+        long b = i;
+        while (b > from && (s[b - 1] == ' ' || s[b - 1] == '\t')) b--;
+        if (b > from && strchr("=(,{[;?:", s[b - 1])) { quote = '`'; i++; continue; }
+      }
       i = q < end ? q + 1 : i + 1;
       continue;
     }
@@ -4327,6 +4332,7 @@ static PN p5_flatten_multi(Potion *P, long lineno, PN line, PN list_ast);
 /* a branch of ?: that is a list: marked, so that a list context splices it (and a scalar one takes its last item) */
 static PN p5_tern_list(Potion *P, long lineno, PN line, PN e) {
   if (p5_is_nolist(e)) return p5_listret_wrap(P, lineno, line, e, 1);
+  { PN hp = p5_hash_pairs(P, e); if (hp != PN_NIL) return p5_listret_wrap(P, lineno, line, hp, 0); } /* C ? %$r : () */
   if (p5_is_multilist(e)) {
     PN u = e, f;
     while (PN_PART(u) == AST_EXPR) u = PN_TUPLE_AT(PN_S(u, 0), 0);
@@ -7759,6 +7765,15 @@ static const struct { const char *rel, *src; } p5_builtin_mods[] = {
     "    my $p = defined $ENV{PATH} ? $ENV{PATH} : '';\n"
     "    return map { $_ eq '' ? '.' : $_ } split /:/, $p, -1;\n"
     "}\n"
+    "sub abs2rel {\n"
+    "  my ($self, $path, $base) = @_;\n"
+    "  $base = '.' unless defined $base && length $base;\n"
+    "  my @p = grep { length } split m{/}, $self->rel2abs($path);\n"
+    "  my @b = grep { length } split m{/}, $self->rel2abs($base);\n"
+    "  while (@p && @b && $p[0] eq $b[0]) { shift @p; shift @b }\n"
+    "  my $r = join '/', ((map { '..' } @b), @p);\n"
+    "  return length $r ? $r : '.';\n"
+    "}\n"
     "sub rel2abs {\n"
     "    my ($self, $path, $base) = @_;\n"
     "    return $self->canonpath($path) if $self->file_name_is_absolute($path);\n"
@@ -7854,6 +7869,16 @@ static const struct { const char *rel, *src; } p5_builtin_mods[] = {
     "sub lock_nstore { return store($_[0], $_[1]) }\n"
     "sub lock_retrieve { return retrieve($_[0]) }\n"
     "1;\n" },
+  { "Encode/Alias.pm",
+    "package Encode::Alias;\n"
+    "use Encode ();\n"
+    "our $VERSION = '2.25';\n"
+    "our @ISA = ('Exporter');\n"
+    "our @EXPORT = qw(define_alias find_alias);\n"
+    "sub define_alias { my @l = @_; while (@l) { my $a = shift @l; my $n = shift @l; $Encode::ALIAS{lc $a} = $Encode::ALIAS{lc $n} || $n unless ref $a || ref $n } }\n"
+    "sub find_alias { return Encode::find_encoding($_[-1]) }\n"
+    "sub delete_aliases { }\n"
+    "1;\n" },
   { "Encode.pm",
     "package Encode;\n"
     "our $VERSION = '3.24';\n"
@@ -7882,6 +7907,7 @@ static const struct { const char *rel, *src; } p5_builtin_mods[] = {
     "our %ALIAS = ('utf8' => 'utf8', 'utf-8' => 'utf-8-strict', 'utf-8-strict' => 'utf-8-strict', 'latin1' => 'iso-8859-1', 'latin-1' => 'iso-8859-1', 'l1' => 'iso-8859-1',\n"
     "  'iso-8859-1' => 'iso-8859-1', 'iso8859-1' => 'iso-8859-1', 'iso_8859-1' => 'iso-8859-1', 'ascii' => 'ascii', 'us-ascii' => 'ascii', 'binary' => 'iso-8859-1',\n"
     "  'null' => 'null', 'ucs-2be' => 'UCS-2BE', 'utf-16' => 'UTF-16', 'utf-16be' => 'UTF-16BE', 'utf-16le' => 'UTF-16LE', 'utf-32be' => 'UTF-32BE', 'utf-32le' => 'UTF-32LE');\n"
+    "%ALIAS = (%ALIAS, map { ($_ => 'utf-8-strict') } qw(locale locale_fs console_in console_out));\n"
     "our %OBJ;\n"
     "sub resolve_alias { my $n = $ALIAS{lc $_[0]}; return defined $n ? $n : '' }\n"
     "sub find_encoding {\n"
@@ -8140,7 +8166,7 @@ static const struct { const char *rel, *src; } p5_builtin_mods[] = {
     "package File::Spec::Functions;\n"
     "require File::Spec;\n"
     "our @EXPORT = qw(canonpath catdir catfile curdir rootdir updir no_upwards file_name_is_absolute path);\n"
-    "our @EXPORT_OK = qw(devnull tmpdir splitpath splitdir catpath rel2abs case_tolerant);\n"
+    "our @EXPORT_OK = qw(devnull tmpdir splitpath splitdir catpath abs2rel rel2abs case_tolerant);\n"
     "our %EXPORT_TAGS = (ALL => [@EXPORT, @EXPORT_OK]);\n"
     "sub canonpath { return File::Spec->canonpath(@_); }\n"
     "sub catdir { return File::Spec->catdir(@_); }\n"
@@ -8157,6 +8183,7 @@ static const struct { const char *rel, *src; } p5_builtin_mods[] = {
     "sub splitdir { return File::Spec->splitdir(@_); }\n"
     "sub catpath { return File::Spec->catpath(@_); }\n"
     "sub rel2abs { return File::Spec->rel2abs(@_); }\n"
+    "sub abs2rel { return File::Spec->abs2rel(@_); }\n"
     "sub case_tolerant { return File::Spec->case_tolerant(@_); }\n"
     "1;\n" },
   { "Fcntl.pm",
@@ -10054,8 +10081,22 @@ static PN p5_unwrap_list1(Potion *P, PN it) {
 static PN p5_flatten_multi(Potion *P, long lineno, PN line, PN list_ast) {
   PN items = PN_S(list_ast, 0), acc = PN_NIL, run = PN_TUP0();
   PN_SIZE i;
-  int any = 0, calls = 0;
-  if (!PN_IS_TUPLE(items) || PN_TUPLE_LEN(items) < 2) return list_ast;
+  int any = 0, calls = 0, nest = 0;
+  if (!PN_IS_TUPLE(items)) return list_ast;
+  for (i = 0; i < PN_TUPLE_LEN(items); i++) nest |= p5_is_multilist(PN_TUPLE_AT(items, i));
+  if (nest) { /* ((a, b), c): the items of the inner lists */
+    PN out = PN_TUP0();
+    for (i = 0; i < PN_TUPLE_LEN(items); i++) {
+      PN u = PN_TUPLE_AT(items, i);
+      PN_SIZE k;
+      if (!p5_is_multilist(u)) { out = PN_PUSH(out, u); continue; }
+      while (PN_PART(u) == AST_EXPR) u = PN_TUPLE_AT(PN_S(u, 0), 0);
+      for (k = 0; k < PN_TUPLE_LEN(PN_S(u, 0)); k++) out = PN_PUSH(out, PN_TUPLE_AT(PN_S(u, 0), k));
+    }
+    list_ast = potion_source(P, AST_LIST, out, PN_NIL, PN_NIL, lineno, line);
+    { PN f = p5_flatten_multi(P, lineno, line, list_ast); return f != list_ast ? f : potion_source(P, AST_EXPR, PN_TUP(list_ast), PN_NIL, PN_NIL, lineno, line); }
+  }
+  if (PN_TUPLE_LEN(items) < 2) return list_ast;
   for (i = 0; i < PN_TUPLE_LEN(items); i++) {
     p5_listctx(P, PN_TUPLE_AT(items, i));
     if (p5_arrayish(P, PN_TUPLE_AT(items, i))) any = 1;
@@ -11077,7 +11118,7 @@ static PN p5_list_items(Potion *P, long lineno, PN line, PN items) {
   PN f;
   if (PN_IS_TUPLE(items)) { PN_SIZE i; for (i = 0; i < PN_TUPLE_LEN(items); i++) p5_listctx(P, PN_TUPLE_AT(items, i)); }
   if (PN_IS_TUPLE(items) && PN_TUPLE_LEN(items) == 1) { PN hp = p5_hash_pairs(P, PN_TUPLE_AT(items, 0)); if (hp != PN_NIL) return hp; } /* [%h] */
-  if (PN_IS_TUPLE(items) && PN_TUPLE_LEN(items) == 1 && p5_arrayish(P, PN_TUPLE_AT(items, 0))) return PN_TUPLE_AT(items, 0);
+  if (PN_IS_TUPLE(items) && PN_TUPLE_LEN(items) == 1 && p5_arrayish(P, PN_TUPLE_AT(items, 0)) && !p5_is_multilist(PN_TUPLE_AT(items, 0))) return PN_TUPLE_AT(items, 0);
   if (PN_IS_TUPLE(items) && PN_TUPLE_LEN(items) == 1 && p5_is_callish(PN_TUPLE_AT(items, 0))) /* [f()]: a list result is spliced */
     return potion_source(P, AST_EXPR, PN_PUSH(PN_TUP(potion_source(P, AST_LIST, PN_TUP0(), PN_NIL, PN_NIL, lineno, line)),
              potion_source(P, AST_MSG, PN_STR("p5ext"), potion_source(P, AST_LIST,
@@ -11836,7 +11877,7 @@ static PN p5_cat_item(Potion *P, long lineno, PN line, PN a) {
 static PN p5_join_node(Potion *P, long lineno, PN line, PN sep, PN l) {
   PN lst;
   { PN_SIZE ji; for (ji = 0; ji < PN_TUPLE_LEN(l); ji++) p5_listctx(P, PN_TUPLE_AT(l, ji)); } /* join's list is in list context */
-  if (PN_TUPLE_LEN(l) == 1 && p5_arrayish(P, PN_TUPLE_AT(l, 0))) lst = PN_TUPLE_AT(l, 0);
+  if (PN_TUPLE_LEN(l) == 1 && p5_arrayish(P, PN_TUPLE_AT(l, 0)) && !p5_is_multilist(PN_TUPLE_AT(l, 0))) lst = PN_TUPLE_AT(l, 0);
   else lst = p5_flatten_multi(P, lineno, line, potion_source(P, AST_LIST, l, PN_NIL, PN_NIL, lineno, line));
   return potion_source(P, AST_EXPR,
            PN_PUSH(PN_TUP(lst), potion_source(P, AST_MSG, PN_STR("p5joins"),
@@ -11848,7 +11889,7 @@ static PN p5_join_node(Potion *P, long lineno, PN line, PN sep, PN l) {
 static PN p5_pack_node(Potion *P, long lineno, PN line, PN tpl, PN l) {
   PN lst;
   { PN_SIZE ji; for (ji = 0; ji < PN_TUPLE_LEN(l); ji++) p5_listctx(P, PN_TUPLE_AT(l, ji)); }
-  if (PN_TUPLE_LEN(l) == 1 && p5_arrayish(P, PN_TUPLE_AT(l, 0))) lst = PN_TUPLE_AT(l, 0);
+  if (PN_TUPLE_LEN(l) == 1 && p5_arrayish(P, PN_TUPLE_AT(l, 0)) && !p5_is_multilist(PN_TUPLE_AT(l, 0))) lst = PN_TUPLE_AT(l, 0);
   else lst = p5_flatten_multi(P, lineno, line, potion_source(P, AST_LIST, l, PN_NIL, PN_NIL, lineno, line));
   return potion_source(P, AST_EXPR,
            PN_PUSH(PN_TUP(lst), potion_source(P, AST_MSG, PN_STR("p5pack"),
@@ -14004,6 +14045,13 @@ stmt = dataend
       | LOCAL '(' - '*' n:qid - ')' - assign e:eqs - sep?          # local(*F) = @_;
         { $$ = PN_AST(EXPR, PN_TUP(p5_globset_ast(P, G->lineno, P->line, p5_str_value(P, p5_qname(P, n)), PN_STR(""),
                  PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5firstel"), PN_AST(LIST, PN_TUP(p5_unparen(P, e))))))))) }   # the list's first element
+    | LOCAL '(' - '*' n:qid - ',' - '*' n2:qid - ')' - assign e:eqs - sep?   # local (*A, *B) = @_;
+        { PN t2 = p5_unparen(P, e);
+          p5_local_glob(P, n); p5_local_glob(P, n2);
+          $$ = PN_PUSH(PN_TUP(PN_AST(EXPR, PN_TUP(p5_globset_ast(P, G->lineno, P->line, p5_str_value(P, p5_qname(P, n)), PN_STR(""),
+                 p5_list_slice(P, G->lineno, P->line, PN_AST(LIST, PN_TUP(t2)), PN_TUP(PN_AST(VALUE, PN_NUM(0)))))))),
+                 PN_AST(EXPR, PN_TUP(p5_globset_ast(P, G->lineno, P->line, p5_str_value(P, p5_qname(P, n2)), PN_STR(""),
+                 p5_list_slice(P, G->lineno, P->line, PN_AST(LIST, PN_TUP(p5_ast_copy(P, t2))), PN_TUP(PN_AST(VALUE, PN_NUM(1)))))))); }
     | LOCAL !('(' - '*') l:list - &(semi | '}' | !.) sep?   # local($a, @b); the variables are saved and undef (local(*F) is a glob)
         { p5_local_note_list(P, l); $$ = p5_aasign(P, G->lineno, P->line, l, PN_AST(LIST, PN_TUP0())) }
     | LOCAL l:list assign e:listrhs { p5_local_note_list(P, l); $$ = e = p5_aasign(P, G->lineno, P->line, l, e) }
@@ -14236,7 +14284,7 @@ callexprs = e1:callitem      { $$ = e1 = PN_IS_TUPLE(e1) ? e1 : PN_TUP(e1) }
         ( - (comma|fatcomma) - e2:callitem   { $$ = e1 = PN_PUSH(e1, e2) } )*
         ( - comma )?   # trailing comma
 
-BEGIN   = ("sub" space+)? "BEGIN" space+
+BEGIN   = ("sub" space+)? "BEGIN" (space+ | &'{')
 PACKAGE = "package" !utfw !':' -   # also `package # hide from PAUSE\n  Tie::RefHash::Nestable;`
 USE     = "use" space+
 NO      = "no" space+
@@ -14465,6 +14513,7 @@ ifexpr0 = a:mylassign &(- list-end) { $$ = a } | a:myassign &(- list-end) { $$ =
         | rangeset
 # '(COND)' ends the condition only at the end of the statement: '(a || b) == 0' is one expression
 ifnexpr = ifexpr &(- (semi | '}' | !. | ("if" | "unless" | "foreach" | "for" | "while" | "until") !utfw))
+        | &(balparen - '=' ![=~>]) a:condone &(- (semi | '}' | !. | ("if" | "unless" | "foreach" | "for" | "while" | "until") !utfw)) { $$ = a }   # next unless ($x) = LIST: the count
         | a:rangeset (- ',' &(- semi))? &(- (semi | '}' | !. | ("if" | "unless" | "foreach" | "for" | "while" | "until") !utfw)) { $$ = p5_cond(P, G->lineno, P->line, a) }
         | a:condlow &(- (semi | '}' | !. | ("if" | "unless" | "foreach" | "for" | "while" | "until") !utfw)) { $$ = p5_cond(P, G->lineno, P->line, a) }   # A and $x = f()
         | e:eqs { $$ = p5_cond(P, G->lineno, P->line, e) }
