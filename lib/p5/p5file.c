@@ -36,6 +36,7 @@
 #include <netdb.h>
 #include <netinet/in.h>
 #include <sys/resource.h>
+#include <sys/utsname.h>
 #endif
 #ifdef _WIN32 /* no setuid/sticky bits, symlinks, sockets, fifos or uids in the mingw stat */
 # ifndef S_ISUID
@@ -1391,6 +1392,27 @@ static PN p5_readlink(Potion *P, PN cl, PN self, PN path) {
 #endif
 }
 /* Cwd: the working directory, and a path with symlinks, . and .. resolved (undef and $! when it does not exist) */
+/* POSIX: uname strerror dup dup2 close _exit */
+static PN p5_uname(Potion *P, PN cl, PN self, PN x) {
+  PN r = PN_TUP0();
+#ifdef _WIN32
+  r = PN_PUSH(r, PN_STR("Windows NT")); r = PN_PUSH(r, PN_STR("")); r = PN_PUSH(r, PN_STR("")); r = PN_PUSH(r, PN_STR("")); r = PN_PUSH(r, PN_STR("x86_64"));
+#else
+  struct utsname u;
+  if (uname(&u) < 0) return r;
+  r = PN_PUSH(r, PN_STR(u.sysname)); r = PN_PUSH(r, PN_STR(u.nodename)); r = PN_PUSH(r, PN_STR(u.release));
+  r = PN_PUSH(r, PN_STR(u.version)); r = PN_PUSH(r, PN_STR(u.machine));
+#endif
+  return r;
+}
+static PN p5_strerror(Potion *P, PN cl, PN self, PN n) { return PN_STR(strerror((int)p5_ival(P, n))); }
+static PN p5_posixret(Potion *P, int r) { /* perl: "0 but true", undef after an error */
+  if (r < 0) { potion_define_global(P, PN_STR("$!"), PN_STR(strerror(errno))); return PN_NIL; }
+  return r == 0 ? PN_STR("0 but true") : PN_NUM(r);
+}
+static PN p5_dup(Potion *P, PN cl, PN self, PN fd, PN to) { return p5_posixret(P, p5_ival(P, to) < 0 ? dup((int)p5_ival(P, fd)) : dup2((int)p5_ival(P, fd), (int)p5_ival(P, to))); }
+static PN p5_fdclose(Potion *P, PN cl, PN self, PN fd) { return p5_posixret(P, close((int)p5_ival(P, fd))); }
+static PN p5_fastexit(Potion *P, PN cl, PN self, PN n) { _exit((int)p5_ival(P, n)); return PN_NIL; }
 static PN p5_getcwd(Potion *P, PN cl, PN self, PN x) {
   char buf[4096];
   if (!getcwd(buf, sizeof buf)) { p5_oserr(P); return PN_NIL; }
@@ -1911,6 +1933,11 @@ void p5_file_init(Potion *P) {
   potion_method(P->lobby, "link", p5_link, "a=o,b=o");
   potion_method(P->lobby, "symlink", p5_symlink, "a=o,b=o");
   potion_method(P->lobby, "readlink", p5_readlink, "path=o");
+  potion_method(P->lobby, "p5uname", p5_uname, "x=o");
+  potion_method(P->lobby, "p5strerror", p5_strerror, "n=o");
+  potion_method(P->lobby, "p5dup", p5_dup, "fd=o,to=o");
+  potion_method(P->lobby, "p5fdclose", p5_fdclose, "fd=o");
+  potion_method(P->lobby, "p5fastexit", p5_fastexit, "n=o");
   potion_method(P->lobby, "p5getcwd", p5_getcwd, "x=o"); /* the unused parameter: no getter (p5times) */
   potion_method(P->lobby, "p5realpath", p5_realpath, "path=o");
   potion_method(P->lobby, "truncate", p5_truncate, "file=o,len=o");

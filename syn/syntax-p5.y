@@ -2995,6 +2995,18 @@ static void p5_prescan_subs(Potion *P, const char *src, long n) {
           p5_note_imports(src + f, sc - f); }
       }
     }
+    long k0 = k, lead = 0, pkgdepth0 = pkgdepth;
+    char pkg0[64];
+    strcpy(pkg0, pkg);
+    { /* `{ package Foo;` / `BEGIN { package Foo; ..` on one line: the package of that block */
+      long b = k;
+      if (e - b > 5 && !strncmp(src + b, "BEGIN", 5)) { b += 5; while (b < e && (src[b] == ' ' || src[b] == '\t')) b++; }
+      if (b < e && src[b] == '{') {
+        b++;
+        while (b < e && (src[b] == ' ' || src[b] == '\t')) b++;
+        if (e - b > 8 && !strncmp(src + b, "package", 7) && (src[b + 7] == ' ' || src[b + 7] == '\t')) { k = b; lead = 1; }
+      }
+    }
     if (e - k >= 7 && !strncmp(src + k, "package", 7) && (k + 7 == e || src[k + 7] == ' ' || src[k + 7] == '\t')) pk = 8;
     else if (e - k > 4 && !strncmp(src + k, "sub", 3) && (src[k + 3] == ' ' || src[k + 3] == '\t')) pk = 4;
     if (pk) {
@@ -3035,7 +3047,7 @@ static void p5_prescan_subs(Potion *P, const char *src, long n) {
           long q = f;
           while (q < e && (src[q] == ' ' || src[q] == '\t' || isdigit((unsigned char)src[q]) || src[q] == '.' || src[q] == 'v')) q++;
           /* `{ package DB; .. }` (Carp.pm) and `package X { .. }` hold to the end of their block */
-          if (pkgdepth < 0 && (depth > 0 || (q < e && src[q] == '{'))) { strcpy(opkg, pkg); pkgdepth = q < e && src[q] == '{' ? depth + 1 : depth; }
+          if (pkgdepth < 0 && (depth + lead > 0 || (q < e && src[q] == '{'))) { strcpy(opkg, pkg); pkgdepth = (q < e && src[q] == '{' ? depth + 1 : depth) + lead; }
           if (f - b == 4 && !strncmp(src + b, "main", 4)) pkg[0] = 0;
           else { memcpy(pkg, src + b, f - b); pkg[f - b] = 0; }
         } else if (f - b > 6 && !strncmp(src + b, "main::", 6) && !memchr(src + b + 6, ':', f - b - 6)) {
@@ -3060,7 +3072,7 @@ static void p5_prescan_subs(Potion *P, const char *src, long n) {
           while (f < e && (isalnum((unsigned char)src[f]) || src[f] == '_' || src[f] == ':')) f++;
           if (f > b && f - b < 40 && f < e && (src[f] == ';' || src[f] == ' ')) {
             long d = 0, z;
-            for (z = k; z < q; z++) d += src[z] == '{' ? 1 : src[z] == '}' ? -1 : 0;
+            for (z = k0; z < q; z++) d += src[z] == '{' ? 1 : src[z] == '}' ? -1 : 0;
             if (d > 0) break; /* `{ package A; .. }`: the block's package */
             if (f - b == 4 && !strncmp(src + b, "main", 4)) pkg[0] = 0;
             else { memcpy(pkg, src + b, f - b); pkg[f - b] = 0; }
@@ -3069,15 +3081,20 @@ static void p5_prescan_subs(Potion *P, const char *src, long n) {
         }
     }
     { /* the brace depth after the line (quoted strings and escaped braces do not count) */
-      long z;
+      long z, depth0 = depth;
       char qc = 0;
-      for (z = k; z < e; z++) {
+      for (z = k0; z < e; z++) {
         if (src[z] == '\\') { z++; continue; }
         if (qc) { if (src[z] == qc) qc = 0; continue; }
-        if ((src[z] == '"' || src[z] == '\'') && (z == k || src[z - 1] != '$')) qc = src[z];
+        if ((src[z] == '"' || src[z] == '\'') && (z == k0 || src[z - 1] != '$')) qc = src[z];
         else if (src[z] == '{') depth++;
         else if (src[z] == '}') depth--;
       }
+      if (lead) { /* `{ package Foo; .. }` on one line (also with quotes the count above is wrong for): nothing of it is left */
+        for (z = e; z > k && isspace((unsigned char)src[z - 1]); z--) ;
+        if (src[z - 1] == '}') { depth = depth0; pkgdepth = pkgdepth0; strcpy(pkg, pkg0); }
+      }
+      if (depth < 0) { if (pkgdepth >= 0 && depth < pkgdepth) { strcpy(pkg, opkg); pkgdepth = -1; } depth = 0; } /* miscounted */
       if (pkgdepth >= 0 && depth < pkgdepth) { strcpy(pkg, opkg); pkgdepth = -1; }
     }
     i = le + 1;
@@ -3107,6 +3124,14 @@ static PN p5_compile_word(Potion *P, long lineno, PN line, PN m) {
 }
 static PN p5_pkg_recv(Potion *P, long lineno, PN line, PN m, PN items);
 static int p5_is_imported(const char *name, long len);
+static int p5_repl;
+/* a name like a class (Foo, Foo::Bar, not the handle or constant FOO) */
+static int p5_is_classword(const char *s) {
+  int lc = 0;
+  if (!isupper((unsigned char)*s)) return 0;
+  for (; *s; s++) { if (islower((unsigned char)*s) || *s == ':') lc = 1; if (!(isalnum((unsigned char)*s) || *s == '_' || *s == ':')) return 0; }
+  return lc;
+}
 static PN p5_bare_call(Potion *P, long lineno, PN line, PN c) {
   PN m = PN_TUPLE_AT(c, 0);
   if (PN_S(m, 1) == PN_NIL && p5_macro_call(P, lineno, line, m, PN_NIL))
@@ -3128,6 +3153,11 @@ static PN p5_bare_call(Potion *P, long lineno, PN line, PN c) {
   if (PN_S(m, 1) == PN_NIL && PN_IS_STR(PN_S(m, 0)) && (p5_noargsub(PN_STR_PTR(PN_S(m, 0)), PN_STR_LEN(PN_S(m, 0))) || p5_is_imported(PN_STR_PTR(PN_S(m, 0)), PN_STR_LEN(PN_S(m, 0))))) {
     PN rv = p5_pkg_recv(P, lineno, line, m, PN_NIL); /* an imported constant or sub without parentheses */
     if (rv != PN_NIL) return p5_callv_node(P, lineno, line, rv, potion_source(P, AST_LIST, PN_TUP0(), PN_NIL, PN_NIL, lineno, line));
+  }
+  if (PN_S(m, 1) == PN_NIL && PN_IS_STR(PN_S(m, 0)) && !p5_repl && p5_is_classword(PN_STR_PTR(PN_S(m, 0))) && !p5_is_presub(PN_STR_PTR(PN_S(m, 0)), PN_STR_LEN(PN_S(m, 0))) &&
+      !p5_is_subname(PN_STR_PTR(PN_S(m, 0)), PN_STR_LEN(PN_S(m, 0))) && potion_bind(P, P->lobby, PN_S(m, 0)) == PN_NIL) { /* Foo, Foo::Bar: the string, or the sub if there is one at run time */
+    PN a = PN_PUSH(PN_TUP(p5_str_value(P, PN_S(m, 0))), p5_str_value(P, potion_str(P, p5_pkg[0] ? p5_pkg : "main")));
+    return potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5bareword"), potion_source(P, AST_LIST, a, PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
   }
   return potion_source(P, AST_EXPR, c, PN_NIL, PN_NIL, lineno, line);
 }
@@ -3262,6 +3292,51 @@ static void p5_sublex_add(const char *sigil, const char *nm) {
   if (p5_sublex_n < 256) { snprintf(p5_sublex[p5_sublex_n], sizeof p5_sublex[0], "%s%s", sigil, nm); p5_sublex_lv[p5_sublex_n++] = p5_subnest; }
 }
 static PN p5_our_decl(Potion *P, PN l);
+/* the variables of @EXPORT, @EXPORT_OK and %EXPORT_TAGS of the loaded modules (p5_expv_note, from the source text), and the imported
+ * ones: $x in the importing package is $Module::x. */
+static struct { char mod[96], name[64]; int dflt; } *p5_expv;
+static struct { char key[130], var[170]; } *p5_impv;
+static int p5_expv_n, p5_impv_n;
+static void p5_expv_note(const char *mod, const char *src) {
+  const char *s = src, *q;
+  while ((s = strstr(s, "EXPORT"))) {
+    int dflt = 0;
+    q = s + 6;
+    if (s == src || (s[-1] != '@' && s[-1] != '%')) { s = q; continue; }
+    if (!strncmp(q, "_OK", 3)) q += 3; else if (!strncmp(q, "_TAGS", 5)) q += 5; else dflt = 1;
+    while (isspace((unsigned char)*q)) q++;
+    if (*q != '=') { s = q; continue; }
+    for (; *q && *q != ';'; q++)
+      if ((*q == '$' || *q == '@' || *q == '%') && (isalpha((unsigned char)q[1]) || q[1] == '_') && (isspace((unsigned char)q[-1]) || strchr("('\"/[", q[-1]))) {
+        const char *b = q++;
+        while (isalnum((unsigned char)*q) || *q == '_' || *q == ':') q++;
+        if (q - b < 60 && !memchr(b, ':', q - b) && strncmp(b + 1, "EXPORT", 6)) {
+          if (!(p5_expv_n & 255)) { p5_expv = realloc(p5_expv, (p5_expv_n + 256) * sizeof *p5_expv); if (!p5_expv) potion_allocation_error(); }
+          snprintf(p5_expv[p5_expv_n].mod, sizeof p5_expv[0].mod, "%s", mod);
+          snprintf(p5_expv[p5_expv_n].name, sizeof p5_expv[0].name, "%.*s", (int)(q - b), b);
+          p5_expv[p5_expv_n++].dflt = dflt;
+        }
+        q--;
+      }
+    s = q;
+  }
+}
+/* use MOD LIST (the text T of length N; 0: the default exports) in the current package */
+static void p5_impv_note(const char *mod, const char *t, long n) {
+  int i;
+  for (i = 0; i < p5_expv_n; i++) {
+    const char *nm = p5_expv[i].name;
+    long k, l = strlen(nm);
+    int hit = n == 0 && p5_expv[i].dflt;
+    if (strcmp(p5_expv[i].mod, mod)) continue;
+    for (k = 0; k < n && !hit; k++)
+      hit = t[k] == ':' || (k + l <= n && !memcmp(t + k, nm, l) && (k + l == n || !(isalnum((unsigned char)t[k + l]) || t[k + l] == '_')));
+    if (!hit) continue;
+    if (!(p5_impv_n & 255)) { p5_impv = realloc(p5_impv, (p5_impv_n + 256) * sizeof *p5_impv); if (!p5_impv) potion_allocation_error(); }
+    snprintf(p5_impv[p5_impv_n].key, sizeof p5_impv[0].key, "%s\001%s", p5_pkg, nm);
+    snprintf(p5_impv[p5_impv_n++].var, sizeof p5_impv[0].var, "%c%s::%s", nm[0], mod, nm + 1);
+  }
+}
 static PN p5_vn(Potion *P, const char *sigil, PN name) {
   char buf[160];
   const char *nm;
@@ -3363,6 +3438,16 @@ static PN p5_vn(Potion *P, const char *sigil, PN name) {
         if (p5_lex_alias[i][0]) return potion_str(P, p5_lex_alias[i]);
         break;
       }
+  }
+  if (p5_impv_n && !in_my && !p5_in_our && !p5_repl && !strstr(nm, "::") && strlen(nm) < 60) { /* a variable another module exported here */
+    char key[130];
+    int i;
+    snprintf(key, sizeof key, "%s%s", sigil, nm);
+    for (i = p5_lex_n - 1; i >= 0; i--) if (!p5_lex_pend[i] && !strcmp(p5_lex_names[i], key)) break; /* a lexical hides it */
+    if (i < 0) {
+      snprintf(key, sizeof key, "%s\001%s%s", p5_pkg, sigil, nm);
+      for (i = p5_impv_n - 1; i >= 0; i--) if (!strcmp(p5_impv[i].key, key)) return potion_str(P, p5_impv[i].var);
+    }
   }
   if (p5_pkg[0] && !strstr(nm, "::") && strlen(nm) < 60) {
     char key[160];
@@ -3790,7 +3875,10 @@ static PN p5_newcont(Potion *P, long lineno, PN line, int arr) {
 /* E = VALUE on a chain EXPR[base, at(k1) .. at(kn)]: `$r->{a}{b} = v` first makes every missing container on the way
  * (`$r //= {}; $r->{a} //= {}`, an array for a `[..]` step), then stores. Only a variable or an element can be assigned
  * to: a call or a constructor as the base is left alone. */
+static int p5_is_callish(PN e);
+static PN p5_want_wrap(Potion *P, long lineno, PN line, PN rhs);
 static PN p5_elem_store(Potion *P, long lineno, PN line, PN e, PN value) {
+  if (p5_is_callish(value)) value = p5_want_wrap(P, lineno, line, value); /* $r->{k} = f(): scalar context */
   PN items = PN_S(e, 0), stmts = PN_TUP0();
   PN_SIZE n = PN_TUPLE_LEN(items), j, q;
   for (j = 0; j + 1 < n; j++) { /* items[0..j] is the container that step j+1 reads from */
@@ -4372,6 +4460,11 @@ static PN p5_want_void(Potion *P, long lineno, PN line, PN e) {
 static PN p5_aref_assign(Potion *P, long lineno, PN line, PN n);
 static PN p5_ternary_assign(Potion *P, long lineno, PN line, PN item, PN v);
 static PN p5_fix_assign(Potion *P, long lineno, PN line, PN n) {
+  if (PN_IS_PTR(n) && PN_VTYPE(n) == PN_TSOURCE && PN_PART(n) == AST_ASSIGN && PN_IS_PTR(PN_S(n, 0)) && PN_VTYPE(PN_S(n, 0)) == PN_TSOURCE &&
+      PN_PART(PN_S(n, 0)) == AST_MSG && PN_S(PN_S(n, 0), 1) != PN_NIL && p5_is_elem(P, PN_S(n, 0)) && p5_is_callish(PN_S(n, 1))) { /* $a[0] = f(): scalar context */
+    PN w = p5_want_wrap(P, lineno, line, PN_S(n, 1));
+    PN_SRC(n)->a[1] = PN_SRC(w); PN_TOUCH(n);
+  }
   if (PN_IS_PTR(n) && PN_VTYPE(n) == PN_TSOURCE && PN_PART(n) == AST_ASSIGN) { /* (c ? $a : $b) = v */
     PN a, t = PN_S(n, 0);
     while (PN_IS_PTR(t) && PN_VTYPE(t) == PN_TSOURCE && (PN_PART(t) == AST_EXPR || PN_PART(t) == AST_LIST) && PN_IS_TUPLE(PN_S(t, 0)) && PN_TUPLE_LEN(PN_S(t, 0)) == 1) t = PN_TUPLE_AT(PN_S(t, 0), 0);
@@ -4969,10 +5062,106 @@ static PN p5_lift_block_subs(Potion *P, PN stmts, PN prior) {
   }
   return out;
 }
+/* use Module and BEGIN blocks run before the other statements of the file, as in perl. Their code is bracketed by the marker
+ * messages __phase(1) .. __phase(0) (p5_phase_mark); one inside a sub or block is moved out to the statement of the file it is
+ * in (p5_use_flush). p5_phase_order puts the bracketed code in front of the first ordinary statement, except when it uses a
+ * variable that the statements between assign */
+static PN p5_use_hoist;
+static PN p5_phase_msg(Potion *P, int on) {
+  return potion_source(P, AST_MSG, PN_STR("__phase"), potion_source(P, AST_LIST, PN_TUP(potion_source(P, AST_VALUE, PN_NUM(on), PN_NIL, PN_NIL, 0, PN_NIL)), PN_NIL, PN_NIL, 0, PN_NIL), PN_NIL, 0, PN_NIL);
+}
+static int p5_is_phase(PN s) { /* 1, 0: the markers; -1: any other statement */
+  while (PN_IS_PTR(s) && PN_VTYPE(s) == PN_TSOURCE && PN_PART(s) == AST_EXPR && PN_IS_TUPLE(PN_S(s, 0)) && PN_TUPLE_LEN(PN_S(s, 0)) == 1) s = PN_TUPLE_AT(PN_S(s, 0), 0);
+  if (!(PN_IS_PTR(s) && PN_VTYPE(s) == PN_TSOURCE && PN_PART(s) == AST_MSG && PN_IS_STR(PN_S(s, 0)) && !strcmp(PN_STR_PTR(PN_S(s, 0)), "__phase"))) return -1;
+  return PN_INT(PN_S(PN_TUPLE_AT(PN_S(PN_S(s, 1), 0), 0), 0)) ? 1 : 0;
+}
+static PN p5_phase_mark(Potion *P, PN s) {
+  PN out;
+  PN_SIZE i;
+  if (p5_begin_depth || p5_repl || !(PN_IS_TUPLE(s) ? PN_TUPLE_LEN(s) > 0 : PN_IS_PTR(s) && PN_VTYPE(s) == PN_TSOURCE)) return s;
+  out = PN_TUP(p5_phase_msg(P, 1));
+  if (PN_IS_TUPLE(s)) for (i = 0; i < PN_TUPLE_LEN(s); i++) out = PN_PUSH(out, PN_TUPLE_AT(s, i));
+  else out = PN_PUSH(out, s);
+  out = PN_PUSH(out, p5_phase_msg(P, 0));
+  if (p5_local_depth == 0) return out;
+  if (!p5_use_hoist) { p5_use_hoist = PN_TUP0(); potion_gc_root(P, &p5_use_hoist); }
+  for (i = 0; i < PN_TUPLE_LEN(out); i++) p5_use_hoist = PN_PUSH(p5_use_hoist, PN_TUPLE_AT(out, i));
+  return PN_TUP0();
+}
+static PN p5_use_flush(Potion *P, PN w) {
+  PN out;
+  PN_SIZE i;
+  if (p5_local_depth > 0 || !p5_use_hoist || !PN_TUPLE_LEN(p5_use_hoist)) return w;
+  out = p5_use_hoist;
+  p5_use_hoist = PN_TUP0();
+  if (PN_IS_TUPLE(w)) for (i = 0; i < PN_TUPLE_LEN(w); i++) out = PN_PUSH(out, PN_TUPLE_AT(w, i));
+  else if (w != PN_NIL) out = PN_PUSH(out, w);
+  return out;
+}
+/* the package a statement p5pkg("Foo") sets, else nil */
+static PN p5_phase_pkg(PN s) {
+  PN a;
+  while (PN_IS_PTR(s) && PN_VTYPE(s) == PN_TSOURCE && PN_PART(s) == AST_EXPR && PN_IS_TUPLE(PN_S(s, 0)) && PN_TUPLE_LEN(PN_S(s, 0)) == 1) s = PN_TUPLE_AT(PN_S(s, 0), 0);
+  if (!(PN_IS_PTR(s) && PN_VTYPE(s) == PN_TSOURCE && PN_PART(s) == AST_MSG && PN_IS_STR(PN_S(s, 0)) && !strcmp(PN_STR_PTR(PN_S(s, 0)), "p5pkg"))) return PN_NIL;
+  a = PN_S(s, 1);
+  if (!(PN_IS_PTR(a) && PN_IS_TUPLE(PN_S(a, 0)) && PN_TUPLE_LEN(PN_S(a, 0)) == 1)) return PN_NIL;
+  a = PN_TUPLE_AT(PN_S(a, 0), 0);
+  return PN_IS_PTR(a) && PN_VTYPE(a) == PN_TSOURCE && PN_PART(a) == AST_VALUE ? PN_S(a, 0) : PN_NIL;
+}
+static PN p5_phase_order(Potion *P, PN stmts) {
+  PN out = PN_TUP0(), grp = PN_TUP0(), cur = PN_STR("main"), runpkg = cur;
+  PN_SIZE i, k, n;
+  long run = -1; /* the index in OUT of the first ordinary statement */
+  int in = 0, any = 0;
+  if (!PN_IS_TUPLE(stmts)) return stmts;
+  n = PN_TUPLE_LEN(stmts);
+  for (i = 0; i < n && !any; i++) any = p5_is_phase(PN_TUPLE_AT(stmts, i)) == 1;
+  if (!any) return stmts;
+  for (i = 0; i < n; i++) {
+    PN st = PN_TUPLE_AT(stmts, i);
+    int ph = p5_is_phase(st), sub = 0, dep = 0;
+    if (ph == 1) { in = 1; grp = PN_TUP0(); continue; }
+    if (ph < 0 && in) { grp = PN_PUSH(grp, st); continue; }
+    if (ph < 0) { /* a sub and the value of a `use constant` ($__cN) exist before the ordinary statements, too */
+      PN an = p5_assign_name(st), pk = p5_phase_pkg(st);
+      if (pk != PN_NIL) cur = pk;
+      sub = p5_is_subdef(P, st) || (an != PN_NIL && PN_STR_LEN(an) > 4 && !strncmp(PN_STR_PTR(an) + 1, "__c", 3) && isdigit((unsigned char)PN_STR_PTR(an)[4]));
+      if (!sub || run < 0) {
+        if (!sub && pk == PN_NIL && run < 0) { run = PN_TUPLE_LEN(out); runpkg = cur; }
+        out = PN_PUSH(out, st);
+        continue;
+      }
+      grp = PN_TUP(st);
+    }
+    in = 0;
+    for (k = run < 0 ? PN_TUPLE_LEN(out) : (PN_SIZE)run; k < PN_TUPLE_LEN(out) && !dep; k++) { /* it uses a variable (or a sub) of a statement that stays */
+      PN o = PN_TUPLE_AT(out, k), nm[64];
+      int vn = 0, j;
+      if (PN_IS_PTR(o) && PN_VTYPE(o) == PN_TSOURCE && PN_PART(o) == AST_EXPR && PN_IS_TUPLE(PN_S(o, 0))) {
+        for (j = 0; j < (int)PN_TUPLE_LEN(PN_S(o, 0)) && vn < 64; j++) { PN a = p5_assign_name(PN_TUPLE_AT(PN_S(o, 0), j)); if (a != PN_NIL) nm[vn++] = a; }
+      } else { PN a = p5_assign_name(o); if (a != PN_NIL) nm[vn++] = a; }
+      for (j = 0; j < vn && !dep; j++)
+        for (PN_SIZE g = 0; g < PN_TUPLE_LEN(grp) && !dep; g++) dep = p5_proto_mentions(PN_TUPLE_AT(grp, g), nm[j]);
+    }
+    if (run >= 0 && !dep) { /* in front of the first ordinary statement, which runs in the package it had */
+      PN o2 = PN_TUP0();
+      if (!sub && PN_TUPLE_LEN(grp)) grp = PN_PUSH(grp, potion_source(P, AST_MSG, PN_STR("p5pkg"), potion_source(P, AST_LIST, PN_TUP(
+              potion_source(P, AST_VALUE, runpkg, PN_NIL, PN_NIL, 0, PN_NIL)), PN_NIL, PN_NIL, 0, PN_NIL), PN_NIL, 0, PN_NIL));
+      for (k = 0; k < (PN_SIZE)run; k++) o2 = PN_PUSH(o2, PN_TUPLE_AT(out, k));
+      for (k = 0; k < PN_TUPLE_LEN(grp); k++) o2 = PN_PUSH(o2, PN_TUPLE_AT(grp, k));
+      for (k = run; k < PN_TUPLE_LEN(out); k++) o2 = PN_PUSH(o2, PN_TUPLE_AT(out, k));
+      out = o2; run += PN_TUPLE_LEN(grp);
+    } else {
+      for (k = 0; k < PN_TUPLE_LEN(grp); k++) out = PN_PUSH(out, PN_TUPLE_AT(grp, k));
+      if (dep && !sub) run = PN_TUPLE_LEN(out);
+    }
+  }
+  return out;
+}
 static PN p5_predeclare(Potion *P, PN stmts) {
   PN pre = PN_TUP0(), subs = PN_TUP0(), rest = PN_TUP0(), seen = PN_TUP0();
   long i, j, k;
-  stmts = p5_hoist_splice(P, stmts);
+  stmts = p5_phase_order(P, p5_hoist_splice(P, stmts));
   if (p5_parse_depth <= 1 && PN_IS_TUPLE(stmts)) stmts = p5_lift_block_subs(P, stmts, PN_NIL);
   if (p5_parse_depth <= 1 && PN_IS_TUPLE(stmts)) stmts = p5_closure_globals(P, stmts);
   /* not for a required file: its subs are spliced into a BEGIN block, and
@@ -5766,7 +5955,6 @@ static void p5_bg_unk_cb(Potion *P, PN t, void *ud) {
     if (potion_send(P->lobby, PN_STR("p5hassub"), pk, fn) != PN_TRUE) *(int *)ud = 1;
     return;
   }
-  if (!p5_bg_deferred && !strstr(nm, "::")) return;
   if (!p5_is_subname(nm, PN_STR_LEN(PN_S(t, 0)))) return; /* a builtin, a method name */
   if (potion_bind(P, P->lobby, PN_S(t, 0)) != PN_NIL) return; /* defined already */
   *(int *)ud = 1; /* a sub the program defines, not yet at parse time */
@@ -6448,6 +6636,25 @@ static int p5_do_arrayish(Potion *P, PN e) {
    which list contexts around the call flatten; a single scalar or [..] stays itself */
 static int p5_listret_branches(Potion *P, long lineno, PN line, PN e);
 static int p5_is_hashref(PN e);
+/* $x =~ /(..)/ with a literal pattern that captures (return m//, or the last value of a sub): the groups in list context */
+static int p5_is_capture_match(PN e) {
+  PN m, a;
+  const char *s;
+  while (PN_IS_PTR(e) && PN_VTYPE(e) == PN_TSOURCE && PN_PART(e) == AST_EXPR && PN_IS_TUPLE(PN_S(e, 0)) && PN_TUPLE_LEN(PN_S(e, 0)) == 1) e = PN_TUPLE_AT(PN_S(e, 0), 0);
+  if (!(PN_IS_PTR(e) && PN_VTYPE(e) == PN_TSOURCE && PN_PART(e) == AST_EXPR && PN_IS_TUPLE(PN_S(e, 0)) && PN_TUPLE_LEN(PN_S(e, 0)) >= 2)) return 0;
+  m = PN_TUPLE_AT(PN_S(e, 0), PN_TUPLE_LEN(PN_S(e, 0)) - 1);
+  if (!(PN_IS_PTR(m) && PN_VTYPE(m) == PN_TSOURCE && PN_PART(m) == AST_MSG && PN_IS_STR(PN_S(m, 0)) && !strcmp(PN_STR_PTR(PN_S(m, 0)), "p5match"))) return 0;
+  a = PN_S(m, 1);
+  if (!(PN_IS_PTR(a) && PN_VTYPE(a) == PN_TSOURCE && PN_IS_TUPLE(PN_S(a, 0)) && PN_TUPLE_LEN(PN_S(a, 0)) >= 1)) return 0;
+  a = PN_TUPLE_AT(PN_S(a, 0), 0);
+  while (PN_IS_PTR(a) && PN_VTYPE(a) == PN_TSOURCE && PN_PART(a) == AST_EXPR && PN_IS_TUPLE(PN_S(a, 0)) && PN_TUPLE_LEN(PN_S(a, 0)) == 1) a = PN_TUPLE_AT(PN_S(a, 0), 0);
+  if (!(PN_IS_PTR(a) && PN_VTYPE(a) == PN_TSOURCE && PN_PART(a) == AST_VALUE && PN_IS_STR(PN_S(a, 0)))) return 0;
+  for (s = PN_STR_PTR(PN_S(a, 0)); *s; s++) {
+    if (*s == '\\' && s[1]) { s++; continue; }
+    if (*s == '(' && (s[1] != '?' || s[2] == '<' || s[2] == 'P') && !(s[1] == '?' && s[2] == '<' && (s[3] == '=' || s[3] == '!'))) return 1;
+  }
+  return 0;
+}
 static PN p5_return_items(Potion *P, long lineno, PN line, PN items) {
   PN lst;
   if (!PN_IS_TUPLE(items) || PN_TUPLE_LEN(items) == 0) return items;
@@ -6456,6 +6663,7 @@ static PN p5_return_items(Potion *P, long lineno, PN line, PN items) {
     while (PN_IS_PTR(w) && PN_VTYPE(w) == PN_TSOURCE && PN_PART(w) == AST_EXPR && PN_IS_TUPLE(PN_S(w, 0)) && PN_TUPLE_LEN(PN_S(w, 0)) == 1) w = PN_TUPLE_AT(PN_S(w, 0), 0);
     if (PN_IS_PTR(w) && PN_VTYPE(w) == PN_TSOURCE && PN_PART(w) == AST_LIST && PN_IS_TUPLE(PN_S(w, 0)) && PN_TUPLE_LEN(PN_S(w, 0)) >= 2)
       return p5_return_items(P, lineno, line, PN_S(w, 0)); /* return (@a, @b): the items of the list are flattened */
+    if (p5_is_capture_match(arg)) { p5_listctx(P, arg); return PN_TUP(p5_listret_wrap(P, lineno, line, arg, 0)); }
     if (p5_listret_branches(P, lineno, line, arg)) return PN_TUP(arg); /* return C ? do { .. } : do { .. } */
     { PN hp = p5_is_hashref(arg) || p5_is_hashref(PN_TUPLE_AT(items, 0)) ? PN_NIL : p5_hash_pairs(P, arg); /* return %h: its pairs (a list result; in scalar context the count); return \%h is the reference */
       if (hp != PN_NIL) return PN_TUP(p5_listret_wrap(P, lineno, line, hp, 0)); }
@@ -6540,6 +6748,12 @@ static PN p5_listret_last(Potion *P, long lineno, PN line, PN body) {
   PN st = PN_S(body, 0), last;
   if (!PN_IS_TUPLE(st) || PN_TUPLE_LEN(st) == 0) return body;
   last = PN_TUPLE_AT(st, PN_TUPLE_LEN(st) - 1);
+  if (p5_is_capture_match(last)) {
+    PN nb = PN_TUP0(); PN_SIZE i;
+    for (i = 0; i + 1 < PN_TUPLE_LEN(st); i++) nb = PN_PUSH(nb, PN_TUPLE_AT(st, i));
+    p5_listctx(P, last);
+    return potion_source(P, AST_BLOCK, PN_PUSH(nb, p5_listret_wrap(P, lineno, line, last, 0)), PN_NIL, PN_NIL, lineno, line);
+  }
   if (p5_listret_branches(P, lineno, line, last)) return body;
   if (p5_is_comma(last)) { /* { ..; a, b }: the comma list (flattened) is the value */
     PN nb = PN_TUP0(), k = p5_listret_k(P, lineno, line, p5_comma_items(last)); PN_SIZE i;
@@ -6691,7 +6905,65 @@ static PN p5_unparen(Potion *P, PN e) {
 }
 /* the constants of Fcntl are the ones of the platform: their C text (0x0200, (04000000|010000)) is perl too */
 #include <fcntl.h>
+#include <signal.h>
 #define P5_CS1(x) #x
+#ifndef SIGHUP
+# define SIGHUP 0
+#endif
+#ifndef SIGINT
+# define SIGINT 0
+#endif
+#ifndef SIGQUIT
+# define SIGQUIT 0
+#endif
+#ifndef SIGILL
+# define SIGILL 0
+#endif
+#ifndef SIGABRT
+# define SIGABRT 0
+#endif
+#ifndef SIGFPE
+# define SIGFPE 0
+#endif
+#ifndef SIGKILL
+# define SIGKILL 0
+#endif
+#ifndef SIGSEGV
+# define SIGSEGV 0
+#endif
+#ifndef SIGPIPE
+# define SIGPIPE 0
+#endif
+#ifndef SIGALRM
+# define SIGALRM 0
+#endif
+#ifndef SIGTERM
+# define SIGTERM 0
+#endif
+#ifndef SIGUSR1
+# define SIGUSR1 0
+#endif
+#ifndef SIGUSR2
+# define SIGUSR2 0
+#endif
+#ifndef SIGCHLD
+# define SIGCHLD 0
+#endif
+#ifndef SIGCONT
+# define SIGCONT 0
+#endif
+#ifndef SIGSTOP
+# define SIGSTOP 0
+#endif
+#ifndef SIGTSTP
+# define SIGTSTP 0
+#endif
+#ifndef SIGTTIN
+# define SIGTTIN 0
+#endif
+#ifndef SIGTTOU
+# define SIGTTOU 0
+#endif
 #define P5_CS(x) P5_CS1(x)
 #ifndef FD_CLOEXEC
 # define FD_CLOEXEC 1
@@ -6910,6 +7182,7 @@ static PN p5_lop_left(Potion *P, long lineno, PN line, PN e) {
       (PN_IS_PTR(l) && PN_VTYPE(l) == PN_TSOURCE && PN_PART(l) == AST_MSG && PN_S(l, 1) == PN_NIL && PN_IS_STR(PN_S(l, 0)) &&
        PN_STR_LEN(PN_S(l, 0)) > 1 && PN_STR_PTR(PN_S(l, 0))[0] == '@')) /* @a || 0: the count */
     return p5_scalar_of(P, lineno, line, e);
+  if (p5_is_callish(l)) return p5_want_wrap(P, lineno, line, e); /* f() || 0: an empty list is false */
   return p5_ffop(P, lineno, line, e);
 }
 /* $x = a..b: the flip-flop for a scalar target */
@@ -8095,10 +8368,14 @@ static const struct { const char *rel, *src; } p5_builtin_mods[] = {
     "1;\n" },
   { "Scalar/Util.pm",
     "package Scalar::Util;\n"
-    "our @EXPORT_OK = qw(blessed reftype looks_like_number refaddr weaken unweaken isweak dualvar readonly openhandle);\n"
+    "our @EXPORT_OK = qw(blessed reftype looks_like_number refaddr weaken unweaken isweak dualvar readonly openhandle set_prototype tainted isvstring isdual);\n"
     "sub blessed($) { my $r = ref($_[0]); return undef if $r eq '' || $r eq 'ARRAY' || $r eq 'HASH' || $r eq 'CODE' || $r eq 'SCALAR' || $r eq 'REF' || $r eq 'GLOB' || $r eq 'Regexp'; return $r }\n"
     "sub reftype($) { my $v = $_[0]; return undef unless ref $v; my $s = \"$v\"; return $1 if $s =~ /=?(ARRAY|HASH|CODE|SCALAR|REF|GLOB)\\(0x/; return ref $v }\n"
     "sub refaddr($) { my $v = $_[0]; return undef unless ref $v; my $s = \"$v\"; return $s =~ /\\(0x([0-9a-f]+)\\)/ ? hex($1) : undef }\n"
+    "sub set_prototype(&$) { return $_[0] }\n"
+    "sub tainted($) { return '' }\n"
+    "sub isvstring($) { return '' }\n"
+    "sub isdual($) { return '' }\n"
     "sub looks_like_number($) { my $v = $_[0]; return '' unless defined $v; return 1 if ref $v; return $v =~ /^\\s*[-+]?(?:\\d+\\.?\\d*(?:[eE][-+]?\\d+)?|\\.\\d+(?:[eE][-+]?\\d+)?|0[xX][0-9a-fA-F]+|Inf(inity)?|NaN)\\s*$/i ? 1 : '' }\n"
     "sub set_prototype(&$) { $_[0] }\n"
     "sub weaken($) { 1 }\n"
@@ -8108,16 +8385,271 @@ static const struct { const char *rel, *src; } p5_builtin_mods[] = {
     "sub readonly($) { '' }\n"
     "sub openhandle($) { my $fh = $_[0]; return defined(fileno($fh)) ? $fh : undef }\n"
     "1;\n" },
+  { "IO/Handle.pm",
+    "package IO::Handle;\n"
+    "our @EXPORT_OK = qw(autoflush output_field_separator output_record_separator input_record_separator SEEK_SET SEEK_CUR SEEK_END _IOFBF _IOLBF _IONBF);\n"
+    "our $gen = 0;\n"
+    "sub new { my $class = ref($_[0]) || $_[0] || 'IO::Handle'; my $fh = \\*{\"IO::Handle::GEN\" . $gen++}; return bless $fh, $class }\n"
+    "sub _mode { my $m = $_[0]; $m =~ s/b//; return $m eq 'r' ? '<' : $m eq 'w' ? '>' : $m eq 'a' ? '>>' : $m eq 'r+' ? '+<' : $m eq 'w+' ? '+>' : $m eq 'a+' ? '+>>' : $m }\n"
+    "sub _fdopen { my ($fd, $mode) = @_; my $fh; $fd = fileno($fd) if ref $fd; my $m = _mode(defined $mode ? $mode : '<'); return open($fh, $m . '&=' . $fd) ? $fh : undef }\n"
+    "sub new_from_fd { my ($class, $fd, $mode) = @_; my $fh = _fdopen($fd, $mode); return $fh ? bless($fh, $class) : undef }\n"
+    "sub SEEK_SET () { 0 }\n"
+    "sub SEEK_CUR () { 1 }\n"
+    "sub SEEK_END () { 2 }\n"
+    "1;\n" },
+  { "IO/File.pm",
+    "use IO::Handle;\n"
+    "package IO::File;\n"
+    "our @ISA = ('IO::Handle');\n"
+    "our @EXPORT = qw(O_RDONLY O_WRONLY O_RDWR O_CREAT O_EXCL O_TRUNC O_APPEND O_NONBLOCK SEEK_SET SEEK_CUR SEEK_END);\n"
+    "sub SEEK_SET () { 0 }\n"
+    "sub SEEK_CUR () { 1 }\n"
+    "sub SEEK_END () { 2 }\n"
+    "sub _open {\n"
+    "  my ($file, $mode, $perms) = @_;\n"
+    "  my $fh;\n"
+    "  return open($fh, $file) ? $fh : undef if !defined $mode;\n"
+    "  if ($mode =~ /^[0-9]+$/) { return sysopen($fh, $file, $mode, defined $perms ? $perms : 0666) ? $fh : undef }\n"
+    "  return open($fh, IO::Handle::_mode($mode), $file) ? $fh : undef;\n"
+    "}\n"
+    "sub new {\n"
+    "  my $class = shift;\n"
+    "  return IO::Handle::new($class) unless @_;\n"
+    "  my $fh = _open(@_);\n"
+    "  return $fh ? bless($fh, ref($class) || $class) : undef;\n"
+    "}\n"
+    "sub open { my $self = shift; my $fh = _open(@_); return undef unless $fh; *{$self} = $fh; return 1 }\n"
+    "sub fdopen { my $self = shift; my $fh = IO::Handle::_fdopen(@_); return undef unless $fh; *{$self} = $fh; return $self }\n"
+    "sub new_tmpfile { my $class = shift; my $fh; my $n = ($ENV{TMPDIR} || '/tmp') . \"/p2tmp$$.\" . $IO::Handle::gen++; open($fh, '+>', $n) or return undef; unlink $n; return bless $fh, $class }\n"
+    "sub O_RDONLY () { " P5_CS(O_RDONLY) " }\n"
+    "sub O_WRONLY () { " P5_CS(O_WRONLY) " }\n"
+    "sub O_RDWR () { " P5_CS(O_RDWR) " }\n"
+    "sub O_CREAT () { " P5_CS(O_CREAT) " }\n"
+    "sub O_EXCL () { " P5_CS(O_EXCL) " }\n"
+    "sub O_TRUNC () { " P5_CS(O_TRUNC) " }\n"
+    "sub O_APPEND () { " P5_CS(O_APPEND) " }\n"
+    "sub O_NONBLOCK () { " P5_CS(O_NONBLOCK) " }\n"
+    "1;\n" },
+  { "IO/Seekable.pm",
+    "package IO::Seekable;\n"
+    "our @EXPORT = qw(SEEK_SET SEEK_CUR SEEK_END);\n"
+    "sub SEEK_SET () { 0 }\n"
+    "sub SEEK_CUR () { 1 }\n"
+    "sub SEEK_END () { 2 }\n"
+    "1;\n" },
+  { "FileHandle.pm",
+    "use IO::File;\n"
+    "package FileHandle;\n"
+    "our @ISA = ('IO::File');\n"
+    "our @EXPORT = qw(autoflush pipe);\n"
+    "1;\n" },
   { "POSIX.pm",
     "package POSIX;\n"
-    "our @EXPORT_OK = qw(floor ceil fmod pow strtol INT_MAX INT_MIN UINT_MAX LONG_MAX LONG_MIN DBL_MAX DBL_MIN FLT_MAX EXIT_SUCCESS EXIT_FAILURE isatty\n"
-    "  setlocale LC_ALL LC_CTYPE LC_NUMERIC LC_COLLATE LC_MONETARY LC_TIME LC_MESSAGES);\n"
-    "our @EXPORT = qw(floor ceil fmod pow strtol INT_MAX INT_MIN UINT_MAX LONG_MAX LONG_MIN DBL_MAX DBL_MIN FLT_MAX EXIT_SUCCESS EXIT_FAILURE isatty\n"
-    "  setlocale LC_ALL LC_CTYPE LC_NUMERIC LC_COLLATE LC_MONETARY LC_TIME LC_MESSAGES);\n"
-
+    "our @EXPORT = qw(floor ceil fmod pow strtol INT_MAX INT_MIN UINT_MAX LONG_MAX LONG_MIN DBL_MAX DBL_MIN FLT_MAX EXIT_SUCCESS\n"
+    "EXIT_FAILURE isatty setlocale LC_ALL LC_CTYPE LC_NUMERIC LC_COLLATE LC_MONETARY LC_TIME LC_MESSAGES EPERM\n"
+    "ENOENT ESRCH EINTR EIO ENXIO E2BIG ENOEXEC EBADF ECHILD EAGAIN ENOMEM EACCES EFAULT EBUSY EEXIST EXDEV ENODEV\n"
+    "ENOTDIR EISDIR EINVAL ENFILE EMFILE ENOTTY EFBIG ENOSPC ESPIPE EROFS EMLINK EPIPE EDOM ERANGE ENOTEMPTY\n"
+    "ENAMETOOLONG ELOOP ENOSYS EWOULDBLOCK EINPROGRESS ECONNREFUSED ETIMEDOUT ENOTSOCK EADDRINUSE ECONNRESET EDEADLK\n"
+    "ENOLCK EILSEQ EOVERFLOW ENOTSUP EOPNOTSUPP ETXTBSY SIGHUP SIGINT SIGQUIT SIGILL SIGABRT SIGFPE SIGKILL SIGSEGV\n"
+    "SIGPIPE SIGALRM SIGTERM SIGUSR1 SIGUSR2 SIGCHLD SIGCONT SIGSTOP SIGTSTP SIGTTIN SIGTTOU O_RDONLY O_WRONLY\n"
+    "O_RDWR O_CREAT O_EXCL O_NOCTTY O_TRUNC O_APPEND O_NONBLOCK F_DUPFD F_GETFD F_SETFD F_GETFL F_SETFL FD_CLOEXEC\n"
+    "WNOHANG WUNTRACED WIFEXITED WEXITSTATUS WIFSIGNALED WTERMSIG WIFSTOPPED WSTOPSIG CHAR_BIT SHRT_MAX USHRT_MAX\n"
+    "UCHAR_MAX PATH_MAX BUFSIZ DBL_EPSILON DBL_DIG DBL_MANT_DIG FLT_EPSILON RAND_MAX ULONG_MAX R_OK W_OK X_OK F_OK\n"
+    "STDIN_FILENO STDOUT_FILENO STDERR_FILENO strftime mktime ctime asctime difftime getpid getuid geteuid getgid\n"
+    "getegid getcwd strerror errno tolower toupper fabs log10 tan strtod strstr uname dup dup2 close access _exit\n"
+    "ttyname ctermid cuserid clock nice sysconf ldexp frexp modf perror raise tmpnam remove getenv);\n"
+    "our @EXPORT_OK = (@EXPORT, qw(abs alarm atan2 cos exit exp fmax fmin getgrgid getgrnam getppid getpwnam getpwuid log lround printf rename\n"
+    "round sin sleep sprintf sqrt system time times trunc unlink));\n"
     "our %EXPORT_TAGS = (locale_h => [qw(setlocale LC_ALL LC_CTYPE LC_NUMERIC LC_COLLATE LC_MONETARY LC_TIME LC_MESSAGES)],\n"
-    "  math_h => [qw(floor ceil fmod pow)], limits_h => [qw(INT_MAX INT_MIN UINT_MAX LONG_MAX LONG_MIN)], float_h => [qw(DBL_MAX DBL_MIN FLT_MAX)],\n"
-    "  stdlib_h => [qw(EXIT_SUCCESS EXIT_FAILURE strtol)]);\n"
+    "  math_h => [qw(floor ceil fmod pow)], limits_h => [qw(INT_MAX INT_MIN UINT_MAX LONG_MAX LONG_MIN ULONG_MAX PATH_MAX CHAR_BIT)],\n"
+    "  float_h => [qw(DBL_MAX DBL_MIN FLT_MAX DBL_EPSILON DBL_DIG DBL_MANT_DIG FLT_EPSILON)], time_h => [qw(strftime mktime ctime asctime difftime)],\n"
+    "  stdlib_h => [qw(EXIT_SUCCESS EXIT_FAILURE strtol strtod RAND_MAX)], sys_wait_h => [qw(WNOHANG WUNTRACED WIFEXITED WEXITSTATUS WIFSIGNALED WTERMSIG WIFSTOPPED WSTOPSIG)], unistd_h => [qw(R_OK W_OK X_OK F_OK _exit dup dup2 access isatty)],\n"
+    "  signal_h => [qw(SIGHUP SIGINT SIGQUIT SIGILL SIGABRT SIGFPE SIGKILL SIGSEGV SIGPIPE SIGALRM SIGTERM SIGUSR1 SIGUSR2 SIGCHLD\n"
+    "SIGCONT SIGSTOP SIGTSTP SIGTTIN SIGTTOU)], fcntl_h => [qw(O_RDONLY O_WRONLY O_RDWR O_CREAT O_EXCL O_NOCTTY O_TRUNC O_APPEND O_NONBLOCK F_DUPFD F_GETFD F_SETFD F_GETFL\n"
+    "F_SETFL FD_CLOEXEC)],\n"
+    "  errno_h => [qw(EPERM ENOENT ESRCH EINTR EIO ENXIO E2BIG ENOEXEC EBADF ECHILD EAGAIN ENOMEM EACCES EFAULT EBUSY EEXIST EXDEV\n"
+    "ENODEV ENOTDIR EISDIR EINVAL ENFILE EMFILE ENOTTY EFBIG ENOSPC ESPIPE EROFS EMLINK EPIPE EDOM ERANGE ENOTEMPTY\n"
+    "ENAMETOOLONG ELOOP ENOSYS EWOULDBLOCK EINPROGRESS ECONNREFUSED ETIMEDOUT ENOTSOCK EADDRINUSE ECONNRESET EDEADLK\n"
+    "ENOLCK EILSEQ EOVERFLOW ENOTSUP EOPNOTSUPP ETXTBSY)]);\n"
+    "# functions that are builtins of the same name\n"
+    "sub abs { return CORE::abs($_[0]) }\n"
+    "sub sqrt { return CORE::sqrt($_[0]) }\n"
+    "sub exp { return CORE::exp($_[0]) }\n"
+    "sub log { return CORE::log($_[0]) }\n"
+    "sub sin { return CORE::sin($_[0]) }\n"
+    "sub cos { return CORE::cos($_[0]) }\n"
+    "sub atan2 { return CORE::atan2($_[0], $_[1]) }\n"
+    "sub alarm { return CORE::alarm($_[0]) }\n"
+    "sub sleep { return CORE::sleep($_[0]) }\n"
+    "sub rename { return CORE::rename($_[0], $_[1]) }\n"
+    "sub unlink { return CORE::unlink($_[0]) }\n"
+    "sub exit { return CORE::exit($_[0]) }\n"
+    "sub getpwnam { return CORE::getpwnam($_[0]) }\n"
+    "sub getpwuid { return CORE::getpwuid($_[0]) }\n"
+    "sub getgrnam { return CORE::getgrnam($_[0]) }\n"
+    "sub getgrgid { return CORE::getgrgid($_[0]) }\n"
+    "sub time { return CORE::time() }\n"
+    "sub getppid { return CORE::getppid() }\n"
+    "sub sprintf { my $f = shift; return CORE::sprintf($f, @_) }\n"
+    "sub printf { my $f = shift; print CORE::sprintf($f, @_) }\n"
+    "sub system { return CORE::system($_[0]) }\n"
+    "sub strftime { my @a = @_; return p5strftime($a[0], [@a[1 .. 9]]) }\n"
+    "sub mktime { my @a = @_; return p5mktime([@a[0 .. 5]]) }\n"
+    "sub ctime { return scalar(localtime($_[0])) . \"\\n\" }\n"
+    "sub asctime { my @a = @_; return strftime(\"%a %b %e %H:%M:%S %Y\\n\", @a) }\n"
+    "sub difftime { return $_[0] - $_[1] }\n"
+    "sub getpid { return $$ }\n"
+    "sub getuid { return $< }\n"
+    "sub geteuid { return $> }\n"
+    "sub getgid { return $( + 0 }\n"
+    "sub getegid { return $) + 0 }\n"
+    "sub getcwd { return p5getcwd() }\n"
+    "sub strerror { return p5strerror($_[0]) }\n"
+    "sub errno { return $! + 0 }\n"
+    "sub tolower { return lc $_[0] }\n"
+    "sub toupper { return uc $_[0] }\n"
+    "sub fabs { return CORE::abs($_[0]) }\n"
+    "sub log10 { return CORE::log($_[0]) / CORE::log(10) }\n"
+    "sub tan { return CORE::sin($_[0]) / CORE::cos($_[0]) }\n"
+    "sub round { my $x = $_[0]; return $x < 0 ? -floor(-$x + 0.5) : floor($x + 0.5) }\n"
+    "sub lround { return round($_[0]) }\n"
+    "sub trunc { return int($_[0]) }\n"
+    "sub fmin { return $_[0] < $_[1] ? $_[0] : $_[1] }\n"
+    "sub fmax { return $_[0] > $_[1] ? $_[0] : $_[1] }\n"
+    "sub strtod { return $_[0] + 0 }\n"
+    "sub strstr { return index($_[0], $_[1]) }\n"
+    "sub uname { return p5uname() }\n"
+    "sub dup { return p5dup($_[0], -1) }\n"
+    "sub dup2 { return p5dup($_[0], $_[1]) }\n"
+    "sub close { return p5fdclose($_[0]) }\n"
+    "sub access { my ($f, $m) = @_; return undef unless -e $f; return undef if ($m & 4) && !-r $f; return undef if ($m & 2) && !-w $f; return undef if ($m & 1) && !-x $f; return '0 but true' }\n"
+    "sub _exit { p5fastexit($_[0]) }\n"
+    "sub ttyname { return undef }\n"
+    "sub ctermid { return '/dev/tty' }\n"
+    "sub cuserid { return scalar(CORE::getpwuid($<)) }\n"
+    "sub times { return CORE::times() }\n"
+    "sub clock { my @t = CORE::times(); return int($t[0] * 1000000) }\n"
+    "sub nice { return '0 but true' }\n"
+    "sub sysconf { return undef }\n"
+    "sub ldexp { return $_[0] * 2 ** $_[1] }\n"
+    "sub frexp { my $x = $_[0]; my $e = 0; return (0, 0) if $x == 0; while (CORE::abs($x) >= 1) { $x /= 2; $e++ } while (CORE::abs($x) < 0.5) { $x *= 2; $e-- } return ($x, $e) }\n"
+    "sub modf { my $i = int($_[0]); return ($_[0] - $i, $i) }\n"
+    "sub perror { print STDERR $_[0], \": $!\\n\" }\n"
+    "sub raise { return kill($_[0], $$) }\n"
+    "sub tmpnam { die \"Unimplemented: POSIX::tmpnam(): use File::Temp instead\\n\" }\n"
+    "sub remove { return -d $_[0] ? rmdir($_[0]) : CORE::unlink($_[0]) }\n"
+    "sub getenv { return $ENV{$_[0]} }\n"
+    "sub WIFEXITED { return ($_[0] & 127) == 0 }\n"
+    "sub WEXITSTATUS { return ($_[0] >> 8) & 255 }\n"
+    "sub WIFSIGNALED { return ($_[0] & 127) != 0 && ($_[0] & 127) != 127 }\n"
+    "sub WTERMSIG { return $_[0] & 127 }\n"
+    "sub WIFSTOPPED { return ($_[0] & 255) == 127 }\n"
+    "sub WSTOPSIG { return ($_[0] >> 8) & 255 }\n"
+    "sub WNOHANG () { 1 }\n"
+    "sub WUNTRACED () { 2 }\n"
+    "sub R_OK () { 4 }\n"
+    "sub W_OK () { 2 }\n"
+    "sub X_OK () { 1 }\n"
+    "sub F_OK () { 0 }\n"
+    "sub STDIN_FILENO () { 0 }\n"
+    "sub STDOUT_FILENO () { 1 }\n"
+    "sub STDERR_FILENO () { 2 }\n"
+    "sub CHAR_BIT () { 8 }\n"
+    "sub SHRT_MAX () { 32767 }\n"
+    "sub USHRT_MAX () { 65535 }\n"
+    "sub UCHAR_MAX () { 255 }\n"
+    "sub PATH_MAX () { 4096 }\n"
+    "sub BUFSIZ () { 8192 }\n"
+    "sub DBL_EPSILON () { 2.22044604925031e-16 }\n"
+    "sub DBL_DIG () { 15 }\n"
+    "sub DBL_MANT_DIG () { 53 }\n"
+    "sub FLT_EPSILON () { 1.19209289550781e-07 }\n"
+    "sub RAND_MAX () { 2147483647 }\n"
+    "sub ULONG_MAX () { 18446744073709551615 }\n"
+    "sub EPERM () { p5errnum('EPERM') }\n"
+    "sub ENOENT () { p5errnum('ENOENT') }\n"
+    "sub ESRCH () { p5errnum('ESRCH') }\n"
+    "sub EINTR () { p5errnum('EINTR') }\n"
+    "sub EIO () { p5errnum('EIO') }\n"
+    "sub ENXIO () { p5errnum('ENXIO') }\n"
+    "sub E2BIG () { p5errnum('E2BIG') }\n"
+    "sub ENOEXEC () { p5errnum('ENOEXEC') }\n"
+    "sub EBADF () { p5errnum('EBADF') }\n"
+    "sub ECHILD () { p5errnum('ECHILD') }\n"
+    "sub EAGAIN () { p5errnum('EAGAIN') }\n"
+    "sub ENOMEM () { p5errnum('ENOMEM') }\n"
+    "sub EACCES () { p5errnum('EACCES') }\n"
+    "sub EFAULT () { p5errnum('EFAULT') }\n"
+    "sub EBUSY () { p5errnum('EBUSY') }\n"
+    "sub EEXIST () { p5errnum('EEXIST') }\n"
+    "sub EXDEV () { p5errnum('EXDEV') }\n"
+    "sub ENODEV () { p5errnum('ENODEV') }\n"
+    "sub ENOTDIR () { p5errnum('ENOTDIR') }\n"
+    "sub EISDIR () { p5errnum('EISDIR') }\n"
+    "sub EINVAL () { p5errnum('EINVAL') }\n"
+    "sub ENFILE () { p5errnum('ENFILE') }\n"
+    "sub EMFILE () { p5errnum('EMFILE') }\n"
+    "sub ENOTTY () { p5errnum('ENOTTY') }\n"
+    "sub EFBIG () { p5errnum('EFBIG') }\n"
+    "sub ENOSPC () { p5errnum('ENOSPC') }\n"
+    "sub ESPIPE () { p5errnum('ESPIPE') }\n"
+    "sub EROFS () { p5errnum('EROFS') }\n"
+    "sub EMLINK () { p5errnum('EMLINK') }\n"
+    "sub EPIPE () { p5errnum('EPIPE') }\n"
+    "sub EDOM () { p5errnum('EDOM') }\n"
+    "sub ERANGE () { p5errnum('ERANGE') }\n"
+    "sub ENOTEMPTY () { p5errnum('ENOTEMPTY') }\n"
+    "sub ENAMETOOLONG () { p5errnum('ENAMETOOLONG') }\n"
+    "sub ELOOP () { p5errnum('ELOOP') }\n"
+    "sub ENOSYS () { p5errnum('ENOSYS') }\n"
+    "sub EWOULDBLOCK () { p5errnum('EWOULDBLOCK') }\n"
+    "sub EINPROGRESS () { p5errnum('EINPROGRESS') }\n"
+    "sub ECONNREFUSED () { p5errnum('ECONNREFUSED') }\n"
+    "sub ETIMEDOUT () { p5errnum('ETIMEDOUT') }\n"
+    "sub ENOTSOCK () { p5errnum('ENOTSOCK') }\n"
+    "sub EADDRINUSE () { p5errnum('EADDRINUSE') }\n"
+    "sub ECONNRESET () { p5errnum('ECONNRESET') }\n"
+    "sub EDEADLK () { p5errnum('EDEADLK') }\n"
+    "sub ENOLCK () { p5errnum('ENOLCK') }\n"
+    "sub EILSEQ () { p5errnum('EILSEQ') }\n"
+    "sub EOVERFLOW () { p5errnum('EOVERFLOW') }\n"
+    "sub ENOTSUP () { p5errnum('ENOTSUP') }\n"
+    "sub EOPNOTSUPP () { p5errnum('EOPNOTSUPP') }\n"
+    "sub ETXTBSY () { p5errnum('ETXTBSY') }\n"
+    "sub O_RDONLY () { " P5_CS(O_RDONLY) " }\n"
+    "sub O_WRONLY () { " P5_CS(O_WRONLY) " }\n"
+    "sub O_RDWR () { " P5_CS(O_RDWR) " }\n"
+    "sub O_CREAT () { " P5_CS(O_CREAT) " }\n"
+    "sub O_EXCL () { " P5_CS(O_EXCL) " }\n"
+    "sub O_NOCTTY () { " P5_CS(O_NOCTTY) " }\n"
+    "sub O_TRUNC () { " P5_CS(O_TRUNC) " }\n"
+    "sub O_APPEND () { " P5_CS(O_APPEND) " }\n"
+    "sub O_NONBLOCK () { " P5_CS(O_NONBLOCK) " }\n"
+    "sub F_DUPFD () { " P5_CS(F_DUPFD) " }\n"
+    "sub F_GETFD () { " P5_CS(F_GETFD) " }\n"
+    "sub F_SETFD () { " P5_CS(F_SETFD) " }\n"
+    "sub F_GETFL () { " P5_CS(F_GETFL) " }\n"
+    "sub F_SETFL () { " P5_CS(F_SETFL) " }\n"
+    "sub FD_CLOEXEC () { " P5_CS(FD_CLOEXEC) " }\n"
+    "sub SIGHUP () { " P5_CS(SIGHUP) " }\n"
+    "sub SIGINT () { " P5_CS(SIGINT) " }\n"
+    "sub SIGQUIT () { " P5_CS(SIGQUIT) " }\n"
+    "sub SIGILL () { " P5_CS(SIGILL) " }\n"
+    "sub SIGABRT () { " P5_CS(SIGABRT) " }\n"
+    "sub SIGFPE () { " P5_CS(SIGFPE) " }\n"
+    "sub SIGKILL () { " P5_CS(SIGKILL) " }\n"
+    "sub SIGSEGV () { " P5_CS(SIGSEGV) " }\n"
+    "sub SIGPIPE () { " P5_CS(SIGPIPE) " }\n"
+    "sub SIGALRM () { " P5_CS(SIGALRM) " }\n"
+    "sub SIGTERM () { " P5_CS(SIGTERM) " }\n"
+    "sub SIGUSR1 () { " P5_CS(SIGUSR1) " }\n"
+    "sub SIGUSR2 () { " P5_CS(SIGUSR2) " }\n"
+    "sub SIGCHLD () { " P5_CS(SIGCHLD) " }\n"
+    "sub SIGCONT () { " P5_CS(SIGCONT) " }\n"
+    "sub SIGSTOP () { " P5_CS(SIGSTOP) " }\n"
+    "sub SIGTSTP () { " P5_CS(SIGTSTP) " }\n"
+    "sub SIGTTIN () { " P5_CS(SIGTTIN) " }\n"
+    "sub SIGTTOU () { " P5_CS(SIGTTOU) " }\n"
     "# use POSIX qw(locale_h): a header name is its tag\n"
     "sub import {\n"
     "  my $pkg = shift;\n"
@@ -8487,6 +9019,28 @@ static const struct { const char *rel, *src; } p5_builtin_mods[] = {
     "}\n"
     "sub expected_tests { my $s = shift; $s->plan(tests => $_[0]) if @_; $s->{planned} }\n"
     "sub current_test { my $s = shift; $s->{count} = $_[0] if @_; $s->{count} }\n"
+    "sub exported_to { my $s = shift; $s->{exported_to} = $_[0] if @_; $s->{exported_to} }\n"
+    "sub caller { my ($s, $h) = @_; my @c = CORE::caller($Level + ($h || 0)); return wantarray ? @c : $c[0] }\n"
+    "sub no_ending { my $s = shift; $s->{ended} = $_[0] if @_; $s->{ended} }\n"
+    "sub no_header { 0 }\n"
+    "sub no_diag { 0 }\n"
+    "sub use_numbers { 1 }\n"
+    "sub no_plan { $_[0]->plan('no_plan') }\n"
+    "sub skip_all { $_[0]->plan(skip_all => $_[1]) }\n"
+    "sub reset { my $s = shift; $s->{count} = $s->{planned} = $s->{failed} = $s->{done} = $s->{ended} = 0; $s->{noplan} = 0 }\n"
+    "sub output { \\*STDOUT }\n"
+    "sub failure_output { \\*STDERR }\n"
+    "sub todo_output { \\*STDOUT }\n"
+    "sub todo { defined $Test::More::TODO ? $Test::More::TODO : '' }\n"
+    "sub in_todo { defined $Test::More::TODO && length $Test::More::TODO ? 1 : 0 }\n"
+    "sub todo_start { my ($s, $m) = @_; $Test::More::TODO = defined $m ? $m : '' }\n"
+    "sub todo_end { $Test::More::TODO = undef }\n"
+    "sub isnt_eq { my $s = shift; Test::More::isnt(@_) }\n"
+    "sub isnt_num { my ($s, $g, $e, $n) = @_; Test::More::cmp_ok($g, '!=', $e, $n) }\n"
+    "sub unlike { my $s = shift; Test::More::unlike(@_) }\n"
+    "sub cmp_ok { my $s = shift; Test::More::cmp_ok(@_) }\n"
+    "sub explain { my $s = shift; Test::More::explain(@_) }\n"
+    "sub maybe_regex { my ($s, $r) = @_; return ref $r eq 'Regexp' ? $r : defined $r && $r =~ m{^/(.*)/([imsx]*)$}s ? qr/(?$2:$1)/ : undef }\n"
     "sub is_passing { $_[0]{failed} == 0 }\n"
     "sub has_plan { $_[0]{planned} || ($_[0]{noplan} ? 'no_plan' : undef) }\n"
     "sub _where {\n"
@@ -8789,7 +9343,7 @@ static int p5_native_module(const char *m) {
        a method p2 does not have (FileHandle->new) dies at its call */
     "ffi", /* cperl's ffi: ffi::sizeof, ffi::offsetof (lib/p5/p5oo.c) */
     "types", "coretypes", /* cperl's type pragmas: p2 checks the types it knows (p5ctypecheck), no compile time type errors */
-    "NEXT", "IO::Handle", "IO::Seekable", "IO::File", "FileHandle", NULL };
+    "NEXT", NULL };
   int i;
   for (i = 0; l[i]; i++) if (!strcmp(l[i], m)) return 1;
   return 0;
@@ -8933,6 +9487,7 @@ static PN p5_use_module(Potion *P, long lineno, PN line, PN name, const char *lt
       sz = (long)(o - ns);
     }
     p5_xs_preload(P, src, mod);
+    p5_expv_note(mod, src);
     { int outer = p5_soft_parse;
       p5_soft_parse = p5_parse_depth + 1;
       p5_soft_failed = 0;
@@ -8984,6 +9539,7 @@ static PN p5_use_module(Potion *P, long lineno, PN line, PN name, const char *lt
   k = sprintf(text, "p5pkg('%s');", p5_pkg[0] ? p5_pkg : "main");
   if (import && want[0]) k += sprintf(text + k, "'%s'->VERSION('%s');", mod, want); /* use Module VERSION */
   if (import && ll > 0) p5_note_imports(lt, ll);
+  if (import) p5_impv_note(mod, lt, ll);
   if (import && !(ll == 2 && lt[0] == '(' && lt[1] == ')'))
     sprintf(text + k, "p5import('%s', '%s', \\@%s::EXPORT, \\@%s::EXPORT_OK, \\%%%s::EXPORT_TAGS, [%.*s]);",
             mod, p5_pkg[0] ? p5_pkg : "main", mod, mod, mod, (int)ll, lt);
@@ -10410,6 +10966,11 @@ static PN p5_list_items(Potion *P, long lineno, PN line, PN items) {
   PN f;
   if (PN_IS_TUPLE(items)) { PN_SIZE i; for (i = 0; i < PN_TUPLE_LEN(items); i++) p5_listctx(P, PN_TUPLE_AT(items, i)); }
   if (PN_IS_TUPLE(items) && PN_TUPLE_LEN(items) == 1 && p5_arrayish(P, PN_TUPLE_AT(items, 0))) return PN_TUPLE_AT(items, 0);
+  if (PN_IS_TUPLE(items) && PN_TUPLE_LEN(items) == 1 && p5_is_callish(PN_TUPLE_AT(items, 0))) /* [f()]: a list result is spliced */
+    return potion_source(P, AST_EXPR, PN_PUSH(PN_TUP(potion_source(P, AST_LIST, PN_TUP0(), PN_NIL, PN_NIL, lineno, line)),
+             potion_source(P, AST_MSG, PN_STR("p5ext"), potion_source(P, AST_LIST,
+               PN_TUP(potion_source(P, AST_EXPR, PN_TUP(lst), PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line)),
+             PN_NIL, PN_NIL, lineno, line);
   f = p5_flatten_multi(P, lineno, line, lst);
   return f;
 }
@@ -13157,8 +13718,8 @@ perl5 = vivstart -- repl-mark s:statements end-of-file
 
 stmt-line = '' { $$ = PN_NUM(G->lineno) }
 statements =
-    l1:stmt-line s1:stmt    { s1 = p5_decl_mark(P, s1); $$ = s1 = p5_attr_flush(P, p5_native_walk(P, PN_IS_TUPLE(s1) ? p5_alias_stmts(P, PN_INT(l1), s1) : p5_with_loc(P, G->filename, PN_INT(l1), p5_alias_stmt(P, PN_INT(l1), p5_voidctx(P, s1))))) }
-        (sep? l2:stmt-line s2:stmt { PN w; s2 = p5_decl_mark(P, s2); w = p5_attr_flush(P, p5_native_walk(P, PN_IS_TUPLE(s2) ? p5_alias_stmts(P, PN_INT(l2), s2) : p5_with_loc(P, G->filename, PN_INT(l2), p5_alias_stmt(P, PN_INT(l2), p5_voidctx(P, s2))))); PN_SIZE wi; for (wi = 0; wi < PN_TUPLE_LEN(w); wi++) s1 = PN_PUSH(s1, PN_TUPLE_AT(w, wi)); $$ = s1 } )* sep?
+    l1:stmt-line s1:stmt    { s1 = p5_decl_mark(P, s1); $$ = s1 = p5_use_flush(P, p5_attr_flush(P, p5_native_walk(P, PN_IS_TUPLE(s1) ? p5_alias_stmts(P, PN_INT(l1), s1) : p5_with_loc(P, G->filename, PN_INT(l1), p5_alias_stmt(P, PN_INT(l1), p5_voidctx(P, s1)))))) }
+        (sep? l2:stmt-line s2:stmt { PN w; s2 = p5_decl_mark(P, s2); w = p5_use_flush(P, p5_attr_flush(P, p5_native_walk(P, PN_IS_TUPLE(s2) ? p5_alias_stmts(P, PN_INT(l2), s2) : p5_with_loc(P, G->filename, PN_INT(l2), p5_alias_stmt(P, PN_INT(l2), p5_voidctx(P, s2)))))); PN_SIZE wi; for (wi = 0; wi < PN_TUPLE_LEN(w); wi++) s1 = PN_PUSH(s1, PN_TUPLE_AT(w, wi)); $$ = s1 } )* sep?
     | ''              { $$ = PN_NIL }
 begin-mark = '' { p5_begin_start(); }
 vivstart = '' { p5_viv_begin(P, G->filename); }
@@ -13192,8 +13753,8 @@ stmt = dataend
     | STATE '%' n:gid - d:declattrs sep?
         { $$ = p5_state_decl(P, G->lineno, P->line, "%", n, PN_NIL) }
     | pkgdecl
-    | BEGIN begin-mark b:block  { if (p5_begin_end() || p5_bg_unknown_call(P, b)) { p5_bg_deferred = 1; $$ = b; }
-                                  else if (p5_bg_own_tie(P, b) || p5_bg_unknown_meth(P, b)) $$ = b;
+    | BEGIN begin-mark b:block  { if (p5_begin_end() || p5_bg_unknown_call(P, b)) { p5_bg_deferred = 1; $$ = p5_phase_mark(P, b); }
+                                  else if (p5_bg_own_tie(P, b) || p5_bg_unknown_meth(P, b)) $$ = p5_phase_mark(P, b);
                                   else { $$ = p5_begin_run(P, p5_end_line(G), P->line, b); } }
     | END b:block               { p5_end_add(P, b); $$ = PN_TUP0(); }
     | "CHECK" !utfw - b:block   { p5_check_add(P, b); $$ = PN_TUP0(); }
@@ -13213,7 +13774,7 @@ stmt = dataend
         { $$ = PN_OP(AST_AND, e, p5_require_mod(P, G->lineno, P->line, m)) }
     | "CORE::"? "require" !utfw - m:modname - UNLESS e:ifnexpr sep?
         { $$ = PN_OP(AST_OR, e, p5_require_mod(P, G->lineno, P->line, m)) }
-    | "CORE::"? "require" !utfw - m:modname - sep?  { $$ = p5_use_module(P, G->lineno, P->line, m, "", 0, 0) }   # Foo/Bar.pm from @INC, else it dies at run time
+    | "CORE::"? "require" !utfw - m:modname - sep?  { $$ = p5_use_module(P, G->lineno, P->line, m, "", 0, 0); if (p5_local_depth == 0) $$ = p5_phase_mark(P, $$); }   # Foo/Bar.pm from @INC, else it dies at run time
     | "CORE::require" !utfw - !['"] e:eqs - sep?   # CORE::require($file) inside a *CORE::GLOBAL::require override: the builtin
         { $$ = PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5corerequire"), PN_AST(LIST, PN_TUP(e))))) }
     | SUB n:id - semi -       { $$ = PN_TUP0() }   # forward declaration
@@ -13269,8 +13830,8 @@ stmt = dataend
         { int dots = 0, di; for (di = 0; di < yyleng; di++) if (yytext[di] == '.') dots++;
           $$ = p5_begin_run(P, G->lineno, P->line, PN_AST(BLOCK, PN_TUP(PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5noversion"),
                  PN_AST(LIST, PN_PUSH(PN_TUP(p5_str_value(P, PN_STRN(yytext, yyleng))), PN_AST(VALUE, PN_NUM(yytext[0] == 'v' || dots > 1)))))))))) }
-    | USE m:modname - &'}' { $$ = p5_use_module(P, G->lineno, P->line, m, "", 0, 1) }   # { package P; use M }
-    | USE m:modname - < ( brbal | !semi utf8 )* > sep?  { $$ = p5_use_module(P, G->lineno, P->line, m, yytext, yyleng, 1) }
+    | USE m:modname - &'}' { $$ = p5_phase_mark(P, p5_use_module(P, G->lineno, P->line, m, "", 0, 1)) }   # { package P; use M }
+    | USE m:modname - < ( brbal | !semi utf8 )* > sep?  { $$ = p5_phase_mark(P, p5_use_module(P, G->lineno, P->line, m, yytext, yyleng, 1)) }
     | NO m:modname - (!semi utf8)* sep?   { $$ = p5_no_module(P, G->lineno, P->line, m) }
     | u:use &(- (semi | !.)) sep?  { $$ = PN_TUP0() }
     # 'use warnings { ... }' / 'no warnings { ... }': scoped pragma, the block runs
@@ -13373,12 +13934,12 @@ stmt = dataend
                  p5_str_value(P, potion_str(P, p5_pkg[0] ? p5_pkg : "main"))))))) }
     # local $h{k} = v / local $a[i] = v: the element is saved and restored at the end of the
     # block (a key that did not exist is deleted again)
-    | LOCAL l:hashel assign e:sets - sep?
-        { p5_local_note(P, l); $$ = p5_fix_assign(P, G->lineno, P->line, PN_AST2(ASSIGN, l, p5_unparen(P, e))) }
-    | LOCAL l:listel assign e:sets - sep?
-        { p5_local_note(P, l); $$ = p5_fix_assign(P, G->lineno, P->line, PN_AST2(ASSIGN, l, p5_unparen(P, e))) }
-    | LOCAL l:localelem - o:localop e:sets - sep?   # local $h{k} .= $x / ||= / += ..: localize the element (undef), then the assignment
-        { $$ = p5_local_opassign(P, G->lineno, P->line, l, (int)PN_INT(o), p5_unparen(P, e)) }
+    | LOCAL l:hashel assign e:sets { p5_local_note(P, l); $$ = e = p5_fix_assign(P, G->lineno, P->line, PN_AST2(ASSIGN, l, p5_unparen(P, e))) }
+        ( - IF x:ifnexpr sep? { $$ = PN_OP(AST_AND, x, e) } | - UNLESS x:ifnexpr sep? { $$ = PN_OP(AST_OR, x, e) } | - sep? { $$ = e } )
+    | LOCAL l:listel assign e:sets { p5_local_note(P, l); $$ = e = p5_fix_assign(P, G->lineno, P->line, PN_AST2(ASSIGN, l, p5_unparen(P, e))) }
+        ( - IF x:ifnexpr sep? { $$ = PN_OP(AST_AND, x, e) } | - UNLESS x:ifnexpr sep? { $$ = PN_OP(AST_OR, x, e) } | - sep? { $$ = e } )
+    | LOCAL l:localelem - o:localop e:sets { $$ = e = p5_local_opassign(P, G->lineno, P->line, l, (int)PN_INT(o), p5_unparen(P, e)) }   # local $h{k} .= $x / ||= / += ..: localize the element (undef), then the assignment
+        ( - IF x:ifnexpr sep? { $$ = PN_OP(AST_AND, x, e) } | - UNLESS x:ifnexpr sep? { $$ = PN_OP(AST_OR, x, e) } | - sep? { $$ = e } )
     | LOCAL l:hashel - sep?
         { p5_local_note(P, l); $$ = p5_fix_assign(P, G->lineno, P->line, PN_AST2(ASSIGN, l, PN_AST(VALUE, PN_NIL))) }
     | LOCAL l:listel - sep?
@@ -13560,7 +14121,7 @@ callexprs = e1:callitem      { $$ = e1 = PN_IS_TUPLE(e1) ? e1 : PN_TUP(e1) }
         ( - (comma|fatcomma) - e2:callitem   { $$ = e1 = PN_PUSH(e1, e2) } )*
         ( - comma )?   # trailing comma
 
-BEGIN   = "BEGIN" space+
+BEGIN   = ("sub" space+)? "BEGIN" space+
 PACKAGE = "package" !utfw !':' -   # also `package # hide from PAUSE\n  Tie::RefHash::Nestable;`
 USE     = "use" space+
 NO      = "no" space+
@@ -14518,9 +15079,9 @@ expr = e:sqlblock                { $$ = PN_AST(EXPR, PN_TUP(e)) }   # use sql { 
     | "map" !utfw - e:eqs - comma - l:listexprs
         { $$ = p5_listop(P, G->lineno, P->line, "p5map", PN_AST(BLOCK, PN_TUP(e)), l) }
     | "grep" !utfw - list-start - e:eqs - comma - l:listexprs - list-end -
-        { $$ = p5_listop(P, G->lineno, P->line, "p5grep", PN_AST(BLOCK, PN_TUP(e)), l) }
+        { $$ = p5_listop(P, G->lineno, P->line, "p5grep", PN_AST(BLOCK, PN_TUP(p5_unparen(P, e))), l) }
     | "grep" !utfw - e:eqs - comma - l:listexprs
-        { $$ = p5_listop(P, G->lineno, P->line, "p5grep", PN_AST(BLOCK, PN_TUP(e)), l) }
+        { $$ = p5_listop(P, G->lineno, P->line, "p5grep", PN_AST(BLOCK, PN_TUP(p5_unparen(P, e))), l) }
     | "reverse" !utfw - !'(' r:range !(- comma)    # reverse 1..3: the range is the list
         { $$ = PN_AST(EXPR, PN_PUSH(PN_TUP(r), PN_AST(MSG, PN_STR("reverse")))) }
     | "reverse" !utfw - list-start - r1:callitem - (comma | fatcomma) - l:listexprs - list-end -   # reverse(a => 1): a hash backwards
@@ -14799,11 +15360,15 @@ expr = e:sqlblock                { $$ = PN_AST(EXPR, PN_TUP(e)) }   # use sql { 
         { $$ = p5_indirect(P, G->lineno, P->line, n, r, l) }
     | &( &[a-z_\200-\377] < IDFIRST utfw* > !utfw &{ p5_indir_ok(G, yytext) } ) n:id [ \t]+ r:indirrecv - &(['"] | [0-9]) l:listexprs   # a literal right after $obj is no call argument
         { $$ = p5_indirect(P, G->lineno, P->line, n, r, PN_AST(LIST, l)) }
-    | &( &[a-z_\200-\377] < IDFIRST utfw* > !utfw &{ p5_indir_ok(G, yytext) } ) n:id [ \t]+ r:indirclass [ \t]+ &[$@"] l:listexprs   # new Foo $x, $y
+    | &( &[a-z_\200-\377] < IDFIRST utfw* > !utfw &{ p5_indir_ok(G, yytext) } ) n:id [ \t]+ r:indirclass [ \t]+ &( [$@"'\\[{0-9] | '%' IDFIRST | IDFIRST utfw* - "=>" ) l:listexprs   # new Foo $x, $y
         { $$ = p5_indirect(P, G->lineno, P->line, n, r, PN_AST(LIST, l)) }
     | &( &[a-z_\200-\377] < IDFIRST utfw* > !utfw &{ p5_indir_ok(G, yytext) } ) n:id [ \t]+ r:indirclass - &(',' | ')' | semi | '}' | !.)
         { $$ = p5_indirect(P, G->lineno, P->line, n, r, PN_NIL) }
     | &( &[a-z_\200-\377] < IDFIRST utfw* > !utfw &{ p5_indir_ok(G, yytext) } ) n:id [ \t]+ r:indirrecv - &')'
+        { $$ = p5_indirect(P, G->lineno, P->line, n, r, PN_NIL) }
+    | &( < "new" > !utfw &{ p5_indir_ok(G, yytext) } ) n:id [ \t]+ r:indircaps [ \t]* &('(' | [$"'\\[{0-9] | IDFIRST utfw* - "=>" ) l:listexprs   # new CGI($x), new CGI {..}
+        { $$ = p5_indirect(P, G->lineno, P->line, n, r, PN_AST(LIST, l)) }
+    | &( < "new" > !utfw &{ p5_indir_ok(G, yytext) } ) n:id [ \t]+ r:indircaps - &(',' | ')' | semi | '}' | !.)
         { $$ = p5_indirect(P, G->lineno, P->line, n, r, PN_NIL) }
     # name BLOCK LIST for a sub with a (&...) prototype
     | &( < [A-Za-z_] [A-Za-z0-9_]* > &{ p5_blocksub(yytext, (long)strlen(yytext)) } ) c:call - b:block - l:listexprs
@@ -15040,7 +15605,10 @@ ampbinop = ("eq" | "ne" | "lt" | "gt" | "le" | "ge" | "cmp" | "x") !utfw | [.=!<
 # exists $h{k} / exists $h->{k}: table "exists" method
 p5exists = "exists" !utfw - '(' - x:p5existsx - ')' - { $$ = x }   # exists($h{k}): the same forms in parentheses
          | "exists" !utfw - x:p5existsx { $$ = x }
-p5existsx = '&' sn:qid -
+p5existsx = '&' ( '{' - sr:eqs - '}' | sr:plainscalar ) -
+           { $$ = PN_TUP(PN_OP(AST_NEQ, PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5subref"), PN_AST(LIST, PN_PUSH(PN_TUP(p5_str_value(P, potion_str(P, p5_pkg[0] ? p5_pkg : "main"))), p5_unparen(P, sr)))))),
+                     PN_AST(VALUE, PN_NIL))) }   # exists &{"name"} / exists &$ref
+         | '&' sn:qid -
            { $$ = PN_TUP(p5_sub_exists(P, G->lineno, P->line, p5_qname(P, sn))) }
          | v:methel
            { $$ = p5_meth_elop(P, G->lineno, P->line, v, "p5exists") }
@@ -15422,7 +15990,9 @@ specialscalar = < '$' ( [[@%!"$()0<>&`'+|/,.;?\\\]~=] | ':' !':' | '-' | special
 # the invocant of an indirect method call: $obj or a class name
 indirrecv = s:plainscalar !(- ('->' | '[' | '{' | '=')) { $$ = s }
           | indirclass
-indirclass = !(("STDIN" | "STDOUT" | "STDERR") !utfw) < ( [A-Z] [A-Z0-9_]* [a-z] [A-Za-z0-9_]* | [A-Z] [A-Z0-9_]+ &([ \t]+ '"') | &[\200-\377] IDFIRST utfw* ) ('::' IDFIRST utfw*)* > !'::' !utfw !(- ('->' | '=>'))   # Alice, not the constant IPC_PRIVATE
+indircaps = < [A-Z] [A-Z0-9_]* > !'::' !utfw !(- ('->' | '=>'))
+            { $$ = p5_str_value(P, PN_STRN(yytext, yyleng)) }
+indirclass = !(("STDIN" | "STDOUT" | "STDERR") !utfw) < ( [A-Z] [A-Z0-9_]* [a-z] [A-Za-z0-9_]* | [A-Z] [A-Z0-9_]+ &([ \t]+ '"') | [A-Z] [A-Z0-9_]* &'::' | &[\200-\377] IDFIRST utfw* ) ('::' IDFIRST utfw*)* > !'::' !utfw !(- ('->' | '=>'))   # Alice, not the constant IPC_PRIVATE
             { $$ = p5_str_value(P, PN_STRN(yytext, yyleng)) }
 dbrace = '${' | '$' [ \t]+ '{'   # ${ / $ {: perl allows space between the sigil and the block
 stashname = '${' - < ( IDFIRST utfw* ( '::' IDFIRST utfw* )* )? > '::' - '}' - { $$ = PN_STRN(yytext, yyleng) }
@@ -16688,7 +17258,7 @@ PN p2_parse(Potion *P, PN code, char *filename) {
   } else p5_evlex = NULL; /* a required file */
   p5_ofs_used = strstr(PN_STR_PTR(code), "$,") != NULL;
   p5_want_used = strstr(PN_STR_PTR(code), "wantarray") != NULL;
-  p5_caller_used = strstr(PN_STR_PTR(code), "caller") != NULL;
+  p5_caller_used = strstr(PN_STR_PTR(code), "caller") != NULL || strstr(PN_STR_PTR(code), "export_to_level") != NULL;
   int old_mainparse = p5_mainparse;
   p5_mainparse = p5_parse_depth == 0 && filename && filename[0] != '<' && !p5_main_done && !dofile; /* the program itself: not an eval string, a snippet, a required file */
   if (p5_mainparse) { p5_eval_used = strstr(PN_STR_PTR(code), "eval") != NULL; p5_mainvars_n = 0; }

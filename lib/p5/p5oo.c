@@ -1013,6 +1013,19 @@ static PN p5_sub_code(Potion *P, PN cl, PN self, PN pkg, PN x) {
   m = p5_sub_ref(P, cl, self, pkg, x);
   return m != PN_NIL ? m : x;
 }
+/* p5bareword(NAME, PKG): a bareword the parser does not know: the sub of that name when the program defined one, else the string */
+static PN p5_bareword(Potion *P, PN cl, PN self, PN name, PN pkg) {
+  char b[300];
+  PN m;
+  if (strstr(PN_STR_PTR(name), "::")) m = p5_sub_get(P, name);
+  else {
+    snprintf(b, sizeof b, "%s::%s", PN_STR_PTR(pkg), PN_STR_PTR(name));
+    m = p5_sub_get(P, potion_str(P, b));
+    if (m == PN_NIL && !strcmp(PN_STR_PTR(pkg), "main")) m = p5_sub_get(P, name);
+  }
+  if (PN_IS_PTR(m) && PN_TYPE(m) == PN_TCLOSURE) return potion_send(m, PN_STR("p5callv"), PN_TUP0());
+  return name;
+}
 /* p5pkgsub(PKG, NAME): the code of a call NAME(..) in package PKG of a function the parser did not know */
 static PN p5_pkgsub(Potion *P, PN cl, PN self, PN pkg, PN name, PN obj) {
   char b[300];
@@ -1340,6 +1353,7 @@ static PN p5_meth(Potion *P, PN cl, PN self, PN name, PN args) {
         }
       }
     }
+    if (PN_IS_PTR(self)) { PN r = p5_fh_method(P, self, name, args); if (r != PN_NONE) return r; } /* a blessed handle: IO::File's methods */
     { char cb[256]; snprintf(cb, sizeof cb, "%s", PN_STR_PTR(cls));
       return p5_die_msg(P, potion_str_format(P, "Can't locate object method \"%s\" via package \"%s\"", nm, cb)); } /* a package that exists: no "perhaps you forgot to load" */
   }
@@ -1836,6 +1850,48 @@ static PN p5_exporter_import(Potion *P, PN cl, PN self, PN a0, PN a1, PN a2, PN 
   }
   return p5_exporter(P, a0, p5_runtime_pkg == PN_NIL ? PN_STR("main") : p5_runtime_pkg,
                      PN_TUPLE_AT(e, 0), PN_TUPLE_AT(e, 1), PN_TUPLE_AT(e, 2), list);
+}
+/* MODULE->export_to_level(LEVEL, IGNORED, LIST): the import goes to the package LEVEL callers up */
+static PN p5_export_level(Potion *P, PN cl, PN self, PN a0, PN a1, PN a2, PN a3, PN a4, PN a5, PN a6, PN a7,
+                          PN a8, PN a9, PN a10, PN a11) {
+  PN f, save = p5_runtime_pkg, r;
+  long lv = a1 == PN_P5NOARG ? 0 : p5_ival(P, a1);
+  f = potion_send(P->lobby, PN_STR("caller"), PN_NUM(lv > 0 ? lv - 1 : 0));
+  if (PN_IS_TUPLE(f) && PN_TUPLE_LEN(f)) p5_runtime_pkg = PN_TUPLE_AT(f, 0);
+  r = p5_exporter_import(P, cl, self, a0, a3, a4, a5, a6, a7, a8, a9, a10, a11, PN_P5NOARG, PN_P5NOARG);
+  p5_runtime_pkg = save;
+  return r;
+}
+/* Exporter::export_tags(TAGS) / export_ok_tags(TAGS): the names of the tags (all without TAGS) are added to @EXPORT / @EXPORT_OK */
+static PN p5_export_tags_to(Potion *P, const char *to, PN *a) {
+  char g[220], pk[160];
+  PN tags, dst, names = PN_TUP0();
+  PN_SIZE k;
+  long i;
+  snprintf(pk, sizeof pk, "%s", p5_runtime_pkg == PN_NIL ? "main" : PN_STR_PTR(p5_tostr(P, p5_runtime_pkg)));
+  snprintf(g, sizeof g, "%%%s::EXPORT_TAGS", pk); tags = potion_send(P->lobby, potion_str(P, g));
+  snprintf(g, sizeof g, "@%s::%s", pk, to); dst = potion_send(P->lobby, potion_str(P, g));
+  if (!PN_IS_TABLE(tags)) return PN_NIL;
+  for (i = 0; i < 12 && a[i] != PN_P5NOARG; i++) names = PN_PUSH(names, p5_tostr(P, a[i]));
+  if (!PN_TUPLE_LEN(names)) names = potion_send(tags, PN_STR("keys"));
+  if (!PN_IS_TUPLE(dst)) dst = PN_TUP0();
+  for (k = 0; k < PN_TUPLE_LEN(names); k++) {
+    PN l = potion_table_at(P, PN_NIL, tags, PN_TUPLE_AT(names, k));
+    PN_SIZE j;
+    if (PN_IS_TUPLE(l)) for (j = 0; j < PN_TUPLE_LEN(l); j++) dst = PN_PUSH(dst, PN_TUPLE_AT(l, j));
+  }
+  potion_define_global(P, potion_str(P, g), dst);
+  return PN_TRUE;
+}
+static PN p5_export_tags(Potion *P, PN cl, PN self, PN a0, PN a1, PN a2, PN a3, PN a4, PN a5, PN a6, PN a7,
+                         PN a8, PN a9, PN a10, PN a11) {
+  PN a[12] = { a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11 };
+  return p5_export_tags_to(P, "EXPORT", a);
+}
+static PN p5_export_ok_tags(Potion *P, PN cl, PN self, PN a0, PN a1, PN a2, PN a3, PN a4, PN a5, PN a6, PN a7,
+                            PN a8, PN a9, PN a10, PN a11) {
+  PN a[12] = { a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11 };
+  return p5_export_tags_to(P, "EXPORT_OK", a);
 }
 /* p5haspkg(NAME): a package with subs or a package statement; p5classof(V): the class V is blessed into */
 static PN p5_haspkg(Potion *P, PN cl, PN self, PN name) {
@@ -2669,11 +2725,17 @@ void p5_oo_init(Potion *P) {
   potion_method(P->lobby, "p5import", p5_import, "module=o,target=o,exp=o,ok=o,tags=o,list=o");
   potion_method(P->lobby, "p5subundef", p5_subundef, "name=o");
   potion_method(P->lobby, "p5autodef", p5_autodef, "pkg=o,name=o");
+  potion_method(P->lobby, "p5bareword", p5_bareword, "name=o,pkg=o");
   potion_method(P->lobby, "p5haspkg", p5_haspkg, "name=o");
   potion_method(P->lobby, "p5classof", p5_classof, "v=o");
   /* the missing arguments of a 12 parameter native are the p5 sentinel PN_P5NOARG (as for the XSUBs, lib/p5/p5xs.c) */
   { char sig[400]; size_t o = 0; long k;
     for (k = 0; k < 12; k++) o += snprintf(sig + o, sizeof sig - o, "%sa%ld:=%ld", k ? "," : "|", k, (long)PN_INT(PN_P5NOARG));
-    potion_method(P->lobby, "Exporter::import", p5_exporter_import, sig); }
-  potion_table_set(P, p5_subs, PN_STR("Exporter::import"), potion_bind(P, P->lobby, PN_STR("Exporter::import")));
+    potion_method(P->lobby, "Exporter::import", p5_exporter_import, sig);
+    potion_method(P->lobby, "Exporter::export_to_level", p5_export_level, sig);
+    potion_method(P->lobby, "Exporter::export_tags", p5_export_tags, sig);
+    potion_method(P->lobby, "Exporter::export_ok_tags", p5_export_ok_tags, sig); }
+  { static const char *const en[] = { "Exporter::import", "Exporter::export_to_level", "Exporter::export_tags", "Exporter::export_ok_tags" };
+    size_t k;
+    for (k = 0; k < sizeof en / sizeof *en; k++) { PN n = potion_str(P, en[k]); potion_table_set(P, p5_subs, n, potion_bind(P, P->lobby, n)); } }
 }

@@ -152,6 +152,7 @@ PN p5_globset(Potion *P, PN cl, PN self, PN name, PN pkg, PN v) {
     }
   }
   else if (PN_IS_PTR(v) && PN_TYPE(v) == PN_TTABLE) p5_glob_define(P, "%", qn, v);
+  else if (PN_IS_PTR(v) && PN_VTYPE(v) == PN_TFILE) p5_glob_define(P, "*", qn, v); /* *FH = $fh */
   else if (PN_IS_PTR(v) && PN_TYPE(v) == PN_TSTRING) return p5_globset(P, cl, self, v, PN_NIL, p5_glob_obj(P, p5_glob_qname(P, v, PN_NIL)));
   else if (PN_IS_PTR(v)) p5_glob_define(P, "$", qn, potion_send(v, PN_STR("p5deref"))); /* *a = \$x: the value of $x now */
   (void)t;

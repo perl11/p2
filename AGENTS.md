@@ -1406,8 +1406,9 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   foreach and sub call arguments (`p5_spread_call`) splice it; `@a = f()` (`p5aslist`) takes it over and unmarks it.
   In scalar context (`$n = f()`, `scalar(f())`, conditions, `defined(f())`, `f() // x`: `p5wantend`; strings and
   numbers: `p5_tostr`, `p5_numify`) a `(a, b)` list (`P5_LISTUNIQ_C`) is its last element, another list its count;
-  `return;` and an empty sub body return the empty list (undef in scalar context). `map { [..] } LIST` is `p5mapr` (the block value is no list to flatten). `return %h` returns its pairs. Open: the
-  arguments of natives, `[f(), 1]`, other scalar contexts (`f() + 1`, `if (f())`).
+  `return;` and an empty sub body return the empty list (undef in scalar context). `map { [..] } LIST` is `p5mapr` (the block value is no list to flatten). `return %h` returns its pairs. `[f()]` splices it, `f() || x` / `f() && x`
+  and `$a[0] = f()` are scalar context; `return $s =~ /(..)/` with a literal capturing pattern is a list result (`p5_is_capture_match`).
+  Open: the arguments of natives, `f() + 1`.
 - **p5 builtins** `lc uc reverse substr index rindex join sprintf` exist
   (`core/string.c`, byte oriented; `sprintf` is `p5_sprintf` in `lib/p5/p5string.c`: `%c %s %d %i %u %o %x %X %b %B %e %f %g`,
   flags, `*` width/precision, `%N$`, `%vd`, any number of arguments (the parser packs more than six into one tuple), no
@@ -1798,6 +1799,14 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   the lobby natives when it runs, else dies "Undefined subroutine &Pkg::name called". In main such a call still returns undef.
   `p5_note_imports` / `p5_prescan_use_xs` see a `use` only at the start of a line (`package X; use List::Util 'first'; first {..} ..` on
   one line takes the block for a hash). Open: `local *X = ..` and `tie *$fh, ..` in a package are no-ops, sockets, `crypt`, `gethostbyname`.
+- **Compile phase order** (`p5_phase_mark`, `p5_phase_order` in syn/syntax-p5.y): the code of `use Module`, of a top level `require Module`
+  and of a BEGIN block that stays in the program is bracketed by `__phase(1)` .. `__phase(0)`, one inside a sub or block is moved out
+  (`p5_use_flush`), and `p5_predeclare` puts it, the subs and the `use constant` values in front of the file's first ordinary statement,
+  unless it uses a variable such a statement assigns. Variables a module exports (`$x` in @EXPORT..) are found in its source text
+  (`p5_expv_note`) and are `$Module::x` in the importing package (`p5_impv_note`, `p5_vn`). A class-like bareword (`Foo`, not `FOO`) nobody
+  defined is its string (`p5bareword`). Open: a compiled (.tc) program does not contain what a BEGIN block did at parse time (subs
+  defined in it), a variable without `my` at the top level is no lobby global (`$main::V` in a module, Text::Template), `sub` lines are
+  only pre-scanned at a line start.
 - **Forward declarations** (`sub NAME;`, noted by `p5_prescan_subs` through `p5_note_subc`, also qualified in a package): the bareword
   `NAME;` / `NAME unless ..` / `$x = NAME` is a call before the definition (re/regexp_unicode_prop.t: `sub run_tests; .. run_tests
   unless caller ();`). Without the declaration it stays a string, as in perl. roast-rates.pl under load: a 60 s timeout lies, use

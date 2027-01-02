@@ -884,6 +884,38 @@ static PN p5_localtime(Potion *P, PN cl, PN self, PN t) { return p5_tmstr(P, P5_
 static PN p5_gmtime(Potion *P, PN cl, PN self, PN t) { return p5_tmstr(P, P5_TNUM(t), 0); }
 static PN p5_localtimel(Potion *P, PN cl, PN self, PN t) { return p5_tmlist(P, P5_TNUM(t), 1); }
 static PN p5_gmtimel(Potion *P, PN cl, PN self, PN t) { return p5_tmlist(P, P5_TNUM(t), 0); }
+/* POSIX::strftime(FMT, [sec, min, hour, mday, mon, year, ..]) and POSIX::mktime: the fields are normalized, as perl does */
+static void p5_tmfields(PN a, struct tm *tm) {
+  int f[6] = { 0, 0, 0, 0, 0, 0 }, i;
+  for (i = 0; i < 6; i++)
+    if (PN_IS_TUPLE(a) && i < (int)PN_TUPLE_LEN(a) && PN_TUPLE_AT(a, i) != PN_NIL && PN_TUPLE_AT(a, i) != PN_P5NOARG) f[i] = (int)p5_iv(PN_TUPLE_AT(a, i));
+  memset(tm, 0, sizeof *tm);
+  tm->tm_sec = f[0]; tm->tm_min = f[1]; tm->tm_hour = f[2]; tm->tm_mday = f[3]; tm->tm_mon = f[4]; tm->tm_year = f[5]; tm->tm_isdst = -1;
+}
+static PN p5_mktime(Potion *P, PN cl, PN self, PN a) {
+  struct tm tm;
+  time_t t;
+  p5_env_sync(P);
+  p5_tmfields(a, &tm);
+  t = mktime(&tm);
+  return t == (time_t)-1 ? PN_NIL : PN_NUM(t);
+}
+static PN p5_strftime(Potion *P, PN cl, PN self, PN fmt, PN a) {
+  struct tm tm, t2;
+  char buf[4096], *f;
+  size_t n;
+  p5_env_sync(P);
+  p5_tmfields(a, &tm);
+  t2 = tm;
+  mktime(&t2);
+  tm.tm_isdst = 0;
+  if (t2.tm_mday != tm.tm_mday || t2.tm_mon != tm.tm_mon || t2.tm_year != tm.tm_year || tm.tm_sec > 60 || tm.tm_min > 59 || tm.tm_hour > 23) tm = t2;
+  else { int h = tm.tm_hour, m = tm.tm_min, s = tm.tm_sec; tm = t2; tm.tm_hour = h; tm.tm_min = m; tm.tm_sec = s; }
+  f = strdup(PN_STR_PTR(p5_tostr(P, fmt)));
+  n = *f ? strftime(buf, sizeof buf, f, &tm) : 0;
+  free(f);
+  return potion_str2(P, buf, n);
+}
 static PN p5_sleep(Potion *P, PN cl, PN self) {
   intptr_t n = p5_iv(self);
   if (n > 0) { unsigned left = sleep((unsigned)n); p5_sig_dispatch(P); n -= left; } /* an alarm ends the sleep */
@@ -1041,6 +1073,8 @@ void p5_number_init(Potion *P) {
      value (the tuple) with the padded arguments of a program with @_ subs, which indexes it (undef) */
   potion_method(P->lobby, "p5times", p5_times, "x=o");
   potion_method(P->lobby, "localtime", p5_localtime, "t=o");
+  potion_method(P->lobby, "p5mktime", p5_mktime, "fields=o");
+  potion_method(P->lobby, "p5strftime", p5_strftime, "fmt=o,fields=o");
   potion_method(P->lobby, "gmtime", p5_gmtime, "t=o");
   potion_method(P->lobby, "p5localtimes", p5_localtime, "t=o"); /* scalar(localtime(..)): shielded from the list context rename */
   potion_method(P->lobby, "p5gmtimes", p5_gmtime, "t=o");

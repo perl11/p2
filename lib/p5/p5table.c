@@ -171,6 +171,8 @@ static PN p5_grep(Potion *P, PN cl, PN self, PN block) {
     PN el = PN_TUPLE_AT(self, i), r;
     p5_set_global(P, "$_", el);
     r = PN_CLOSURE_CALL2(P, block, P->lobby, el);
+    if (p5_is_listret(r)) /* grep { f($_) }: a list result in scalar context */
+      r = PN_TUPLE_LEN(r) == 0 ? PN_NIL : ((struct PNObject *)potion_fwd(r))->uniq == P5_LISTUNIQ_C ? PN_TUPLE_AT(r, PN_TUPLE_LEN(r) - 1) : PN_TRUE;
     if (PN_TEST(r) && r != PN_ZERO && r != PN_STR0) out = PN_PUSH(out, el);
   }
   return out;
