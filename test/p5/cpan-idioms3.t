@@ -5,8 +5,8 @@ for my $f ("a.pm", "b") { my $g = $f; next unless ($g) = ($g =~ /^(\w+)\.pm$/); 
 my ($x, $y); print "n" unless ($x, $y) = (); print "y" if ($x) = (0); print "$x\n";
 sub gl { local (*A, *B) = @_; return scalar(@A) . scalar(@B) } my @p = (1, 2); my @q = (3); print gl(\@p, \@q), "\n";
 sub pk { my %p = (@_ && ref $_[0] eq 'HASH') ? %{(shift)} : (); join ",", %p } print pk({ a => 1 }), pk(), "\n";
-my %c = (a => 1); my $o = `echo \"$c{a}\"
-  echo 2`; print $o;
+sub not_run { my %c = (a => 1); my $o = `echo \"$c{a}\"
+  echo 2`; $o } # cmd.exe runs the first line only
 sub hd { my $z = 1;
   return <<'FRAG';
 it's a "frag
@@ -19,8 +19,6 @@ print join("/", ((map { ".." } 1), ("b", "c"))), " ", scalar(@{[(1, (2, 3)), 4]}
 #=> ny0
 #=> 21
 #=> a,1
-#=> 1
-#=> 2
 #=> it's a "frag
 #=> ../b/c
 #=> ../b/c 4
