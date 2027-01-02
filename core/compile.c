@@ -602,7 +602,7 @@ void potion_source_asmb(Potion *P, struct PNProto * volatile f, struct PNLoop *l
       PN_SIZE num = PN_NONE, c = count;
       creg opcode = OP_GETUPVAL, breg = reg;
       int fresh_local = 0; /* this assignment creates the local: a new variable each time it runs */
-      int sess_elem = 0;   /* an element of a p2 -d session array or hash: its container is a lobby global */
+      int sess_elem = 0;   /* an element of a p2 -d session or package array or hash: its container is a lobby global */
 #ifdef P2
       if (t->a[2] == (vPN(Source))PN_NUM(2) || t->a[2] == (vPN(Source))PN_NUM(3)) /* my ($a, @b) = ..: a list target is EXPR[MSG] */
         while (lhs->part == AST_EXPR && PN_IS_TUPLE(PN_S(lhs,0)) && PN_TUPLE_LEN(PN_S(lhs,0)) == 1 &&
@@ -663,6 +663,18 @@ void potion_source_asmb(Potion *P, struct PNProto * volatile f, struct PNLoop *l
 	if (c == 0 && lhs->part == AST_MSG && PN_IS_STR(PN_S(lhs,0)) && PN_STR_LEN(PN_S(lhs,0)) > 7 &&
 	    !strncmp(PN_STR_PTR(PN_S(lhs,0)) + 1, "REPL::", 6)) {
 	  /* the variables of the p2 -d loop: the parser names them $REPL::x, @REPL::a, %REPL::h (p5_vn) */
+          num = PN_PUTV(f, PN_S(lhs,0));
+          if (lhs->a[1] == PN_NIL) {
+            PN_ASM2(OP_LOADK, breg, num);
+            opcode = OP_GLOBAL;
+            num = ++breg;
+          } else
+            sess_elem = 1;
+        } else
+	if (c == 0 && lhs->part == AST_MSG && PN_SYNTAX(P) == MODE_P2 && PN_IS_STR(PN_S(lhs,0)) && PN_STR_LEN(PN_S(lhs,0)) > 3 &&
+	    (PN_STR_PTR(PN_S(lhs,0))[0] == '@' || PN_STR_PTR(PN_S(lhs,0))[0] == '%') && strstr(PN_STR_PTR(PN_S(lhs,0)), "::") &&
+	    !potion_name_bound(P, f, PN_S(lhs,0))) {
+	  /* @Pkg::a, %Pkg::h: the package variables of p5 are lobby globals, as $Pkg::x (the parser creates a missing one: p5gcont) */
           num = PN_PUTV(f, PN_S(lhs,0));
           if (lhs->a[1] == PN_NIL) {
             PN_ASM2(OP_LOADK, breg, num);

@@ -93,9 +93,9 @@ PN p5_tostr(Potion *P, PN v) {
     if (cls != PN_NIL) {
       char cb[256];
       snprintf(cb, sizeof cb, "%s", PN_STR_PTR(cls)); /* copy: the alloc inside potion_str_format may move cls */
-      return potion_str_format(P, "%s=CODE(0x%lx)", cb, (unsigned long)PN_UNIQ(v));
+      return potion_str_format(P, "%s=CODE(0x%lx)", cb, (unsigned long)P5_UNIQ(v));
     }
-    return potion_str_format(P, "CODE(0x%lx)", (unsigned long)PN_UNIQ(v)); /* each closure (clone) its own: not the shared proto */
+    return potion_str_format(P, "CODE(0x%lx)", (unsigned long)P5_UNIQ(v)); /* each closure (clone) its own: not the shared proto */
   }
   /* the uniq, not the address: the collector moves objects, a reference must stringify the same before and
      after a collection (`$g ne $h` of two copies of one reference was true when a gc ran between them) */
@@ -104,18 +104,18 @@ PN p5_tostr(Potion *P, PN v) {
     if (cls != PN_NIL) {
       char cb[256];
       snprintf(cb, sizeof cb, "%s", PN_STR_PTR(cls));
-      return potion_str_format(P, "%s=ARRAY(0x%lx)", cb, (unsigned long)PN_UNIQ(v));
+      return potion_str_format(P, "%s=ARRAY(0x%lx)", cb, (unsigned long)P5_UNIQ(v));
     }
-    return potion_str_format(P, "ARRAY(0x%lx)", (unsigned long)PN_UNIQ(v));
+    return potion_str_format(P, "ARRAY(0x%lx)", (unsigned long)P5_UNIQ(v));
   }
   case PN_TTABLE: {
     PN cls = p5_class_of(P, v);
     if (cls != PN_NIL) {
       char cb[256];
       snprintf(cb, sizeof cb, "%s", PN_STR_PTR(cls));
-      return potion_str_format(P, "%s=HASH(0x%lx)", cb, (unsigned long)PN_UNIQ(v));
+      return potion_str_format(P, "%s=HASH(0x%lx)", cb, (unsigned long)P5_UNIQ(v));
     }
-    return potion_str_format(P, "HASH(0x%lx)", (unsigned long)PN_UNIQ(v));
+    return potion_str_format(P, "HASH(0x%lx)", (unsigned long)P5_UNIQ(v));
   }
   default: /* doubles (%.15g, p5number.c), lists, hashes, objects: their `string` method */
     break;

@@ -1067,9 +1067,17 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   or a symbolic reference cannot see or alias them; arrays are rebound on
   assignment and `push` (tuples are not resized in place), so `\@a` and a glob
   slot are snapshots; `local *a = ..` does not restore.
+- **Parser gaps found with CPAN** (the reducer idea: delete lines of a module while `perl -c` accepts the file and `p2 -c` does not; what
+  is left is the construct): `asgx` is an expression that may assign (hash keys, the middle of `?:`, `@{ EXPR }`), `asglow` / `condlow`
+  take `X or $v = Y` inside parentheses, `p5_meth_sub` is the subscript after a method call (`$o->m->{k}`, also as an lvalue,
+  `methel`), `rhsop` ends a parenthesized right side that is only an operand (`($a) = (1+2)/3`). Open: `*X = *+` (punctuation
+  globs; `use English` is a text rewrite, `p5_expand_english`), `pos $h->{x} = N`, `@$r = ($a, $b) = LIST`, `&$f foreach my @v = LIST`.
+- **Package arrays and hashes** (`@Pkg::a`, `%Pkg::h`, also `our` in a package) are lobby globals as `$Pkg::x` (core/compile.c, the
+  `sess_elem` path); the file's prologue creates the ones it declares or stores to (`p5gcont`). `${"Pkg::h"}{k}` goes through
+  `p5symcont`. Arrays and hashes of main are still locals of the file, so a symbolic name does not reach them.
 - **foreach aliasing**: `for $x (@a)` / `$_ op= .. for @a` writes the loop variable back to `@a` (`p5_for_writeback`: at the start of the next
-  iteration and after the loop, so `next`/`last` work). Only for a plain `@name` list: no `@$r`, slices, `keys`, several lists, hash
-  values, `map`/`grep` `$_`, and the array is not aliased while the body runs (`$a[0]` still has the old value there). A global loop
+  iteration and after the loop, so `next`/`last` work). Also `for ($x, $h{k}, (my $y = E))` (`p5_for_writeitems`) and
+  `@$r`, when the body changes the variable (`p5_sets_var`). No slices, `values`, several arrays, no `map`/`grep` `$_`, and the array is not aliased while the body runs (`$a[0]` still has the old value there). A global loop
   variable (no `my`) is saved before and restored after the loop.
 - **GC stress, what CI crashes usually are**: run every test/p5 and test/p6 file with `-B` at many N (1..60, some primes up to 90) and
   compare the exit codes; most bugs show at one N only. Kinds found so far: a raw `PN_STR_PTR` read after an allocation, a static `PN`
@@ -1759,7 +1767,7 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   core/config.h, written by config.mak from the system perl's `%Config`: sitelib vendorarch vendorlib archlib privlib, no
   sitearch; empty for Windows/cross builds; core/load.c). A missing module dies at `use`/`no` (parse time, BEGIN failed)
   or at the `require` (`p5requiresoft`: "Can't locate X.pm in @INC (you may need to install the X module) ..", `$!` ENOENT,
-  exit 2) unless p2 implements it natively (`p5_native_module`) or bundles it (`p5_builtin_mods`: Carp, Cwd, File::Copy, Time::HiRes,
+  exit 2) unless p2 implements it natively (`p5_native_module`) or bundles it (`p5_builtin_mods`: Carp, Cwd, Encode (UTF-8/16/32, latin1, ascii), File::Copy, Storable (its files are its own format), Time::HiRes,
   Test::More/Simple/Builder, ...; a bundled module wins over the perl-lib file, `p5_in_perl5_lib`). A BEGIN block of a
   module that dies fails the require (`p5_module_fail`; perl's "BEGIN failed--compilation aborted at M line N.\nCompilation
   failed in require at .."); a BEGIN of run-time code (eval STRING, require at run time) rethrows with that suffix

@@ -23,7 +23,13 @@ void p5_eval_init(Potion *P);
 void p5_ref_init(Potion *P);
 void p5_class_init(Potion *P);
 void p5_oo_init(Potion *P);
+/* the identity of a value: a hash that has grown leaves a forwarding header behind, whose uniq field is its size */
+#define P5_UNIQ(x) (PN_IS_PTR(x) ? ((struct PNObject *)potion_fwd(x))->uniq : PN_NUMHASH(x))
+/* endless recursion (an AUTOLOAD that calls itself) dies instead of overflowing the C stack */
+#define P5_STACK_CHECK() do { char sc_; if (p5_stack_low(&sc_)) { potion_send(P->lobby, PN_STR("die"), PN_STR("Out of stack: endless recursion")); } } while (0)
+int p5_stack_low(const char *here);
 void p5_glob_init(Potion *P);
+PN p5_symglobal(Potion *P, PN name, const char *sigil, int container); /* the global NAME; container 1/2: made when missing */
 void p5_uniprop_init(Potion *P); /* \p{..} (lib/p5/p5uniprop.c) */
 void p5_tie_init(Potion *P);
 void p5_pack_init(Potion *P);

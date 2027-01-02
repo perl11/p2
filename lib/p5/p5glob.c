@@ -53,7 +53,29 @@ static PN p5_glob_new(Potion *P, PN cl, PN self, PN name, PN pkg) {
   /* the parser hands the *name over as a VALUE source node: unwrap to the value */
   if (PN_IS_PTR(name) && PN_VTYPE(name) == PN_TSOURCE) name = (PN)((struct PNSource *)name)->a[0];
   if (PN_IS_PTR(pkg) && PN_VTYPE(pkg) == PN_TSOURCE) pkg = (PN)((struct PNSource *)pkg)->a[0];
+  if (p5_is_glob(P, name)) return name; /* also a blessed one */
+  if (PN_IS_PTR(name) && PN_TYPE(name) == PN_TFILE) { /* *$fh of a lexical handle: an anonymous glob that belongs to it */
+    char b[40];
+    snprintf(b, sizeof b, "$fh::GLOB(0x%lx)", (unsigned long)P5_UNIQ(name));
+    return p5_glob_obj(P, potion_str(P, b));
+  }
   return p5_glob_obj(P, p5_glob_qname(P, p5_tostr(P, name), pkg));
+}
+/* ${*$g}{k} / *$g->{k} / ${*$g}[i] / @{*$g} / ${*$g}: the hash, array and scalar slots of the glob */
+#define P5_GSLOT(self, sg, c) p5_symglobal(P, ((struct PNObject *)potion_fwd(self))->ivars[0], sg, c)
+#define P5_GKEY(self, k) (PN_IS_INT(k) ? P5_GSLOT(self, "@", 1) : P5_GSLOT(self, "%", 2))
+static PN p5_glob_at(Potion *P, PN cl, PN self, PN k) { PN c = P5_GKEY(self, k); return potion_send(c, PN_STR("at"), k); }
+static PN p5_glob_put(Potion *P, PN cl, PN self, PN k, PN v) { PN c = P5_GKEY(self, k); return potion_send(c, PN_STR("p5put"), k, v); }
+static PN p5_glob_exists(Potion *P, PN cl, PN self, PN k) { PN c = P5_GKEY(self, k); return potion_send(c, PN_STR("p5exists"), k); }
+static PN p5_glob_delete(Potion *P, PN cl, PN self, PN k) { PN c = P5_GKEY(self, k); return potion_send(c, PN_STR("p5delete"), k); }
+static PN p5_glob_aref(Potion *P, PN cl, PN self) { return P5_GSLOT(self, "@", 1); }
+static PN p5_glob_href(Potion *P, PN cl, PN self) { return P5_GSLOT(self, "%", 2); }
+static PN p5_glob_keys(Potion *P, PN cl, PN self) { PN c = P5_GSLOT(self, "%", 2); return potion_send(c, PN_STR("keys")); }
+static PN p5_glob_deref(Potion *P, PN cl, PN self) { return P5_GSLOT(self, "$", 0); }
+static PN p5_glob_assign(Potion *P, PN cl, PN self, PN v) {
+  PN n = potion_strcat(P, "$", PN_STR_PTR(((struct PNObject *)self)->ivars[0]));
+  potion_define_global(P, n, v);
+  return v;
 }
 static PN p5_glob_string(Potion *P, PN cl, PN self) {
   PN qn = ((struct PNObject *)self)->ivars[0];
@@ -247,6 +269,16 @@ void p5_glob_init(Potion *P) {
   potion_method(p5_glob_vt, "p5print", p5_glob_print, "str=o");
   potion_method(p5_glob_vt, "p5say", p5_glob_say, "str=o");
   potion_method(p5_glob_vt, "p5readline", p5_glob_readline, 0);
+  potion_method(p5_glob_vt, "at", p5_glob_at, "k=o");
+  potion_method(p5_glob_vt, "put", p5_glob_put, "k=o,v=o");
+  potion_method(p5_glob_vt, "p5put", p5_glob_put, "k=o,v=o");
+  potion_method(p5_glob_vt, "p5exists", p5_glob_exists, "k=o");
+  potion_method(p5_glob_vt, "p5delete", p5_glob_delete, "k=o");
+  potion_method(p5_glob_vt, "p5aref", p5_glob_aref, 0);
+  potion_method(p5_glob_vt, "p5href", p5_glob_href, 0);
+  potion_method(p5_glob_vt, "keys", p5_glob_keys, 0);
+  potion_method(p5_glob_vt, "p5deref", p5_glob_deref, 0);
+  potion_method(p5_glob_vt, "p5assign", p5_glob_assign, "v=o");
   potion_method(P->lobby, "p5glob", p5_glob_new, "name=o,pkg=o");
   potion_method(P->lobby, "p5globset", p5_globset, "name=o,pkg=o,v=o");
   potion_method(P->lobby, "p5globsetall", p5_globsetall, "names=o,pkg=o,vals=o");

@@ -398,7 +398,7 @@ static PN p5_numify(Potion *P, PN n) {
   if (PN_IS_PTR(n) && PN_IS_NUM(n)) return n;
   if (p5_is_sref(P, n)) return PN_NUM((intptr_t)((struct PNObject *)potion_fwd(n))->uniq); /* \$x + 0: its address, as in SCALAR(0x..) */
   if (PN_IS_PTR(n) && (PN_TYPE(n) == PN_TTUPLE || PN_TYPE(n) == PN_TTABLE || PN_TYPE(n) == PN_TCLOSURE))
-    return PN_NUM((intptr_t)PN_UNIQ(n)); /* [] + 0, {} == $h, \&f: the address of ARRAY(0x..), HASH(0x..), CODE(0x..) */
+    return PN_NUM((intptr_t)P5_UNIQ(n)); /* [] + 0, {} == $h, \&f: the address of ARRAY(0x..), HASH(0x..), CODE(0x..) */
   return PN_NUM(n == PN_TRUE ? 1 : 0);
 }
 

@@ -581,6 +581,55 @@ static PN p5_expand_core(Potion *P, PN code) {
   if (!changed) { free(out.p); return code; }
   { PN r = potion_str2(P, out.p, (size_t)out.len); free(out.p); return r; }
 }
+/* `use English`: $OFS is $, itself, not a copy, so the names are replaced in the text (also inside strings) before the
+ * parse. English.pm is not loaded. */
+static PN p5_expand_english(Potion *P, PN code) {
+  static const char *const names[] = { "ARG", "_", "LAST_PAREN_MATCH", "+", "LAST_SUBMATCH_RESULT", "^N", "INPUT_LINE_NUMBER", ".", "NR", ".",
+    "INPUT_RECORD_SEPARATOR", "/", "RS", "/", "OUTPUT_AUTOFLUSH", "|", "OUTPUT_FIELD_SEPARATOR", ",", "OFS", ",",
+    "OUTPUT_RECORD_SEPARATOR", "\\", "ORS", "\\", "LIST_SEPARATOR", "\"", "SUBSCRIPT_SEPARATOR", ";", "SUBSEP", ";",
+    "FORMAT_PAGE_NUMBER", "%", "FORMAT_LINES_PER_PAGE", "=", "FORMAT_LINES_LEFT", "-", "FORMAT_NAME", "~", "FORMAT_TOP_NAME", "^",
+    "FORMAT_LINE_BREAK_CHARACTERS", ":", "FORMAT_FORMFEED", "^L", "CHILD_ERROR", "?", "OS_ERROR", "!", "ERRNO", "!",
+    "EXTENDED_OS_ERROR", "^E", "EVAL_ERROR", "@", "PROCESS_ID", "$", "PID", "$", "REAL_USER_ID", "<", "UID", "<",
+    "EFFECTIVE_USER_ID", ">", "EUID", ">", "REAL_GROUP_ID", "(", "GID", "(", "EFFECTIVE_GROUP_ID", ")", "EGID", ")",
+    "PROGRAM_NAME", "0", "PERL_VERSION", "^V", "OLD_PERL_VERSION", "]", "ACCUMULATOR", "^A", "COMPILING", "^C", "DEBUGGING", "^D",
+    "SYSTEM_FD_MAX", "^F", "INPLACE_EDIT", "^I", "PERLDB", "^P", "BASETIME", "^T", "WARNING", "^W", "EXECUTABLE_NAME", "^X",
+    "OSNAME", "^O", "LAST_REGEXP_CODE_RESULT", "^R", "EXCEPTIONS_BEING_CAUGHT", "^S", "MATCH", "&", "PREMATCH", "`", "POSTMATCH", "'", NULL };
+  long len = (long)PN_STR_LEN(code), i;
+  const char *s = PN_STR_PTR(code), *u = s;
+  char *in;
+  P5Text out = {0, 0, 0};
+  for (;;) { /* `use English` at the start of a line */
+    const char *b;
+    if (!(u = strstr(u, "use English"))) return code;
+    for (b = u; b > s && (b[-1] == ' ' || b[-1] == '\t'); b--) ;
+    if ((b == s || b[-1] == '\n' || b[-1] == ';') && !isalnum((unsigned char)u[11]) && u[11] != ':' && u[11] != '_') break;
+    u += 11;
+  }
+  if (!(in = malloc((size_t)len + 1))) return code;
+  memcpy(in, s, (size_t)len); in[len] = 0;
+  for (i = 0; i < len; i++) {
+    if ((in[i] == '$' || in[i] == '@') && (i == 0 || in[i - 1] != '\\')) {
+      long a = i + 1 + (in[i + 1] == '{'), e = a;
+      int k, br = in[i + 1] == '{';
+      while (isalnum((unsigned char)in[e]) || in[e] == '_') e++;
+      if (e > a && isupper((unsigned char)in[a]) && (!br || in[e] == '}') && in[e] != ':') {
+        for (k = 0; names[k]; k += 2) if ((long)strlen(names[k]) == e - a && !strncmp(names[k], in + a, (size_t)(e - a))) break;
+        if (names[k] && (in[i] == '$' || !strcmp(names[k], "ARG"))) {
+          if (br && names[k + 1][0] == '$') p5_text_add(&out, "@{[$$]}", 7);
+          else { p5_text_add(&out, in + i, 1); p5_text_add(&out, names[k + 1], (long)strlen(names[k + 1])); }
+          i = e - 1 + br;
+          continue;
+        }
+        if (in[i] == '$' && (in[e] == '[' || br) && e - a == 16 && !strncmp(in + a, "LAST_MATCH_START", 16)) { p5_text_add(&out, "$-", 2); i = e - 1 + br; continue; }
+        if (in[i] == '$' && (in[e] == '[' || br) && e - a == 14 && !strncmp(in + a, "LAST_MATCH_END", 14)) { p5_text_add(&out, "$+", 2); i = e - 1 + br; continue; }
+      }
+    }
+    p5_text_add(&out, in + i, 1);
+  }
+  free(in);
+  if (!out.p) return code;
+  { PN r = PN_STRN(out.p, out.len); free(out.p); return r; }
+}
 static PN p5_expand_constants(Potion *P, PN code) {
   long len = (long)PN_STR_LEN(code), pos = 0;
   char *in = malloc((size_t)len + 1);
@@ -645,7 +694,14 @@ static PN p5_expand_constants(Potion *P, PN code) {
       } else { /* NAME => EXPR[, ...]; */
         long ne = p5_const_item_end(in, b, len, 1);
         send = len;
-        for (q = b; q < len; q++) { if (in[q] == ';') { send = q; break; } }
+        { int bd = 0; /* `!!(eval { require X; 1 })`: a ; inside braces is not the end */
+          for (q = b; q < len; q++) { if (in[q] == '{') bd++; else if (in[q] == '}') bd--; else if (in[q] == ';' && bd <= 0) { send = q; break; } } }
+        if (send == len || memchr(in + b, '\n', (size_t)(send - b))) { /* an unbalanced { (in a pattern): the first ; */
+          long q1;
+
+          for (q1 = b; q1 < len && in[q1] != ';'; q1++) ;
+          if (send == len) send = q1;
+        }
         if (ne >= send || !p5_const_name_ok(in, b, ne, &na, &nb)) ok = 0;
         else {
           long vs2 = in[ne] == '=' ? ne + 2 : ne + 1, ve = p5_const_item_end(in, vs2, send, 0);
@@ -1396,6 +1452,13 @@ static PN p5_aasign_count(Potion *P, long lineno, PN line, PN lhs, PN r) {
   PN items = PN_S(r, 0), s1 = PN_TUP0(), tmp, rhs;
 #define P5_TMPMSG() potion_source(P, AST_MSG, PN_STRN(nb, nn), PN_NIL, PN_NIL, lineno, line)
   tmp = P5_TMPMSG();
+  if (PN_IS_TUPLE(items) && PN_TUPLE_LEN(items) == 1) { /* (($m) = ("ab" =~ /(b)/)): the match without its parentheses */
+    PN u = PN_TUPLE_AT(items, 0);
+    while (PN_IS_PTR(u) && PN_VTYPE(u) == PN_TSOURCE && PN_PART(u) == AST_EXPR && PN_IS_TUPLE(PN_S(u, 0)) && PN_TUPLE_LEN(PN_S(u, 0)) == 1) u = PN_TUPLE_AT(PN_S(u, 0), 0);
+    if (PN_IS_PTR(u) && PN_VTYPE(u) == PN_TSOURCE && PN_PART(u) == AST_LIST && PN_IS_TUPLE(PN_S(u, 0))) {
+      if (PN_TUPLE_LEN(PN_S(u, 0)) == 1) items = PN_S(u, 0);
+    }
+  }
   rhs = (PN_IS_TUPLE(items) && PN_TUPLE_LEN(items) == 1) ? p5_listctx(P, PN_TUPLE_AT(items, 0)) : r;
   rhs = potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5listof"),   /* a scalar is one element, undef (a failed eval) none */
           potion_source(P, AST_LIST, PN_TUP(rhs), PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
@@ -1927,6 +1990,7 @@ static PN p5_aasign(Potion *P, long lineno, PN line, PN lhs, PN r) {
       if (PN_IS_PTR(inner) && PN_VTYPE(inner) == PN_TSOURCE && PN_PART(inner) == AST_LIST) { r = inner; items = PN_S(r, 0); }
     }
   }
+  if (PN_IS_TUPLE(items)) { PN_SIZE ci; for (ci = 0; ci < PN_TUPLE_LEN(items); ci++) p5_listctx(P, PN_TUPLE_AT(items, ci)); } /* ($m) = ("ab" =~ /(b)/) */
   /* A slurpy list/hash target takes the remaining elements wherever it appears;
    * targets after it receive undef. This covers local (@ARGV, $/) = PATH. */
   {
@@ -2500,7 +2564,15 @@ static PN p5_str_value(Potion *P, PN s);
    (a reference dies "Can't localize through a reference", a name gets a fresh global, saved by P5::syms.p5lsave) */
 static PN p5_cat2(Potion *P, long lineno, PN line, PN a, PN b);
 static PN p5_ast_copy(Potion *P, PN n);
+static PN p5_unsymcont(PN v) { /* p5symcont(E, "%"): E, for the forms that take the name itself */
+  PN u = v;
+  while (PN_IS_PTR(u) && PN_VTYPE(u) == PN_TSOURCE && PN_PART(u) == AST_EXPR && PN_IS_TUPLE(PN_S(u, 0)) && PN_TUPLE_LEN(PN_S(u, 0)) == 1) u = PN_TUPLE_AT(PN_S(u, 0), 0);
+  if (PN_IS_PTR(u) && PN_VTYPE(u) == PN_TSOURCE && PN_PART(u) == AST_MSG && PN_IS_STR(PN_S(u, 0)) && !strcmp(PN_STR_PTR(PN_S(u, 0)), "p5symcont"))
+    return PN_TUPLE_AT(PN_S(PN_S(u, 1), 0), 0);
+  return v;
+}
 static PN p5_local_agg(Potion *P, long lineno, PN line, const char *sigil, PN lv) {
+  lv = p5_unsymcont(lv);
   PN v = p5_symvar(P, sigil, lv), op = v;
   if (PN_IS_PTR(v) && PN_VTYPE(v) == PN_TSOURCE && PN_PART(v) == AST_MSG && PN_S(v, 1) == PN_NIL && PN_IS_STR(PN_S(v, 0)) &&
       PN_STR_PTR(PN_S(v, 0))[0] == sigil[0]) {
@@ -2564,7 +2636,17 @@ static PN p5_deref(Potion *P, long lineno, PN line, PN refvar) {
 }
 static PN p5_scalar_ref(Potion *P, long lineno, PN line, PN var);
 /* the array/hash reference itself is the container: ${EXPR}[0] is EXPR->[0] */
-static PN p5_deref_ref(Potion *P, PN e) { return p5_unparen(P, e); }
+static int p5_is_elem(Potion *P, PN e);
+/* ${"Pkg::h"}{k} / ${"Pkg::a"}[i]: the container the computed name refers to (K tells which); references are left alone */
+static PN p5_symcont(Potion *P, PN e, PN k) {
+  PN t = PN_IS_PTR(k) ? PN_S(k, 0) : PN_NIL, lm = PN_IS_PTR(k) && PN_PART(k) == AST_EXPR && PN_IS_TUPLE(t) && PN_TUPLE_LEN(t) == 2 ? PN_TUPLE_AT(t, 1) : PN_NIL;
+  int arr = PN_IS_PTR(lm) && PN_VTYPE(lm) == PN_TSOURCE && PN_PART(lm) == AST_MSG && PN_IS_STR(PN_S(lm, 0)) && !strcmp(PN_STR_PTR(PN_S(lm, 0)), "p5ixmark");
+  PN u = e = p5_unparen(P, e);
+  while (PN_IS_PTR(u) && PN_VTYPE(u) == PN_TSOURCE && PN_PART(u) == AST_EXPR && PN_IS_TUPLE(PN_S(u, 0)) && PN_TUPLE_LEN(PN_S(u, 0)) == 1) u = PN_TUPLE_AT(PN_S(u, 0), 0);
+  if (p5_is_elem(P, u) || (PN_PART(u) == AST_MSG && PN_IS_STR(PN_S(u, 0)) && strchr("$@%", PN_STR_PTR(PN_S(u, 0))[0]))) return e;
+  return potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5symcont"), potion_source(P, AST_LIST,
+           PN_PUSH(PN_TUP(e), potion_source(P, AST_VALUE, PN_STR(arr ? "@" : "%"), PN_NIL, PN_NIL, 0, PN_NIL)), PN_NIL, PN_NIL, 0, PN_NIL), PN_NIL, 0, PN_NIL)), PN_NIL, PN_NIL, 0, PN_NIL);
+}
 /* E->(ARGS) / &{E}(ARGS) for any expression E: E.p5callv((ARGS)) (lib/p5/p5table.c) */
 static int p5_arrayish(Potion *P, PN item);
 static int p5_is_listlit(Potion *P, PN item);
@@ -3782,7 +3864,7 @@ static PN p5_isa_assign(Potion *P, long lineno, PN line, PN lhs, PN rhs, PN fall
 /* container variables (%h, @a) the parser has seen so far (declared, assigned as a whole, or
  * read). `$h{k} = v` / `$a[i] = v` on an unseen one is the first mention of a package variable:
  * the container is created first (perl autovivifies), else a nil local is written to. */
-static char p5_seen_names[256][32];
+static char p5_seen_names[4096][96];
 static int p5_seen_n;
 static int p5_seen(const char *name, long len) {
   int i;
@@ -3791,14 +3873,14 @@ static int p5_seen(const char *name, long len) {
   return 0;
 }
 static void p5_see(const char *name, long len) {
-  if (len < 32 && p5_seen_n < 256 && !p5_seen(name, len)) {
+  if (len < 96 && p5_seen_n < 4096 && !p5_seen(name, len)) {
     memcpy(p5_seen_names[p5_seen_n], name, len);
     p5_seen_names[p5_seen_n++][len] = 0;
   }
 }
-static char p5_viv[64][32];
+static char p5_viv[1024][96];
 static int p5_viv_n, p5_viv_base[16], p5_viv_depth;
-static void p5_viv_add(const char *name) { if (p5_viv_n < 64 && strlen(name) < 32) strcpy(p5_viv[p5_viv_n++], name); }
+static void p5_viv_add(const char *name) { if (p5_viv_n < 1024 && strlen(name) < 96) strcpy(p5_viv[p5_viv_n++], name); }
 static void p5_viv_once(const char *name) {
   int vi;
   if (p5_viv_depth <= 0) return;
@@ -3820,8 +3902,9 @@ static int p5_top_decl(Potion *P, PN l) {
  * effect on a tied variable (perl). A bare `our $x;` (scalar) is a plain no-op. */
 static PN p5_our_decl(Potion *P, PN l) {
   PN nm = PN_S(l, 0);
-  if (PN_IS_STR(nm) && PN_STR_LEN(nm) < 32 && !p5_is_session(nm)) {
+  if (PN_IS_STR(nm) && PN_STR_LEN(nm) < 96 && !p5_is_session(nm)) {
     const char *s = PN_STR_PTR(nm);
+    if ((s[0] == '@' || s[0] == '%') && strstr(s, "::")) { p5_viv_once(s); return PN_TUP0(); } /* our %h; in a package */
     if ((s[0] == '@' || s[0] == '%') && !strstr(s, "::")) { p5_viv_add(s); p5_see(s, PN_STR_LEN(nm)); }
     else if (s[0] == '$' && !strstr(s, "::") && PN_STR_LEN(nm) >= 2 && strcmp(s, "$a") && strcmp(s, "$b") && !p5_seen(s, PN_STR_LEN(nm)) &&
              ((s[1] >= 'a' && s[1] <= 'z') || (s[1] >= 'A' && s[1] <= 'Z') || s[1] == '_')) { /* `our $x;` in a sub: the global, not a fresh local per call */
@@ -3907,6 +3990,11 @@ static PN p5_viv_prologue(Potion *P, PN stmts) {
   long n = PN_IS_TUPLE(stmts) ? (long)PN_TUPLE_LEN(stmts) : 0;
   for (i = base; i < p5_viv_n; i++) {
     PN name = PN_STR(p5_viv[i]);
+    if (p5_viv[i][0] != '$' && strlen(p5_viv[i]) > 3 && strstr(p5_viv[i], "::")) { /* a package variable: created unless another file did */
+      pre = PN_PUSH(pre, potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_STR("p5gcont"),
+              potion_source(P, AST_LIST, PN_TUP(potion_source(P, AST_VALUE, name, PN_NIL, PN_NIL, 1, P->line)), PN_NIL, PN_NIL, 1, P->line), PN_NIL, 1, P->line)), PN_NIL, PN_NIL, 1, P->line));
+      continue;
+    }
     PN lhs = potion_source(P, AST_MSG, name, PN_NIL, PN_NIL, 1, P->line);
     PN init = p5_viv[i][0] == '$' ? potion_source(P, AST_VALUE, PN_NIL, PN_NIL, PN_NIL, 1, P->line) : p5_viv[i][0] == '%'
       ? potion_source(P, AST_EXPR, PN_PUSH(PN_TUP(potion_source(P, AST_LIST, PN_TUP0(), PN_NIL, PN_NIL, 1, P->line)),
@@ -4138,7 +4226,14 @@ static PN p5_want_void(Potion *P, long lineno, PN line, PN e) {
   return potion_source(P, AST_EXPR, PN_TUP(call), PN_NIL, PN_NIL, lineno, line);
 }
 static PN p5_aref_assign(Potion *P, long lineno, PN line, PN n);
+static PN p5_ternary_assign(Potion *P, long lineno, PN line, PN item, PN v);
 static PN p5_fix_assign(Potion *P, long lineno, PN line, PN n) {
+  if (PN_IS_PTR(n) && PN_VTYPE(n) == PN_TSOURCE && PN_PART(n) == AST_ASSIGN) { /* (c ? $a : $b) = v */
+    PN a, t = PN_S(n, 0);
+    while (PN_IS_PTR(t) && PN_VTYPE(t) == PN_TSOURCE && (PN_PART(t) == AST_EXPR || PN_PART(t) == AST_LIST) && PN_IS_TUPLE(PN_S(t, 0)) && PN_TUPLE_LEN(PN_S(t, 0)) == 1) t = PN_TUPLE_AT(PN_S(t, 0), 0);
+    a = p5_ternary_assign(P, lineno, line, t, PN_S(n, 1));
+    if (a != PN_NIL) return a;
+  }
   { PN a = p5_aref_assign(P, lineno, line, n); if (a != n) return a; } /* @$r = LIST */
   if (PN_IS_PTR(n) && PN_VTYPE(n) == PN_TSOURCE && PN_PART(n) == AST_ASSIGN) { /* ($x = $y) |= $z: $x = (($x = $y) | $z) */
     PN l = PN_S(n, 0);
@@ -4312,10 +4407,15 @@ static PN p5_fix_assign(Potion *P, long lineno, PN line, PN n) {
         PN_IS_STR(PN_S(lhs, 0)) && PN_STR_LEN(PN_S(lhs, 0)) > 1 &&
         (PN_STR_PTR(PN_S(lhs, 0))[0] == '%' || PN_STR_PTR(PN_S(lhs, 0))[0] == '@') &&
         !(PN_STR_LEN(PN_S(lhs, 0)) == 2 && PN_STR_PTR(PN_S(lhs, 0))[1] == '_') && /* $_[0] = v: @_ is the sub's own */
+        PN_STR_LEN(PN_S(lhs, 0)) > 3 && strstr(PN_STR_PTR(PN_S(lhs, 0)), "::")) p5_viv_once(PN_STR_PTR(PN_S(lhs, 0))); /* $Pkg::h{k} = v: the package variable exists from the start */
+    else if (PN_IS_PTR(lhs) && PN_VTYPE(lhs) == PN_TSOURCE && PN_PART(lhs) == AST_MSG && PN_S(lhs, 1) != PN_NIL &&
+        PN_IS_STR(PN_S(lhs, 0)) && PN_STR_LEN(PN_S(lhs, 0)) > 1 &&
+        (PN_STR_PTR(PN_S(lhs, 0))[0] == '%' || PN_STR_PTR(PN_S(lhs, 0))[0] == '@') &&
+        !(PN_STR_LEN(PN_S(lhs, 0)) == 2 && PN_STR_PTR(PN_S(lhs, 0))[1] == '_') &&
         !p5_seen(PN_STR_PTR(PN_S(lhs, 0)), PN_STR_LEN(PN_S(lhs, 0)))) {
       PN name = PN_S(lhs, 0);
       p5_see(PN_STR_PTR(name), PN_STR_LEN(name));
-      if (p5_viv_n < 64 && PN_STR_LEN(name) < 32) { /* created at the start of the program */
+      if (p5_viv_n < 1024 && PN_STR_LEN(name) < 96) { /* created at the start of the program */
         memcpy(p5_viv[p5_viv_n], PN_STR_PTR(name), PN_STR_LEN(name));
         p5_viv[p5_viv_n++][PN_STR_LEN(name)] = 0;
       }
@@ -6569,15 +6669,12 @@ static PN p5_list_slice(Potion *P, long lineno, PN line, PN l, PN i) {
 }
 /* A, B [, C] if COND / unless COND is `if (COND) { A; B; C }`: every part runs and last / next / return in a part work */
 static PN p5_comma_if(Potion *P, long lineno, PN line, PN a, PN b, PN cond, int neg) {
-  PN items = PN_TUP(a), m, l, blk;
+  PN items = PN_TUP(a), blk;
   if (PN_IS_TUPLE(b)) { PN_SIZE i; for (i = 0; i < PN_TUPLE_LEN(b); i++) items = PN_PUSH(items, PN_TUPLE_AT(b, i)); }
   else items = PN_PUSH(items, b);
   cond = p5_unparen(P, cond);
-  if (neg) cond = potion_source(P, AST_NOT, cond, PN_NIL, PN_NIL, lineno, line);
-  m = potion_source(P, AST_MSG, PN_if, PN_NIL, PN_NIL, lineno, line);
-  l = potion_source(P, AST_LIST, PN_TUP(cond), PN_NIL, PN_NIL, lineno, line);
-  blk = potion_source(P, AST_BLOCK, items, PN_NIL, PN_NIL, lineno, line);
-  return p5_special_stmt(P, lineno, m, l, blk);
+  blk = potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_BLOCK, items, PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
+  return potion_source(P, neg ? AST_OR : AST_AND, cond, blk, PN_NIL, lineno, line);
 }
 /* the ASSIGN node under (..) / EXPR wrappers of e, or PN_NIL */
 static PN p5_assign_node(PN e) {
@@ -6951,6 +7048,254 @@ static const struct { const char *rel, *src; } p5_builtin_mods[] = {
     "        chomp $base;\n"
     "    }\n"
     "    return $self->catdir($base, $path);\n"
+    "}\n"
+    "1;\n" },
+  { "Storable.pm",
+    "package Storable;\n"
+    "our $VERSION = '3.37';\n"
+    "our @ISA = ('Exporter');\n"
+    "our @EXPORT = qw(store retrieve);\n"
+    "our @EXPORT_OK = qw(nstore store_fd nstore_fd fd_retrieve freeze nfreeze thaw dclone retrieve_fd lock_store lock_nstore lock_retrieve file_magic read_magic);\n"
+    "our ($canonical, $forgive_me, $Deparse, $Eval) = (0, 0, 0, 0);\n"
+    "require Scalar::Util;\n"
+    "sub _copy {\n"
+    "  my ($v, $seen) = @_;\n"
+    "  return $v unless ref $v;\n"
+    "  my $id = Scalar::Util::refaddr($v);\n"
+    "  return $seen->{$id} if exists $seen->{$id};\n"
+    "  my $class = Scalar::Util::blessed($v);\n"
+    "  my $type = Scalar::Util::reftype($v);\n"
+    "  my $new;\n"
+    "  if (defined $class && $class->can('STORABLE_freeze')) {\n"
+    "    my ($str, @refs) = $v->STORABLE_freeze(1);\n"
+    "    if (defined $str) {\n"
+    "      $new = $type eq 'HASH' ? {} : $type eq 'ARRAY' ? [] : \\(my $s);\n"
+    "      $seen->{$id} = $new = bless $new, $class;\n"
+    "      $new->STORABLE_thaw(1, $str, map { _copy($_, $seen) } @refs);\n"
+    "      return $new;\n"
+    "    }\n"
+    "  }\n"
+    "  if ($type eq 'HASH') {\n"
+    "    $seen->{$id} = $new = {};\n"
+    "    $seen->{$id} = $new = bless $new, $class if defined $class;\n"
+    "    foreach my $k (keys %$v) { $new->{$k} = _copy($v->{$k}, $seen) }\n"
+    "  }\n"
+    "  elsif ($type eq 'ARRAY') {\n"
+    "    $seen->{$id} = $new = [];\n"
+    "    $seen->{$id} = $new = bless $new, $class if defined $class;\n"
+    "    my $n = scalar(@$v);\n"
+    "    for (my $i = 0; $i < $n; $i++) { $new->[$i] = _copy($v->[$i], $seen) }\n"
+    "  }\n"
+    "  elsif ($type eq 'SCALAR' || $type eq 'REF') {\n"
+    "    my $c = _copy($$v, $seen);\n"
+    "    $new = \\$c;\n"
+    "    $new = bless $new, $class if defined $class;\n"
+    "    $seen->{$id} = $new;\n"
+    "  }\n"
+    "  elsif ($type eq 'CODE') { die \"Can't store CODE items\\n\" unless $Deparse || $forgive_me; $new = $v }\n"
+    "  else { $new = $v }\n"
+    "  return $new;\n"
+    "}\n"
+    "sub dclone { return _copy($_[0], {}) }\n"
+    "sub freeze {\n"
+    "  require Data::Dumper;\n"
+    "  local $Data::Dumper::Indent = 0;\n"
+    "  local $Data::Dumper::Terse = 1;\n"
+    "  local $Data::Dumper::Useqq = 1;\n"
+    "  local $Data::Dumper::Sortkeys = $canonical;\n"
+    "  return \"pst0p2\" . Data::Dumper::Dumper($_[0]);\n"
+    "}\n"
+    "sub nfreeze { return freeze($_[0]) }\n"
+    "sub thaw {\n"
+    "  my $s = $_[0];\n"
+    "  return undef unless defined $s && substr($s, 0, 6) eq 'pst0p2';\n"
+    "  my $x = eval substr($s, 6);\n"
+    "  die $@ if $@;\n"
+    "  return $x;\n"
+    "}\n"
+    "sub store {\n"
+    "  my ($r, $f) = @_;\n"
+    "  open(my $fh, '>', $f) or die \"can't create $f: $!\\n\";\n"
+    "  binmode $fh;\n"
+    "  print $fh freeze($r);\n"
+    "  close $fh;\n"
+    "  return 1;\n"
+    "}\n"
+    "sub retrieve {\n"
+    "  my $f = $_[0];\n"
+    "  open(my $fh, '<', $f) or die \"can't open $f: $!\\n\";\n"
+    "  binmode $fh;\n"
+    "  local $/;\n"
+    "  my $s = <$fh>;\n"
+    "  close $fh;\n"
+    "  return thaw($s);\n"
+    "}\n"
+    "sub nstore { return store($_[0], $_[1]) }\n"
+    "sub lock_store { return store($_[0], $_[1]) }\n"
+    "sub lock_nstore { return store($_[0], $_[1]) }\n"
+    "sub lock_retrieve { return retrieve($_[0]) }\n"
+    "1;\n" },
+  { "Encode.pm",
+    "package Encode;\n"
+    "our $VERSION = '3.24';\n"
+    "our @ISA = ('Exporter');\n"
+    "our @FB_FLAGS = qw(DIE_ON_ERR WARN_ON_ERR RETURN_ON_ERR LEAVE_SRC ONLY_PRAGMA_WARNINGS PERLQQ HTMLCREF XMLCREF STOP_AT_PARTIAL);\n"
+    "our @FB_CONSTS = qw(FB_DEFAULT FB_CROAK FB_QUIET FB_WARN FB_PERLQQ FB_HTMLCREF FB_XMLCREF);\n"
+    "our @EXPORT = (qw(decode decode_utf8 encode encode_utf8 str2bytes bytes2str encodings find_encoding find_mime_encoding clone_encoding), @FB_FLAGS, @FB_CONSTS);\n"
+    "our @EXPORT_OK = (qw(_utf8_off _utf8_on define_encoding from_to is_16bit is_8bit is_utf8 perlio_ok resolve_alias encode_utf8 decode_utf8), @FB_FLAGS, @FB_CONSTS);\n"
+    "our %EXPORT_TAGS = (all => [@EXPORT, @EXPORT_OK], default => [@EXPORT], fallbacks => [@FB_CONSTS], fallback_all => [@FB_CONSTS, @FB_FLAGS]);\n"
+    "sub DIE_ON_ERR () { 1 }\n"
+    "sub WARN_ON_ERR () { 2 }\n"
+    "sub RETURN_ON_ERR () { 4 }\n"
+    "sub LEAVE_SRC () { 8 }\n"
+    "sub ONLY_PRAGMA_WARNINGS () { 16 }\n"
+    "sub PERLQQ () { 256 }\n"
+    "sub HTMLCREF () { 512 }\n"
+    "sub XMLCREF () { 1024 }\n"
+    "sub STOP_AT_PARTIAL () { 2048 }\n"
+    "sub FB_DEFAULT () { 0 }\n"
+    "sub FB_CROAK () { 1 }\n"
+    "sub FB_QUIET () { 4 }\n"
+    "sub FB_WARN () { 6 }\n"
+    "sub FB_PERLQQ () { 264 }\n"
+    "sub FB_HTMLCREF () { 520 }\n"
+    "sub FB_XMLCREF () { 1032 }\n"
+    "our %ALIAS = ('utf8' => 'utf8', 'utf-8' => 'utf-8-strict', 'utf-8-strict' => 'utf-8-strict', 'latin1' => 'iso-8859-1', 'latin-1' => 'iso-8859-1', 'l1' => 'iso-8859-1',\n"
+    "  'iso-8859-1' => 'iso-8859-1', 'iso8859-1' => 'iso-8859-1', 'iso_8859-1' => 'iso-8859-1', 'ascii' => 'ascii', 'us-ascii' => 'ascii', 'binary' => 'iso-8859-1',\n"
+    "  'null' => 'null', 'ucs-2be' => 'UCS-2BE', 'utf-16' => 'UTF-16', 'utf-16be' => 'UTF-16BE', 'utf-16le' => 'UTF-16LE', 'utf-32be' => 'UTF-32BE', 'utf-32le' => 'UTF-32LE');\n"
+    "our %OBJ;\n"
+    "sub resolve_alias { my $n = $ALIAS{lc $_[0]}; return defined $n ? $n : '' }\n"
+    "sub find_encoding {\n"
+    "  my $name = $_[0];\n"
+    "  return $name if ref $name;\n"
+    "  return undef unless defined $name;\n"
+    "  my $n = $ALIAS{lc $name};\n"
+    "  return undef unless defined $n;\n"
+    "  $OBJ{$n} = bless { Name => $n }, 'Encode::XS' unless $OBJ{$n};\n"
+    "  return $OBJ{$n};\n"
+    "}\n"
+    "sub find_mime_encoding { return find_encoding($_[0]) }\n"
+    "sub clone_encoding { return find_encoding($_[0]) }\n"
+    "sub encodings { return ('ascii', 'iso-8859-1', 'null', 'utf-8-strict', 'utf8') }\n"
+    "sub define_encoding { my ($o, $n) = @_; $ALIAS{lc $n} = $n; $OBJ{$n} = $o; return $o }\n"
+    "sub perlio_ok { return 1 }\n"
+    "sub encode {\n"
+    "  my ($name, $s, $check) = @_;\n"
+    "  return undef unless defined $s;\n"
+    "  my $e = find_encoding($name);\n"
+    "  unless (defined $e) { require Carp; Carp::croak(\"Unknown encoding '$name'\"); }\n"
+    "  return $e->encode($s, $check);\n"
+    "}\n"
+    "sub decode {\n"
+    "  my ($name, $s, $check) = @_;\n"
+    "  return undef unless defined $s;\n"
+    "  my $e = find_encoding($name);\n"
+    "  unless (defined $e) { require Carp; Carp::croak(\"Unknown encoding '$name'\"); }\n"
+    "  return $e->decode($s, $check);\n"
+    "}\n"
+    "sub str2bytes { return encode($_[0], $_[1], $_[2]) }\n"
+    "sub bytes2str { return decode($_[0], $_[1], $_[2]) }\n"
+    "sub encode_utf8 { my $s = $_[0]; return undef unless defined $s; $s = \"$s\"; utf8::encode($s); return $s }\n"
+    "sub decode_utf8 { my ($s, $check) = @_; return undef unless defined $s; return decode('utf8', $s, $check) }\n"
+    "sub is_utf8 { return utf8::is_utf8($_[0]) }\n"
+    "sub _utf8_on { my $s = $_[0]; utf8::decode($s); $_[0] = $s; return 1 }\n"
+    "sub _utf8_off { my $s = $_[0]; utf8::encode($s); $_[0] = $s; return 1 }\n"
+    "sub from_to {\n"
+    "  my ($s, $f, $t, $check) = @_;\n"
+    "  return undef unless defined $s;\n"
+    "  $_[0] = encode($t, decode($f, $s), $check);\n"
+    "  return length $_[0];\n"
+    "}\n"
+    "package Encode::XS;\n"
+    "our @ISA = ('Encode::Encoding');\n"
+    "sub name { return $_[0]{Name} }\n"
+    "sub mime_name { my $n = $_[0]{Name}; return $n =~ /^utf-?8/i ? 'UTF-8' : $n eq 'ascii' ? 'US-ASCII' : uc $n }\n"
+    "sub renew { return $_[0] }\n"
+    "sub renewed { return 0 }\n"
+    "sub perlio_ok { return 1 }\n"
+    "sub _bad {\n"
+    "  my ($check, $msg, $c, $x) = @_;\n"
+    "  $check = 0 unless defined $check;\n"
+    "  if (ref $check) { return $check->($c) }\n"
+    "  if ($check & 1) { require Carp; Carp::croak($msg) }\n"
+    "  warn \"$msg\\n\" if $check & 2;\n"
+    "  return $x ? sprintf('\\x%02X', $c) : sprintf('\\x{%04x}', $c) if $check & 256;\n"
+    "  return \"&#$c;\" if $check & 512;\n"
+    "  return sprintf('&#x%x;', $c) if $check & 1024;\n"
+    "  return undef;\n"
+    "}\n"
+    "sub encode {\n"
+    "  my ($self, $s, $check) = @_;\n"
+    "  return undef unless defined $s;\n"
+    "  $s = \"$s\";\n"
+    "  my $n = $self->{Name};\n"
+    "  if ($n =~ /^utf-?8/) { utf8::encode($s); return $s }\n"
+    "  if ($n =~ /^(?:UTF|UCS)-(16|2|32)(BE|LE)?$/) {\n"
+    "    my ($w, $le) = ($1 eq '32' ? 32 : 16, defined $2 && $2 eq 'LE');\n"
+    "    my $o = defined $2 ? '' : \"\\xFE\\xFF\";\n"
+    "    foreach my $c (map { ord $_ } split //, $s) {\n"
+    "      if ($w == 32) { $o .= pack($le ? 'V' : 'N', $c) }\n"
+    "      elsif ($c > 0xFFFF) { $c -= 0x10000; $o .= pack($le ? 'v2' : 'n2', 0xD800 + ($c >> 10), 0xDC00 + ($c & 0x3FF)) }\n"
+    "      else { $o .= pack($le ? 'v' : 'n', $c) }\n"
+    "    }\n"
+    "    return $o;\n"
+    "  }\n"
+    "  my $max = $n eq 'ascii' ? 127 : 255;\n"
+    "  return $s if $max == 255 ? $s !~ /[^\\x00-\\xFF]/ : $s !~ /[^\\x00-\\x7F]/;\n"
+    "  my $o = '';\n"
+    "  foreach my $ch (split //, $s) {\n"
+    "    my $c = ord $ch;\n"
+    "    if ($c <= $max) { $o .= $ch; next }\n"
+    "    my $r = _bad($check, sprintf('\"\\x{%04x}\" does not map to %s', $c, $n), $c, 0);\n"
+    "    return $o if !defined $r && defined $check && !ref $check && $check & 4;\n"
+    "    $o .= defined $r ? $r : '?';\n"
+    "  }\n"
+    "  return $o;\n"
+    "}\n"
+    "sub decode {\n"
+    "  my ($self, $s, $check) = @_;\n"
+    "  return undef unless defined $s;\n"
+    "  $s = \"$s\";\n"
+    "  my $n = $self->{Name};\n"
+    "  if ($n =~ /^utf-?8/) {\n"
+    "    my $t = $s;\n"
+    "    return $t if utf8::decode($t);\n"
+    "    my $o = '';\n"
+    "    while (length $s) {\n"
+    "      if ($s =~ s/^((?:[\\x00-\\x7F]|[\\xC2-\\xDF][\\x80-\\xBF]|\\xE0[\\xA0-\\xBF][\\x80-\\xBF]|[\\xE1-\\xEF][\\x80-\\xBF]{2}|\\xF0[\\x90-\\xBF][\\x80-\\xBF]{2}|[\\xF1-\\xF3][\\x80-\\xBF]{3}|\\xF4[\\x80-\\x8F][\\x80-\\xBF]{2})+)//) {\n"
+    "        my $g = $1; utf8::decode($g); $o .= $g; next;\n"
+    "      }\n"
+    "      my $c = ord $s;\n"
+    "      $s = substr($s, 1);\n"
+    "      my $r = _bad($check, sprintf('%s \"\\x%02X\" does not map to Unicode', $n, $c), $c, 1);\n"
+    "      return $o if !defined $r && defined $check && !ref $check && $check & 4;\n"
+    "      $o .= defined $r ? $r : \"\\x{FFFD}\";\n"
+    "    }\n"
+    "    return $o;\n"
+    "  }\n"
+    "  if ($n =~ /^(?:UTF|UCS)-(16|2|32)(BE|LE)?$/) {\n"
+    "    my ($w, $le) = ($1 eq '32' ? 32 : 16, defined $2 && $2 eq 'LE');\n"
+    "    unless (defined $2) { if ($s =~ s/^\\xFF\\xFE//) { $le = 1 } else { $s =~ s/^\\xFE\\xFF// } }\n"
+    "    my @c = unpack($w == 32 ? ($le ? 'V*' : 'N*') : ($le ? 'v*' : 'n*'), $s);\n"
+    "    my $o = '';\n"
+    "    while (@c) {\n"
+    "      my $c = shift @c;\n"
+    "      if ($w == 16 && $c >= 0xD800 && $c < 0xDC00 && @c) { my $d = shift @c; $c = 0x10000 + (($c - 0xD800) << 10) + ($d - 0xDC00) }\n"
+    "      $o .= chr $c;\n"
+    "    }\n"
+    "    return $o;\n"
+    "  }\n"
+    "  if ($n eq 'ascii' && $s =~ /[^\\x00-\\x7F]/) {\n"
+    "    my $o = '';\n"
+    "    foreach my $ch (split //, $s) {\n"
+    "      my $c = ord $ch;\n"
+    "      if ($c < 128) { $o .= $ch; next }\n"
+    "      my $r = _bad($check, sprintf('ascii \"\\x%02X\" does not map to Unicode', $c), $c, 1);\n"
+    "      $o .= defined $r ? $r : \"\\x{FFFD}\";\n"
+    "    }\n"
+    "    return $o;\n"
+    "  }\n"
+    "  return $s;\n"
     "}\n"
     "1;\n" },
   { "File/Copy.pm",
@@ -8060,6 +8405,7 @@ static int p5_native_module(const char *m) {
     "overload", "overloading", "mro", "parent", "base", "lib", "constant", "bytes", "open", "re", "locale", "charnames",
     "encoding", "if", "vmsish", "sigtrap", "fields", "experimental", "attributes", "less", "sort", "subs",
     "diagnostics", "filetest", "deprecate", "builtin", "threads", "threads::shared", "Config", "Exporter",
+    "English", /* p5_expand_english */
     "Exporter::Heavy", "XSLoader", "DynaLoader", "UNIVERSAL",
     /* $obj->NEXT::m (p5_meth); the handle methods of p2's file handles (seek tell eof binmode getline fileno, lib/p5/p5file.c):
        a method p2 does not have (FileHandle->new) dies at its call */
@@ -8362,6 +8708,51 @@ static PN p5_elem_op(Potion *P, long lineno, PN line, PN chain, const char *op, 
 }
 static PN p5_elem_chain(Potion *P, long lineno, PN line, PN chain, PN value) {
   return p5_elem_op(P, lineno, line, chain, value != PN_NIL ? "put" : NULL, value);
+}
+/* the items V of a method chain as one expression: a chain that ends with a subscript is that element read itself */
+static PN p5_meth_expr(Potion *P, long lineno, PN line, PN v) {
+  if (PN_TUPLE_LEN(v) == 1) {
+    PN e = PN_TUPLE_AT(v, 0);
+    if (PN_IS_PTR(e) && PN_VTYPE(e) == PN_TSOURCE && PN_PART(e) == AST_EXPR) return e;
+  }
+  return potion_source(P, AST_EXPR, v, PN_NIL, PN_NIL, lineno, line);
+}
+/* $obj->m->{k} / ->[i]: the subscript K after the method chain V; a further one continues the same element chain */
+static PN p5_meth_sub(Potion *P, long lineno, PN line, PN v, PN k) {
+  int arr;
+  PN e = p5_meth_expr(P, lineno, line, v), items = PN_TUP0(), args, msg;
+  PN_SIZE i;
+  args = potion_source(P, AST_LIST, PN_TUP(p5_ixkey(k, &arr)), PN_NIL, PN_NIL, lineno, line);
+  msg = potion_source(P, AST_MSG, PN_STR("at"), args, PN_NIL, lineno, line);
+  if (arr) p5_note_arrstep(P, msg);
+  if (PN_TUPLE_LEN(v) == 1 && e == PN_TUPLE_AT(v, 0) && PN_PART(e) == AST_EXPR && p5_is_elem(P, e))
+    for (i = 0; i < PN_TUPLE_LEN(PN_S(e, 0)); i++) items = PN_PUSH(items, PN_TUPLE_AT(PN_S(e, 0), i));
+  else items = PN_PUSH(items, e);
+  return PN_TUP(potion_source(P, AST_EXPR, PN_PUSH(items, msg), PN_NIL, PN_NIL, lineno, line));
+}
+/* delete / exists $obj->m->{k}: the last `at` of the element read becomes OP */
+static PN p5_meth_elop(Potion *P, long lineno, PN line, PN v, const char *op) {
+  PN e = p5_meth_expr(P, lineno, line, v), items = PN_TUP0(), last;
+  PN_SIZE i, n = PN_TUPLE_LEN(PN_S(e, 0));
+  for (i = 0; i + 1 < n; i++) items = PN_PUSH(items, PN_TUPLE_AT(PN_S(e, 0), i));
+  last = PN_TUPLE_AT(PN_S(e, 0), n - 1);
+  return PN_TUP(potion_source(P, AST_EXPR, PN_PUSH(items, potion_source(P, AST_MSG, PN_STR(op), PN_S(last, 1), PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line));
+}
+/* an assignment as an operand: wrapped, a bare ASSIGN in a list or an argument is a named item */
+static PN p5_asgx(Potion *P, long lineno, PN line, PN e) {
+  return PN_IS_PTR(e) && PN_VTYPE(e) == PN_TSOURCE && PN_PART(e) == AST_ASSIGN ? potion_source(P, AST_EXPR, PN_TUP(e), PN_NIL, PN_NIL, lineno, line) : e;
+}
+/* *A = *B = V: R is (V, "B", "A"); B is set, the others are aliases of it */
+static PN p5_glob_chain(Potion *P, long lineno, PN line, PN r) {
+  PN stmts = PN_TUP0();
+  PN_SIZE i;
+  for (i = 1; i < PN_TUPLE_LEN(r); i++) {
+    PN val = i == 1 ? p5_unparen(P, PN_TUPLE_AT(r, 0))
+                    : p5_glob_ast(P, lineno, line, p5_str_value(P, p5_qname(P, PN_TUPLE_AT(r, 1))), PN_STR(""));
+    PN s = p5_globset_ast(P, lineno, line, p5_str_value(P, p5_qname(P, PN_TUPLE_AT(r, i))), PN_STR(""), val);
+    stmts = PN_PUSH(stmts, potion_source(P, AST_EXPR, PN_TUP(s), PN_NIL, PN_NIL, lineno, line));
+  }
+  return potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_BLOCK, stmts, PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
 }
 
 /* push/unshift @a, i1, i2: EXPR[@a, push(i1), push(i2)]; every send returns
@@ -9203,6 +9594,52 @@ static PN p5_for_writeback(Potion *P, long lineno, PN line, PN arr, PN idxname, 
            potion_source(P, AST_LIST, PN_TUP(cond), PN_NIL, PN_NIL, lineno, line),
            potion_source(P, AST_BLOCK, PN_TUP(asg), PN_NIL, PN_NIL, lineno, line), lineno, line)), PN_NIL, PN_NIL, lineno, line);
 }
+/* does the code N change the variable NAME (an assignment, ++, or a reference to it: chomp, a call that aliases)? */
+static int p5_sets_var(PN n, PN name) {
+  long i;
+  if (n == PN_NIL || !PN_IS_PTR(n)) return 0;
+  if (PN_IS_TUPLE(n)) { for (i = 0; i < (long)PN_TUPLE_LEN(n); i++) if (p5_sets_var(PN_TUPLE_AT(n, i), name)) return 1; return 0; }
+  if (potion_ptr_type(n) != PN_TSOURCE) return 0;
+  if (PN_PART(n) == AST_ASSIGN || PN_PART(n) == AST_INC) {
+    PN l = PN_S(n, 0);
+    while (PN_IS_PTR(l) && PN_VTYPE(l) == PN_TSOURCE && (PN_PART(l) == AST_EXPR || PN_PART(l) == AST_LIST) && PN_IS_TUPLE(PN_S(l, 0)) && PN_TUPLE_LEN(PN_S(l, 0)) == 1) l = PN_TUPLE_AT(PN_S(l, 0), 0);
+    if (PN_IS_PTR(l) && PN_VTYPE(l) == PN_TSOURCE && PN_PART(l) == AST_MSG && PN_S(l, 1) == PN_NIL && PN_S(l, 0) == name) return 1;
+  }
+  if (PN_PART(n) == AST_MSG && PN_IS_STR(PN_S(n, 0)) && !strcmp(PN_STR_PTR(PN_S(n, 0)), "p5mkref")) return 1;
+  for (i = 0; i < P5_KIDS(n); i++) if (p5_sets_var(PN_S(n, i), name)) return 1;
+  return 0;
+}
+/* an item of a foreach list as an assignable scalar ($x, $h{k}, $r->[0], (my $y = E)), else nil */
+static PN p5_for_target(Potion *P, PN it) {
+  while (PN_IS_PTR(it) && PN_VTYPE(it) == PN_TSOURCE && (PN_PART(it) == AST_EXPR || PN_PART(it) == AST_LIST) && PN_IS_TUPLE(PN_S(it, 0)) && PN_TUPLE_LEN(PN_S(it, 0)) == 1) it = PN_TUPLE_AT(PN_S(it, 0), 0);
+  if (PN_IS_PTR(it) && PN_VTYPE(it) == PN_TSOURCE && PN_PART(it) == AST_ASSIGN) it = PN_S(it, 0);
+  if (!(PN_IS_PTR(it) && PN_VTYPE(it) == PN_TSOURCE)) return PN_NIL;
+  if (PN_PART(it) == AST_MSG && PN_IS_STR(PN_S(it, 0)) && PN_STR_LEN(PN_S(it, 0)) > 1) {
+    const char *s = PN_STR_PTR(PN_S(it, 0));
+    if (s[0] == '$' && PN_S(it, 1) == PN_NIL) return it;
+    if ((s[0] == '@' || s[0] == '%') && PN_S(it, 1) != PN_NIL && s[1] != '^' && s[1] != '+' && s[1] != '-') return it;
+    return PN_NIL;
+  }
+  return p5_is_elem(P, it) || p5_deref_target(it) != PN_NIL ? it : PN_NIL;
+}
+/* for ($a, $h{k}) {..}: if (IDX == 1) { $a = $var } if (IDX == 2) { $h{k} = $var } */
+static PN p5_for_writeitems(Potion *P, long lineno, PN line, PN items, PN idxname, PN var) {
+  PN out = PN_TUP0();
+  PN_SIZE i;
+  for (i = 0; i < PN_TUPLE_LEN(items); i++) {
+    PN t = p5_for_target(P, PN_TUPLE_AT(items, i)), cond, asg, blk;
+    if (t == PN_NIL) continue;
+    cond = potion_source(P, AST_EQ, potion_source(P, AST_MSG, idxname, PN_NIL, PN_NIL, lineno, line),
+             potion_source(P, AST_VALUE, PN_NUM(i + 1), PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line);
+    asg = potion_source(P, AST_ASSIGN, p5_ast_copy(P, t), potion_source(P, AST_MSG, PN_S(var, 0), PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line);
+    asg = p5_fix_assign(P, lineno, line, asg);
+    if (PN_PART(asg) == AST_ASSIGN) asg = potion_source(P, AST_EXPR, PN_TUP(asg), PN_NIL, PN_NIL, lineno, line);
+    blk = potion_source(P, AST_BLOCK, PN_TUP(asg), PN_NIL, PN_NIL, lineno, line);
+    out = PN_PUSH(out, potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_if,
+             potion_source(P, AST_LIST, PN_TUP(cond), PN_NIL, PN_NIL, lineno, line), blk, lineno, line)), PN_NIL, PN_NIL, lineno, line));
+  }
+  return potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_BLOCK, out, PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
+}
 static int p5_lex_my; /* the last foreach variable had a `my` */
 /* the `my` flags of the foreach variables being parsed: the actions of the body (lexglobal) overwrite p5_lex_my
  * before the foreach's own action runs */
@@ -9231,11 +9668,30 @@ static int p5_name_is_lex(PN name) {
   for (i = 0; i < p5_lex_n; i++) if (!strcmp(p5_lex_name(i), PN_STR_PTR(name))) return 1;
   return 0;
 }
+static int p5_meth_el; /* parse time: the last step of the method chain just matched is a subscript */
 static PN p5_for_cont = PN_NIL; /* the continue block of the foreach p5_forlist makes next (set by the rule) */
 static void p5_for_cont_set(Potion *P, PN cb) { /* rooted: the nodes made before p5_forlist reads it may collect */
   static int rooted;
   if (!rooted) { rooted = 1; potion_gc_root(P, &p5_for_cont); }
   p5_for_cont = cb;
+}
+static PN p5_for_pre = PN_NIL; /* STMT foreach my @v = LIST: the assignment that runs before the loop over @v */
+static void p5_for_pre_set(Potion *P, PN asg) {
+  static int rooted;
+  if (!rooted) { rooted = 1; potion_gc_root(P, &p5_for_pre); }
+  p5_for_pre = asg;
+}
+static PN p5_use_module(Potion *P, long lineno, PN line, PN name, const char *lt, long ll, int import);
+static PN p5_require_mod(Potion *P, long lineno, PN line, PN m) { /* the statements of `require MODULE` as an expression */
+  PN st = p5_use_module(P, lineno, line, m, "", 0, 0);
+  return potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_BLOCK, PN_IS_TUPLE(st) ? st : PN_TUP(st), PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
+}
+static PN p5_for_mylist(Potion *P, long lineno, PN line, PN v, PN r) {
+  PN f = p5_flatten_multi(P, lineno, line, r), a;
+  a = potion_source(P, AST_ASSIGN, v, f != r ? f : p5_flatten1(P, r), PN_NIL, lineno, line);
+  p5_for_pre_set(P, potion_source(P, AST_EXPR, PN_TUP(p5_fix_assign(P, lineno, line, a)), PN_NIL, PN_NIL, lineno, line));
+  a = potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_MSG, PN_S(v, 0), PN_NIL, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line);
+  return potion_source(P, AST_LIST, PN_TUP(a), PN_NIL, PN_NIL, lineno, line);
 }
 static PN p5_forlist(Potion *P, long lineno, PN line, PN loopvar, PN list_ast, PN body_block) {
   static int ctr = 0;
@@ -9259,6 +9715,16 @@ static PN p5_forlist(Potion *P, long lineno, PN line, PN loopvar, PN list_ast, P
    * literals are unaffected: multi-item lists still use list_ast. */
   PN items0 = PN_S(list_ast, 0);
   PN for_rhs = list_ast;
+  if (PN_IS_TUPLE(items0) && PN_TUPLE_LEN(items0) > 1) { /* for (my $x = $a), ($y): the items without their own parentheses */
+    PN_SIZE pi;
+    for (pi = 0; pi < PN_TUPLE_LEN(items0); pi++) {
+      PN u = PN_TUPLE_AT(items0, pi);
+      while (PN_IS_PTR(u) && PN_VTYPE(u) == PN_TSOURCE && PN_PART(u) == AST_EXPR && PN_IS_TUPLE(PN_S(u, 0)) && PN_TUPLE_LEN(PN_S(u, 0)) == 1) u = PN_TUPLE_AT(PN_S(u, 0), 0);
+      if (PN_IS_PTR(u) && PN_VTYPE(u) == PN_TSOURCE && PN_PART(u) == AST_LIST && PN_IS_TUPLE(PN_S(u, 0)) && PN_TUPLE_LEN(PN_S(u, 0)) == 1) {
+        PN_TUPLE_AT(items0, pi) = PN_TUPLE_AT(PN_S(u, 0), 0); PN_TOUCH(items0);
+      }
+    }
+  }
   if (PN_IS_TUPLE(items0)) { PN_SIZE fi; for (fi = 0; fi < PN_TUPLE_LEN(items0); fi++) p5_listctx(P, PN_TUPLE_AT(items0, fi)); } /* the list of a foreach is in list context */
   if (PN_IS_TUPLE(items0) && PN_TUPLE_LEN(items0) == 1) {
     PN only = potion_tuple_at(P, 0, items0, PN_NUM(0));
@@ -9293,6 +9759,21 @@ static PN p5_forlist(Potion *P, long lineno, PN line, PN loopvar, PN list_ast, P
     for_rhs = p5_fcall(P, lineno, line, "p5tlist", PN_TUP(for_rhs));
     alias_arr = PN_NIL;
   }
+  /* for ($x, $h{k}) and for (@$r), when the body changes the variable: the items are written back. @$r is the array
+   * itself, so its copy in @__for_arr_N is the same object */
+  PN alias_items = PN_NIL;
+  if (alias_arr == PN_NIL && PN_PART(loopvar) == AST_MSG && PN_IS_TUPLE(items0) && p5_sets_var(body_block, PN_S(loopvar, 0))) {
+    if (for_rhs == list_ast) {
+      PN_SIZE wi, hits = 0;
+      for (wi = 0; wi < PN_TUPLE_LEN(items0); wi++) if (p5_for_target(P, PN_TUPLE_AT(items0, wi)) != PN_NIL) hits++;
+      if (hits) alias_items = items0;
+    } else if (PN_IS_PTR(for_rhs) && PN_PART(for_rhs) == AST_EXPR && PN_IS_TUPLE(PN_S(for_rhs, 0)) && PN_TUPLE_LEN(PN_S(for_rhs, 0)) >= 2) {
+      PN lm = PN_TUPLE_AT(PN_S(for_rhs, 0), PN_TUPLE_LEN(PN_S(for_rhs, 0)) - 1);
+      if (PN_IS_PTR(lm) && PN_VTYPE(lm) == PN_TSOURCE && PN_PART(lm) == AST_MSG && PN_IS_STR(PN_S(lm, 0)) && !strcmp(PN_STR_PTR(PN_S(lm, 0)), "p5aref")) alias_arr = arrname;
+    }
+  }
+#define P5_WB() (alias_items != PN_NIL ? p5_for_writeitems(P, lineno, line, alias_items, idxname, loopvar) \
+                                       : p5_for_writeback(P, lineno, line, alias_arr, idxname, loopvar))
   /* my @__for_arr_N = LIST; */
   PN stmt_arr = potion_source(P, AST_ASSIGN, arrmsg, for_rhs, PN_NIL, lineno, line);
 
@@ -9320,7 +9801,7 @@ static PN p5_forlist(Potion *P, long lineno, PN line, PN loopvar, PN list_ast, P
   /* the index is advanced right after the bind, not at the end of the body:
    * 'next' jumps to the loop test and would otherwise skip the increment
    * and loop forever */
-  if (alias_arr != PN_NIL && PN_PART(loopvar) == AST_MSG) newstmts = PN_PUSH(newstmts, p5_for_writeback(P, lineno, line, alias_arr, idxname, loopvar));
+  if ((alias_arr != PN_NIL || alias_items != PN_NIL) && PN_PART(loopvar) == AST_MSG) newstmts = PN_PUSH(newstmts, P5_WB());
   newstmts = PN_PUSH(newstmts, stmt_bind);
   newstmts = PN_PUSH(newstmts, stmt_incr);
   /* redo must restart the body WITHOUT re-binding the loop variable or advancing the index: the
@@ -9341,6 +9822,7 @@ static PN p5_forlist(Potion *P, long lineno, PN line, PN loopvar, PN list_ast, P
   PN idxmsg5 = potion_source(P, AST_MSG, idxname, PN_NIL, PN_NIL, lineno, line);
   PN cond = potion_source(P, AST_LT, idxmsg5, lencall, PN_NIL, lineno, line);
   PN stmts = PN_TUP0(), cont = p5_for_cont, contfirst = PN_NIL;
+  if (p5_for_pre != PN_NIL) { PN pre = p5_for_pre; p5_for_pre = PN_NIL; stmts = PN_PUSH(stmts, pre); }
   p5_for_cont = PN_NIL;
   if (cont != PN_NIL) { /* foreach .. continue { CB }: CB runs at the loop test (also after next), as in p5_cfor */
     static int cctr = 0;
@@ -9378,7 +9860,7 @@ static PN p5_forlist(Potion *P, long lineno, PN line, PN loopvar, PN list_ast, P
     stmts = PN_PUSH(stmts, potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_ASSIGN, sv1, lv1, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line));
     stmts = PN_PUSH(stmts, potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_ASSIGN, lv2, sv2, PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line));
   }
-  if (alias_arr != PN_NIL && !global_var && PN_PART(loopvar) == AST_MSG) /* the write-back reads the variable before the bind: it must exist as a local */
+  if ((alias_arr != PN_NIL || alias_items != PN_NIL) && !global_var && PN_PART(loopvar) == AST_MSG) /* the write-back reads the variable before the bind: it must exist as a local */
     stmts = PN_PUSH(stmts, potion_source(P, AST_EXPR, PN_TUP(potion_source(P, AST_ASSIGN,
               potion_source(P, AST_MSG, PN_S(loopvar, 0), PN_NIL, PN_NIL, lineno, line),
               potion_source(P, AST_VALUE, PN_NIL, PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line));
@@ -9392,7 +9874,8 @@ static PN p5_forlist(Potion *P, long lineno, PN line, PN loopvar, PN list_ast, P
                 potion_source(P, AST_VALUE, PN_NIL, PN_NIL, PN_NIL, lineno, line), PN_NIL, lineno, line)), PN_NIL, PN_NIL, lineno, line));
   }
   stmts = PN_PUSH(stmts, potion_source(P, AST_EXPR, PN_TUP(whilemsg), PN_NIL, PN_NIL, lineno, line));
-  if (alias_arr != PN_NIL && PN_PART(loopvar) == AST_MSG) stmts = PN_PUSH(stmts, p5_for_writeback(P, lineno, line, alias_arr, idxname, loopvar));
+  if ((alias_arr != PN_NIL || alias_items != PN_NIL) && PN_PART(loopvar) == AST_MSG) stmts = PN_PUSH(stmts, P5_WB());
+#undef P5_WB
   if (global_var) {
     PN lv3 = potion_source(P, AST_MSG, PN_S(loopvar, 0), PN_NIL, PN_NIL, lineno, line);
     PN sv3 = potion_source(P, AST_MSG, svname, PN_NIL, PN_NIL, lineno, line);
@@ -12243,8 +12726,9 @@ dataend = "CORE::"? ("__END__" | "__DATA__") !utfw [ \t]* '\r'? '\n'? < .* >
 stmt = dataend
     | ("my" !utfw - | "our" !utfw - | "state" !utfw -)? "extern" !utfw - "sub" !utfw - n:qid - es:extsig - ea:extattrs sep?   # cperl: extern sub NAME (Type $a, ..) :RET [:symbol("s")];
         { $$ = p5_extern_def(P, n, es, ea) }
-    | v:method - '=' !('=' | '~' | '>') - e:eqs - sep?   # $o->x = v: the lvalue accessor $o->x(v)
-        { PN lvr = p5_lvmeth_ok(P, v) ? p5_meth_lvalue(P, G->lineno, P->line, v, e) : PN_NIL;
+    | v:method - '=' !('=' | '~' | '>') - e:asgr - sep?   # $o->x = v: the lvalue accessor $o->x(v); $o->x->{k} = v: a store
+        { PN me = p5_meth_expr(P, G->lineno, P->line, v);
+          PN lvr = p5_is_elem(P, me) ? p5_elem_store(P, G->lineno, P->line, me, p5_unparen(P, e)) : p5_lvmeth_ok(P, v) ? p5_meth_lvalue(P, G->lineno, P->line, v, e) : PN_NIL;
           $$ = lvr != PN_NIL ? lvr : PN_AST2(ASSIGN, PN_AST(EXPR, v), e) }
     | STATE '$' n:gid - d:declattrs assign e:eqs - sep?
         { $$ = p5_state_decl(P, G->lineno, P->line, "$", n, p5_unparen(P, e)) }
@@ -12281,6 +12765,10 @@ stmt = dataend
         { $$ = p5_require(P, G->lineno, P->line, yytext, yyleng) }
     | "require" !utfw - "q" "q"? '(' < [^)]* > ')' - sep?
         { $$ = p5_require(P, G->lineno, P->line, yytext, yyleng) }
+    | "CORE::"? "require" !utfw - m:modname - IF e:ifnexpr sep?   # require X if COND;
+        { $$ = PN_OP(AST_AND, e, p5_require_mod(P, G->lineno, P->line, m)) }
+    | "CORE::"? "require" !utfw - m:modname - UNLESS e:ifnexpr sep?
+        { $$ = PN_OP(AST_OR, e, p5_require_mod(P, G->lineno, P->line, m)) }
     | "CORE::"? "require" !utfw - m:modname - sep?  { $$ = p5_use_module(P, G->lineno, P->line, m, "", 0, 0) }   # Foo/Bar.pm from @INC, else it dies at run time
     | "CORE::require" !utfw - !['"] e:eqs - sep?   # CORE::require($file) inside a *CORE::GLOBAL::require override: the builtin
         { $$ = PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5corerequire"), PN_AST(LIST, PN_TUP(e))))) }
@@ -12335,7 +12823,8 @@ stmt = dataend
         { int dots = 0, di; for (di = 0; di < yyleng; di++) if (yytext[di] == '.') dots++;
           $$ = p5_begin_run(P, G->lineno, P->line, PN_AST(BLOCK, PN_TUP(PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5noversion"),
                  PN_AST(LIST, PN_PUSH(PN_TUP(p5_str_value(P, PN_STRN(yytext, yyleng))), PN_AST(VALUE, PN_NUM(yytext[0] == 'v' || dots > 1)))))))))) }
-    | USE m:modname - < (!semi utf8)* > sep?  { $$ = p5_use_module(P, G->lineno, P->line, m, yytext, yyleng, 1) }
+    | USE m:modname - &'}' { $$ = p5_use_module(P, G->lineno, P->line, m, "", 0, 1) }   # { package P; use M }
+    | USE m:modname - < ( brbal | !semi utf8 )* > sep?  { $$ = p5_use_module(P, G->lineno, P->line, m, yytext, yyleng, 1) }
     | NO m:modname - (!semi utf8)* sep?   { $$ = p5_no_module(P, G->lineno, P->line, m) }
     | u:use &(- (semi | !.)) sep?  { $$ = PN_TUP0() }
     # 'use warnings { ... }' / 'no warnings { ... }': scoped pragma, the block runs
@@ -12491,8 +12980,13 @@ stmt = dataend
     | a:assigndecl - ',' - b:sets WHILE e:ifnexpr sep?   # $a=1, $b=2 while COND
       { PN body = PN_AST(EXPR, PN_PUSH(PN_TUP(a), b));
         $$ = p5_while_mod(P, G->lineno, P->line, e, body) }
+    | a:assigndecl - ',' - b:asgr (- ',' - b2:asgr { b = PN_PUSH(PN_IS_TUPLE(b) ? b : PN_TUP(b), b2) })*   # $a = 1, $b = 2 if COND
+      ( IF e:ifnexpr sep? { $$ = p5_comma_if(P, G->lineno, P->line, a, b, e, 0) }
+      | UNLESS e:ifnexpr sep? { $$ = p5_comma_if(P, G->lineno, P->line, a, b, e, 1) } )
     | a:assigndecl - ',' - b:sets sep?    # $x = 1, "\n"; the comma operator after an assignment
       { $$ = PN_AST(EXPR, PN_PUSH(PN_TUP(a), b)) }
+    | a:assigndecl - or x:returnstmt sep? { $$ = PN_OP(AST_OR, a, x) }   # my ($a) = f() or return (1, 2);
+    | a:assigndecl - and x:returnstmt sep? { $$ = PN_OP(AST_AND, a, x) }
     | a:assigndecl - &(wordor | wordand) ( or (x:assigndecl | x:sets) { a = PN_OP(AST_OR, a, p5_unparen(P, x)) }
                                | and (x:assigndecl | x:sets) { a = PN_OP(AST_AND, a, p5_unparen(P, x)) } )+ sep? { $$ = a }   # $r = f() or $ok = 0;
     | assigndecl sep?
@@ -12505,6 +12999,11 @@ stmt = dataend
       WHILE e:ifnexpr sep?
       { PN body = PN_AST(EXPR, PN_PUSH(PN_TUP(a), PN_IS_TUPLE(b) ? b : PN_TUP(b)));
         $$ = p5_while_mod(P, G->lineno, P->line, e, body) }
+    # s/^ +//, s/ +$// for $x: both statements are the body
+    | a:sets comma - b:sets (comma - b2:sets { b = PN_PUSH(PN_IS_TUPLE(b) ? b : PN_TUP(b), b2) })* (FOR | FOREACH) l:formod-list sep?
+      { PN body = PN_TUP(a), bt = PN_IS_TUPLE(b) ? b : PN_TUP(b);
+        PN_TUPLE_EACH(bt, bi, bv, { body = PN_PUSH(body, bv); });
+        $$ = p5_forlist(P, G->lineno, P->line, PN_AST(MSG, PN_STR("$_")), l, PN_AST(BLOCK, body)) }
     # fail(""), last unless COND: the same with `if` / `unless`
     | a:sets comma - b:sets (comma - b2:sets { b = PN_PUSH(PN_IS_TUPLE(b) ? b : PN_TUP(b), b2) })*
       ( IF e:ifnexpr sep?
@@ -12534,8 +13033,8 @@ stmt = dataend
     | e:sets - comma - &('}' | !.) { $$ = e }   # `f(),` as the last statement of a block
     | e:sets sep { $$ = p5_want_void(P, G->lineno, P->line, e) }   # `f();`: void context (only when the source mentions wantarray)
     | s:sets
-        ( &lowassign or x:assigndecl { s = PN_OP(AST_OR, p5_unparen(P, s), x) }
-        | &lowassign and x:assigndecl { s = PN_OP(AST_AND, p5_unparen(P, s), x) }
+        ( &lowassign or (x:assigndecl | x:asgx) { s = PN_OP(AST_OR, p5_unparen(P, s), x) }
+        | &lowassign and (x:assigndecl | x:asgx) { s = PN_OP(AST_AND, p5_unparen(P, s), x) }
         | or x:sets           { s = PN_OP(AST_OR, p5_unparen(P, s), p5_unparen(P, x)) }
         | and x:sets          { s = PN_OP(AST_AND, p5_unparen(P, s), p5_unparen(P, x)) })* sep?
                               { $$ = s }
@@ -12555,7 +13054,7 @@ myassign = MY i:global d:declattrs assign e:eqs -  { $$ = p5_asg_stmt(P, G->line
 mylassign = MY l:list d:declattrs assign r:cond-rhs -  { $$ = p5_aasign_count(P, G->lineno, P->line, l, r) }
 cond-rhs = r:listrhs &(- ')') &(!("or" | "and") !utfw) { $$ = r }
          | e:eqs             { $$ = PN_AST(LIST, PN_TUP(e)) }
-listitem = fatkey | mylassign | m:myassign { $$ = PN_AST(EXPR, PN_TUP(m)) } | myopassign | listasg | hashasgitem | rangeset   # f(my $z = 2): an assignment, not a named argument
+listitem = fatkey | mylassign | m:myassign { $$ = PN_AST(EXPR, PN_TUP(m)) } | myopassign | listasg | hashasgitem | globasg | asglow   # f(my $z = 2): an assignment, not a named argument
 # join(":", %h = LIST): the hash is assigned in place, the value is its pairs in the order of the first key (p5hassign)
 hashasgitem = &(hashvar - '=' ![=~>]) h:hashvar - assign e:rangeset
           { PN u = e;
@@ -12572,7 +13071,7 @@ countasg = '(' - ')' - assign e:rangeonly -
           { $$ = p5_aasign_count(P, G->lineno, P->line, PN_AST(LIST, PN_TUP0()), PN_AST(LIST, PN_TUP(e))) }
          | '(' - ')' - assign e:eqs -
           { $$ = p5_aasign_count(P, G->lineno, P->line, PN_AST(LIST, PN_TUP0()), PN_AST(LIST, PN_TUP(e))) }
-callitem = fatkey | rangeset
+callitem = fatkey | asglow
 # a..b in list context: p5range(a, b) returns the tuple of integers
 dots = "..." { $$ = PN_NUM(3) } | ".." !'.' { $$ = PN_NUM(2) }
 empty-tuple = '' { $$ = PN_TUP0() }   # an accumulator variable for a rule
@@ -12588,7 +13087,7 @@ rangeset = a:sets ( - d:dots - b:eqs
 
 listexprs = e1:listitem      { $$ = e1 = PN_IS_TUPLE(e1) ? e1 : PN_TUP(e1) }
         ( - (comma|fatcomma) ( - (comma|fatcomma) )* - !((IF | UNLESS | WHILE | UNTIL | FOR | FOREACH) !"=>") e2:listitem   { $$ = e1 = PN_PUSH(e1, e2) } )*   # (1,,2), ('a', => 'b'); f 1, if C: a statement modifier
-        ( - comma - )*   # trailing commas (and the space after them: `ok f(), "x", || diag`; unicore/UCD.pl ends a list with `,\n,`)
+        ( - (comma | fatcomma) - )*   # trailing commas (and the space after them: `ok f(), "x", || diag`; unicore/UCD.pl ends a list with `,\n,`)
 # listexprs + named args: $x=1 (i.e. assignment)
 callexprs = e1:callitem      { $$ = e1 = PN_IS_TUPLE(e1) ? e1 : PN_TUP(e1) }
         ( - (comma|fatcomma) - e2:callitem   { $$ = e1 = PN_PUSH(e1, e2) } )*
@@ -12636,11 +13135,11 @@ declattrs = &{ p5_attr_scan(G, 1) } < ( &{ G->pos < p5_attr_end } . )* >
 subdecl = SUB n:qid - l:p5-siglist a:subattrs (';' - | &'}' | !.)   # sub NAME(SIG) :native [:RET] :symbol("s");
           { $$ = p5_extern_subdecl(P, G->lineno, P->line, n, l, a) }
       | SUB n:qid - ( p5proto )? a:subattrs (';' - | &'}' | !.) { p5_attr_sub(P, G->lineno, P->line, n, a); $$ = PN_TUP0() }
-subrout = SUB n:qid { p5_set_cursub(n); p5_subnest_in(); } - pr:p5proto a:subattrs b:lbblock
+subrout = SUB ("::" &(IDFIRST utfw* '::'))? n:qid { p5_set_cursub(n); p5_subnest_in(); } - pr:p5proto a:subattrs b:lbblock
           { p5_attr_sub(P, G->lineno, P->line, n, a); p5_proto_record(P, n, pr); $$ = p5_subnest_out(P, G->lineno, P->line, p5_sub_def(P, G->lineno, P->line, n, p5_cf_proto(P, G->lineno, P->line, p5_sub_proto(P, G->lineno, P->line, p5_cursub_named(P, G->lineno, P->line, b)))), 1) }
-        | SUB n:qid { p5_set_cursub(n); p5_subnest_in(); } - l:p5-siglist a:subattrs b:lbblock
+        | SUB ("::" &(IDFIRST utfw* '::'))? n:qid { p5_set_cursub(n); p5_subnest_in(); } - l:p5-siglist a:subattrs b:lbblock
           { p5_attr_sub(P, G->lineno, P->line, n, a); $$ = p5_subnest_out(P, G->lineno, P->line, p5_sub_def(P, G->lineno, P->line, n, p5_cf_proto(P, G->lineno, P->line, p5_sig_proto(P, G->lineno, P->line, l, p5_cursub_named(P, G->lineno, P->line, b)))), 1) }
-        | SUB n:qid { p5_set_cursub(n); p5_subnest_in(); } - a:subattrs b:lbblock
+        | SUB ("::" &(IDFIRST utfw* '::'))? n:qid { p5_set_cursub(n); p5_subnest_in(); } - a:subattrs b:lbblock
           { p5_attr_sub(P, G->lineno, P->line, n, a); $$ = p5_subnest_out(P, G->lineno, P->line, p5_sub_def(P, G->lineno, P->line, n, p5_cf_proto(P, G->lineno, P->line, p5_sub_proto(P, G->lineno, P->line, p5_cursub_named(P, G->lineno, P->line, b)))), 1) }
         | n:specialsub { p5_set_cursub(n); p5_subnest_in(); } - b:lbblock   # DESTROY { .. } / AUTOLOAD { .. }: sub DESTROY { .. }
           { $$ = p5_subnest_out(P, G->lineno, P->line, p5_sub_def(P, G->lineno, P->line, n, p5_cf_proto(P, G->lineno, P->line, p5_sub_proto(P, G->lineno, P->line, p5_cursub_named(P, G->lineno, P->line, b)))), 1) }
@@ -12702,10 +13201,10 @@ label = n:lcname - ':' !':' - { $$ = n }
 # last/next map to potion's break/continue; last LABEL / next LABEL carry the label
 # as an argument and leave the enclosing loop labeled LABEL (core/compile.c).
 loopctl = "last" !utfw - n:utf8label -  { $$ = p5_loopctl_label(P, G->lineno, P->line, PN_break, n) }
-        | "next" !utfw - n:utf8label -  { $$ = p5_loopctl_label(P, G->lineno, P->line, PN_continue, n) }
+        | "next" !utfw !'::' - n:utf8label -  { $$ = p5_loopctl_label(P, G->lineno, P->line, PN_continue, n) }
         | "redo" !utfw - n:utf8label -  { $$ = p5_loopctl_label(P, G->lineno, P->line, PN_redo, n) }
         | "last" !utfw -                { $$ = PN_AST(MSG, PN_break) }
-        | "next" !utfw -                { $$ = PN_AST(MSG, PN_continue) }
+        | "next" !utfw !'::' -          { $$ = PN_AST(MSG, PN_continue) }
         | "redo" !utfw -                { $$ = PN_AST(MSG, PN_redo) }
 modname = < utfw+ ('::' utfw+)* > - { $$ = PN_STRN(yytext, yyleng) }
 pkgname = < utfw+ ('::' utfw+)* > ('::' !utfw)? -  { $$ = PN_STRN(yytext, yyleng) }   # package Bear::; is package Bear here
@@ -12813,10 +13312,12 @@ ifstmt = UNLESS e:ifexpr s1:block ELSE s2:block
          (ELSIF e1:ifexpr f:block     { $$ = e = PN_PUSH(PN_TUPIF(e), PN_AST3(MSG, PN_elsif, PN_AST(LIST, PN_TUP(e1)), f)) } )*
          (ELSE s2:block               { $$ = PN_PUSH(PN_TUPIF(e), PN_AST3(MSG, PN_else, PN_NIL, s2)) } )?
 ifexpr = list-start e:ifexpr0 - list-end { $$ = p5_cond(P, G->lineno, P->line, e) }
-ifexpr0 = mylassign | myassign
+ifexpr0 = a:mylassign &(- list-end) { $$ = a } | a:myassign &(- list-end) { $$ = a }
         | l:list assign e:eqs &(- list-end)   # if (($k, $v) = each %h): the number of the right side's elements (Tie/RefHash.pm)
           { $$ = p5_aasign_count(P, G->lineno, P->line, l, PN_AST(LIST, PN_TUP(p5_listctx(P, e)))) }
-        | rangeset   # a..b in a condition: the flip-flop (p5_cond)
+        | a:rangeset &(- list-end) { $$ = a }   # a..b in a condition: the flip-flop (p5_cond)
+        | condlow
+        | rangeset
 # '(COND)' ends the condition only at the end of the statement: '(a || b) == 0' is one expression
 ifnexpr = ifexpr &(- (semi | '}' | !. | ("if" | "unless" | "for" | "foreach" | "while" | "until") !utfw))
         | a:rangeset &(- (semi | '}' | !. | ("if" | "unless" | "for" | "foreach" | "while" | "until") !utfw)) { $$ = p5_cond(P, G->lineno, P->line, a) }
@@ -12826,6 +13327,9 @@ ifnexpr = ifexpr &(- (semi | '}' | !. | ("if" | "unless" | "for" | "foreach" | "
 # the previous match's stale value in greg's slot when it does not match
 # 'STMT for LIST;' list part: a parenthesized list, a range, or one expression
 formod-list = a:listasg { $$ = PN_AST(LIST, PN_TUP(a)) }   # $_++ foreach ($x, %h) = LIST
+            | MY v:listvar - assign ( r:listrhs | e:eqs { $$ = r = PN_AST(LIST, PN_TUP(e)) } )   # foreach my @v = LIST
+              { $$ = p5_for_mylist(P, G->lineno, P->line, v, r) }
+            | &(balparen - comma) l:listexprs { $$ = PN_AST(LIST, l) }   # s/a// for (my $x = $a), (my $y = $b);
             | l:list { $$ = l }
             | x:range { $$ = PN_AST(LIST, PN_TUP(x)) }
             | v:hashvar assign r:list   # $_++ foreach %h = LIST: the pairs after the assignment (copies: no aliasing into %h)
@@ -12991,6 +13495,7 @@ assigndecl0 =
           { $$ = PN_AST(EXPR, PN_TUP(p5_globset_ast(P, G->lineno, P->line, p5_str_value(P, PN_STRCAT(PN_STR_PTR(n), "::")), PN_STR(""), p5_unparen(P, e)))) }
       | ("local" !utfw -)? '*' n:gid '::' - assign e:eqs -       # *Left:: = *Right:: / "Right::" / \%Right::: a package alias
           { $$ = PN_AST(EXPR, PN_TUP(p5_globset_ast(P, G->lineno, P->line, p5_str_value(P, PN_STRCAT(PN_STR_PTR(n), "::")), PN_STR(""), p5_unparen(P, e)))) }
+      | &('*' gid - '=' - '*' gid - '=' ![=~>]) r:globchain { $$ = p5_glob_chain(P, G->lineno, P->line, r) }   # *a = *b = sub {..}
       | lo:localkw '*' n:qid - assign '*' gs:qid !'{' -          # *a = *b: every slot (not *b{FORMAT})
           { if (lo != PN_NIL) p5_local_glob(P, n);
             $$ = PN_AST(EXPR, PN_TUP(p5_globset_ast(P, G->lineno, P->line, p5_str_value(P, p5_qname(P, n)), PN_STR(""),
@@ -13077,7 +13582,7 @@ assigndecl0 =
                            PN_AST(LIST, PN_TUP(PN_OP(AST_PLUS, p5_unparen(P, e), PN_AST(VALUE, PN_NUM(1)))))))) }
       | c:elemchain assign &(elemchain assign) e:assigndecl -   # $h{a}{m} = $h{b}{m} = v: the inner store's value
           { $$ = p5_elem_chain(P, G->lineno, P->line, c, PN_AST(EXPR, PN_TUP(e))) }
-      | c:elemchain assign e:eqs -  { $$ = p5_elem_chain(P, G->lineno, P->line, c, p5_unparen(P, e)) }
+      | c:elemchain assign e:asgr -  { $$ = p5_elem_chain(P, G->lineno, P->line, c, p5_unparen(P, e)) }
       | MY? lv:lexglobal assign '(' - ')' - assign r:cond-rhs -   # $n = () = LIST: the element count
           { $$ = PN_AST2(ASSIGN, lv, p5_aasign_count(P, G->lineno, P->line, PN_AST(LIST, PN_TUP0()), r)) }
       | MY? lv:lexglobal assign '(' - &('(' - !')') l:list - assign r:cond-rhs - ')' -   # $n = (($a, $b) = LIST): the count of the right side
@@ -13085,6 +13590,7 @@ assigndecl0 =
       | l:lexglobal d:declattrs assign e:sets -  { $$ = p5_asg_stmt(P, G->lineno, P->line, l, e, p5_mk_scalar_asg) }  # sets: $a = $b = 0, my $x :attr = 0
       | l:global assign r:list      { YY_ERROR("** Assignment error") } # @x = () nyi
 
+globchain = '*' n:qid - assign ( &('*' gid - '=' ![=~>]) r:globchain { $$ = PN_PUSH(r, n) } | e:eqs { $$ = PN_PUSH(PN_TUP(e), n) } )
 # `my $x OP= v`: declare $x (undef), then run the compound assignment on it
 myopassign = MY ( l:scalar | "(" - l:scalar - ")" ) d:declattrs - (
           or assign s:sets { PN u = PN_AST(VALUE, PN_NIL); $$ = p5_fix_assign(P, G->lineno, P->line, PN_AST2(ASSIGN, l, PN_OP(AST_OR, u, s))) }
@@ -13102,13 +13608,15 @@ myopassign = MY ( l:scalar | "(" - l:scalar - ")" ) d:declattrs - (
       | amp assign s:sets { PN u = PN_AST(VALUE, PN_NIL); $$ = p5_fix_assign(P, G->lineno, P->line, PN_AST2(ASSIGN, l, p5_bitop(P, G->lineno, P->line, "p5band", u, s))) } )
 
 # right side of 'my (...) = ': a parenthesized list, or a lone array (@_, @a)
-listrhs = l:list { p5_list_assigns(P, PN_S(l, 0)); $$ = l }   # my @a = (1, $x = 5): the item assigns
+listrhs = l:list !rhsop { p5_list_assigns(P, PN_S(l, 0)); $$ = l }   # my @a = (1, $x = 5): the item assigns
         | '@' '$' i:gid !('[' | '{') -   # @$ref: elements read as $ref->[i] by p5_list_elem (not a slice @$r{..} / @$r[..])
             { $$ = PN_AST(LIST, PN_TUP(PN_AST(EXPR, PN_TUP(PN_AST(MSG, PN_STRCAT("@$", PN_STR_PTR(i))))))) }
         | '@{' - '$' i:gid - '}' !('[' | '{') -
             { $$ = PN_AST(LIST, PN_TUP(PN_AST(EXPR, PN_TUP(PN_AST(MSG, PN_STRCAT("@$", PN_STR_PTR(i))))))) }
-        | v:listvar !('[' | '{')  { $$ = PN_AST(LIST, PN_TUP(PN_AST(EXPR, PN_TUP(v)))) }   # not the start of a slice @a[..] / @h{..}
+        | v:listvar !('[' | '{') !rhsop  { $$ = PN_AST(LIST, PN_TUP(PN_AST(EXPR, PN_TUP(v)))) }   # not the start of a slice @a[..] / @h{..}
 
+# an operator after the list: it is only the left operand of the right side
+rhsop = - ( [-?/*+.<>%] | '=' !'>' | '!' [=~] | "||" | "&&" | [|&^] | ("x" | "eq" | "ne" | "lt" | "gt" | "le" | "ge" | "cmp" | "isa") !utfw )
 #TODO most of these stack-like assign-expr cases can probably go away
 vecasg = "vec" !utfw - '(' - v:scalar - comma - o:eqs - comma - bb:eqs - ')' - assign ![=~>] - e:sets   # vec($x, OFF, BITS) = V: through \$x
         { $$ = PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5vecset"), PN_AST(LIST, PN_PUSH(PN_PUSH(PN_PUSH(PN_TUP(
@@ -13119,6 +13627,7 @@ sets = v:vecasg { $$ = v }
                              { e = PN_AST2(ASSIGN, e, p5_aasign_count(P, G->lineno, P->line, l, r)) }
        | assign '(' - ')' - assign r:cond-rhs &(- (semi | ')' | ',' | '}' | !. | or | and))   # ($n = () = LIST)
                              { e = PN_AST2(ASSIGN, e, p5_aasign_count(P, G->lineno, P->line, PN_AST(LIST, PN_TUP0()), r)) }
+       | assign &(balparen - '=' ![=~>]) s:listasg { e = PN_AST2(ASSIGN, e, s) }   # @$r = ($a, $b) = LIST
        | assign s:sets ( - d:dots - b:eqs { s = p5_range_note(P, PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5range"), PN_AST(LIST, PN_PUSH(PN_TUP(s), b))))), d) } )?
                              { e = PN_AST2(ASSIGN, e, p5_copy_rhs(P, e, p5_scalar_range(P, G->lineno, P->line, e, s))) }   # $x = a..b: the flip-flop
        | or assign s:sets    { e = PN_AST2(ASSIGN, e, PN_OP(AST_OR, e, s)) }
@@ -13178,6 +13687,9 @@ eqterm = c:cmps
       | '=~' - x:str1       { c = p5_matchval(P, G->lineno, P->line, c, PN_AST(VALUE, x), 0) }
       | '=~' - x:str2       { c = p5_matchval(P, G->lineno, P->line, c, x, 0) }
       | '=~' - < [0-9]+ > !'.' -   { c = p5_matchval(P, G->lineno, P->line, c, PN_AST(VALUE, PN_STRN(yytext, yyleng)), 0) }   # $t =~ 12: the number is the pattern
+      # $s =~ RX: a sub called without parentheses (also one imported at run time)
+      | '=~' - &( [A-Za-z_] utfw* ('::' utfw+)* - !('(' | "->" | "=>") ) n:call
+                            { c = p5_matchval(P, G->lineno, P->line, c, p5_bare_call(P, G->lineno, P->line, n), 0) }
       # $s =~ RX(): the value of a call is the pattern (after the regexp forms: m(..) s(..) qr(..) stay regexps)
       | '=~' - x:calllist   { c = p5_matchval(P, G->lineno, P->line, c, PN_AST(EXPR, x), 0) }
       | '!~' - x:rxt_sp -   { c = PN_AST(NOT, PN_AST(EXPR, PN_TUPIF(p5_tr(P, G->lineno, c, x)))) }   # $s !~ tr/a-z//c: true when nothing was counted
@@ -13194,7 +13706,25 @@ andeqs = c:eqterm ( !lowassign !lowlist wordand !'=' x:eqterm { c = p5_wordop(PN
                    | !lowassign !lowlist and !'=' x:eqterm { c = PN_OP(AST_AND, p5_lop_left(P, G->lineno, P->line, c), p5_ffop(P, G->lineno, P->line, x)) } )*
       { $$ = c }
 # `X or $v = Y` / `X and $v = Y`: the word operators bind looser than =, the statement level `or` takes them
-lowassign = ("or" | "and") !utfw -- MY? (global | balparen) - '=' ![=~>]
+lowassign = ("or" | "and") !utfw -- MY? (globlv | elemchain | global | balparen) - asgop
+# a cheap scan of what an assignment can have on its left, and its operator
+brbal = '{' ( !'{' !'}' . | brbal )* '}'
+globlv = '*' ( '$' gid | brbal | gid )
+asgop = ( "||" | "&&" | "//" | "**" | "<<" | ">>" | 'x' | [-+*/.%|&^] )? '=' ![=~>]
+# a (chained) assignment as the right side of another one: $h->{a} = $h{b} = $x = 1
+asgr = e:eqs ( assign s:asgr { e = p5_asgx(P, G->lineno, P->line, p5_fix_assign(P, G->lineno, P->line, PN_AST2(ASSIGN, e, s))) } )? { $$ = e }
+# an expression that may assign, where eqs takes none: a hash key, the middle of ?:, @{ EXPR }
+asgx = e:sets { $$ = p5_asgx(P, G->lineno, P->line, e) }
+globasg = &(globlv - '=' ![=~>]) a:assigndecl { $$ = a }   # *{"name"} = .. inside an expression
+asgone = globasg | listasg | asgx
+# `X or $v = Y`, `X and ($a) = f()` inside parentheses: the word operators bind looser than =
+asglow = a:rangeset ( - &lowassign ( wordor x:asgone { a = PN_OP(AST_OR, p5_lop_left(P, G->lineno, P->line, p5_asgx(P, G->lineno, P->line, a)), x) }
+                                   | wordand x:asgone { a = PN_OP(AST_AND, p5_lop_left(P, G->lineno, P->line, p5_asgx(P, G->lineno, P->line, a)), x) } ) )* { $$ = a }
+# the same as a condition: a list assignment is the number of elements of its right side
+condone = &(balparen - '=' ![=~>]) l:list assign e:eqs { $$ = p5_aasign_count(P, G->lineno, P->line, l, PN_AST(LIST, PN_TUP(p5_listctx(P, e)))) }
+        | mylassign | m:myassign { $$ = PN_AST(EXPR, PN_TUP(m)) } | asgx
+condlow = a:condone ( - &("or" !utfw) wordor x:condone { a = PN_OP(AST_OR, p5_lop_left(P, G->lineno, P->line, a), x) }
+                    | - &("and" !utfw) wordand x:condone { a = PN_OP(AST_AND, p5_lop_left(P, G->lineno, P->line, a), x) } )+ { $$ = a }
 # `X and f(1), return;`: the word operators bind looser than the comma of a statement list
 lowlist = ("or" | "and") !utfw -- eqterm (- ',' - eqterm)+ - (';' | '}')
 eqs = &{ p5_bm_hit(G, 1) } | &{ p5_bm_begin(G, 1) } ( eqsraw &{ p5_bm_done(G, 1) } | &{ p5_bm_done(G, 0) } )
@@ -13203,7 +13733,7 @@ eqsraw = c:andeqs
       | !lowassign !lowlist or !'=' x:andeqs       { c = PN_OP(AST_OR, p5_lop_left(P, G->lineno, P->line, c), p5_ffop(P, G->lineno, P->line, x)) }
       | "xor" !utfw &{ p5_nw_word_ok(G) } - x:andeqs { c = p5_bitop(P, G->lineno, P->line, "p5lxor", c, x) }
       | "//" !'=' - x:andeqs   { c = p5_defor(P, G->lineno, P->line, c, x) })*
-      ( '?' - t:eqs - ':' - f:eqs -
+      ( '?' - t:asgx - ':' - f:eqs -
         { if (p5_is_wantcond(c)) f = p5_scalar_branch(P, f);
           if (p5_is_nolist(t)) t = p5_listret_wrap(P, G->lineno, P->line, t, 1); /* `c ? () : x` splices to nothing in a list */
           if (p5_is_nolist(f)) f = p5_listret_wrap(P, G->lineno, P->line, f, 1);
@@ -13364,9 +13894,9 @@ expr = e:sqlblock                { $$ = PN_AST(EXPR, PN_TUP(e)) }   # use sql { 
     | "fileno" !utfw - list-start - "STDIN" !utfw - list-end -  { $$ = PN_AST(VALUE, PN_NUM(0)) }
     | "fileno" !utfw - list-start - "STDOUT" !utfw - list-end -  { $$ = PN_AST(VALUE, PN_NUM(1)) }
     | "fileno" !utfw - list-start - "STDERR" !utfw - list-end -  { $$ = PN_AST(VALUE, PN_NUM(2)) }
-    | "fileno" !utfw - "STDIN" !utfw  { $$ = PN_AST(VALUE, PN_NUM(0)) }
-    | "fileno" !utfw - "STDOUT" !utfw  { $$ = PN_AST(VALUE, PN_NUM(1)) }
-    | "fileno" !utfw - "STDERR" !utfw  { $$ = PN_AST(VALUE, PN_NUM(2)) }
+    | "fileno" !utfw - "STDIN" !utfw -  { $$ = PN_AST(VALUE, PN_NUM(0)) }
+    | "fileno" !utfw - "STDOUT" !utfw -  { $$ = PN_AST(VALUE, PN_NUM(1)) }
+    | "fileno" !utfw - "STDERR" !utfw -  { $$ = PN_AST(VALUE, PN_NUM(2)) }
     # select(FH) / select FH: a bareword is a handle (select(STDOUT) was a call of a sub STDOUT)
     | "select" !utfw - list-start - h:selfh - list-end -
         { $$ = PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("select"), PN_AST(LIST, PN_TUP(p5_named_fh(P, G->lineno, P->line, h)))))) }
@@ -13600,7 +14130,8 @@ expr = e:sqlblock                { $$ = PN_AST(EXPR, PN_TUP(e)) }   # use sql { 
     | c:p5tie !(- "->") { $$ = c }   # tied(@a)->m(..) is a method call (methlhs)
     | c:p5coderef       { $$ = PN_AST(EXPR, c) }
     | c:loopctl         { $$ = PN_AST(EXPR, PN_TUP(c)) }
-    | c:method  	        { $$ = PN_AST(EXPR, c) }
+    | c:method ( k:incop { PN me = p5_meth_expr(P, G->lineno, P->line, c); $$ = p5_is_elem(P, me) ? p5_elem_incdec(P, G->lineno, P->line, me, (int)PN_INT(k), 0) : me; }
+               | '' { $$ = p5_meth_expr(P, G->lineno, P->line, c) } )
     # $v = if (C) {..} elsif (D) {..} else {..}: the whole chain is the value (special below took only the
     # if part and dropped the rest)
     | &(("if" | "unless") !utfw) i:ifstmt  { $$ = PN_AST(EXPR, i) }
@@ -13707,17 +14238,19 @@ expr = e:sqlblock                { $$ = PN_AST(EXPR, PN_TUP(e)) }   # use sql { 
           $$ = PN_OP(AST_NEQ, e, PN_AST(VALUE, PN_NIL)) }
     | "defined" !utfw - &( '}' | ';' | ')' | ',' | '?' | "&&" | "||" | ("and" | "or" | "if" | "unless") !utfw | !. )   # grep { defined } LIST: defined($_)
         { $$ = PN_OP(AST_NEQ, PN_AST(EXPR, PN_TUP(PN_AST(MSG, PN_STR("$_")))), PN_AST(VALUE, PN_NIL)) }
-    | '*' n:qid '{' - sl:id - '}'      # *name{CODE}, *name{ARRAY}, ...: a slot of the glob
+    | '*' n:qid '{' - sl:id - '}' -    # *name{CODE}, *name{ARRAY}, ...: a slot of the glob
         { $$ = PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5globslot"), PN_AST(LIST, PN_PUSH(PN_PUSH(PN_TUP(p5_str_value(P, p5_qname(P, n))), p5_str_value(P, PN_STR(""))), p5_str_value(P, sl)))))) }
     | '*{' - e:eqs - '}' '{' - sl:id - '}' -   # *{$fh}{IO}, *{"name"}{CODE}: a slot of the glob whose name (or handle) is computed
         { $$ = PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5globslot"), PN_AST(LIST, PN_PUSH(PN_PUSH(PN_TUP(p5_unparen(P, e)), p5_str_value(P, PN_STR(""))), p5_str_value(P, sl)))))) }
     | '*{' - e:eqs - '}' '{' - k:eqs - '}' -   # *{$sym}{ref $r}: a computed slot name
         { $$ = PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5globslot"), PN_AST(LIST, PN_PUSH(PN_PUSH(PN_TUP(p5_unparen(P, e)), p5_str_value(P, PN_STR(""))), p5_unparen(P, k)))))) }
-    | '*{' - e:eqs - '}' - !(assign)   # *{"name"}: the glob object of a computed name (assignments to it are handled by assigndecl)
+    | '*{' - e:eqs - '}' - !('->' - [\[{]) !(assign)   # *{"name"}: the glob object of a computed name (assignments to it are handled by assigndecl)
         { $$ = PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5glob"), PN_AST(LIST, PN_PUSH(PN_TUP(p5_unparen(P, e)), p5_str_value(P, PN_STR(""))))))) }
+    | '*' '$' s:plainscalar '{' - k:eqs - '}' -   # *$$ref{$k}
+        { $$ = PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5globslot"), PN_AST(LIST, PN_PUSH(PN_PUSH(PN_TUP(p5_deref(P, G->lineno, P->line, s)), p5_str_value(P, PN_STR(""))), p5_unparen(P, k)))))) }
     | '*' s:plainscalar '{' - sl:id - '}' -   # *$sym{IO}, *$_{CODE}: the slot of the glob whose name (or handle) is in $s
         { $$ = PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5globslot"), PN_AST(LIST, PN_PUSH(PN_PUSH(PN_TUP(s), p5_str_value(P, PN_STR(""))), p5_str_value(P, sl)))))) }
-    | '*' s:plainscalar !'{' !(assign)   # *$ref / *$name: the glob of a computed name (or handle)
+    | '*' s:plainscalar !'{' !('->' - [\[{]) !(assign)   # *$ref / *$name: the glob of a computed name (or handle)
         { $$ = PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5glob"), PN_AST(LIST, PN_PUSH(PN_TUP(s), p5_str_value(P, PN_STR(""))))))) }
     # A && (($x, $y) = LIST) && B, (($x) = LIST) ? .. : ..: the number of the right side's elements
     | '(' - &'(' &(balparen - '=' ![=~>]) l:list - assign r:cond-rhs - ')' - &("&&" | "||" | '?')
@@ -13750,6 +14283,8 @@ expr = e:sqlblock                { $$ = PN_AST(EXPR, PN_TUP(e)) }   # use sql { 
     | &(("keys" | "values" | "each") !utfw - [%@$]) u:p5unary e:bitshift    # keys %h, "\n": the comma ends the operand
         { $$ = PN_AST(EXPR, PN_PUSH(PN_TUPIF(e), u)) }
     | &(("keys" | "values" | "each") !utfw - [A-Za-z_]) u:p5unary e:bitshift    # keys CONST_HASH, 3 / keys hash_sub, 3: a constant or sub returning a hashref is the operand, the comma ends it
+        { $$ = PN_AST(EXPR, PN_PUSH(PN_TUPIF(e), u)) }
+    | &(("shift" | "pop") !utfw - [@$]) u:p5unary e:bitshift   # shift @$l, 1: the comma ends the operand
         { $$ = PN_AST(EXPR, PN_PUSH(PN_TUPIF(e), u)) }
     | u:p5unary !(("if" | "unless" | "while" | "until" | "for" | "foreach" | "and" | "or" | "xor" | "x" | "cmp" | "eq" | "ne" | "lt" | "gt" | "le" | "ge") !utfw) e:bitshift !(- (comma|fatcomma))   # `$x = shift if @_`: if is the modifier, no operand
         { $$ = PN_AST(EXPR, PN_PUSH(PN_TUPIF(e), u)) }
@@ -13817,6 +14352,7 @@ opexpr = c:countasg { $$ = c }   # COND ? () = EXPR : 0
     | bitnot e:expr		{ $$ = PN_AST(WAVY, e) }
     | '+' !'+' - e:expr		{ $$ = e }  # unary plus
     | !"--" !('-' ([1-9.] | '0' ![0-9xXbB_])) minus e:expr		{ $$ = p5_neg_ast(P, G->lineno, P->line, e) }  # -7 is one literal token
+    | k:incop v:methel       { $$ = p5_elem_incdec(P, G->lineno, P->line, p5_meth_expr(P, G->lineno, P->line, v), (int)PN_INT(k), 1) }
     | k:incop e:elemlike     { $$ = p5_elem_incdec(P, G->lineno, P->line, e, (int)PN_INT(k), 1) }
     | k:incop MY &('$' gid - "->") e:elemlike   # ++my $x->{foo}: a fresh $x, vivified by the store
         { $$ = p5_my_incdec(P, G->lineno, P->line, e, (int)PN_INT(k)) }
@@ -13902,7 +14438,7 @@ call = m:name - { $$ = PN_TUP(p5_qualify_call(P, m)) }
 elemel = b:listel { $$ = b } | b:hashel { $$ = b }
 elemchain = b:scalar k:elemstep1 { $$ = k = PN_PUSH(PN_TUP(b), k) }
             ( k2:elemstep { $$ = k = PN_PUSH(k, k2) } )*
-          | '${' - ( '(' - ')' - ',' - )* b:eqs - '}' k:elemkey { $$ = k = PN_PUSH(PN_TUP(p5_deref_ref(P, b)), k) }   # ${$ref[1]}[0]: an element of the array the block returns (${ (), $r }: the empty list items are nothing)
+          | '${' - ( '(' - ')' - ',' - )* b:eqs - '}' k:elemkey { $$ = k = PN_PUSH(PN_TUP(p5_symcont(P, b, k)), k) }   # ${$ref[1]}[0]: an element of the array the block returns (${ (), $r }: the empty list items are nothing)
             ( k2:elemstep { $$ = k = PN_PUSH(k, k2) } )*
           # $a[0]{k} / $h{a}{b} / $a[0]->[1]: after an element the arrow between subscripts is
           # optional (one parse of the element, a second alternative on the base is exponential)
@@ -13919,16 +14455,29 @@ elemchain = b:scalar k:elemstep1 { $$ = k = PN_PUSH(PN_TUP(b), k) }
           | '${' - b:plainscalar - '}' k:elemkey { $$ = k = PN_PUSH(PN_TUP(b), k) }
             ( k2:elemstep { $$ = k = PN_PUSH(k, k2) } )*
           # (COND ? $a : $b)->[0] / (f())->{k}: the element of the container a parenthesized expression yields
-          | '(' - b:eqs - ')' - k:elemstep1 { $$ = k = PN_PUSH(PN_TUP(b), k) }
+          | '(' - b:asgx - ')' - k:elemstep1 { $$ = k = PN_PUSH(PN_TUP(b), k) }
             ( k2:elemstep { $$ = k = PN_PUSH(k, k2) } )*
           # (map {..} @x)[0]->{a} / (LIST)[N]->[M]: a key of the element a list slice yields
           | &(balparen - '[') l:list - '[' - i:listexprs - ']' - k:elemstep { $$ = k = PN_PUSH(PN_TUP(p5_list_slice(P, G->lineno, P->line, l, i)), k) }   # the arrow between subscripts is optional
             ( k2:elemstep { $$ = k = PN_PUSH(k, k2) } )*
+          # *$self->{k}: the hash (array) slot of the glob in $self
+          | '*' b:plainscalar k:elemstep1
+            { $$ = k = PN_PUSH(PN_TUP(PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5glob"), PN_AST(LIST, PN_PUSH(PN_TUP(b), p5_str_value(P, PN_STR(""))))))) ), k) }
+            ( k2:elemstep { $$ = k = PN_PUSH(k, k2) } )*
+          | '*{' - b:eqs - '}' k:elemstep1
+            { $$ = k = PN_PUSH(PN_TUP(PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5glob"), PN_AST(LIST, PN_PUSH(PN_TUP(p5_unparen(P, b)), p5_str_value(P, PN_STR(""))))))) ), k) }
+            ( k2:elemstep { $$ = k = PN_PUSH(k, k2) } )*
           # tied($s)->[0] = v: the element of the tie object
           | &("tied" !utfw) b:p5tie - k:elemstep1 { $$ = k = PN_PUSH(PN_TUP(b), k) }
             ( k2:elemstep { $$ = k = PN_PUSH(k, k2) } )*
+          # f(..)->{k}: the element of a call's value
+          | &(IDFIRST utfw* ('::' utfw+)* - balparen - "->" - [\[{]) b:calllist k:elemstep1 { $$ = k = PN_PUSH(PN_TUP(PN_AST(EXPR, b)), k) }
+            ( k2:elemstep { $$ = k = PN_PUSH(k, k2) } )*
           # shift->[0] / pop->{k}: an element of the reference shifted off @_
           | &(("shift" | "pop") !utfw - "->" - [\[{]) u:p5unary k:elemstep1 { $$ = k = PN_PUSH(PN_TUP(PN_AST(EXPR, PN_PUSH(PN_TUP(PN_AST(MSG, PN_STR("@_"))), u))), k) }
+            ( k2:elemstep { $$ = k = PN_PUSH(k, k2) } )*
+          # NAME->{k}: the element of the reference the sub NAME returns
+          | &(!keyword IDFIRST utfw* ('::' utfw+)* "->" [\[{]) b:call k:elemstep1 { $$ = k = PN_PUSH(PN_TUP(p5_bare_call(P, G->lineno, P->line, b)), k) }
             ( k2:elemstep { $$ = k = PN_PUSH(k, k2) } )*
 dscalar = '$' b:plainscalar { $$ = p5_deref(P, G->lineno, P->line, b) }
         | '$' d:dscalar { $$ = p5_deref(P, G->lineno, P->line, d) }
@@ -13938,7 +14487,7 @@ elemstep1 = arrow k:elemkey { $$ = k }
 elemstep = arrow? k:elemkey { $$ = k }
 elemkey = '[' - i:eqs - ']' -  { $$ = PN_AST(EXPR, PN_PUSH(PN_TUP(i), PN_AST(MSG, PN_STR("p5ixmark")))) }
         | '{' - k:id - '}' -   { $$ = PN_AST(VALUE, k) }
-        | '{' - k:eqs - '}' -  { $$ = k }
+        | '{' - k:asgx - '}' -  { $$ = k }
 anonhash = !('{' - '{') '{' - s:listexprs - '}' -  { $$ = p5_anonhash(P, G->lineno, P->line, s) }
          | '{' - '}' -                { $$ = p5_anonhash(P, G->lineno, P->line, PN_NIL) }
 
@@ -13979,7 +14528,7 @@ p5coderef0 = s:scalar arrow l:list -
                      PN_AST(LIST, PN_PUSH(PN_TUP(p5_str_value(P, potion_str(P, p5_pkg[0] ? p5_pkg : "main"))), p5_str_value(P, i))))))),
                      PN_AST2(MSG, PN_STR("p5callv"), PN_AST(LIST, PN_TUP(PN_AST(EXPR, PN_TUP(PN_AST(MSG, PN_STR("@_"))))))))
             }
-          | '&' s:plainscalar - &(semi | '}' | !. | ')' | ',')
+          | '&' s:plainscalar - &(semi | '}' | !. | ')' | ',' | ':' | ("if" | "unless" | "for" | "foreach" | "while" | "until" | "or" | "and") !utfw)
             { PN_SRC(s)->a[1] = PN_SRC(PN_AST(LIST, PN_NIL)); PN_TOUCH(s); $$ = PN_TUP(s) }
 ampbinop = ("eq" | "ne" | "lt" | "gt" | "le" | "ge" | "cmp" | "x") !utfw | [.=!<>+*/?|^~] | '-' ![a-zA-Z]   # an operator after &name: no argument list
 # exists $h{k} / exists $h->{k}: table "exists" method
@@ -13987,6 +14536,8 @@ p5exists = "exists" !utfw - '(' - x:p5existsx - ')' - { $$ = x }   # exists($h{k
          | "exists" !utfw - x:p5existsx { $$ = x }
 p5existsx = '&' sn:qid -
            { $$ = PN_TUP(p5_sub_exists(P, G->lineno, P->line, p5_qname(P, sn))) }
+         | v:methel
+           { $$ = p5_meth_elop(P, G->lineno, P->line, v, "p5exists") }
          | c:elemchain
            { $$ = PN_TUP(p5_elem_op(P, G->lineno, P->line, c, "p5exists", PN_NIL)) }
          | '$' h:gid - '[' - i:eqs - ']' -
@@ -14090,6 +14641,8 @@ p5delete = "delete" !utfw - LOCAL l:localelem   # delete local $h{k} / $a[i]: sa
            { p5_local_note(P, l); $$ = p5_delete_local(P, l) }
          | "delete" !utfw - stn:stashname stk:stashkey   # delete $Pkg::{name}: the glob (its sub) is gone
            { $$ = PN_TUP(PN_AST2(MSG, PN_STR("p5globundef"), PN_AST(LIST, PN_PUSH(PN_TUP(p5_stash_name(P, G->lineno, P->line, stn, stk)), p5_str_value(P, PN_STR("")))))) }
+         | "delete" !utfw - v:methel
+           { $$ = p5_meth_elop(P, G->lineno, P->line, v, "p5delete") }
          | "delete" !utfw - c:elemchain
            { $$ = PN_TUP(p5_elem_op(P, G->lineno, P->line, c, "p5delete", PN_NIL)) }
          | "delete" !utfw - '$' h:gid - '[' - i:eqs - ']' -
@@ -14125,6 +14678,8 @@ methstep = arrow '@*' -             { $$ = PN_AST(MSG, PN_STR("p5aref")) }
        | arrow '$#*' -              { $$ = PN_AST(MSG, PN_STR("p5lastidx")) }
        | arrow '@[' - l:listexprs - ']' -  { $$ = p5_sliceof(P, G->lineno, P->line, l) }
        | arrow '@{' - l:listexprs - '}' -  { $$ = p5_sliceof(P, G->lineno, P->line, l) }
+       | arrow '$$' n:gid - l:list -     # $o->$$name(args)
+         { $$ = PN_AST3(MSG, PN_STR("p5dyn"), l, p5_deref(P, G->lineno, P->line, PN_AST(MSG, p5_vn(P, "$", n)))) }
        | arrow '$' n:gid - l:list -      # $o->$name(args): the method name (or code) is in $name
          { $$ = PN_AST3(MSG, PN_STR("p5dyn"), l, PN_AST(MSG, p5_vn(P, "$", n))) }
        | arrow '$' n:gid -
@@ -14135,14 +14690,22 @@ methstep = arrow '@*' -             { $$ = PN_AST(MSG, PN_STR("p5aref")) }
          { $$ = PN_AST3(MSG, PN_STR("p5dyn"), PN_NIL, p5_deref(P, G->lineno, P->line, e)) }
        | arrow l:list -                     # $o->m(1)->(2): call the code a method returned
          { $$ = PN_AST2(MSG, PN_STR("p5callstep"), l) }
+       | arrow k:opname l:list -   # $rule->not(..): a method may have the name of an operator
+         { $$ = PN_AST2(MSG, k, l) }
        | arrow m:name - l:list -
          { PN_SRC(m)->a[1] = PN_SRC(l); PN_TOUCH(m); $$ = m }
        | arrow m:name -
          { $$ = m }
+opname = < ("not" | "and" | "or" | "sub" | "return" | "quasi") > !utfw - { $$ = PN_STRN(yytext, yyleng) }
 method = v:methlhs - st:methstep
          { PN nw = p5_class_new(P, G->lineno, P->line, v, st);
            $$ = v = nw != PN_NIL ? PN_TUP(nw) : p5_meth_step(P, PN_TUPIF(p5_meth_recv(P, v)), st) }
-         ( - st2:methstep { $$ = v = p5_meth_step(P, v, st2) } )*
+         ( - st2:methstep &{ (p5_meth_el = 0, 1) } { $$ = v = p5_meth_step(P, v, st2) }
+         | - arrow k:elemkey &{ (p5_meth_el = 1) } { $$ = v = p5_meth_sub(P, G->lineno, P->line, v, k) }   # ->m->{k}[i]: the arrow between subscripts is optional
+           ( - k2:elemkey &{ (p5_meth_el = 1) } { $$ = v = p5_meth_sub(P, G->lineno, P->line, v, k2) } )*
+           ( l:list &{ (p5_meth_el = 0, 1) } - { $$ = v = p5_meth_step(P, v, PN_AST2(MSG, PN_STR("p5callstep"), l)) } )?
+         )*
+methel = &{ (p5_meth_el = 0, 1) } v:method &{ p5_meth_el } { $$ = v }   # a method chain that ends with a subscript
 
 name = "CORE::" < ("fc" | "lcfirst" | "ucfirst" | "lc" | "uc") > !utfw - { $$ = PN_AST(MSG, PN_STRN(yytext, yyleng)) }   # CORE::fc(..): the builtin
      | "main::" !':' m:qid - !'::' { $$ = PN_AST(MSG, m) }   # main::f(..): main-package subs are registered unqualified
@@ -14189,7 +14752,10 @@ fhid = < IDFIRST utfw* ('::' IDFIRST utfw*)* > !utfw !'::' { $$ = PN_STRN(yytext
 fhname = i:fhid - { $$ = PN_AST(MSG, PN_STRCAT("*", PN_STR_PTR(i))) }
 selfh = !("undef" !utfw) < IDFIRST utfw* ('::' IDFIRST utfw*)* > !utfw !(- ('(' | '->' | '::'))
         { PN nm = PN_STRN(yytext, yyleng); $$ = PN_AST(MSG, PN_STRCAT("*", PN_STR_PTR(nm))) }
-fhval = fhname | scalar
+fhval = &('$' gid ("->" | '[' | '{')) ( v:method { $$ = p5_meth_expr(P, G->lineno, P->line, v) } | c:elemlike { $$ = c } )   # close $self->{fh}
+      | &(IDFIRST utfw* ('::' utfw+)* "->") v:method { $$ = p5_meth_expr(P, G->lineno, P->line, v) }
+      | fhval0
+fhval0 = fhname | scalar
 fhfn = "fileno" { $$ = PN_STR("fileno") } | "getc" { $$ = PN_STR("getc") }
 dirop = "readdir" { $$ = PN_STR("p5readdir") } | "closedir" { $$ = PN_STR("p5closedir") } | "rewinddir" { $$ = PN_STR("p5rewinddir") }
 fhtarget = i:listel &(- (comma | fatcomma)) { $$ = i } | i:hashel &(- (comma | fatcomma)) { $$ = i }   # open($fh[0], ..) / open($h{k}, ..)
@@ -14206,7 +14772,7 @@ fhprint = i:fhidup &(space+ ([\"'$@\\(] | !(("if" | "unless" | "for" | "foreach"
         | '{' - s:scalar - '}' - { $$ = s }
         | s:scalar &([\"'$@\\] | &{ G->pos > 0 && isspace((unsigned char)G->buf[G->pos - 1]) } !(("if" | "unless" | "for" | "foreach" | "while" | "until" | "and" | "or" | "xor" | "x" | "eq" | "ne" | "lt" | "gt" | "le" | "ge" | "cmp" | "isa") !utfw) [a-zA-Z_]) { $$ = s }   # print $fh uc($x), pack(..): a word after the variable
 readline = '<>' - { $$ = PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5argvread"), PN_AST(LIST, PN_TUP(PN_AST(MSG, PN_STR("@ARGV"))))))) }
-        | '<' h:fhval '>' -
+        | '<' h:fhval0 '>' -
         { $$ = PN_AST(EXPR, PN_PUSH(PN_TUP(h), PN_AST(MSG, PN_STR("p5readline")))) }
         | "readline" !utfw - ( list-start - h:rlarg - list-end | h:rlarg ) -   # readline(FH) / readline(*FH) / readline($fh)
         { $$ = PN_AST(EXPR, PN_PUSH(PN_TUP(h), PN_AST(MSG, PN_STR("p5readline")))) }
@@ -14266,6 +14832,7 @@ methlhs = &(listref - "->") b:listref   { $$ = b }   # [1,2]->clone: the anonymo
         | &(balparen - "->") l:list { $$ = p5_unparen(P, PN_AST(EXPR, PN_TUP(l))) }   # (shift)->method
         | "__PACKAGE__" !utfw - { $$ = p5_str_value(P, potion_str(P, p5_pkg[0] ? p5_pkg : "main")) }
         | pkgword
+        | &(IDFIRST utfw* ('::' utfw+)* - balparen - "->") c:calllist { $$ = PN_AST(EXPR, c) }   # f(..)->m
         | &["'] v:value &arrow { $$ = v }   # 'Class'->method, "Class"->method
         | name
 # Foo::Bar:: is the string "Foo::Bar" (a package name that cannot be mistaken for a sub call)
@@ -14278,6 +14845,8 @@ vstring = < ( 'v' [0-9]+ ('.' [0-9_]+)+ | [0-9]+ '.' [0-9]+ ('.' [0-9]+)+ ) > !u
 value = e:vstring - { $$ = e }
       | v:vecasg { $$ = v }
       | RETURN &(semi | '}' | ')' | !.) { $$ = PN_AST(EXPR, PN_TUP(PN_AST(MSG, PN_return))) }   # f(1), return;: a bare return as the last list item
+      | RETURN !(("if" | "unless" | "for" | "foreach" | "while" | "until" | "or" | "and") !utfw) e:eqs &(':' | ')')   # C ? return 1 : 2, (X || return 0)
+          { $$ = PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_return, PN_AST(LIST, PN_TUP(p5_unparen(P, e)))))) }
       | STATE '$' n:gid - assign ![=~>] - e:eqs   # my $x = state $y = 42: the state variable is the value
         { PN decl = p5_state_decl(P, G->lineno, P->line, "$", n, p5_unparen(P, e));
           $$ = PN_AST(EXPR, PN_TUP(PN_AST(BLOCK, PN_PUSH(PN_TUP(decl), PN_AST(MSG, p5_vn(P, "$", n)))))) }
@@ -14334,9 +14903,9 @@ slicepair = '@' i:gid - '[' - l:listexprs - ']' -
             { $$ = PN_PUSH(PN_TUP(p5_vn(P, "$", i)), l) }
         | '@{' - '$' i:gid - '}' - '{' - l:listexprs - '}' -
             { $$ = PN_PUSH(PN_TUP(p5_vn(P, "$", i)), l) }
-        | '@{' - &'$' e:eqs - '}' - '[' - l:listexprs - ']' -   # @{$h->{list}}[1, 2]: the container is an expression (p5_slice_op)
+        | '@{' - &'$' e:asgx - '}' - '[' - l:listexprs - ']' -   # @{$h->{list}}[1, 2]: the container is an expression (p5_slice_op)
             { $$ = PN_PUSH(PN_TUP(e), l) }
-        | '@{' - &'$' e:eqs - '}' - '{' - l:listexprs - '}' -
+        | '@{' - &'$' e:asgx - '}' - '{' - l:listexprs - '}' -
             { $$ = PN_PUSH(PN_TUP(e), l) }
 # special scalar vars
 specialcaratscalar = < '^' [A-Z] >
@@ -14416,7 +14985,7 @@ listvar = < '@' i:gid > - { PN vn = p5_vn(P, "@", i); p5_see(PN_STR_PTR(vn), PN_
         # @{ *glob }: the array slot of the glob
         | '@{' - g:globvar - '}' - { PN name = PN_S(g, 0); $$ = PN_AST(MSG, PN_STRCAT("@", PN_STR_PTR(name) + 1)) }
         # @{ EXPR }: arrays are tuples, the reference already is the array
-        | '@{' - (';' -)? e:eqs - '}' - { $$ = p5_aref(P, G->lineno, P->line, e) }   # @{; EXPR}: a block that starts with an empty statement
+        | '@{' - (';' -)? e:asgx - '}' - { $$ = p5_aref(P, G->lineno, P->line, e) }   # @{; EXPR}: a block that starts with an empty statement
 hashvar = '%+' - { $$ = PN_AST(MSG, PN_STR("%+")) }
         | '%-' !( [0-9=] | '-' ) - { $$ = PN_AST(MSG, PN_STR("%-")) }   # %-: all the groups of each name
         | '%^H' !utfw - { $$ = PN_AST(MSG, PN_STR("%^H")) }
@@ -14433,7 +15002,8 @@ hashvar = '%+' - { $$ = PN_AST(MSG, PN_STR("%+")) }
           { PN vn = p5_vn(P, "%", i); p5_see(PN_STR_PTR(vn), PN_STR_LEN(vn)); $$ = PN_AST(MSG, vn); }
         | '%' '$' i:gid - { $$ = PN_AST(MSG, p5_vn(P, "$", i)) }
         | '%{' - '$' i:gid - '}' - { $$ = PN_AST(MSG, p5_vn(P, "$", i)) }
-        | '%{' - e:eqs - '}' - { $$ = e }
+        | '%{' - e:asgx - '}' - { $$ = p5_symcont(P, e, PN_NIL) }
+        | '%${' - e:eqs - '}' - !'{' { $$ = p5_deref(P, G->lineno, P->line, e) }   # %${"name"}: the hash the scalar refers to
 funcvar = < '&' i:id > - { $$ = PN_AST(MSG, PN_STRCAT("&", PN_STR_PTR(i))) }
 globvar = < '*' i:gid '::' > - { PN nm = PN_STRCAT(PN_STR_PTR(i), "::"); $$ = p5_glob_ast(P, G->lineno, P->line, nm, PN_STR("")); }
         | < '*' i:gid > - { $$ = p5_glob_ast(P, G->lineno, P->line, i, PN_STR("")); }
@@ -14490,7 +15060,7 @@ hashel  = < '$+' '{' - k:id - '}' > -          # $+{name}: the named group of th
           { $$ = p5_tel(P, G->lineno, P->line, p5_vn(P, "%", PN_STR("::")), PN_AST(LIST, PN_TUP(k))) }
         | < '$' h:gid - '{' - k:id - '}' > -
           { $$ = p5_tel(P, G->lineno, P->line, p5_vn(P, "%", h), PN_AST(LIST, PN_TUP(PN_AST(VALUE, k)))) }
-        | < '$' h:gid - '{' - k:eqs - '}' > -
+        | < '$' h:gid - '{' - k:asgx - '}' > -
           { $$ = p5_tel(P, G->lineno, P->line, p5_vn(P, "%", h), PN_AST(LIST, PN_TUP(k))) }
         | < '$' h:digitname - '{' - k:eqs - '}' > -   # $4{a}: element of the numeric hash %4
           { $$ = p5_tel(P, G->lineno, P->line, p5_vn(P, "%", h), PN_AST(LIST, PN_TUP(k))) }
@@ -14689,7 +15259,9 @@ rxad = &{ p5_rxad_open(G) } < [A-Za-z0-9_] > { $$ = PN_STRN(yytext, yyleng) }
 rxb_an = < ('\\' . | &{ !p5_rxad_at(G) } .)* > { $$ = PN_STRN(yytext, yyleng) }
 rxqr = "qr" rxkwsp !utfw a:rxmbody f:rxflags { $$ = p5_qr_value(P, G->lineno, a, f) }
 # s/PAT/REPL/flags and tr/FROM/TO/flags: (pattern, replacement, flags)
-rxs = "s" rxkwsp !utfw a:rxsbody f:rxsflags { $$ = PN_PUSH(a, f) }
+rxb_d18 = < ('\\' . | !'*' .)* > { $$ = PN_STRN(yytext, yyleng) }
+rxs_eq = '=' a:rxb_d15 '=' b:rxb_d15 '=' { $$ = PN_PUSH(PN_TUP(a), b) } | '*' a:rxb_d18 '*' b:rxb_d18 '*' { $$ = PN_PUSH(PN_TUP(a), b) }   # only after =~: a bare s=.. or s*.. is an operator
+rxs = "s" rxkwsp !utfw (a:rxsbody | a:rxs_eq) f:rxsflags { $$ = PN_PUSH(a, f) }
 # tr/y take no space between keyword and delimiter as a bare expression; after =~ / !~ they may
 # (`$f =~ tr /dDfF//`, perl accepts it there: rxt_sp)
 rxt = ("tr" | "y") !utfw a:rxsbody f:rxtflags { $$ = PN_PUSH(a, f) }
@@ -14987,7 +15559,7 @@ dqlastexpr = < '$#{' syntax-block-inner '}' > {
   P->dqpieces = PN_PUSH(P->dqpieces, first != PN_NIL ? first : PN_AST(VALUE, PN_STR("")));
   P->pbuf = potion_asm_clear(P, P->pbuf);
 }
-dqexpr3 = '@{' &'$' < syntax-block-inner > '}' {
+dqexpr3 = '@{' &('$' | '*' [${] | ["'] [A-Za-z_$]) < syntax-block-inner > '}' {
   PN saved = P->dqpieces, lit, code, first = PN_NIL;
   char *buf = (char *)malloc(yyleng + 24);
   int bn;
@@ -15068,7 +15640,8 @@ str2 = q2 { P->pbuf = potion_asm_clear(P, P->pbuf); P->dqpieces = PN_TUP0(); }
 
 # q// and balanced paired-delimiter variants. The capture remains raw so
 # p5_q_string can preserve non-delimiter backslashes and suppress interpolation.
-q = "q" !utfw - (
+q = "q#" < q-hash-item* > '#' - { $$ = p5_q_string(P, G->lineno, yytext, yyleng, 0x23, 0x23); }   # the blank rule would take # for a comment
+  | "q" !utfw - (
       '/' < q-slash-item* > '/'
         { $$ = p5_q_string(P, G->lineno, yytext, yyleng, 0x2f, 0x2f); }
     | '(' < q-paren-item* > ')'
@@ -15105,6 +15678,8 @@ q = "q" !utfw - (
         { $$ = p5_q_string(P, G->lineno, yytext, yyleng, 0x25, 0x25); }
     | '*' < q-star-item* > '*'
         { $$ = p5_q_string(P, G->lineno, yytext, yyleng, 0x2a, 0x2a); }
+    | '$' < q-dollar-item* > '$'
+        { $$ = p5_q_string(P, G->lineno, yytext, yyleng, 0x24, 0x24); }
     | '#' < q-hash-item* > '#'
         { $$ = p5_q_string(P, G->lineno, yytext, yyleng, 0x23, 0x23); }
     ) -
@@ -15120,6 +15695,7 @@ q-at-item = esc utf8 | !'@' utf8
 q-plus-item = esc utf8 | !'+' utf8
 q-pct-item = esc utf8 | !'%' utf8
 q-star-item = esc utf8 | !'*' utf8
+q-dollar-item = esc utf8 | !'$' utf8
 q-hash-item = esc utf8 | !'#' utf8
 q-slash-item = esc utf8 | !'/' utf8
 q-bang-item = esc utf8 | !'!' utf8
@@ -15255,7 +15831,11 @@ qwa_inner = ( '\\' . | '<' qwa_inner '>' | !'<' !'>' . )*
 qwp_inner = ( '\\' . | '(' qwp_inner ')' | !'(' !')' . )*
 qwb_inner = ( '\\' . | '[' qwb_inner ']' | !'[' !']' . )*
 qwc_inner = ( '\\' . | '{' qwc_inner '}' | !'{' !'}' . )*
-qw = "qw" !utfw - ( < '(' qwp_inner > ')' | < '[' qwb_inner > ']' | < '{' qwc_inner > '}' | < '<' qwa_inner > '>' | < '/' ( '\\' . | [^/] )* > '/' | < '!' ( '\\' . | [^!] )* > '!' | < '|' ( '\\' . | [^|] )* > '|' | < ',' ( '\\' . | [^,] )* > ',' ) - { $$ = p5_qw_words(P, G->lineno, yytext, yyleng); }
+qw = "qw" < '#' ( '\\' . | !'#' . )* > '#' - { $$ = p5_qw_words(P, G->lineno, yytext, yyleng); }
+   | "qw" !utfw - ( < '(' qwp_inner > ')' | < '[' qwb_inner > ']' | < '{' qwc_inner > '}' | < '<' qwa_inner > '>' | < '/' ( '\\' . | [^/] )* > '/' | < '!' ( '\\' . | [^!] )* > '!' | < '|' ( '\\' . | [^|] )* > '|' | < ',' ( '\\' . | [^,] )* > ','
+     | < '$' ( '\\' . | !'$' . )* > '$' | < ["] ( '\\' . | !["] . )* > ["] | < ['] ( '\\' . | !['] . )* > ['] | < '~' ( '\\' . | !'~' . )* > '~'
+     | < '^' ( '\\' . | !'^' . )* > '^' | < '+' ( '\\' . | !'+' . )* > '+' | < '%' ( '\\' . | !'%' . )* > '%' | < '@' ( '\\' . | !'@' . )* > '@'
+     | < '*' ( '\\' . | !'*' . )* > '*' | < ':' ( '\\' . | !':' . )* > ':' | < ';' ( '\\' . | !';' . )* > ';' | < '#' ( '\\' . | !'#' . )* > '#' ) - { $$ = p5_qw_words(P, G->lineno, yytext, yyleng); }
 
 unq-char = '{' unq-char+ '}'
          | '[' unq-char+ ']'
@@ -15543,6 +16123,7 @@ PN p2_parse(Potion *P, PN code, char *filename) {
   }
   code = p5_expand_formats(P, code);
   code = p5_expand_heredocs(P, code);
+  code = p5_expand_english(P, code);
   code = p5_expand_constants(P, code);
   code = p5_expand_lvsubs(P, code);
   code = p5_expand_core(P, code);

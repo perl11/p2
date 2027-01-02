@@ -14,6 +14,9 @@
 #include <string.h>
 #include <stdlib.h>
 #include "p5.h"
+#ifndef _WIN32
+#include <sys/resource.h>
+#endif
 #include <ctype.h>
 #include "khash.h"
 #include "table.h"
@@ -603,7 +606,7 @@ static PN p5_invoke(Potion *P, PN m, PN inv, PN args) {
 
 
 /* ---- symbolic references: @{"Pkg::name"}, %{"name"}, &{"Pkg::f"}(..), "f"->(..) (no strict refs) ---- */
-static PN p5_symglobal(Potion *P, PN name, const char *sigil, int container) {
+PN p5_symglobal(Potion *P, PN name, const char *sigil, int container) {
   char buf[256];
   PN v;
   const char *n = PN_STR_PTR(name);
@@ -620,6 +623,24 @@ static PN p5_symglobal(Potion *P, PN name, const char *sigil, int container) {
 static PN p5_str_aref(Potion *P, PN cl, PN self) { return p5_symglobal(P, self, "@", 1); }
 static PN p5_str_href(Potion *P, PN cl, PN self) { return p5_symglobal(P, self, "%", 2); }
 static PN p5_str_sref(Potion *P, PN cl, PN self) { return p5_symglobal(P, self, "$", 0); } /* ${"name"}: the global $name */
+/* ${"name"} = v */
+static PN p5_str_sassign(Potion *P, PN cl, PN self, PN v) {
+  char buf[256];
+  const char *n = PN_STR_PTR(self);
+  snprintf(buf, sizeof buf, "$%s", !strncmp(n, "main::", 6) ? n + 6 : n);
+  potion_define_global(P, potion_str(P, buf), v);
+  return v;
+}
+/* p5gcont("%Pkg::h"): the package array or hash, created if it does not exist yet */
+static PN p5_gcont(Potion *P, PN cl, PN self, PN name) {
+  char sg[2] = { PN_STR_PTR(name)[0], 0 };
+  PN n = potion_str(P, PN_STR_PTR(name) + 1);
+  return p5_symglobal(P, n, sg, sg[0] == '@' ? 1 : 2);
+}
+/* p5symcont(V, "%"): the array or hash named V; a reference is itself */
+static PN p5_symcont(Potion *P, PN cl, PN self, PN v, PN sg) {
+  return PN_IS_STR(v) && PN_STR_LEN(v) ? p5_symglobal(P, v, PN_STR_PTR(sg)[0] == '@' ? "@" : "%", PN_STR_PTR(sg)[0] == '@' ? 1 : 2) : v;
+}
 /* the global NAME ("@aa", "%Pkg::h"; "main::" dropped) */
 static PN p5_symname(Potion *P, const char *sg, PN v) {
   char buf[256];
@@ -1031,6 +1052,7 @@ static PN p5_autoload_stub(Potion *P, PN cl, PN self, PN a0, PN a1, PN a2, PN a3
   PN qn = PN_CLOSURE(potion_fwd(cl))->data[0], pkg = PN_CLOSURE(potion_fwd(cl))->data[1], args, m;
   long n = 0, i;
   char buf[300];
+  P5_STACK_CHECK();
   while (n < 12 && a[n] != PN_P5NOARG) n++;
   if (n == 12 && PN_IS_TUPLE(a[11]) && PN_TUPLE_LEN(a[11]) >= 1 && PN_TUPLE_AT(a[11], 0) == PN_P5REST) {
     args = PN_TUP0();
@@ -1146,7 +1168,22 @@ static PN p5_version_check(Potion *P, const char *cls, PN have, PN want, int exi
   if (wv) { snprintf(wt, sizeof wt, "v%ld.%ld.%ld", w[0], w[1], w[2]); snprintf(ht, sizeof ht, "v%ld.%ld.%ld", h[0], h[1], h[2]); }
   return p5_die_msg(P, potion_str_format(P, "%s version %s required--this is only version %s", cb, wt, ht));
 }
+static const char *p5_stack_end; /* the lowest address the C stack may reach, less a reserve for the die */
+int p5_stack_low(const char *here) {
+  if (!p5_stack_end) {
+    long lim = 8L * 1024 * 1024;
+#ifndef _WIN32
+    struct rlimit rl;
+    if (!getrlimit(RLIMIT_STACK, &rl) && rl.rlim_cur != RLIM_INFINITY && rl.rlim_cur < (rlim_t)1 << 32) lim = (long)rl.rlim_cur;
+#else
+    lim = 1024 * 1024;
+#endif
+    p5_stack_end = here - (lim - lim / 8); /* the first call is near the top of the stack */
+  }
+  return here < p5_stack_end;
+}
 static PN p5_meth(Potion *P, PN cl, PN self, PN name, PN args) {
+  P5_STACK_CHECK();
   PN cls, m;
   if (PN_IS_PTR(name) && PN_TYPE(name) == PN_TCLOSURE) return p5_invoke(P, name, self, args); /* $o->$coderef(args) */
   name = p5_tostr(P, name);
@@ -1609,7 +1646,7 @@ static PN p5_ovl_binop(Potion *P, PN self, PN other, const char *op) {
     m = p5_overload_find(P, self, "0+");
     if (m != PN_NIL) n = p5_invoke(P, m, self, PN_PUSH(PN_PUSH(PN_TUP0(), PN_NIL), PN_STR0));
     else if ((n = p5_overload_str(P, self)) == PN_NIL) /* a plain reference: its address, a sub's list result its scalar */
-      n = p5_is_listret(self) ? p5_listret_scalar(self) : PN_NUM((intptr_t)PN_UNIQ(self));
+      n = p5_is_listret(self) ? p5_listret_scalar(self) : PN_NUM((intptr_t)P5_UNIQ(self));
     if (n == self || (PN_IS_PTR(n) && !PN_IS_STR(n) && !PN_IS_NUM(n))) return PN_NIL;
     if (PN_IS_STR(n)) n = potion_send(n, PN_STR("+"), PN_ZERO); /* the string's number */
     return potion_send(n, PN_STR(op), other);
@@ -2548,6 +2585,9 @@ void p5_oo_init(Potion *P) {
   potion_method(PN_VTABLE(PN_TSTRING), "p5aref", p5_str_aref, 0);
   potion_method(PN_VTABLE(PN_TSTRING), "p5deref", p5_str_sref, 0);
   potion_method(PN_VTABLE(PN_TSTRING), "p5href", p5_str_href, 0);
+  potion_method(PN_VTABLE(PN_TSTRING), "p5assign", p5_str_sassign, "v=o");
+  potion_method(P->lobby, "p5gcont", p5_gcont, "name=o");
+  potion_method(P->lobby, "p5symcont", p5_symcont, "v=o,sigil=o");
   potion_method(PN_VTABLE(PN_TSTRING), "p5callv", p5_str_callv, "args=o");
   potion_method(P->lobby, "p5subref", p5_sub_ref, "pkg=o,name=o");
   potion_method(P->lobby, "prototype", p5_prototype, "x=o");

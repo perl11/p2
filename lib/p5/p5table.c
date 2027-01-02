@@ -986,6 +986,7 @@ static PN p5_callv(Potion *P, PN cl, PN self, PN args) {
   PN argv[13];
   PN_SIZE i, n = PN_IS_TUPLE(args) ? PN_TUPLE_LEN(args) : (args != PN_NIL); /* (x) is x */
   vPN(Closure) c = PN_CLOSURE(self);
+  P5_STACK_CHECK();
   if (c->method == (PN_F)potion_c_proto) {
     /* Only hidden @_ slots need the packed tail; ordinary signatures keep all arguments. */
     PN first = PN_IS_TUPLE(c->sig) && PN_TUPLE_LEN(c->sig) ? PN_TUPLE_AT(c->sig, 0) : PN_NIL;
