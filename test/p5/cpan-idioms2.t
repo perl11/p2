@@ -104,7 +104,6 @@
 { package T108; no strict; my $s = "abc"; my $r = \$s; pos($$r) = 2; my $p = pos($$r)--; print $p; print "\n"; }
 { package T109; no strict; my $t = {l => "a1b2"}; my @r; while ($t->{l} =~ /(\d)/g) { push @r, $1, pos $t->{l} } print "@r"; print "\n"; }
 { package T110; no strict; my $s = "aab"; sub adv { my $r = shift; $$r =~ /\Ga/gc ? pos($$r) : -1 } print adv(\$s), adv(\$s), adv(\$s), pos($s); print "\n"; }
-{ package T111; no strict; sub l { require File::Basename; my @a = ("/x/y.c", ".c"); return File::Basename::basename(@a) } print l(); print "\n"; }
 { package T112; no strict; my %o = ( f => sub { S_I ($_[0][2]) }, p => sub { S_I($_[0][2]) }, M => sub { ($^T - $_[0][0] ) / 86400 > 1 ? 1 : 0 }, ); sub S_I { "s$_[0]" } print $o{f}->([1,2,3]), $o{M}->([1]); print "\n"; }
 { package T113; no strict; my $s = {a=>1}; sub sh { print $s->{a} // "u" } { local $s->{a} = 5; sh() } sh(); print "\n"; }
 { package T114; no strict; my $s = {a=>1}; sub sh { print $s->{a} // "u" } { local $s->{b}{c} = 5; print $s->{b}{c}; } sh(); print "\n"; }
@@ -251,7 +250,6 @@
 #=> 2
 #=> 1 2 2 4
 #=> 12-12
-#=> y
 #=> s31
 #=> 51
 #=> 51

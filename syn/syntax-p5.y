@@ -3558,6 +3558,7 @@ static void p5_note_args(Potion *P);
    before): NAME becomes the AUTOLOAD stub (p5autodef in lib/p5/p5oo.c), which calls AUTOLOAD at run time
    with $AUTOLOAD set, or the sub if one got defined meanwhile. A builtin or a lobby method keeps its name. */
 static void p5_xs_note(Potion *P, PN names);
+static int p5_coderef_name;
 static void p5_autoload_call(Potion *P, PN m) {
   const char *nm;
   long nl;
@@ -3566,7 +3567,9 @@ static void p5_autoload_call(Potion *P, PN m) {
   nm = PN_STR_PTR(PN_S(m, 0)); nl = PN_STR_LEN(PN_S(m, 0));
   if (nl == 0 || nl > 96 || strstr(nm, "::") || !strcmp(nm, "AUTOLOAD")) return;
   if (p5_pkg[0]) {
-    int ql = snprintf(q, sizeof q, "%s::AUTOLOAD", p5_pkg);
+    int ql;
+    if (!p5_coderef_name) return; /* a call: p5pkgsub finds the AUTOLOAD when it runs (p5_pkg_recv) */
+    ql = snprintf(q, sizeof q, "%s::AUTOLOAD", p5_pkg);
     if (!p5_is_subname(q, ql)) return;
     ql = snprintf(q, sizeof q, "%s::%s", p5_pkg, nm);
     if (p5_is_subname(q, ql)) return;
@@ -6686,6 +6689,95 @@ static PN p5_unparen(Potion *P, PN e) {
   while (potion_ast_match(P, p5_pat_paren, e, caps, 0)) e = caps[0];
   return e;
 }
+/* the constants of Fcntl are the ones of the platform: their C text (0x0200, (04000000|010000)) is perl too */
+#include <fcntl.h>
+#define P5_CS1(x) #x
+#define P5_CS(x) P5_CS1(x)
+#ifndef FD_CLOEXEC
+# define FD_CLOEXEC 1
+#endif
+#ifndef F_DUPFD
+# define F_DUPFD 0
+#endif
+#ifndef F_GETFD
+# define F_GETFD 0
+#endif
+#ifndef F_SETFD
+# define F_SETFD 0
+#endif
+#ifndef F_GETFL
+# define F_GETFL 0
+#endif
+#ifndef F_SETFL
+# define F_SETFL 0
+#endif
+#ifndef F_GETLK
+# define F_GETLK 0
+#endif
+#ifndef F_SETLK
+# define F_SETLK 0
+#endif
+#ifndef F_SETLKW
+# define F_SETLKW 0
+#endif
+#ifndef F_RDLCK
+# define F_RDLCK 0
+#endif
+#ifndef F_WRLCK
+# define F_WRLCK 1
+#endif
+#ifndef F_UNLCK
+# define F_UNLCK 2
+#endif
+#ifndef O_RDONLY
+# define O_RDONLY 0
+#endif
+#ifndef O_WRONLY
+# define O_WRONLY 0
+#endif
+#ifndef O_RDWR
+# define O_RDWR 0
+#endif
+#ifndef O_ACCMODE
+# define O_ACCMODE 3
+#endif
+#ifndef O_CREAT
+# define O_CREAT 0
+#endif
+#ifndef O_EXCL
+# define O_EXCL 0
+#endif
+#ifndef O_NOCTTY
+# define O_NOCTTY 0
+#endif
+#ifndef O_TRUNC
+# define O_TRUNC 0
+#endif
+#ifndef O_APPEND
+# define O_APPEND 0
+#endif
+#ifndef O_NONBLOCK
+# define O_NONBLOCK 0
+#endif
+#ifndef O_NDELAY
+# define O_NDELAY 0
+#endif
+#ifndef O_SYNC
+# define O_SYNC 0
+#endif
+#ifndef O_DIRECTORY
+# define O_DIRECTORY 0
+#endif
+#ifndef O_NOFOLLOW
+# define O_NOFOLLOW 0
+#endif
+#ifndef O_BINARY
+# define O_BINARY 0
+#endif
+#ifndef O_TEXT
+# define O_TEXT 0
+#endif
+
 
 /* a condition that is a plain array (`if @a`, `@a ? x : y`): true iff non-empty,
  * so test its length. Everything else is unchanged. */
@@ -7741,34 +7833,34 @@ static const struct { const char *rel, *src; } p5_builtin_mods[] = {
     "    S_ISREG S_ISDIR S_ISLNK S_ISSOCK S_ISBLK S_ISCHR S_ISFIFO S_IMODE)],\n"
     "  Fcompat => [qw(FAPPEND FASYNC FCREAT FDEFER FDSYNC FEXCL FLARGEFILE FNDELAY FNONBLOCK FRSYNC FSYNC FTRUNC)],\n"
     ");\n"
-    "sub FD_CLOEXEC () { 1 }\n"
-    "sub F_DUPFD () { 0 }\n"
-    "sub F_GETFD () { 1 }\n"
-    "sub F_SETFD () { 2 }\n"
-    "sub F_GETFL () { 3 }\n"
-    "sub F_SETFL () { 4 }\n"
-    "sub F_GETLK () { 5 }\n"
-    "sub F_SETLK () { 6 }\n"
-    "sub F_SETLKW () { 7 }\n"
-    "sub F_RDLCK () { 0 }\n"
-    "sub F_WRLCK () { 1 }\n"
-    "sub F_UNLCK () { 2 }\n"
-    "sub O_RDONLY () { 0 }\n"
-    "sub O_WRONLY () { 1 }\n"
-    "sub O_RDWR () { 2 }\n"
-    "sub O_ACCMODE () { 3 }\n"
-    "sub O_CREAT () { 64 }\n"
-    "sub O_EXCL () { 128 }\n"
-    "sub O_NOCTTY () { 256 }\n"
-    "sub O_TRUNC () { 512 }\n"
-    "sub O_APPEND () { 1024 }\n"
-    "sub O_NONBLOCK () { 2048 }\n"
-    "sub O_NDELAY () { 2048 }\n"
-    "sub O_SYNC () { 1052672 }\n"
-    "sub O_DIRECTORY () { 65536 }\n"
-    "sub O_NOFOLLOW () { 131072 }\n"
-    "sub O_BINARY () { 0 }\n"
-    "sub O_TEXT () { 0 }\n"
+    "sub FD_CLOEXEC () { " P5_CS(FD_CLOEXEC) " }\n"
+    "sub F_DUPFD () { " P5_CS(F_DUPFD) " }\n"
+    "sub F_GETFD () { " P5_CS(F_GETFD) " }\n"
+    "sub F_SETFD () { " P5_CS(F_SETFD) " }\n"
+    "sub F_GETFL () { " P5_CS(F_GETFL) " }\n"
+    "sub F_SETFL () { " P5_CS(F_SETFL) " }\n"
+    "sub F_GETLK () { " P5_CS(F_GETLK) " }\n"
+    "sub F_SETLK () { " P5_CS(F_SETLK) " }\n"
+    "sub F_SETLKW () { " P5_CS(F_SETLKW) " }\n"
+    "sub F_RDLCK () { " P5_CS(F_RDLCK) " }\n"
+    "sub F_WRLCK () { " P5_CS(F_WRLCK) " }\n"
+    "sub F_UNLCK () { " P5_CS(F_UNLCK) " }\n"
+    "sub O_RDONLY () { " P5_CS(O_RDONLY) " }\n"
+    "sub O_WRONLY () { " P5_CS(O_WRONLY) " }\n"
+    "sub O_RDWR () { " P5_CS(O_RDWR) " }\n"
+    "sub O_ACCMODE () { " P5_CS(O_ACCMODE) " }\n"
+    "sub O_CREAT () { " P5_CS(O_CREAT) " }\n"
+    "sub O_EXCL () { " P5_CS(O_EXCL) " }\n"
+    "sub O_NOCTTY () { " P5_CS(O_NOCTTY) " }\n"
+    "sub O_TRUNC () { " P5_CS(O_TRUNC) " }\n"
+    "sub O_APPEND () { " P5_CS(O_APPEND) " }\n"
+    "sub O_NONBLOCK () { " P5_CS(O_NONBLOCK) " }\n"
+    "sub O_NDELAY () { " P5_CS(O_NDELAY) " }\n"
+    "sub O_SYNC () { " P5_CS(O_SYNC) " }\n"
+    "sub O_DIRECTORY () { " P5_CS(O_DIRECTORY) " }\n"
+    "sub O_NOFOLLOW () { " P5_CS(O_NOFOLLOW) " }\n"
+    "sub O_BINARY () { " P5_CS(O_BINARY) " }\n"
+    "sub O_TEXT () { " P5_CS(O_TEXT) " }\n"
     "sub LOCK_SH () { 1 }\n"
     "sub LOCK_EX () { 2 }\n"
     "sub LOCK_NB () { 4 }\n"

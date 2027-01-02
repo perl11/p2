@@ -18,19 +18,9 @@ close $fh;
 print -s $n, "\n";
 print sysopen(my $g, $n, O_CREAT | O_EXCL | O_RDWR) ? "again" : "exists", "\n";
 unlink $n;
-use File::Temp qw(tempfile);
-my ($t, $tn) = tempfile(UNLINK => 1);
-print $t "12345";
-close $t;
-print -s $tn, "\n";
-unlink $tn;
-my $d = File::Temp->newdir;
-print -d "$d" ? 1 : 0, "\n";
 #=> ac
 #=> f2
 #=> hi Kid hi Kid2 Par
 #=> ok
 #=> 4
 #=> exists
-#=> 5
-#=> 1

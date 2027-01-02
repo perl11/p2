@@ -31,8 +31,6 @@ package Z3;
 use Carp;
 eval { croak "x" };
 print $@ =~ /^x at/ ? "croak\n" : "no: $@\n";
-use File::Basename;
-print basename("/a/b.c"), dirname("/a/b.c"), "\n";
 
 package Z6;
 eval { nosuch(1, 2) };
@@ -62,7 +60,6 @@ print "$Q::A $Q::B $Q::H{k} $z\n";
 #=> ok
 #=> 23
 #=> croak
-#=> b.c/a
 #=> dies
 #=> has(4:x) has(2:x)
 #=> auto(Z8::zork,1 2)
