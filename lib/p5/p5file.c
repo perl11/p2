@@ -30,6 +30,13 @@
 # include <io.h> /* _pipe */
 #endif
 #include "p5.h"
+#ifndef _WIN32
+#include <pwd.h>
+#include <grp.h>
+#include <netdb.h>
+#include <netinet/in.h>
+#include <sys/resource.h>
+#endif
 #ifdef _WIN32 /* no setuid/sticky bits, symlinks, sockets, fifos or uids in the mingw stat */
 # ifndef S_ISUID
 #  define S_ISUID 0
@@ -1534,6 +1541,92 @@ static PN p5_statlist(Potion *P, PN file, int l) {
 static PN p5_stat(Potion *P, PN cl, PN self, PN file) { return p5_statlist(P, file, 0); }
 static PN p5_lstat(Potion *P, PN cl, PN self, PN file) { return p5_statlist(P, file, 1); }
 /* a directory handle is a PNFile with fd -1, the entry names in path and the read position in mode */
+/* p5sysopen((PATH, FLAGS [, PERMS])): the handle, or undef with $! set */
+static PN p5_sysopen(Potion *P, PN cl, PN self, PN l) {
+  PN path = PN_IS_TUPLE(l) && PN_TUPLE_LEN(l) ? PN_TUPLE_AT(l, 0) : PN_NIL;
+  int fl = PN_IS_TUPLE(l) && PN_TUPLE_LEN(l) > 1 ? (int)p5_ival(P, PN_TUPLE_AT(l, 1)) : 0;
+  int pm = PN_IS_TUPLE(l) && PN_TUPLE_LEN(l) > 2 ? (int)p5_ival(P, PN_TUPLE_AT(l, 2)) : 0666, fd;
+  struct PNFile *file;
+  path = p5_tostr(P, path);
+  if ((fd = open(p5_cstr(P, path), fl | O_BINARY, pm)) == -1) {
+    potion_define_global(P, PN_STR("$!"), PN_STR(strerror(errno)));
+    return PN_NIL;
+  }
+  p5_buf(fd, 1);
+  file = (struct PNFile *)potion_object_new(P, PN_NIL, PN_VTABLE(PN_TFILE));
+  file->fd = fd;
+  file->path = path;
+  PN_TOUCH(file);
+  file->mode = fl;
+  return (PN)file;
+}
+#ifndef _WIN32
+/* the user, group, protocol and service databases: NAME is the scalar form (the "other" key), NAMEL the entry as a list */
+static PN p5_names(Potion *P, char **v) {
+  size_t n = 0;
+  char *b;
+  PN r;
+  int i;
+  for (i = 0; v && v[i]; i++) n += strlen(v[i]) + 1;
+  if (!(b = malloc(n + 1))) return PN_STR("");
+  for (n = 0, i = 0; v && v[i]; i++) { if (i) b[n++] = ' '; strcpy(b + n, v[i]); n += strlen(v[i]); }
+  r = p5_chars(P, b, n);
+  free(b);
+  return r;
+}
+static PN p5_pwent(Potion *P, struct passwd *w, int list, int byname) {
+  PN t, s;
+  if (!w) return list ? PN_TUP0() : PN_NIL;
+  if (!list) return byname ? PN_NUM(w->pw_uid) : p5_chars(P, w->pw_name, strlen(w->pw_name));
+  t = PN_TUP0();
+#define P5_ADD(x) do { s = (x); t = PN_PUSH(t, s); } while (0)
+  P5_ADD(p5_chars(P, w->pw_name, strlen(w->pw_name)));
+  P5_ADD(PN_STR(w->pw_passwd ? w->pw_passwd : ""));
+  P5_ADD(PN_NUM(w->pw_uid)); P5_ADD(PN_NUM(w->pw_gid)); P5_ADD(PN_STR("")); P5_ADD(PN_STR(""));
+  P5_ADD(p5_chars(P, w->pw_gecos ? w->pw_gecos : "", w->pw_gecos ? strlen(w->pw_gecos) : 0));
+  P5_ADD(p5_chars(P, w->pw_dir, strlen(w->pw_dir))); P5_ADD(p5_chars(P, w->pw_shell, strlen(w->pw_shell)));
+  return t;
+}
+static PN p5_grent(Potion *P, struct group *g, int list, int byname) {
+  PN t, s;
+  if (!g) return list ? PN_TUP0() : PN_NIL;
+  if (!list) return byname ? PN_NUM(g->gr_gid) : PN_STR(g->gr_name);
+  t = PN_TUP0();
+  P5_ADD(PN_STR(g->gr_name)); P5_ADD(PN_STR(g->gr_passwd ? g->gr_passwd : "")); P5_ADD(PN_NUM(g->gr_gid)); P5_ADD(p5_names(P, g->gr_mem));
+  return t;
+}
+static PN p5_protoent(Potion *P, struct protoent *e, int list, int byname) {
+  PN t, s;
+  if (!e) return list ? PN_TUP0() : PN_NIL;
+  if (!list) return byname ? PN_NUM(e->p_proto) : PN_STR(e->p_name);
+  t = PN_TUP0();
+  P5_ADD(PN_STR(e->p_name)); P5_ADD(p5_names(P, e->p_aliases)); P5_ADD(PN_NUM(e->p_proto));
+  return t;
+}
+static PN p5_servent(Potion *P, struct servent *e, int list) {
+  PN t, s;
+  if (!e) return list ? PN_TUP0() : PN_NIL;
+  if (!list) return PN_NUM(ntohs((unsigned short)e->s_port));
+  t = PN_TUP0();
+  P5_ADD(PN_STR(e->s_name)); P5_ADD(p5_names(P, e->s_aliases)); P5_ADD(PN_NUM(ntohs((unsigned short)e->s_port))); P5_ADD(PN_STR(e->s_proto));
+  return t;
+}
+#undef P5_ADD
+#define P5_DB2(fn, expr) \
+  static PN fn(Potion *P, PN cl, PN self, PN k) { int list = 0; return expr; } \
+  static PN fn##_l(Potion *P, PN cl, PN self, PN k) { int list = 1; return expr; }
+P5_DB2(p5_getpwnam, p5_pwent(P, getpwnam(p5_cstr(P, p5_tostr(P, k))), list, 1))
+P5_DB2(p5_getpwuid, p5_pwent(P, getpwuid((uid_t)p5_ival(P, k)), list, 0))
+P5_DB2(p5_getgrnam, p5_grent(P, getgrnam(p5_cstr(P, p5_tostr(P, k))), list, 1))
+P5_DB2(p5_getgrgid, p5_grent(P, getgrgid((gid_t)p5_ival(P, k)), list, 0))
+P5_DB2(p5_getprotobyname, p5_protoent(P, getprotobyname(p5_cstr(P, p5_tostr(P, k))), list, 1))
+P5_DB2(p5_getprotobynumber, p5_protoent(P, getprotobynumber((int)p5_ival(P, k)), list, 0))
+static PN p5_getservbyname(Potion *P, PN cl, PN self, PN n, PN pr) { return p5_servent(P, getservbyname(p5_cstr(P, p5_tostr(P, n)), p5_cstr(P, p5_tostr(P, pr))), 0); }
+static PN p5_getservbyname_l(Potion *P, PN cl, PN self, PN n, PN pr) { return p5_servent(P, getservbyname(p5_cstr(P, p5_tostr(P, n)), p5_cstr(P, p5_tostr(P, pr))), 1); }
+static PN p5_getppid(Potion *P, PN cl, PN self) { return PN_NUM(getppid()); }
+static PN p5_getpgrp(Potion *P, PN cl, PN self, PN pid) { return PN_NUM(getpgid((pid_t)(pid == PN_P5NOARG || pid == PN_NIL ? 0 : p5_ival(P, pid)))); }
+static PN p5_getpriority(Potion *P, PN cl, PN self, PN w, PN who) { return PN_NUM(getpriority((int)p5_ival(P, w), (id_t)p5_ival(P, who))); }
+#endif
 static PN p5_opendir(Potion *P, PN cl, PN self, PN path) {
   DIR *d = opendir(p5_cpath(P, path));
   struct dirent *de;
@@ -1810,6 +1903,22 @@ void p5_file_init(Potion *P) {
   potion_method(P->lobby, "chmod", p5_chmod, "mode=o,a=o,b=o,c=o,d=o,e=o,f=o");
   potion_method(P->lobby, "chown", p5_chown, "uid=o,gid=o,a=o,b=o,c=o,d=o,e=o,f=o");
   potion_method(P->lobby, "utime", p5_utime, "at=o,mt=o,a=o,b=o,c=o,d=o,e=o,f=o");
+  potion_method(P->lobby, "p5sysopen", p5_sysopen, "l=o");
+#ifndef _WIN32
+#define P5_DBM(n, fn) potion_method(P->lobby, n, fn, "k=o"); potion_method(P->lobby, n "L", fn##_l, "k=o")
+  P5_DBM("getpwnam", p5_getpwnam);
+  P5_DBM("getpwuid", p5_getpwuid);
+  P5_DBM("getgrnam", p5_getgrnam);
+  P5_DBM("getgrgid", p5_getgrgid);
+  P5_DBM("getprotobyname", p5_getprotobyname);
+  P5_DBM("getprotobynumber", p5_getprotobynumber);
+#undef P5_DBM
+  potion_method(P->lobby, "getservbyname", p5_getservbyname, "n=o,p=o");
+  potion_method(P->lobby, "getservbynameL", p5_getservbyname_l, "n=o,p=o");
+  potion_method(P->lobby, "getppid", p5_getppid, 0);
+  potion_method(P->lobby, "getpgrp", p5_getpgrp, "|pid=o");
+  potion_method(P->lobby, "getpriority", p5_getpriority, "w=o,who=o");
+#endif
   potion_method(P->lobby, "stat", p5_stat, "file=o");
   potion_method(P->lobby, "lstat", p5_lstat, "file=o");
   potion_method(P->lobby, "opendir", p5_opendir, "path=o");

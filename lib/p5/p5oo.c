@@ -488,7 +488,10 @@ static PN p5_isa_add(Potion *P, PN t, PN item) {
   PN_SIZE i;
   if (PN_IS_TUPLE(item)) {
     for (i = 0; i < PN_TUPLE_LEN(item); i++) t = p5_isa_add(P, t, PN_TUPLE_AT(item, i));
-  } else if (PN_IS_STR(item) && PN_STR_LEN(item) > 0 && PN_STR_PTR(item)[0] != '-') t = PN_PUSH(t, item);
+  } else if (PN_IS_STR(item) && PN_STR_LEN(item) > 0 && PN_STR_PTR(item)[0] != '-') {
+    for (i = 0; i < PN_TUPLE_LEN(t); i++) if (PN_TUPLE_AT(t, i) == item) return t; /* use parent ran at parse time already */
+    t = PN_PUSH(t, item);
+  }
   return t;
 }
 /* push @ISA, ITEM... (also use parent/base LIST: -norequire and other non strings are skipped) */
@@ -1009,6 +1012,33 @@ static PN p5_sub_code(Potion *P, PN cl, PN self, PN pkg, PN x) {
   if (PN_IS_PTR(x) && PN_TYPE(x) == PN_TCLOSURE) return x;
   m = p5_sub_ref(P, cl, self, pkg, x);
   return m != PN_NIL ? m : x;
+}
+/* p5pkgsub(PKG, NAME): the code of a call NAME(..) in package PKG of a function the parser did not know */
+static PN p5_pkgsub(Potion *P, PN cl, PN self, PN pkg, PN name, PN obj) {
+  char b[300];
+  PN m;
+  snprintf(b, sizeof b, "%s::%s", PN_STR_PTR(pkg), PN_STR_PTR(name));
+  m = p5_sub_get(P, potion_str(P, b));
+  if (PN_IS_PTR(m) && PN_TYPE(m) == PN_TCLOSURE) return m;
+  snprintf(b, sizeof b, "%s::AUTOLOAD", PN_STR_PTR(pkg));
+  m = p5_sub_get(P, potion_str(P, b));
+  if (PN_IS_PTR(m) && PN_TYPE(m) == PN_TCLOSURE) {
+    char full[300];
+    snprintf(full, sizeof full, "%s::%s", PN_STR_PTR(pkg), PN_STR_PTR(name));
+    snprintf(b, sizeof b, "$%s::AUTOLOAD", PN_STR_PTR(pkg));
+    potion_define_global(P, potion_str(P, b), potion_str(P, full));
+    return m;
+  }
+  m = potion_table_at(P, PN_NIL, p5_subs, name); /* a sub of main that the program defined meanwhile */
+  if (PN_IS_PTR(m) && PN_TYPE(m) == PN_TCLOSURE) return m;
+  m = potion_bind(P, P->lobby, name);
+  if (PN_IS_PTR(m) && PN_TYPE(m) == PN_TCLOSURE) return m;
+  snprintf(b, sizeof b, "UNIVERSAL::%s", PN_STR_PTR(name));
+  m = p5_sub_get(P, potion_str(P, b)); /* use UNIVERSAL 'isa' */
+  if (PN_IS_PTR(m) && PN_TYPE(m) == PN_TCLOSURE) return m;
+  if (obj != PN_NIL && obj != PN_P5NOARG && (m = p5_class_of(P, obj)) != PN_NIL && (m = p5_find(P, m, name, 0)) != PN_NIL) return m;
+  if (!strcmp(PN_STR_PTR(name), "VERSION")) return PN_NIL;
+  return p5_die_msg(P, potion_str_format(P, "Undefined subroutine &%s::%s called", PN_STR_PTR(pkg), PN_STR_PTR(name)));
 }
 /* __SUB__ outside of a sub (the parser replaces it inside named and anonymous subs) */
 static PN p5_cursub_top(Potion *P, PN cl, PN self) { return PN_NIL; }
@@ -2591,6 +2621,7 @@ void p5_oo_init(Potion *P) {
   potion_method(PN_VTABLE(PN_TSTRING), "p5callv", p5_str_callv, "args=o");
   potion_method(P->lobby, "p5subref", p5_sub_ref, "pkg=o,name=o");
   potion_method(P->lobby, "prototype", p5_prototype, "x=o");
+  potion_method(P->lobby, "p5pkgsub", p5_pkgsub, "pkg=o,name=o|obj=o");
   potion_method(P->lobby, "p5subcode", p5_sub_code, "pkg=o,x=o");
   potion_method(P->lobby, "p5cursub", p5_cursub_top, 0);
   potion_method(P->lobby, "p5localref", p5_localref, "sigil=o,v=o");

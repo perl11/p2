@@ -1786,6 +1786,11 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   callish for `p5ext` in `p5_is_callish`) and scalar context gives undef. `print $fh WORD(..)`: a word after the handle variable
   starts the list when whitespace precedes it (`fhprint`; `$$ar` stays a deref). Open: `if ($x ? 1 : ())` tests the empty list as true,
   `eval { (4, 5) }` in scalar context is the array.
+- **Calls of unknown functions in a package** (`p5_pkg_recv` in `syn/syntax-p5.y`, `p5pkgsub` in `lib/p5/p5oo.c`): a call whose name
+  the parser does not know (imported, or defined through a glob at run time) looks up `Pkg::name`, `Pkg::AUTOLOAD`, main's subs and
+  the lobby natives when it runs, else dies "Undefined subroutine &Pkg::name called". In main such a call still returns undef.
+  `p5_note_imports` / `p5_prescan_use_xs` see a `use` only at the start of a line (`package X; use List::Util 'first'; first {..} ..` on
+  one line takes the block for a hash). Open: `local *X = ..` and `tie *$fh, ..` in a package are no-ops, sockets, `crypt`, `gethostbyname`.
 - **Forward declarations** (`sub NAME;`, noted by `p5_prescan_subs` through `p5_note_subc`, also qualified in a package): the bareword
   `NAME;` / `NAME unless ..` / `$x = NAME` is a call before the definition (re/regexp_unicode_prop.t: `sub run_tests; .. run_tests
   unless caller ();`). Without the declaration it stays a string, as in perl. roast-rates.pl under load: a 60 s timeout lies, use
