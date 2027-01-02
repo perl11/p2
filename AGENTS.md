@@ -1519,9 +1519,8 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   viv prologue, initialised once by a flag `$__si_N`.
 - **`local $x` / `our`:** `local $x [= e]` on a plain scalar is saved in a
   temporary at block start and restored after the block's last statement
-  and before a top-level `return` (`p5_local_blockend`); `die`, loop
-  `last`/`next`, and a `return` nested in an inner statement skip the
-  restore. `local @a`/`%h` (with or without `= LIST`) work, saved as a clone; `local $h{k}`/`$a[i]` save `(existed, value)` (`p5lsave`/`p5lrestore`, plain `$h{k}` only, no `->` chains); `local $_` works. `our $x`/`@a`/`%h` are plain
+  and before a `return` (`p5_local_blockend`, nested ones: `p5_lret_cb`); `die` and loop
+  `last`/`next` skip the restore. `local @a`/`%h` (with or without `= LIST`) work, saved as a clone; `local $h{k}`/`$a[i]` save `(existed, value)` (`p5lsave`/`p5lrestore`) at the block start; `local $r->{a}{b} [= v]` (`p5_local_chain`) pushes the element on a run time stack (`p5lpush`, back to the mark at the block end, `p5lpop`, or when an eval catches a die); `local $_` works. `our $x`/`@a`/`%h` are plain
   lobby globals (no package namespaces).
 - **`each` / `keys` / `values`** (`lib/p5/p5table.c`; `p5_each_scalar` / `p5_special_cond` / `p5_bare_unary` in
   `syn/syntax-p5.y`): `each %h` yields the pair in list context, the key (array: the index) in scalar context —
@@ -1786,6 +1785,10 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   callish for `p5ext` in `p5_is_callish`) and scalar context gives undef. `print $fh WORD(..)`: a word after the handle variable
   starts the list when whitespace precedes it (`fhprint`; `$$ar` stays a deref). Open: `if ($x ? 1 : ())` tests the empty list as true,
   `eval { (4, 5) }` in scalar context is the array.
+- **`require Module` in a sub or block is a run time require** (`p5_use_module`: `p5_local_depth > 0`, not in BEGIN or for `use parent`;
+  p2's own modules stay inlined): the module's sub names are unknown to the parser, `Foo::bar(..)` goes through `p5pkgsub`. The file the
+  parser found is passed along for a program that changes @INC. Only the program itself binds `DATA` (`p5_mainparse`). BEGIN blocks that call a
+  function that does not exist at parse time stay in the program (`p5_bg_unk_cb`).
 - **Calls of unknown functions in a package** (`p5_pkg_recv` in `syn/syntax-p5.y`, `p5pkgsub` in `lib/p5/p5oo.c`): a call whose name
   the parser does not know (imported, or defined through a glob at run time) looks up `Pkg::name`, `Pkg::AUTOLOAD`, main's subs and
   the lobby natives when it runs, else dies "Undefined subroutine &Pkg::name called". In main such a call still returns undef.

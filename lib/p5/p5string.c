@@ -875,6 +875,25 @@ static long p5_pos_of(Potion *P, PN key, PN subject) {
        memcmp(PN_STR_PTR(PN_TUPLE_AT(e, 0)), PN_STR_PTR(subject), PN_STR_LEN(subject)))) return -1; /* assigned a new value */
   return PN_INT(PN_TUPLE_AT(e, 1));
 }
+/* the pos key "&" ($$r, $h->{k}): the entry of the same string, set through the variable itself or another reference to it */
+static PN p5_pos_rkey(Potion *P, PN key, PN subject) {
+  PN ks, e;
+  PN_SIZE i;
+  if (!PN_IS_STR(key) || !PN_STR_LEN(key)) return key;
+  if (PN_STR_LEN(key) != 1 || PN_STR_PTR(key)[0] != '&') { /* a variable without an entry: set through a reference? */
+    if (p5_pos_of(P, key, subject) >= 0) return key;
+    e = potion_table_at(P, PN_NIL, p5_postab(P), PN_STR("&"));
+    return PN_IS_TUPLE(e) && PN_TUPLE_LEN(e) && PN_TUPLE_AT(e, 0) == subject ? PN_STR("&") : key;
+  }
+  e = potion_table_at(P, PN_NIL, p5_postab(P), key);
+  if (PN_IS_TUPLE(e) && PN_TUPLE_AT(e, 0) == subject) return key;
+  ks = potion_send(p5_postab(P), PN_STR("keys"));
+  for (i = 0; PN_IS_TUPLE(ks) && i < PN_TUPLE_LEN(ks); i++) {
+    e = potion_table_at(P, PN_NIL, p5_postab(P), PN_TUPLE_AT(ks, i));
+    if (PN_IS_TUPLE(e) && PN_TUPLE_LEN(e) && PN_TUPLE_AT(e, 0) == subject) return PN_TUPLE_AT(ks, i);
+  }
+  return key;
+}
 static long p5_charcount(const char *s, long from, long to) {
   long n = 0;
   for (; from < to; from++) if ((((unsigned char)s[from]) & 0xC0) != 0x80) n++;
@@ -887,6 +906,7 @@ static PN p5_posrec(Potion *P, PN subject, long off, int empty, long chars) {
 static PN p5_matchg(Potion *P, PN cl, PN self, PN pattern, PN key, PN keep) {
   PN subject = p5_tostr(P, self), rec, e;
   pattern = p5_rx_empty(pattern);
+  key = p5_pos_rkey(P, key, subject);
   long off = p5_pos_of(P, key, subject), start, end, chars = 0;
   int again = 0;
   PN tab = p5_postab(P);
@@ -911,6 +931,7 @@ static PN p5_matchg(Potion *P, PN cl, PN self, PN pattern, PN key, PN keep) {
 /* SUBJECT.p5matchpos(PATTERN, KEY): a match without /g of a pattern with \G: it starts at pos(KEY), which stays */
 static PN p5_matchpos(Potion *P, PN cl, PN self, PN pattern, PN key) {
   PN subject = p5_tostr(P, self), rec;
+  key = p5_pos_rkey(P, key, subject);
   long off = PN_IS_STR(key) && PN_STR_LEN(key) ? p5_pos_of(P, key, subject) : -1; /* "": no variable */
   pattern = p5_rx_empty(pattern);
   if (PN_IS_STR(pattern)) { /* \G is pos: a lookbehind of that many characters from the start (also after other items,
@@ -944,6 +965,7 @@ static PN p5_pos(Potion *P, PN cl, PN self, PN key, PN subject) {
   if (p5_subst_subj != PN_NIL && PN_IS_STR(s) && (s == p5_subst_subj || (PN_STR_LEN(s) == PN_STR_LEN(p5_subst_subj) &&
       !memcmp(PN_STR_PTR(s), PN_STR_PTR(p5_subst_subj), PN_STR_LEN(s)))))
     return PN_NUM(p5_charcount(PN_STR_PTR(s), 0, p5_subst_at));
+  key = p5_pos_rkey(P, key, s);
   off = p5_pos_of(P, key, s);
   if (off < 0) return PN_NIL;
   e = potion_table_at(P, PN_NIL, p5_postab(P), key);
@@ -954,6 +976,7 @@ static PN p5_pos(Potion *P, PN cl, PN self, PN key, PN subject) {
 static PN p5_posset(Potion *P, PN cl, PN self, PN key, PN subject, PN val) {
   PN s = p5_tostr(P, subject), tab = p5_postab(P);
   long n, chars = 0, i, off = 0, at;
+  key = p5_pos_rkey(P, key, s);
   if (val == PN_NIL) { potion_table_put(P, PN_NIL, tab, key, PN_NIL); return PN_NIL; }
   n = PN_IS_INT(val) ? PN_INT(val) : PN_IS_DBL(val) ? (long)PN_DBL(val) : 0;
   for (i = 0; i < (long)PN_STR_LEN(s); i++) if ((((unsigned char)PN_STR_PTR(s)[i]) & 0xC0) != 0x80) chars++;
@@ -971,6 +994,7 @@ static PN p5_posset(Potion *P, PN cl, PN self, PN key, PN subject, PN val) {
 static PN p5_matchall(Potion *P, PN cl, PN self, PN pattern, PN key, PN keep) {
   PN subject = p5_tostr(P, self), all, out = PN_TUP0();
   int haskey = PN_IS_STR(key) && PN_STR_LEN(key);
+  key = p5_pos_rkey(P, key, subject);
   long off = haskey ? p5_pos_of(P, key, subject) : -1;   /* the matches start at pos() of a variable (\G is there), which they reset (/gc: set to the end of the last match) */
   PN_SIZE i, j;
   if (off >= 0 && keep != PN_TRUE) potion_table_put(P, PN_NIL, p5_postab(P), key, PN_NIL);
@@ -1022,6 +1046,7 @@ static PN p5_substf(Potion *P, PN cl, PN self, PN pattern, PN closure, PN global
   PN subject = p5_tostr(P, self), out = PN_NIL;
   long len = PN_STR_LEN(subject), pos = 0, last = 0, count = 0;
   if (PN_IS_STR(key) && PN_STR_LEN(key)) { /* s/\G../: from pos(), where PCRE's \G (the start offset) is */
+    key = p5_pos_rkey(P, key, subject);
     long off = p5_pos_of(P, key, subject);
     if (off > 0) pos = off;
   }

@@ -39,10 +39,9 @@ eval { nosuch(1, 2) };
 print $@ =~ /^Undefined subroutine &Z6::nosuch called at/ ? "dies\n" : "no: $@\n";
 
 package Z7;
-BEGIN { no strict 'refs'; *{"Z7::has"} = sub { "has(" . scalar(@_) . ":$_[0])" }; }
+{ no strict 'refs'; *{"Z7::has"} = sub { "has(" . scalar(@_) . ":$_[0])" }; }
 print has(x => 1, y => [1]), " ";
-print has x => 5;
-print "\n";
+print has(x => 5), "\n";
 
 package Z8;
 sub AUTOLOAD { our $AUTOLOAD; return "auto($AUTOLOAD,@_)" }

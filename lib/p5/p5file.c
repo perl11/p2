@@ -1821,6 +1821,20 @@ void p5_file_init(Potion *P) {
   p5_fileP = P;
   { int i; for (i = 0; i < P5_MEMFDS; i++) { p5_memrefs[i] = PN_NIL; potion_gc_root(P, &p5_memrefs[i]); } }
   potion_define_global(P, PN_STR("$/"), PN_STR("\n")); /* the input record separator */
+#ifndef _WIN32
+  { /* $< $> the user ids, $( $) the group id and the list of groups */
+    gid_t gs[64];
+    char b[1024];
+    int i, n = getgroups(64, gs), k, r;
+    potion_define_global(P, PN_STR("$<"), PN_NUM(getuid()));
+    potion_define_global(P, PN_STR("$>"), PN_NUM(geteuid()));
+    for (r = 0; r < 2; r++) {
+      k = snprintf(b, sizeof b, "%ld", (long)(r ? getegid() : getgid()));
+      for (i = 0; i < n && k < (int)sizeof b - 24; i++) k += snprintf(b + k, sizeof b - k, " %ld", (long)gs[i]);
+      potion_define_global(P, r ? PN_STR("$)") : PN_STR("$("), potion_str(P, b));
+    }
+  }
+#endif
   potion_define_global(P, PN_STR("*ARGV"), PN_NIL);
   potion_define_global(P, PN_STR("$ARGV"), PN_NIL);
   potion_define_global(P, PN_STR("$P5::ARGV_LIST"), PN_NIL);

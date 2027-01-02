@@ -35,6 +35,7 @@ static PN p5_eval(Potion *P, PN cl, PN self, PN block) {
   PNEvalFrame frame;
   volatile PN result = PN_NIL;
   volatile int sig = p5_in_sig;
+  volatile long lmark = p5_lmark();
   if (PN_TYPE(block) != PN_TCLOSURE)
     return PN_NIL;
   frame.prev = eval_top;
@@ -48,6 +49,7 @@ static PN p5_eval(Potion *P, PN cl, PN self, PN block) {
   }
   eval_top = frame.prev;
   p5_in_sig = sig;
+  p5_lpop_to(P, lmark);
   return PN_NIL;
 }
 
@@ -426,6 +428,7 @@ static int p5_require_override(Potion *P, PN arg, PN *out) {
 /* require FILE at run time (the parser inlines a file it finds; one that does not exist yet comes here):
  * once per name (%INC), a missing file, an error and a false value die like perl */
 static char p5_require_at[512]; /* "FILE line N" of the require statement (p5_requiresoft), else empty */
+static char p5_require_abs[4096]; /* the file the parser found, when @INC changed since (p5requiresoft) */
 static PN p5_requirefile(Potion *P, PN cl, PN self, PN file) {
   PN inc, key, r, err;
   char at[512];
@@ -441,7 +444,9 @@ static PN p5_requirefile(Potion *P, PN cl, PN self, PN file) {
   }
   potion_define_global(P, PN_STR("$@"), PN_STR(""));
   p5_dofile_missing = 0; p5_dofile_hook = PN_NIL;
-  r = p5_dofile(P, cl, self, file);
+  { PN df = p5_require_abs[0] ? potion_str(P, p5_require_abs) : file;
+    p5_require_abs[0] = 0;
+    r = p5_dofile(P, cl, self, df); }
   if (p5_dofile_missing) {
     PN incs = potion_send(P->lobby, PN_STR("@INC"));
     char dirs[1024] = "";
@@ -565,7 +570,7 @@ static PN p5_beginfail(Potion *P, PN cl, PN self, PN err, PN at) {
   text = potion_strcat(P, PN_STR_PTR(text), atb);
   return p5_die(P, cl, P->lobby, potion_strcat(P, PN_STR_PTR(text), ".\n"));
 }
-static PN p5_requiresoft(Potion *P, PN cl, PN self, PN file, PN at) {
+static PN p5_requiresoft(Potion *P, PN cl, PN self, PN file, PN at, PN found) {
   PN inc = potion_send(P->lobby, PN_STR("@INC")), key = p5_tostr(P, file), r;
   if (p5_require_override(P, key, &r)) return r;
   PN_SIZE i;
@@ -580,6 +585,11 @@ static PN p5_requiresoft(Potion *P, PN cl, PN self, PN file, PN at) {
       if (dirs[0]) strcat(dirs, " ");
       strcat(dirs, PN_STR_PTR(e));
     }
+  }
+  if (PN_IS_STR(found) && access(PN_STR_PTR(found), R_OK) == 0) {
+    snprintf(p5_require_abs, sizeof p5_require_abs, "%s", PN_STR_PTR(found));
+    p5_at_text(p5_require_at, sizeof p5_require_at, at);
+    return p5_requirefile(P, cl, self, key);
   }
   /* Foo/Bar.pm: "(you may need to install the Foo::Bar module) " */
   for (k = PN_STR_PTR(key), d = mod; *k && d < mod + sizeof mod - 3; k++) {
@@ -1158,7 +1168,7 @@ void p5_eval_init(Potion *P) {
   potion_method(P->lobby, "require", p5_require, "x=o");
   potion_method(P->lobby, "p5corerequire", p5_corerequire, "x=o");
   potion_method(P->lobby, "p5endstatus", p5_endstatus, "x=o");
-  potion_method(P->lobby, "p5requiresoft", p5_requiresoft, "file=o,at=o");
+  potion_method(P->lobby, "p5requiresoft", p5_requiresoft, "file=o,at=o|found=o");
   potion_method(P->lobby, "p5evalpkg", p5_evalpkg, "code=o,pkg=o");
   potion_method(P->lobby, "p5beginfail", p5_beginfail, "err=o,at=o");
   potion_method(P->lobby, "p5requirestatic", p5_requirestatic, "file=o");

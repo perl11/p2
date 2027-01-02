@@ -86,4 +86,6 @@ const char *p5_cstr(Potion *P, PN s); /* S as a C string for the system (valid f
 PN p5_bytesem(Potion *P, PN s); /* under use bytes: the octets of the UTF-8 encoding when S has a character > U+FF */
 void p5_fputs(Potion *P, PN s, FILE *f);
 PN p5_swap_locpkg(Potion *P, PN pkg);
+long p5_lmark(void); /* the save stack of local $r->{k} (p5table.c) */
+void p5_lpop_to(Potion *P, long mark);
 #endif

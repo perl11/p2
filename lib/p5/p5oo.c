@@ -1017,8 +1017,18 @@ static PN p5_sub_code(Potion *P, PN cl, PN self, PN pkg, PN x) {
 static PN p5_pkgsub(Potion *P, PN cl, PN self, PN pkg, PN name, PN obj) {
   char b[300];
   PN m;
+  if (strstr(PN_STR_PTR(name), "::")) { /* Foo::bar(..): package and name */
+    const char *s = PN_STR_PTR(name), *c = s, *q;
+    char pb[200];
+    for (q = s; (q = strstr(q, "::")); q += 2) c = q;
+    snprintf(b, sizeof b, "%s", c + 2);
+    snprintf(pb, sizeof pb, "%.*s", (int)(c - s), s);
+    pkg = potion_str(P, pb[0] ? pb : "main"); name = potion_str(P, b);
+  }
   snprintf(b, sizeof b, "%s::%s", PN_STR_PTR(pkg), PN_STR_PTR(name));
   m = p5_sub_get(P, potion_str(P, b));
+  if (PN_IS_PTR(m) && PN_TYPE(m) == PN_TCLOSURE) return m;
+  m = potion_bind(P, P->lobby, potion_str(P, b));
   if (PN_IS_PTR(m) && PN_TYPE(m) == PN_TCLOSURE) return m;
   snprintf(b, sizeof b, "%s::AUTOLOAD", PN_STR_PTR(pkg));
   m = p5_sub_get(P, potion_str(P, b));
@@ -1039,6 +1049,16 @@ static PN p5_pkgsub(Potion *P, PN cl, PN self, PN pkg, PN name, PN obj) {
   if (obj != PN_NIL && obj != PN_P5NOARG && (m = p5_class_of(P, obj)) != PN_NIL && (m = p5_find(P, m, name, 0)) != PN_NIL) return m;
   if (!strcmp(PN_STR_PTR(name), "VERSION")) return PN_NIL;
   return p5_die_msg(P, potion_str_format(P, "Undefined subroutine &%s::%s called", PN_STR_PTR(pkg), PN_STR_PTR(name)));
+}
+/* p5hassub(PKG, NAME): is the function of p5pkgsub there (the parser asks for a BEGIN block) */
+static PN p5_hassub(Potion *P, PN cl, PN self, PN pkg, PN name) {
+  char b[300];
+  PN m;
+  if (strstr(PN_STR_PTR(name), "::")) snprintf(b, sizeof b, "%s", PN_STR_PTR(name));
+  else snprintf(b, sizeof b, "%s::%s", PN_STR_PTR(pkg), PN_STR_PTR(name));
+  m = p5_sub_get(P, potion_str(P, b));
+  if (m == PN_NIL) m = potion_bind(P, P->lobby, name);
+  return m != PN_NIL ? PN_TRUE : PN_FALSE;
 }
 /* __SUB__ outside of a sub (the parser replaces it inside named and anonymous subs) */
 static PN p5_cursub_top(Potion *P, PN cl, PN self) { return PN_NIL; }
@@ -1303,6 +1323,8 @@ static PN p5_meth(Potion *P, PN cl, PN self, PN name, PN args) {
       return p5_version_check(P, cb, have, want, 1);
     }
     if (!strcmp(nm, "import") || !strcmp(nm, "unimport") || !strcmp(nm, "DESTROY")) return PN_NIL;
+    { PN um = p5_find(P, PN_STR("UNIVERSAL"), potion_str(P, nm), 0); /* UNIVERSAL's subs and its @ISA */
+      if (um != PN_NIL) return p5_invoke(P, um, self, args); }
     { /* AUTOLOAD: the first package of the MRO that has one; $Pkg::AUTOLOAD is "Class::method" */
       PN lin[P5_MAXLIN];
       int n = p5_mro(P, cls, lin), k;
@@ -2621,6 +2643,7 @@ void p5_oo_init(Potion *P) {
   potion_method(PN_VTABLE(PN_TSTRING), "p5callv", p5_str_callv, "args=o");
   potion_method(P->lobby, "p5subref", p5_sub_ref, "pkg=o,name=o");
   potion_method(P->lobby, "prototype", p5_prototype, "x=o");
+  potion_method(P->lobby, "p5hassub", p5_hassub, "pkg=o,name=o");
   potion_method(P->lobby, "p5pkgsub", p5_pkgsub, "pkg=o,name=o|obj=o");
   potion_method(P->lobby, "p5subcode", p5_sub_code, "pkg=o,x=o");
   potion_method(P->lobby, "p5cursub", p5_cursub_top, 0);

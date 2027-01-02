@@ -679,6 +679,31 @@ static PN p5_lrestore(Potion *P, PN cl, PN self, PN key, PN saved) {
   }
   return PN_NIL;
 }
+/* the save stack of `local $r->{k}`: (container, key, saved) per element. p5lmark is its height, p5lpop(MARK) restores the
+ * elements above (also those of inner blocks that were left by a return); an eval does it when it catches a die */
+static PN p5_lstk;
+static long p5_lstk_n;
+static PN p5_lpush(Potion *P, PN cl, PN self, PN cont, PN key) {
+  PN saved;
+  if (!p5_lstk) { p5_lstk = PN_TUP0(); potion_gc_root(P, &p5_lstk); }
+  if (!PN_IS_TUPLE(cont) && !(PN_IS_PTR(cont) && PN_TYPE(cont) == PN_TTABLE)) return PN_NIL;
+  saved = p5_lsave(P, cl, cont, key);
+  p5_lstk = PN_PUSH(p5_lstk, cont); p5_lstk = PN_PUSH(p5_lstk, key); p5_lstk = PN_PUSH(p5_lstk, saved);
+  p5_lstk_n += 3;
+  return PN_NIL;
+}
+long p5_lmark(void) { return p5_lstk_n; }
+void p5_lpop_to(Potion *P, long mark) {
+  while (p5_lstk_n > mark && p5_lstk_n >= 3) {
+    PN cont = PN_TUPLE_AT(p5_lstk, p5_lstk_n - 3), key = PN_TUPLE_AT(p5_lstk, p5_lstk_n - 2), saved = PN_TUPLE_AT(p5_lstk, p5_lstk_n - 1);
+    int k;
+    for (k = 0; k < 3; k++) potion_send(p5_lstk, PN_STR("pop"));
+    p5_lstk_n -= 3;
+    p5_lrestore(P, PN_NIL, cont, key, saved);
+  }
+}
+static PN p5_lmark_n(Potion *P, PN cl, PN self) { return PN_NUM(p5_lstk_n); }
+static PN p5_lpop_n(Potion *P, PN cl, PN self, PN mark) { if (PN_IS_INT(mark)) p5_lpop_to(P, PN_INT(mark)); return PN_NIL; }
 
 /* %h in list context: the key, value pairs */
 PN p5_table_pairs(Potion *P, PN tbl) {
@@ -1222,6 +1247,9 @@ static PN p5_hcopy(Potion *P, PN cl, PN self) {
 static PN p5_anontablef(Potion *P, PN cl, PN self) { return p5_tbl_of(P, self, 1); }
 void p5_table_init(Potion *P) {
   p5_tblP = P;
+  potion_method(P->lobby, "p5lpush", p5_lpush, "cont=o,key=o");
+  potion_method(P->lobby, "p5lmark", p5_lmark_n, 0);
+  potion_method(P->lobby, "p5lpop", p5_lpop_n, "mark=o");
   potion_method(P->lobby, "p5begcopy", p5_begcopy, "cur=o,beg=o");
   potion_method(PN_VTABLE(PN_TTUPLE), "p5exists", p5_aexists, "key=o");
   potion_method(PN_VTABLE(PN_TTUPLE), "p5delete", p5_adelete, "key=o");
