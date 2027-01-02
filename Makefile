@@ -289,36 +289,36 @@ syn/greg.c: syn/greg.y
 
 core/callcc.${OBJEXT}: core/callcc.c core/p2.h core/potion.h core/config.h core/internal.h
 	@${ECHO} CC $@ -O0 +frame-pointer
-	@${CC} -c ${CFLAGS} -O0 -fno-omit-frame-pointer ${INCS} -o $@ $<
+	@${CC} -c ${CFLAGS} -O0 -U_FORTIFY_SOURCE -fno-omit-frame-pointer ${INCS} -o $@ $<
 core/callcc.${OBJEXT}2: core/callcc.c core/p2.h core/potion.h core/config.h core/internal.h
 	@${ECHO} CC $@ -O0 +frame-pointer
-	@${CC} -c -DP2 ${CFLAGS} -O0 -fno-omit-frame-pointer ${INCS} -o $@ $<
+	@${CC} -c -DP2 ${CFLAGS} -O0 -U_FORTIFY_SOURCE -fno-omit-frame-pointer ${INCS} -o $@ $<
 ifneq (${OPIC},${OBJEXT})
 core/callcc.${OPIC}: core/callcc.c core/p2.h core/potion.h core/config.h core/internal.h
 	@${ECHO} CC $@ -O0 +frame-pointer
-	@${CC} -c ${CFLAGS} ${FPIC} -O0 -fno-omit-frame-pointer ${INCS} -o $@ $<
+	@${CC} -c ${CFLAGS} ${FPIC} -O0 -U_FORTIFY_SOURCE -fno-omit-frame-pointer ${INCS} -o $@ $<
 core/callcc.${OPIC}2: core/callcc.c core/config.h core/p2.h core/potion.h core/internal.h
 	@${ECHO} CC $@ -O0 +frame-pointer
-	@${CC} -c -DP2 ${CFLAGS} ${FPIC} -O0 -fno-omit-frame-pointer ${INCS} -o $@ $<
+	@${CC} -c -DP2 ${CFLAGS} ${FPIC} -O0 -U_FORTIFY_SOURCE -fno-omit-frame-pointer ${INCS} -o $@ $<
 endif
 
 front/potion.${OBJEXT}: front/potion.c core/potion.h core/config.h core/internal.h \
  core/opcodes.h core/khash.h core/table.h
 	@${ECHO} CC $@ -O0
-	@${CC} -c ${CFLAGS} -O0 ${INCS} -o $@ $<
+	@${CC} -c ${CFLAGS} -O0 -U_FORTIFY_SOURCE ${INCS} -o $@ $<
 front/p2.${OBJEXT}2: front/p2.c core/p2.h core/potion.h core/config.h core/internal.h \
  core/opcodes.h core/khash.h core/table.h core/khash.h
 	@${ECHO} CC $@ -O0
-	@${CC} -c -DP2 ${CFLAGS} -O0 ${INCS} -o $@ $<
+	@${CC} -c -DP2 ${CFLAGS} -O0 -U_FORTIFY_SOURCE ${INCS} -o $@ $<
 ifneq (${OPIC},${OBJEXT})
 front/potion.${OPIC}: front/potion.c core/potion.h core/config.h core/internal.h \
  core/opcodes.h core/khash.h core/table.h
 	@${ECHO} CC $@ -O0
-	@${CC} -c ${CFLAGS} -O0 ${FPIC} ${INCS} -o $@ $<
+	@${CC} -c ${CFLAGS} -O0 -U_FORTIFY_SOURCE ${FPIC} ${INCS} -o $@ $<
 front/p2.${OPIC}2: front/p2.c core/p2.h core/potion.h core/config.h core/internal.h \
  core/opcodes.h core/khash.h core/table.h core/khash.h
 	@${ECHO} CC $@ -O0
-	@${CC} -c -DP2 ${CFLAGS} -O0 ${FPIC} ${INCS} -o $@ $<
+	@${CC} -c -DP2 ${CFLAGS} -O0 -U_FORTIFY_SOURCE ${FPIC} ${INCS} -o $@ $<
 endif
 
 core/potion.h: core/config.h

@@ -518,10 +518,10 @@ static PN p6_sorted_keys(Potion *P, PN h) {
   for (i = 0; i < n; i++) { ks = PN_PUSH(ks, p6_strval(P, PN_TUPLE_AT(keys, i))); ks = PN_PUSH(ks, PN_TUPLE_AT(keys, i)); }
   a = malloc((n ? n : 1) * 2 * sizeof(PN));
   for (i = 0; i < 2 * n; i++) a[i] = PN_TUPLE_AT(ks, i);
-  qsort(a, n, 2 * sizeof(PN), p6_keys_cmp); /* no allocation while the raw pointers are in use */
+  qsort((void *)a, n, 2 * sizeof(PN), p6_keys_cmp); /* no allocation while the raw pointers are in use */
   for (i = 0; i < 2 * n; i++) PN_TUPLE_AT(ks, i) = a[i];
   PN_TOUCH(ks);
-  free(a);
+  free((void *)a);
   return ks;
 }
 

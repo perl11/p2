@@ -360,7 +360,10 @@ static PN p6l_zc(Potion *P, PN items, int cross) {
 }
 
 /* ---- numbers ---- */
-static PN p6n_narrow(Potion *P, PN cl, PN self) { double d; return PN_IS_DBL(self) && (d = PN_DBL(self)) == floor(d) && fabs(d) < 1e15 ? PN_NUM((int64_t)d) : self; }
+static PN p6n_narrow(Potion *P, PN cl, PN self) {
+  double d = PN_IS_DBL(self) ? PN_DBL(self) : 0.5;
+  return d == floor(d) && fabs(d) < 1e15 ? PN_NUM((int64_t)d) : self;
+}
 static PN p6n_msb(Potion *P, PN cl, PN self) {
   long k = 0;
   PN v = p6_bigint(P, self);

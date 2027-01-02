@@ -202,7 +202,7 @@ to this metric — it undercounts remaining semantic bugs. Prefer `prove`
 - **p6 runtime files** (all included by `lib/p6/libp6.c`, test/p6/{unicode,ranges,list-methods,sets,buf,core-types,order-enum,increment,class-methods,object-gist,datetime,sub-hoist,multislice,complex,failures,slices-items,for-rw,metaops-quotes,collate}.p6):
   - `p6uni.c`: a string is UTF-8 in NFC (literals, decoded and joined text from U+0300 on go through `p6u_nfc`), positions count graphemes
     (`p6u_gnext`, UAX #29); Uni/NFC/NFD/NFKC/NFKD objects, full case mappings. Tables `p6uni.h`: `tools/gen-p6uni.py` (python and raku of the
-    same Unicode version). `unicmp`/`.collate` use `p6coll.h` (`tools/gen-p6coll.py` from the UCA allkeys.txt).
+    same Unicode version). `unicmp`/`.collate` use `p6coll.h` (`tools/gen-p6coll.pl` from the UCA allkeys.txt).
     Open: `uniname`/`uniprop`/`unival`, graphemes in regexes, file contents are not normalized (`slurp`).
   - `p6range.c`: `a..b` is the eager list of its elements, marked as Range by its uniq (`P6_RNG0` + a slot of end points); an endless or huge one is
     the counting range `(mark, first, count)`, `.map`/`.grep`/`.roll(*)` on it the lazy list `P6_LAZY_FN` (`p6_lazyat` computes on demand): natives

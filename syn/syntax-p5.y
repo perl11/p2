@@ -6007,7 +6007,6 @@ static long p5_end_line1(const char *buf, int pos, long lineno) {
 }
 /* a BEGIN block that requires a file stays in the program (p5_begin_end); a later BEGIN block that calls a sub such a
  * file defines (skip_all_without_config of test.pl) does too, at parse time the sub does not exist yet */
-static int p5_bg_deferred;
 static void p5_bg_unk_cb(Potion *P, PN t, void *ud) {
   const char *nm;
   if (PN_PART(t) != AST_MSG || !PN_IS_STR(PN_S(t, 0)) || PN_S(t, 1) == PN_NIL) return;
@@ -13906,7 +13905,7 @@ stmt = dataend
     | STATE '%' n:gid - d:declattrs sep?
         { $$ = p5_state_decl(P, G->lineno, P->line, "%", n, PN_NIL) }
     | pkgdecl
-    | BEGIN begin-mark b:block  { if (p5_begin_end() || p5_bg_unknown_call(P, b)) { p5_bg_deferred = 1; $$ = p5_phase_mark_at(P, b, 3); }
+    | BEGIN begin-mark b:block  { if (p5_begin_end() || p5_bg_unknown_call(P, b)) $$ = p5_phase_mark_at(P, b, 3);
                                   else if (p5_bg_own_tie(P, b) || p5_bg_unknown_meth(P, b)) $$ = p5_phase_mark_at(P, b, 3);
                                   else { $$ = p5_begin_run(P, p5_end_line(G), P->line, b); } }
     | END b:block               { p5_end_add(P, b); $$ = PN_TUP0(); }
