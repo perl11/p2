@@ -2660,6 +2660,7 @@ static PN p5_unsymcont(PN v) { /* p5symcont(E, "%"): E, for the forms that take 
   return v;
 }
 static PN p5_local_agg(Potion *P, long lineno, PN line, const char *sigil, PN lv) {
+  { PN hx = p5_hderef_of(lv); if (hx != PN_NIL) lv = hx; }
   lv = p5_unsymcont(lv);
   PN v = p5_symvar(P, sigil, lv), op = v;
   if (PN_IS_PTR(v) && PN_VTYPE(v) == PN_TSOURCE && PN_PART(v) == AST_MSG && PN_S(v, 1) == PN_NIL && PN_IS_STR(PN_S(v, 0)) &&
@@ -3538,10 +3539,15 @@ static void p5_viv_once(const char *name);
 /* a parse inside the actions of another one (BEGIN, use, eval STRING run in a sub body) starts outside any sub */
 static int p5_subnest_stk[16][2], p5_subnest_sp;
 static PN p5_hoist_saved[16];
+static PN p5_use_hoist, p5_use_hoist_saved[16]; /* (p5_phase_mark_at) */
+static int p5_phase_base, p5_phase_base_saved[16]; /* the block depth of the file level: a module may be used in a block */
+static int p5_local_depth;
 static void p5_subnest_save(Potion *P) {
   if (p5_subnest_sp < 16) {
     static int rooted;
-    if (!rooted) { int r; for (r = 0; r < 16; r++) potion_gc_root(P, &p5_hoist_saved[r]); rooted = 1; }
+    if (!rooted) { int r; for (r = 0; r < 16; r++) { potion_gc_root(P, &p5_hoist_saved[r]); potion_gc_root(P, &p5_use_hoist_saved[r]); } potion_gc_root(P, &p5_use_hoist); rooted = 1; }
+    p5_use_hoist_saved[p5_subnest_sp] = p5_use_hoist; p5_use_hoist = 0;
+    p5_phase_base_saved[p5_subnest_sp] = p5_phase_base; p5_phase_base = p5_local_depth;
     p5_subnest_stk[p5_subnest_sp][0] = p5_subnest; p5_subnest_stk[p5_subnest_sp][1] = p5_sublex_n;
     p5_hoist_saved[p5_subnest_sp] = p5_hoist;
     p5_hoist = 0;
@@ -3555,6 +3561,8 @@ static void p5_subnest_restore(Potion *P) {
     p5_subnest = p5_subnest_stk[p5_subnest_sp][0]; p5_sublex_n = p5_subnest_stk[p5_subnest_sp][1];
     p5_hoist = p5_hoist_saved[p5_subnest_sp];
     p5_hoist_saved[p5_subnest_sp] = 0;
+    p5_use_hoist = p5_use_hoist_saved[p5_subnest_sp]; p5_use_hoist_saved[p5_subnest_sp] = 0;
+    p5_phase_base = p5_phase_base_saved[p5_subnest_sp];
   }
 }
 static PN p5_lexsub_defs; /* the definitions of my sub / state sub / our sub: never lifted out of their block */
@@ -5103,7 +5111,6 @@ static PN p5_lift_block_subs(Potion *P, PN stmts, PN prior) {
  * messages __phase(1) .. __phase(0) (p5_phase_mark); one inside a sub or block is moved out to the statement of the file it is
  * in (p5_use_flush). p5_phase_order puts the bracketed code in front of the first ordinary statement, except when it uses a
  * variable that the statements between assign */
-static PN p5_use_hoist;
 static PN p5_phase_msg(Potion *P, int on) {
   return potion_source(P, AST_MSG, PN_STR("__phase"), potion_source(P, AST_LIST, PN_TUP(potion_source(P, AST_VALUE, PN_NUM(on), PN_NIL, PN_NIL, 0, PN_NIL)), PN_NIL, PN_NIL, 0, PN_NIL), PN_NIL, 0, PN_NIL);
 }
@@ -5114,7 +5121,7 @@ static int p5_is_phase(PN s) { /* 1, 0: the markers; -1: any other statement */
 }
 static PN p5_phase_mark_at(Potion *P, PN s, int kind);
 static PN p5_phase_mark(Potion *P, PN s) { return p5_phase_mark_at(P, s, 1); }
-static PN p5_phase_mark_at(Potion *P, PN s, int kind) { /* 2: a require, which runs where it is; a later use needs what it loaded */
+static PN p5_phase_mark_at(Potion *P, PN s, int kind) { /* 3: a BEGIN block; 2: a require, which runs where it is; a later use needs what it loaded */
   PN out;
   PN_SIZE i;
   if (p5_begin_depth || p5_repl || !(PN_IS_TUPLE(s) ? PN_TUPLE_LEN(s) > 0 : PN_IS_PTR(s) && PN_VTYPE(s) == PN_TSOURCE)) return s;
@@ -5122,15 +5129,15 @@ static PN p5_phase_mark_at(Potion *P, PN s, int kind) { /* 2: a require, which r
   if (PN_IS_TUPLE(s)) for (i = 0; i < PN_TUPLE_LEN(s); i++) out = PN_PUSH(out, PN_TUPLE_AT(s, i));
   else out = PN_PUSH(out, s);
   out = PN_PUSH(out, p5_phase_msg(P, 0));
-  if (p5_local_depth == 0) return out;
-  if (!p5_use_hoist) { p5_use_hoist = PN_TUP0(); potion_gc_root(P, &p5_use_hoist); }
+  if (p5_local_depth == p5_phase_base) return out;
+  if (!p5_use_hoist) p5_use_hoist = PN_TUP0();
   for (i = 0; i < PN_TUPLE_LEN(out); i++) p5_use_hoist = PN_PUSH(p5_use_hoist, PN_TUPLE_AT(out, i));
   return PN_TUP0();
 }
 static PN p5_use_flush(Potion *P, PN w) {
   PN out;
   PN_SIZE i;
-  if (p5_local_depth > 0 || !p5_use_hoist || !PN_TUPLE_LEN(p5_use_hoist)) return w;
+  if (p5_local_depth > p5_phase_base || !p5_use_hoist || !PN_TUPLE_LEN(p5_use_hoist)) return w;
   out = p5_use_hoist;
   p5_use_hoist = PN_TUP0();
   if (PN_IS_TUPLE(w)) for (i = 0; i < PN_TUPLE_LEN(w); i++) out = PN_PUSH(out, PN_TUPLE_AT(w, i));
@@ -5147,31 +5154,39 @@ static PN p5_phase_pkg(PN s) {
   a = PN_TUPLE_AT(PN_S(a, 0), 0);
   return PN_IS_PTR(a) && PN_VTYPE(a) == PN_TSOURCE && PN_PART(a) == AST_VALUE ? PN_S(a, 0) : PN_NIL;
 }
+static int p5_phase_uses(PN n, PN name) {
+  int m = 0, a = 0;
+  if (p5_proto_mentions(n, name)) return 1;
+  p5_scan(n, name, &m, &a);
+  return m || a;
+}
 static PN p5_phase_order(Potion *P, PN stmts) {
   PN out = PN_TUP0(), grp = PN_TUP0(), cur = PN_STR("main"), runpkg = cur;
   PN_SIZE i, k, n;
   long run = -1; /* the index in OUT of the first ordinary statement */
-  int in = 0, any = 0;
+  int in = 0, any = 0, stuck = 0; /* STUCK: a sub stays behind an ordinary statement, a BEGIN block after it may need it (tie, a method) */
   if (!PN_IS_TUPLE(stmts)) return stmts;
   n = PN_TUPLE_LEN(stmts);
   for (i = 0; i < n && !any; i++) any = p5_is_phase(PN_TUPLE_AT(stmts, i)) >= 1;
   if (!any) return stmts;
   for (i = 0; i < n; i++) {
     PN st = PN_TUPLE_AT(stmts, i);
-    int ph = p5_is_phase(st), sub = 0, dep = 0;
+    int ph = p5_is_phase(st), sub = 0, dep = 0, own = 0;
     if (ph >= 1) { in = ph; grp = PN_TUP0(); continue; }
     if (ph < 0 && in) { grp = PN_PUSH(grp, st); continue; }
     if (ph < 0) { /* a sub and the value of a `use constant` ($__cN) exist before the ordinary statements, too */
       PN an = p5_assign_name(st), pk = p5_phase_pkg(st);
       if (pk != PN_NIL) cur = pk;
-      sub = p5_is_subdef(P, st) || (an != PN_NIL && PN_STR_LEN(an) > 4 && !strncmp(PN_STR_PTR(an) + 1, "__c", 3) && isdigit((unsigned char)PN_STR_PTR(an)[4]));
+      sub = p5_is_subdef(P, st);
+      if (sub && p5_parse_depth <= 1) own = 1; /* the program's subs stay: p5_predeclare */
+      sub = sub || (an != PN_NIL && PN_STR_LEN(an) > 4 && !strncmp(PN_STR_PTR(an) + 1, "__c", 3) && isdigit((unsigned char)PN_STR_PTR(an)[4]));
       if (!sub || run < 0) {
         if (!sub && pk == PN_NIL && run < 0) { run = PN_TUPLE_LEN(out); runpkg = cur; }
         out = PN_PUSH(out, st);
         continue;
       }
       grp = PN_TUP(st);
-    } else dep = in == 2;
+    } else dep = in == 2 || (in == 3 && stuck);
     in = 0;
     for (k = run < 0 ? PN_TUPLE_LEN(out) : (PN_SIZE)run; k < PN_TUPLE_LEN(out) && !dep; k++) { /* it uses a variable (or a sub) of a statement that stays */
       PN o = PN_TUPLE_AT(out, k), nm[64];
@@ -5180,9 +5195,10 @@ static PN p5_phase_order(Potion *P, PN stmts) {
         for (j = 0; j < (int)PN_TUPLE_LEN(PN_S(o, 0)) && vn < 64; j++) { PN a = p5_assign_name(PN_TUPLE_AT(PN_S(o, 0), j)); if (a != PN_NIL) nm[vn++] = a; }
       } else { PN a = p5_assign_name(o); if (a != PN_NIL) nm[vn++] = a; }
       for (j = 0; j < vn && !dep; j++)
-        for (PN_SIZE g = 0; g < PN_TUPLE_LEN(grp) && !dep; g++) dep = p5_proto_mentions(PN_TUPLE_AT(grp, g), nm[j]);
+        for (PN_SIZE g = 0; g < PN_TUPLE_LEN(grp) && !dep; g++) dep = p5_phase_uses(PN_TUPLE_AT(grp, g), nm[j]);
     }
-    if (run >= 0 && !dep) { /* in front of the first ordinary statement, which runs in the package it had */
+    if (own) { out = PN_PUSH(out, st); stuck |= dep; }
+    else if (run >= 0 && !dep) { /* in front of the first ordinary statement, which runs in the package it had */
       PN o2 = PN_TUP0();
       if (!sub && PN_TUPLE_LEN(grp)) grp = PN_PUSH(grp, potion_source(P, AST_MSG, PN_STR("p5pkg"), potion_source(P, AST_LIST, PN_TUP(
               potion_source(P, AST_VALUE, runpkg, PN_NIL, PN_NIL, 0, PN_NIL)), PN_NIL, PN_NIL, 0, PN_NIL), PN_NIL, 0, PN_NIL));
@@ -5192,6 +5208,7 @@ static PN p5_phase_order(Potion *P, PN stmts) {
       out = o2; run += PN_TUPLE_LEN(grp);
     } else {
       for (k = 0; k < PN_TUPLE_LEN(grp); k++) out = PN_PUSH(out, PN_TUPLE_AT(grp, k));
+      if (dep && sub) stuck = 1;
       if (dep && !sub && run >= 0) run = PN_TUPLE_LEN(out);
     }
   }
@@ -9792,7 +9809,7 @@ static PN p5_viv_hderef(Potion *P, long lineno, PN line, PN arr) {
 static PN p5_push(Potion *P, long lineno, PN line, PN op, PN arr, PN items) {
   PN out;
   arr = p5_viv_hderef(P, lineno, line, arr);
-  if (PN_IS_TUPLE(items)) { PN_SIZE hi; /* push @a, %h: the pairs */
+  if (PN_IS_TUPLE(items) && PN_TUPLE_LEN(items) == 1) { PN_SIZE hi; /* push @a, %h: the pairs */
     for (hi = 0; hi < PN_TUPLE_LEN(items); hi++) { PN hp = p5_hash_pairs(P, PN_TUPLE_AT(items, hi)); if (hp != PN_NIL) { PN_TUPLE_AT(items, hi) = hp; PN_TOUCH(items); } } }
   { /* push @$x, ...: an undef scalar $x springs to life as an array reference */
     PN a0 = PN_IS_PTR(arr) && PN_TYPE(arr) == PN_TSOURCE && PN_SRC(arr)->part == AST_EXPR ? (PN)PN_SRC(arr)->a[0] : PN_NIL;
@@ -13848,8 +13865,8 @@ stmt = dataend
     | STATE '%' n:gid - d:declattrs sep?
         { $$ = p5_state_decl(P, G->lineno, P->line, "%", n, PN_NIL) }
     | pkgdecl
-    | BEGIN begin-mark b:block  { if (p5_begin_end() || p5_bg_unknown_call(P, b)) { p5_bg_deferred = 1; $$ = p5_phase_mark(P, b); }
-                                  else if (p5_bg_own_tie(P, b) || p5_bg_unknown_meth(P, b)) $$ = p5_phase_mark(P, b);
+    | BEGIN begin-mark b:block  { if (p5_begin_end() || p5_bg_unknown_call(P, b)) { p5_bg_deferred = 1; $$ = p5_phase_mark_at(P, b, 3); }
+                                  else if (p5_bg_own_tie(P, b) || p5_bg_unknown_meth(P, b)) $$ = p5_phase_mark_at(P, b, 3);
                                   else { $$ = p5_begin_run(P, p5_end_line(G), P->line, b); } }
     | END b:block               { p5_end_add(P, b); $$ = PN_TUP0(); }
     | "CHECK" !utfw - b:block   { p5_check_add(P, b); $$ = PN_TUP0(); }
@@ -13869,7 +13886,7 @@ stmt = dataend
         { $$ = PN_OP(AST_AND, e, p5_require_mod(P, G->lineno, P->line, m)) }
     | "CORE::"? "require" !utfw - m:modname - UNLESS e:ifnexpr sep?
         { $$ = PN_OP(AST_OR, e, p5_require_mod(P, G->lineno, P->line, m)) }
-    | "CORE::"? "require" !utfw - m:modname - sep?  { $$ = p5_use_module(P, G->lineno, P->line, m, "", 0, 0); if (p5_local_depth == 0) $$ = p5_phase_mark_at(P, $$, 2); }   # Foo/Bar.pm from @INC, else it dies at run time
+    | "CORE::"? "require" !utfw - m:modname - sep?  { $$ = p5_use_module(P, G->lineno, P->line, m, "", 0, 0); if (p5_local_depth == p5_phase_base) $$ = p5_phase_mark_at(P, $$, 2); }   # Foo/Bar.pm from @INC, else it dies at run time
     | "CORE::require" !utfw - !['"] e:eqs - sep?   # CORE::require($file) inside a *CORE::GLOBAL::require override: the builtin
         { $$ = PN_AST(EXPR, PN_TUP(PN_AST2(MSG, PN_STR("p5corerequire"), PN_AST(LIST, PN_TUP(e))))) }
     | SUB n:id - semi -       { $$ = PN_TUP0() }   # forward declaration
@@ -16101,9 +16118,9 @@ specialscalar = < '$' ( [[@%!"$()0<>&`'+|/,.;?\\\]~=] | ':' !':' | '-' | special
 # the invocant of an indirect method call: $obj or a class name
 indirrecv = s:plainscalar !(- ('->' | '[' | '{' | '=')) { $$ = s }
           | indirclass
-indircaps = < [A-Z] [A-Z0-9_]* > !'::' !utfw !(- ('->' | '=>'))
+indircaps = < [A-Z] [A-Z0-9_]* ('::' IDFIRST utfw*)* > !'::' !utfw !(- ('->' | '=>'))
             { $$ = p5_str_value(P, PN_STRN(yytext, yyleng)) }
-indirclass = !(("STDIN" | "STDOUT" | "STDERR") !utfw) < ( [A-Z] [A-Z0-9_]* [a-z] [A-Za-z0-9_]* | [A-Z] [A-Z0-9_]+ &([ \t]+ '"') | [A-Z] [A-Z0-9_]* &'::' | &[\200-\377] IDFIRST utfw* ) ('::' IDFIRST utfw*)* > !'::' !utfw !(- ('->' | '=>'))   # Alice, not the constant IPC_PRIVATE
+indirclass = !(("STDIN" | "STDOUT" | "STDERR") !utfw) < ( [A-Z] [A-Z0-9_]* [a-z] [A-Za-z0-9_]* | [A-Z] [A-Z0-9_]+ &([ \t]+ '"') | &[\200-\377] IDFIRST utfw* ) ('::' IDFIRST utfw*)* > !'::' !utfw !(- ('->' | '=>'))   # Alice, not the constant IPC_PRIVATE
             { $$ = p5_str_value(P, PN_STRN(yytext, yyleng)) }
 dbrace = '${' | '$' [ \t]+ '{'   # ${ / $ {: perl allows space between the sigil and the block
 stashname = '${' - < ( IDFIRST utfw* ( '::' IDFIRST utfw* )* )? > '::' - '}' - { $$ = PN_STRN(yytext, yyleng) }
