@@ -258,6 +258,7 @@ void p5_tie_init(Potion *P) {
   potion_method(p5_thv_vt, "exists", thv_exists, "k=o");
   potion_method(p5_thv_vt, "delete", thv_delete, "k=o");
   potion_method(p5_thv_vt, "p5delete", thv_delete, "k=o");
+  potion_method(p5_thv_vt, "p5href", tie_self, 0);
   potion_method(p5_thv_vt, "keys", thv_keys, 0);
   potion_method(p5_thv_vt, "values", thv_values, 0);
   potion_method(p5_thv_vt, "length", thv_length, 0);

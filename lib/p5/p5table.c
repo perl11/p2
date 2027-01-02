@@ -1322,6 +1322,9 @@ void p5_table_init(Potion *P) {
   potion_method(PN_VTABLE(PN_TOBJECT), "p5viv", p5_viv_self, 0);
   potion_method(tpl_vt, "p5unshiftall", p5_unshiftall, "l=o");
   potion_method(PN_VTABLE(PN_TNIL), "p5aref", p5_aref, 0);
+  potion_method(PN_VTABLE(PN_TNIL), "p5href", p5_href, 0);
+  potion_method(PN_VTABLE(PN_TNIL), "p5hlen", p5_hlen, 0);
+  potion_method(tpl_vt, "p5href", p5_href, 0);
   potion_method(PN_VTABLE(PN_TNIL), "p5alen", p5_alen, 0);
   potion_method(tpl_vt, "p5alen", p5_alen, 0);
   potion_method(tpl_vt, "p5each", p5_each, 0);
