@@ -1003,6 +1003,7 @@ static PN p5_sub_ref(Potion *P, PN cl, PN self, PN pkg, PN name) {
   }
   if (m == PN_NIL && !strncmp(PN_STR_PTR(name), "main::", 6)) /* the subs of main are registered by their plain name */
     m = potion_table_at(P, PN_NIL, p5_subs, potion_str(P, PN_STR_PTR(name) + 6));
+  if (m == PN_NIL && strstr(PN_STR_PTR(name), "::")) m = potion_bind(P, P->lobby, name); /* \&mro::get_linear_isa: a native */
   return (m == PN_NIL || !PN_IS_PTR(m) || PN_TYPE(m) != PN_TCLOSURE) ? PN_NIL : m;
 }
 /* p5subcode(PKG, X): goto &$x: a code reference is itself, a name is the sub of PKG (or main), else the name (the
