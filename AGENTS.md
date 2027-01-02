@@ -872,6 +872,10 @@ Couldn't parse all statements before text "Y"`) from real runtime bugs).
   Keep such values in full words (`PN`, `size_t`, a `volatile PN` for a flag) or compute them after
   the last allocation. Probably a cause of the flaky single-test CI failures. There is no general fix
   without exact stack maps or pinning; the start map (`P2_GCMAP`) only removes interior pointers.
+- **GC hazard: C text buffers on the stack.** `strcpy(mod, "App::Rad")` into an uninitialised array leaves the old bytes behind the NUL: with
+  8 characters the next stack word is a stale pointer whose low byte became 0, possibly an exact object start, which the collection rewrites
+  (the name gets garbage at its end). `config.mak` therefore builds with `-ftrivial-auto-var-init=zero` where the compiler has it
+  (`ZEROINIT`, 0.3% more instructions); older compilers (gcc < 12, clang < 16) still have the hazard: initialise such buffers with `= ""`.
 - **GC hazard: raw `PN_STR_PTR(x)` across an allocation.** The collector moves strings; a
   `char *` taken from a GC string before an allocating call (PN_STRN, PN_PUSH, potion_str)
   dangles afterwards. `potion_str`/`potion_str2`/`potion_strcat` copy a source inside the

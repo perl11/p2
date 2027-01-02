@@ -165,6 +165,10 @@ ifeq (${ASAN},1)
 	DEFINES += -D__SANITIZE_ADDRESS__
 endif
 
+# the collector scans the C stack: a stale pointer in the unused part of a local buffer, its low byte overwritten by a
+# string's NUL, can look like an object and is then rewritten (gcc >= 12, clang >= 16)
+ZEROINIT := $(shell echo 'int x;' | $(CC) -Werror -ftrivial-auto-var-init=zero -x c -c -o /dev/null - 2>/dev/null && echo -ftrivial-auto-var-init=zero)
+CFLAGS += $(ZEROINIT)
 # CFLAGS += \${DEFINES} \${DEBUGFLAGS}
 
 CROSS = $(shell tools/config.sh "${CC}" cross)
